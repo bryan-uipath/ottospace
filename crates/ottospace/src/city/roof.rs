@@ -11,7 +11,7 @@ use std::{io::Read, os::unix::fs::OpenOptionsExt};
 pub(super) struct Roof {
     plan: std::sync::Weak<Atlas>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
-    block: usize,
+    pub(super) block: usize,
     path: String,
     turn: i32,
     revisions: Option<(String, String)>,

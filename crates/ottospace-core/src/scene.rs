@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use crate::atlas::Atlas;
+use crate::transcript::Work;
 
 /// The plan is this much wider than deep, as the atlas cuts it.
 const WIDE: f32 = 1.6;
@@ -143,6 +144,48 @@ pub struct Scene {
     pub perched: Vec<(usize, u32)>,
     /// Minimum room for the badge and its sub-agent row, as a share of the picture.
     pub agent_room: f32,
+    /// The blocks whose files agents work on, each once with its agent's colour: rows of code on
+    /// their roofs (`roof_rows`).
+    pub worked: Vec<(usize, u32, Work)>,
+    /// The least a worked roof's page is on screen, along each side, as a share of the picture's height.
+    pub rows_room: f32,
+}
+
+/// A row on a worked roof: its ends and near and far edges on the ground plan, and what it stands for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub of: RowOf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowOf {
+    Code,
+    Added,
+    Removed,
+}
+
+/// Rows on a roof, and each one's indent and length as shares of the roof (made up: a page of code).
+pub const ROWS: usize = 6;
+const PAGE: [(f32, f32); ROWS] = [(0., 0.7), (0.12, 0.8), (0.12, 0.55), (0.24, 0.6), (0.12, 0.7), (0., 0.4)];
+
+/// What each row stands for: a read, code alone; an edit, red then green rows, more for a larger
+/// one, shared as its lines are, each colour it has at least once, and a row of code left either side.
+pub fn row_kinds(work: Work) -> [RowOf; ROWS] {
+    let mut rows = [RowOf::Code; ROWS];
+    let Work::Edit { added, removed } = work else { return rows };
+    let total = added + removed;
+    if total == 0 {
+        return rows;
+    }
+    let both = usize::from(added > 0) + usize::from(removed > 0);
+    let n = (total.ilog2() as usize + 1).clamp(both, ROWS - 2);
+    let red = (n * removed + total / 2) / total;
+    let red = red.clamp(usize::from(removed > 0), n - usize::from(added > 0));
+    rows[1..1 + red].fill(RowOf::Removed);
+    rows[1 + red..1 + n].fill(RowOf::Added);
+    rows
 }
 
 /// A slice of building `block`'s box, drawn in place of it: from `y[0]` up to `y[1]` (no higher
@@ -589,6 +632,8 @@ impl Layout {
                 layers,
                 perched: Vec::new(),
                 agent_room: 0.,
+                worked: Vec::new(),
+                rows_room: 0.,
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -608,6 +653,8 @@ impl Layout {
             layers,
             perched: Vec::new(),
             agent_room: 0.,
+            worked: Vec::new(),
+            rows_room: 0.,
         }
     }
 }
@@ -885,6 +932,40 @@ impl Scene {
             [[b.min[0], y, b.min[2]], [b.max[0], y, b.min[2]], [b.max[0], y, b.max[2]], [b.min[0], y, b.max[2]]];
         let [a, b, c, d] = corners.map(|p| camera.project(p));
         Some([a?, b?, c?, d?])
+    }
+
+    /// Worked block `i`'s page: its roof on the ground plan (near and far corners), grown about its
+    /// middle to `rows_room` on screen, so a thin tower's rows show. None: not worked on, or not drawn.
+    pub fn page(&self, i: usize) -> Option<[[f32; 2]; 2]> {
+        self.worked.iter().find(|(at, ..)| *at == i)?;
+        let aspect = self.camera?.aspect;
+        let corners = self.outline(i).filter(|_| self.is_shown(i))?;
+        let edge = |j: usize| ((corners[0].0 - corners[j].0) * aspect).hypot(corners[0].1 - corners[j].1);
+        let b = &self.blocks[i];
+        let sides = [b.max[0] - b.min[0], b.max[2] - b.min[2]];
+        // On screen a unit of the plan is this long, along the axis least turned away.
+        let unit = (edge(1) / sides[0].max(1e-6)).max(edge(3) / sides[1].max(1e-6)).max(1e-6);
+        let [w, d] = sides.map(|side| side.max(self.rows_room / unit) / 2.);
+        let (x, z) = (b.top()[0], b.top()[2]);
+        Some([[x - w, z - d], [x + w, z + d]])
+    }
+
+    /// The rows on block `i`'s page, along its longer side.
+    pub fn roof_rows(&self, i: usize) -> Option<[Row; ROWS]> {
+        let work = self.worked.iter().find(|(at, ..)| *at == i)?.2;
+        let [min, max] = self.page(i)?;
+        let (wide, deep) = (max[0] - min[0], max[1] - min[1]);
+        let kinds = row_kinds(work);
+        Some(std::array::from_fn(|k| {
+            let ((indent, long), pitch) = (PAGE[k], 0.8 / ROWS as f32);
+            let along = [0.1 + indent * 0.8, 0.1 + (indent + long) * 0.8];
+            let across = [0.1 + pitch * (k as f32 + 0.15), 0.1 + pitch * (k as f32 + 0.85)];
+            let at = |u: f32, v: f32| {
+                let (x, z) = if wide >= deep { (u, v) } else { (v, u) };
+                [min[0] + wide * x, min[1] + deep * z]
+            };
+            Row { min: at(along[0], across[0]), max: at(along[1], across[1]), of: kinds[k] }
+        }))
     }
 
     /// The top edge of box `i`'s side that faces the camera most, on screen (shares of the
@@ -1422,6 +1503,39 @@ mod tests {
             prev = v;
         }
         assert_eq!(prev, to);
+    }
+
+    #[test]
+    fn an_edits_rows_are_shared_as_its_lines_are() {
+        let of = |added, removed| {
+            let rows = row_kinds(Work::Edit { added, removed });
+            let count = |kind| rows.iter().filter(|row| **row == kind).count();
+            assert_eq!((rows[0], rows[ROWS - 1]), (RowOf::Code, RowOf::Code), "code either side");
+            (count(RowOf::Added), count(RowOf::Removed))
+        };
+        assert_eq!(row_kinds(Work::Read), [RowOf::Code; ROWS]);
+        assert_eq!([of(0, 0), of(1, 0), of(0, 1), of(1, 1)], [(0, 0), (1, 0), (0, 1), (1, 1)]);
+        assert_eq!([of(900, 0), of(0, 900), of(900, 1), of(1, 900)], [(4, 0), (0, 4), (3, 1), (1, 3)]);
+    }
+
+    #[test]
+    fn a_worked_roof_has_rows_and_a_small_one_a_larger_page() {
+        let mut s = scene(&many(), &[], 1.6, &View::default());
+        let i = s.blocks.iter().position(|b| b.kind == Kind::Building).unwrap();
+        assert_eq!(s.roof_rows(i), None, "not worked on");
+        s.worked = vec![(i, 0xffffff, Work::Read)];
+        let b = s.blocks[i];
+        let rows = s.roof_rows(i).unwrap();
+        for row in rows {
+            assert!(row.min[0] > b.min[0] && row.max[0] < b.max[0] && row.min[0] < row.max[0]);
+            assert!(row.min[1] >= b.min[2] && row.max[1] <= b.max[2] && row.min[1] < row.max[1]);
+        }
+        let [min, max] = s.page(i).unwrap();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(min[0], b.min[0]) && near(max[1], b.max[2]), "its roof");
+        s.rows_room = 1.;
+        let [min, max] = s.page(i).unwrap();
+        assert!(min[0] < b.min[0] && max[1] > b.max[2] && near((min[0] + max[0]) / 2., b.top()[0]));
     }
 
     #[test]
