@@ -13394,8 +13394,9 @@ impl Model {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
-        // Only the user sends work to another machine.
-        if mark == '%' && !self.by_user {
+        // Only the user sends work to another machine, and says which folder, agent and effort it has there.
+        let sent = || self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some());
+        if !self.by_user && (mark == '%' || sent()) {
             return;
         }
         // Only a name its picker lists.

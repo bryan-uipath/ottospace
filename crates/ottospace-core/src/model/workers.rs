@@ -1900,6 +1900,8 @@ mod tests {
         m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) }.sent_by(Origin::Socket));
         assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
         m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        m.update(Action::ComposePick { mark: '@', name: Some("claude-haiku-5-5".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_picked.agent, None, "nor what it is there");
         m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
         let said = "only a line you wrote runs on atlas: write it again, or pick this Mac";
         assert!(m.tasks.list.is_empty() && m.compose.is_some(), "its ↵");
