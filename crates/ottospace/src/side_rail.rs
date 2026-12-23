@@ -210,7 +210,9 @@ impl Workspace {
                 let Some(app) = self.side_rail.apps.get(at) else { return };
                 let (named, bundle) = (app.app.clone(), app.path.as_ref().and_then(|path| icon::bundle_id(path)));
                 // Which of its windows is in front may be news since the last read.
-                self.read_desktop_now(window, cx);
+                if !self.desktop_moving() {
+                    self.read_desktop_now(window, cx);
+                }
                 let action = self.model.side_rail_app(named, bundle);
                 self.dispatch(action.clone(), Origin::User, window, cx);
                 // Its window is in a pane: ottospace is where it shows.
