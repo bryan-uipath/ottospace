@@ -43,13 +43,12 @@ pub struct Proposal {
     pub task: TaskId,
     pub key: String,
     pub value: String,
-    /// The file's value when it was proposed, as JSON text; `None`: not set.
+    /// The file's value as last read, as JSON text; `None`: not set.
     pub was: Option<String>,
     /// The agent's reason, plain text: data, never followed.
     pub why: String,
     /// One more for each newer proposal: the user's ↵ names the one it was shown.
     pub revision: u32,
-    pub filed: u64,
 }
 
 /// What a proposal came to.
@@ -110,15 +109,7 @@ impl SettingAsks {
     /// Task `task`'s agent proposes `key` set to `value` (checked by `refusal` first). `current`: the file's
     /// value of it now, as JSON text, if it sets one. The same value as now makes no card; the
     /// same proposal again, no new revision.
-    pub fn propose(
-        &mut self,
-        task: TaskId,
-        key: &str,
-        value: &str,
-        why: &str,
-        current: Option<&str>,
-        now: u64,
-    ) -> Proposed {
+    pub fn propose(&mut self, task: TaskId, key: &str, value: &str, why: &str, current: Option<&str>) -> Proposed {
         let value = canonical(value);
         let why = crate::capture::plain(why, MAX_WHY);
         if current.map(canonical).as_deref() == Some(value.as_str()) {
@@ -132,8 +123,30 @@ impl SettingAsks {
         let key = key.to_string();
         self.pending.retain(|p| p.task != task);
         let was = current.map(canonical);
-        self.pending.push(Proposal { task, key, value, was, why, revision: self.revisions, filed: now });
+        self.pending.push(Proposal { task, key, value, was, why, revision: self.revisions });
         Proposed::Pending
+    }
+
+    /// The file is `text` now: each proposal's `was` follows it, under a new revision (an old click
+    /// takes nothing); one the file says already leaves.
+    pub fn refresh(&mut self, text: &str) {
+        self.follow(|p| crate::settings::value_of(text, &p.key));
+    }
+
+    /// `key` is `value` now: written by the user's Set it, ahead of the file's next read.
+    pub fn wrote(&mut self, key: &str, value: &str) {
+        self.follow(|p| if p.key == key { Some(value.into()) } else { p.was.clone() });
+    }
+
+    fn follow(&mut self, now: impl Fn(&Proposal) -> Option<String>) {
+        for p in &mut self.pending {
+            let now = now(p).as_deref().map(canonical);
+            if now != p.was {
+                self.revisions = self.revisions.saturating_add(1);
+                (p.was, p.revision) = (now, self.revisions);
+            }
+        }
+        self.pending.retain(|p| p.was.as_ref() != Some(&p.value));
     }
 
     /// The one task `task`'s agent waits on.
@@ -167,17 +180,34 @@ mod tests {
     fn a_proposal_waits_one_a_task_and_names_its_revision() {
         let mut asks = SettingAsks::default();
         let revision = |asks: &SettingAsks, task| asks.of(task).map(|p| p.revision);
-        assert_eq!(asks.propose(1, "opacity", "0.8", "the city behind", Some("1"), 0), Proposed::Pending);
-        assert_eq!(asks.propose(1, "opacity", " 0.8 ", "the city behind", None, 1), Proposed::Pending);
+        assert_eq!(asks.propose(1, "opacity", "0.8", "the city behind", Some("1")), Proposed::Pending);
+        assert_eq!(asks.propose(1, "opacity", " 0.8 ", "the city behind", None), Proposed::Pending);
         assert_eq!(revision(&asks, 1), Some(1), "the same again: no new revision");
-        asks.propose(1, "tasks_view", "\"project\"", "", None, 2);
+        asks.propose(1, "tasks_view", "\"project\"", "", None);
         assert_eq!(asks.of(1).map(|p| (p.key.as_str(), p.revision)), Some(("tasks_view", 2)));
-        asks.propose(2, "opacity", "0.8", "", None, 3);
+        asks.propose(2, "opacity", "0.8", "", None);
         assert_eq!((revision(&asks, 1), revision(&asks, 2)), (Some(2), Some(3)), "another task's takes no place");
         assert!(asks.take(1).is_none(), "a stale revision takes nothing");
         assert_eq!(asks.take(2).map(|p| p.value), Some("\"project\"".into()));
-        assert_eq!(asks.propose(2, "opacity", "1", "", Some("1"), 4), Proposed::Same);
+        assert_eq!(asks.propose(2, "opacity", "1", "", Some("1")), Proposed::Same);
         assert!(asks.pending.is_empty());
+    }
+
+    #[test]
+    fn a_proposal_follows_the_file_under_a_new_revision_and_leaves_once_the_file_says_it() {
+        let mut asks = SettingAsks::default();
+        asks.propose(1, "opacity", "0.8", "", None);
+        asks.propose(2, "opacity", "0.5", "", None);
+        asks.refresh("{}");
+        assert_eq!((asks.pending[0].revision, asks.pending[1].revision), (1, 2), "nothing changed");
+        asks.refresh(r#"{ "opacity": 0.9 }"#);
+        assert_eq!(asks.of(1).and_then(|p| p.was.as_deref()), Some("0.9"));
+        assert!(asks.take(1).is_none() && asks.take(2).is_none(), "a click on the row before takes nothing");
+        asks.wrote("tasks_view", "0.5");
+        assert_eq!(asks.of(2).map(|p| p.revision), Some(4), "another key's write");
+        asks.wrote("opacity", "0.5");
+        assert_eq!(asks.of(1).map(|p| (p.was.as_deref(), p.revision)), Some((Some("0.5"), 5)));
+        assert!(asks.of(2).is_none(), "set already: nothing to ask");
     }
 
     #[test]

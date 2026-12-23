@@ -1121,6 +1121,25 @@ mod tests {
         }
     }
 
+    /// A client proposes a setting for task `task`.
+    fn propose(m: &mut Model, task: TaskId) {
+        let (key, value, why) = ("opacity".to_string(), "0.8".to_string(), "w".to_string());
+        let action = Action::SettingPropose { task, key, value, why, current: None, now: 1 };
+        m.update(action.sent_by(Origin::Socket));
+    }
+
+    /// Done with its own row still waiting: ⌘J's step never comes back to it.
+    #[test]
+    fn done_on_the_only_task_that_asks_goes_elsewhere() {
+        let mut m = in_its_worktree();
+        propose(&mut m, 1);
+        assert_eq!(m.next_task(), Some(1));
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!((state(&m, 1), m.next_task()), (Some(State::Done), None));
+        assert!(!m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
+        assert_eq!(m.space(), &crate::model::Owner::Workbook { id: 1 });
+    }
+
     #[test]
     fn a_snoozed_task_whose_agent_ends_comes_back() {
         let mut m = idle();

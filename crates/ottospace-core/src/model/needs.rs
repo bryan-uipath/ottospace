@@ -87,7 +87,10 @@ impl Model {
         let hidden = self.runs_hidden();
         let asks = |task: &Task| self.asks_user(task.id);
         let needs = |(group, task): &(Group, &Task)| {
-            !self.snoozed(task.id) && (asks(task) || *group == Group::NeedsYou && !hidden.contains(&task.id))
+            // Done's own step asks before its rows are settled.
+            task.undone()
+                && !self.snoozed(task.id)
+                && (asks(task) || *group == Group::NeedsYou && !hidden.contains(&task.id))
         };
         let mut tasks: Vec<&Task> = self.task_inbox().into_iter().filter(needs).map(|(_, task)| task).collect();
         // Stable: each in the inbox's order.
