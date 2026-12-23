@@ -85,6 +85,11 @@ impl Doc {
         }
     }
 
+    /// Its text is the file's as last read or saved, with nothing asked or on its way.
+    fn settled(&self) -> bool {
+        !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
+    }
+
     /// Closing every pane on it loses text: unsaved, or a write its save displaced, unanswered.
     pub(super) fn unsaved(&self) -> bool {
         self.buffer.dirty() || self.theirs.is_some()
@@ -308,6 +313,12 @@ impl Model {
         let Some((_, doc)) = self.view_doc(id) else { return false };
         let Some(back) = (if redo { doc.buffer.redo() } else { doc.buffer.undo() }) else { return false };
         (doc.run, doc.after) = (Run::Alone, None);
+        // Back at the text on disk: nothing left to ask.
+        if doc.conflict == Some(Conflict::Changed) && doc.theirs.as_deref() == Some(doc.buffer.text()) {
+            let revision = doc.buffer.revision();
+            doc.buffer.saved_as(revision);
+            (doc.base, doc.theirs, doc.conflict) = (doc.disk, None, None);
+        }
         self.caret_after(id, Caret::at(if start { back.start } else { back.end }), effects);
         true
     }
@@ -554,6 +565,56 @@ impl Model {
             view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
         }
         self.buffers.insert(file.to_string(), doc);
+    }
+
+    /// Each file with unsaved text, for the shell to keep in case this run ends without a quit: its
+    /// path, its text, the stamp its changes were made on, and a number that moves with the text.
+    pub fn unsaved_texts(&self) -> impl Iterator<Item = (&str, &str, Stamp, u64)> {
+        let dirty = self.buffers.iter().filter(|(_, doc)| doc.buffer.dirty());
+        dirty.map(|(file, doc)| (file.as_str(), doc.buffer.text(), doc.base, doc.buffer.version()))
+    }
+
+    /// The files whose text could take back what a run before left unsaved, with it: open, and as
+    /// they are on disk.
+    pub fn settled_texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        let settled = self.buffers.iter().filter(|(file, doc)| doc.settled() && !self.file_viewers(file).is_empty());
+        settled.map(|(file, doc)| (file.as_str(), doc.buffer.text()))
+    }
+
+    /// The files whose unsaved text the quit question up says it loses: a yes lets them go.
+    pub fn quit_loses(&self) -> Vec<String> {
+        let rows = self.confirm.iter().filter(|confirm| confirm.quits()).flat_map(|confirm| &confirm.unsent);
+        rows.filter_map(|row| self.viewer(row.pane?)?.file.clone()).collect()
+    }
+
+    /// File `file`'s unsaved text from a run that ended without a quit, over its text just read:
+    /// one step, so undo is back at the file. The file changed since: the foot asks.
+    pub(super) fn viewer_recovered(&mut self, file: &str, text: &str, stamp: Stamp, effects: &mut Vec<Effect>) {
+        let Some(id) = self.file_viewers(file).first().copied() else { return };
+        let Some((_, doc)) = self.view_doc(id) else { return };
+        let was = doc.buffer.text();
+        if !doc.settled() || was == text {
+            return;
+        }
+        // What differs alone, so a comment elsewhere keeps its lines.
+        let (over, new) = doc.buffer.turned_into(text);
+        if stamp != doc.base {
+            // Its changes were made on `stamp` still: so kept, another crash asks again.
+            (doc.base, doc.theirs, doc.conflict) = (stamp, Some(Arc::from(was)), Some(Conflict::Changed));
+        }
+        doc.buffer.seal();
+        let landed = doc.buffer.replace(over, new);
+        doc.buffer.seal();
+        (doc.run, doc.after) = (Run::Alone, None);
+        let line = doc.buffer.line_of(landed.start) as u32;
+        self.caret_after(id, Caret::at(landed.start), effects);
+        // Not laid out yet: placed there as a file opened at a line is.
+        if let Some(view) = self.viewers.get_mut(&id).filter(|view| view.page == 0) {
+            view.top = view.insets.shown(line).saturating_sub(crate::viewer::CONTEXT);
+            effects.retain(|effect| !matches!(effect, Effect::ViewerScroll { pane, .. } if *pane == id));
+        }
+        let name = file.rsplit('/').next().unwrap_or(file);
+        effects.push(Effect::Told { text: format!("Unsaved changes to {name} are back") });
     }
 
     /// The file under viewer `pane`'s unsaved changes is gone or no longer text: they are kept,
@@ -819,6 +880,64 @@ mod tests {
         let effects = m.update(Action::ViewerConflict { pane: id, choice: Choice::Mine });
         let expect = Some([9, 0, 0]);
         assert!(effects.iter().any(|e| matches!(e, Effect::SaveFile { expect: e, .. } if *e == expect)), "{effects:?}");
+    }
+
+    #[test]
+    fn unsaved_text_of_a_run_that_crashed_is_back_as_one_change_and_asks_if_the_file_moved_on() {
+        let back = |m: &mut Model, id: PaneId, text: &str, stamp| {
+            let file = m.viewers[&id].file.clone().unwrap_or_default();
+            m.update(Action::ViewerRecovered { file, text: text.into(), stamp }.sent_by(Origin::System))
+        };
+        let (mut m, id) = opened("one\ntwo\nthree\n");
+        assert_eq!(m.unsaved_texts().count(), 0);
+        typed(&mut m, "x", 0);
+        let (_, kept, stamp, _) = m.unsaved_texts().next().unwrap();
+        let kept = kept.to_string();
+        // Another run: the same file read, then what was kept.
+        let (mut m, id2) = opened("one\ntwo\nthree\n");
+        assert_eq!(id, id2);
+        let effects = back(&mut m, id, &kept, stamp);
+        assert!(effects.contains(&Effect::Told { text: "Unsaved changes to main.rs are back".into() }));
+        assert_eq!((text(&m, id), m.viewer_dirty(id), m.viewers[&id].conflict), (kept, true, None));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!((text(&m, id).as_str(), m.viewer_dirty(id)), ("one\ntwo\nthree\n", false));
+        // Before the pane is laid out: the change a few lines down, as a file opened at a line.
+        let (mut m, id) = opened(&"x\n".repeat(90));
+        m.viewers.get_mut(&id).unwrap().page = 0;
+        let effects = back(&mut m, id, &format!("{}y{}", "x\n".repeat(50), "\nx".repeat(40)), None);
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::ViewerScroll { .. })), "{effects:?}");
+        assert_eq!((head(&m, id), m.viewers[&id].top), (Some(100), 50 - crate::viewer::CONTEXT));
+        // The file changed since: ours, and theirs to take. Any texts, whatever they share.
+        for ours in ["one\nTWO\nthree\n", "", "one\n", "one\ntwo\ntwo\nthree\n", "\u{301}one\r\ntwo", "e\u{301}"] {
+            let (mut m, id) = opened("one\ntwo\nthree\n");
+            back(&mut m, id, ours, Some([7, 7, 7]));
+            assert_eq!((text(&m, id).as_str(), m.viewers[&id].conflict), (ours, Some(Conflict::Changed)));
+            assert_eq!(m.unsaved_texts().next().map(|(_, _, stamp, _)| stamp), Some(Some([7, 7, 7])));
+            m.update(Action::ViewerConflict { pane: id, choice: Choice::Theirs });
+            assert_eq!((text(&m, id).as_str(), m.viewer_dirty(id)), ("one\ntwo\nthree\n", false));
+            // Undo is theirs too: nothing asks.
+            let (mut m, id) = opened("one\ntwo\nthree\n");
+            back(&mut m, id, ours, Some([7, 7, 7]));
+            keys(&mut m, &["cmd-z"]);
+            assert_eq!((m.viewer_unsaved(id), m.viewers[&id].conflict, m.settled_texts().count()), (false, None, 1));
+        }
+        // A yes to the quit question lets go of the files it names, one back since too.
+        let (mut m, id) = opened("one\n");
+        assert_eq!(m.quit_loses(), Vec::<String>::new());
+        m.update(Action::QuitAsked {
+            running: vec![crate::model::Running { pane: id, program: None, background: true }],
+        });
+        assert_eq!((m.confirm.is_some(), m.quit_loses()), (true, vec![]));
+        back(&mut m, id, "two\n", None);
+        assert_eq!(m.quit_loses(), [PATH]);
+        m.update(Action::QuitCancel);
+        assert_eq!(m.quit_loses(), Vec::<String>::new());
+        // Typed in already, or the same as the file: left as it is.
+        let (mut m, id) = opened("one\n");
+        assert_eq!(back(&mut m, id, "one\n", None), []);
+        typed(&mut m, "y", 0);
+        let was = text(&m, id);
+        assert_eq!((back(&mut m, id, "two\n", None), text(&m, id)), (vec![], was));
     }
 
     #[test]

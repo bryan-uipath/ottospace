@@ -245,6 +245,20 @@ impl Buffer {
         self.landed(start, text.len())
     }
 
+    /// The one change that turns the text into `new`: what it replaces, whole graphemes, and what
+    /// goes there.
+    pub(crate) fn turned_into<'a>(&self, new: &'a str) -> (Range<usize>, &'a str) {
+        let was = self.text.as_str();
+        let start = self.snap(was.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count());
+        let room = was.len().min(new.len()) - start;
+        let behind = was.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(a, b)| a == b).count();
+        let end = self.snap_up(was.len() - behind).max(start);
+        match new.get(start..new.len() - (was.len() - end)) {
+            Some(new) => (start..end, new),
+            None => (0..was.len(), new),
+        }
+    }
+
     /// Each range's text in its place, as `replace` would from the last up, in one pass: many
     /// lines indented are quick. In the text's order, none over another.
     pub fn replace_all(&mut self, edits: Vec<(Range<usize>, String)>) {
@@ -461,6 +475,33 @@ mod tests {
         // A lone `\r` at the very end is text, not an ending.
         assert_eq!(Buffer::new("x\r").line(0), "x\r");
         assert_eq!(Buffer::new("").lines(), 1);
+    }
+
+    #[test]
+    fn the_change_between_two_texts_is_one_replacement() {
+        let turned = |old: &str, new: &str| {
+            let mut b = Buffer::new(old);
+            let (range, with) = b.turned_into(new);
+            let with = with.to_string();
+            b.replace(range.clone(), &with);
+            assert_eq!(b.text(), new, "{old:?}");
+            (range, with)
+        };
+        assert_eq!(turned("runner: claude\nBé.\n", "runner: codex\nBé.\n"), (9..14, "odex".into()));
+        assert_eq!(turned("é", "é"), (2..2, String::new()));
+        assert_eq!(turned("aé", "aè"), (1..3, "è".into()));
+        // Whole graphemes, whatever is alike inside them; what repeats is counted once.
+        for (old, new) in [
+            ("ae\u{301}b", "aeb"),
+            ("aeb", "ae\u{301}b"),
+            ("a\r\nb", "a\nb"),
+            ("aa", "aaa"),
+            ("aaa", "aa"),
+            ("", "x"),
+            ("x", ""),
+        ] {
+            turned(old, new);
+        }
     }
 
     #[test]

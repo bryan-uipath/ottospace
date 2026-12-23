@@ -2516,6 +2516,12 @@ const MAKERS: &[Make] = &[
         Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerRecovered { file, text: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp }
+    },
+    |g| {
         use crate::caret::Choice;
         let choice = g.rng.pick(&[Choice::Mine, Choice::Theirs, Choice::Diff]);
         Action::ViewerConflict { pane: g.file_pane(), choice }
@@ -9082,6 +9088,7 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -9104,6 +9111,7 @@ impl Run {
                             ))
                             || answered
                             || cloned
+                            || back
                             || asked
                             || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"
@@ -10688,6 +10696,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
+/// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).
+#[test]
+fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
+    use crate::model::threads::{Audience, ThreadAct};
+    replay(&[
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::TabEdit { tab: Some(1) }.into(),
+        Action::Thread { pane: 1, thread: 2, act: ThreadAct::To(Audience::Pr) }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).

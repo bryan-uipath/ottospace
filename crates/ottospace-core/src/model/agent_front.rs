@@ -129,10 +129,11 @@ impl Model {
         }
         // An editable viewer: into its text, unsaved, one undo step. Else the shell writes it.
         let text = self.doc(pane).filter(|_| self.viewers.get(&pane).is_some_and(|v| v.caret.is_some()));
-        match text.map(|doc| doc.buffer.text().to_string()) {
-            Some(old) => {
-                let (range, with) = front::change(&old, &front::apply(&old, &sets));
-                self.viewer_replace(pane, range, &with, effects);
+        match text.map(|doc| &doc.buffer) {
+            Some(buffer) => {
+                let now = front::apply(buffer.text(), &sets);
+                let (range, with) = buffer.turned_into(&now);
+                self.viewer_replace(pane, range, with, effects);
             }
             None => {
                 // As written, until the agents folder is read again: the next pick starts from it.
