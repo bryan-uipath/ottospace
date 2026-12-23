@@ -423,6 +423,11 @@ fn origin(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host_port}").to_ascii_lowercase())
 }
 
+/// A web page's site, as Chromium keeps its permissions: `https://App.example/a?b` is `https://app.example`.
+pub fn site(url: &str) -> Option<String> {
+    is_web(url).then(|| origin(url)).flatten()
+}
+
 /// Whether a web pane's page goes on past a certificate error at `url` (`web.rs`): a dev server's
 /// own (self-signed, `vite --https`) on this Mac, when the pane was sent there (`asked`: the user's
 /// address, `web_go`'s, `web_open`'s; same scheme, host and port) or the page it leaves is on this

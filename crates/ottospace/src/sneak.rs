@@ -740,6 +740,9 @@ impl Workspace {
                     // A pane's tab: shown, or closed.
                     ("pane-tab", Some(pane)) => drop(self.dispatch(Action::Focus { pane }, self.input, window, cx)),
                     ("pane-tab-close", Some(pane)) => self.close_pane(pane, window, cx),
+                    ("local-allow" | "local-block" | "local-later", Some(pane)) => {
+                        self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
+                    }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),
                     // A file pane's title: its menu, the keys on its first item.
                     ("title", Some(pane)) => {
