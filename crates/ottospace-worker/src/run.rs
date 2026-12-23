@@ -49,7 +49,6 @@ use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 const RING: usize = 4096;
 const TICK: Duration = Duration::from_millis(25);
 const VITALS_MS: u64 = 5_000;
-const VERSION: u32 = 1;
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
@@ -204,7 +203,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
     let hello = Hello {
         pairing: [0; 32],
         pin: PinState::Pending,
-        version: VERSION,
+        version: msg::VERSION,
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
         runners: runners(),
@@ -619,8 +618,8 @@ impl Worker<'_> {
         let now = home::now();
         match msg {
             ToWorker::Welcome { .. } => {}
-            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev } => {
-                let spec = Spec { runner, model, alias, mode, prompt, policy_rev };
+            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told } => {
+                let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told };
                 self.start(main, job, spec);
             }
             ToWorker::Resume { job } => self.resume(main, job),
@@ -695,6 +694,11 @@ impl Worker<'_> {
         if runner(&spec.runner).is_none() {
             return self.reject(main, job, Rejection::Runner);
         }
+        // The main keeps to it: more may not fit a command line.
+        use ottospace_core::workers::{MAX_TOLD, told_len};
+        if spec.told.as_deref().is_some_and(|told| told_len(told) > MAX_TOLD) {
+            return self.reject(main, job, Rejection::Policy);
+        }
         let Some(path) = self.policy.folder(&spec.alias).map(|f| f.path.clone()) else {
             return self.reject(main, job, Rejection::Alias);
         };
@@ -764,6 +768,8 @@ impl Worker<'_> {
                 let c = r.spec().confined?;
                 let mut args: Vec<String> = c.args.iter().map(|f| f.to_string()).collect();
                 args.extend([c.tools_flag.to_string(), self.tools(&j, c).join(",")]);
+                args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
+                args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
                 agents::structured(r, Path::new(&j.path), j.spec.model.as_deref(), &start, args)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
@@ -1710,7 +1716,7 @@ mod tests {
         let hello = Hello {
             pairing: [0; 32],
             pin: PinState::Pending,
-            version: VERSION,
+            version: msg::VERSION,
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
             runners: Vec::new(),

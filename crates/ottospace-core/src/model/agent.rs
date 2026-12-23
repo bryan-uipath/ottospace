@@ -299,6 +299,47 @@ impl Model {
     /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
     /// and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
+        let task = self.app_may(pane, caller, what)?;
+        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
+        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
+            let when = if what.acts() { "a moment" } else { "less than a second" };
+            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
+        }
+        Ok(task)
+    }
+
+    /// As `app_access`, for a list of steps (`web_steps`), which paces itself: each step as its
+    /// single tool is allowed, all of them before the first runs.
+    pub fn steps_access(
+        &self,
+        pane: PaneId,
+        caller: Caller,
+        steps: &[crate::web_steps::Step],
+    ) -> Result<TaskId, String> {
+        // A page's, behind the flag: as a wait.
+        let task = self.app_may(pane, caller, AppUse::Wait)?;
+        crate::web_steps::check(steps)?;
+        steps.iter().try_for_each(|step| self.app_may(pane, caller, step.used()).map(drop))?;
+        Ok(task)
+    }
+
+    /// How many times the user stopped `task`'s agent: more than when a list of steps began, it ends.
+    /// Not its turn's end: a sub-agent it left at work may run one past it.
+    pub fn stops(&self, task: TaskId) -> u64 {
+        self.agent.stops.get(&task).copied().unwrap_or_default()
+    }
+
+    /// After every step: each agent told to stop is counted at once, before its runner says it did.
+    pub(super) fn count_stops(&mut self, effects: &[Effect]) {
+        for effect in effects {
+            if let Effect::AgentInterrupt { task: crate::talk::Subject::Task(task) } = effect {
+                *self.agent.stops.entry(*task).or_default() += 1;
+            }
+        }
+    }
+
+    /// `app_access`'s rules but the time between two uses.
+    pub fn app_may(&self, pane: PaneId, caller: Caller, what: AppUse) -> Result<TaskId, String> {
         let task = match caller {
             Caller::Anyone => return Err(agent_mode::NO_PASS.into()),
             Caller::Unknown => return Err(STALE_PASS.into()),
@@ -343,11 +384,6 @@ impl Model {
         if what == AppUse::Eval {
             self.develops_now(pane)?;
         }
-        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
-        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
-            let when = if what.acts() { "a moment" } else { "less than a second" };
-            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
-        }
         Ok(task)
     }
 
@@ -356,10 +392,10 @@ impl Model {
         (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
-    /// Whether `caller` may read terminal pane `pane` (`capture`, `wait`): a task's agent (its pass)
-    /// only a pane of its own workspace, so its tools that run unasked read nothing of another
-    /// task's or of the user's elsewhere; a made-up or dead pass nothing. With no pass, as before:
-    /// any same-user client reads every terminal in `state` anyway.
+    /// Whether `caller` may read, type into or close pane `pane` (`capture`, `wait`, `type`, `close`): a
+    /// task's agent (its pass) only a pane of its own workspace, never another task's or the user's
+    /// elsewhere; a made-up or dead pass nothing. With no pass, any same-user client may. A guard against
+    /// slips, no boundary: an agent can drop its pass.
     pub fn pane_access(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
         match caller {
             Caller::Anyone => Ok(()),
@@ -368,8 +404,37 @@ impl Model {
                 let space = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
                 let own = space.is_some_and(|tab| tab.space == self.task_space(task));
                 own.then_some(()).ok_or_else(|| {
-                    format!("pane {pane} is not in task {task}'s workspace: a task's agent reads only its own panes")
+                    format!("pane {pane} is not in task {task}'s workspace: a task's agent reaches only its own panes")
                 })
+            }
+        }
+    }
+
+    /// Whether `caller` may close the tab at `index` (`close_tab`; none: the one on show), as `pane_access`.
+    pub fn tab_access(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
+        match caller {
+            Caller::Anyone => Ok(()),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Task(task) => {
+                let own =
+                    self.tabs.get(index.unwrap_or(self.active)).is_none_or(|tab| tab.space == self.task_space(task));
+                own.then_some(()).ok_or_else(|| {
+                    format!("that tab is not in task {task}'s workspace: a task's agent reaches only its own tabs")
+                })
+            }
+        }
+    }
+
+    /// Whether `caller` may press a key or move the focused pane now: only while the user is in a pane
+    /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too). In no pane, no
+    /// task's agent: the key would be ottospace's.
+    pub fn key_access(&self, caller: Caller) -> Result<(), String> {
+        match (self.focused, caller) {
+            (Some(pane), _) => self.pane_access(pane, caller),
+            (None, Caller::Anyone) => Ok(()),
+            (None, Caller::Unknown) => Err(STALE_PASS.into()),
+            (None, Caller::Task(task)) => {
+                Err(format!("the user is in no pane: task {task}'s agent presses no key there"))
             }
         }
     }
@@ -617,6 +682,49 @@ mod tests {
             chat.transcript.turn =
                 from.map(|from| crate::transcript::Turn { since: 0, from, tool: None, tokens: None });
         }
+    }
+
+    #[test]
+    fn a_list_of_steps_is_allowed_as_each_of_its_steps_is() {
+        use crate::web_steps::Step;
+        let (mut m, task, page) = page_behind();
+        let steps = |json: &str| serde_json::from_str::<Vec<Step>>(json).unwrap();
+        let read = steps(r#"[{"do":"wait","target":{"role":"dialog"}},{"do":"read"}]"#);
+        let click = steps(r#"[{"do":"read"},{"do":"click","target":{"name":"Cancel"}}]"#);
+        let caller = Caller::Task(task);
+        assert_eq!(m.steps_access(page, caller, &click), Ok(task));
+        // No wait after a use: the list paces itself.
+        for what in [AppUse::Wait, AppUse::Read, AppUse::Click] {
+            m.update(Action::AppUsed { task, pane: page, what, refused: None, at: 5 }.sent_by(Origin::System));
+            assert!(m.app_access(page, caller, what, 5).is_err());
+        }
+        assert_eq!(m.steps_access(page, caller, &click), Ok(task));
+        assert!(m.steps_access(page, caller, &[]).is_err());
+        assert!(m.steps_access(page, Caller::Anyone, &click).is_err());
+        assert!(m.steps_access(page, Caller::Unknown, &click).is_err());
+        // At See: a list that only reads.
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.steps_access(page, caller, &read), Ok(task));
+        assert!(m.steps_access(page, caller, &click).is_err_and(|why| why.contains("is at See")));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert!(m.steps_access(page, caller, &read).is_err());
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert_eq!(m.steps_access(page, caller, &click), Err(Feature::WebDevtools.off().into()));
+    }
+
+    /// The user's stop counts as it is sent; a turn that ends by itself is none.
+    #[test]
+    fn a_stop_counts_at_once_and_a_turns_end_does_not() {
+        let (mut m, task, _) = page_behind();
+        turn(&mut m, task, Some(3));
+        turn(&mut m, task, None);
+        assert_eq!(m.stops(task), 0);
+        turn(&mut m, task, Some(4));
+        m.update(Action::SpaceOpen { space: m.task_space(task) });
+        let effects = m.update(Action::TalkInterrupt);
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::AgentInterrupt { .. })), "{effects:?}");
+        assert_eq!(m.stops(task), 1, "its turn still runs until the agent says");
     }
 
     #[test]

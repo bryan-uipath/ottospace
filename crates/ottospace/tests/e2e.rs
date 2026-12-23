@@ -193,9 +193,13 @@ fn fake_worktree(root: &Path, repo: &str, name: &str, branch: &str) {
 
 /// Waits for the app's process to end.
 fn exits(otto: &mut Otto) {
+    exits_within(otto, Duration::from_secs(5));
+}
+
+fn exits_within(otto: &mut Otto, limit: Duration) {
     let start = Instant::now();
     while otto.child.try_wait().expect("wait").is_none() {
-        assert!(start.elapsed() < Duration::from_secs(5), "quit did not exit the app");
+        assert!(start.elapsed() < limit, "quit did not exit the app");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -376,7 +380,7 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     assert_eq!(drawn(&otto.drawn()), [other]);
 }
 
-/// ⌃- goes back to the workspace visited before, ⌃⇧- forward again, a terminal focused.
+/// ⌃- goes back to the workspace visited before, ⌃= (or ⌃+, ⌃⇧-) forward again, a terminal focused.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
@@ -395,6 +399,32 @@ fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     assert!(back.is_some() && back != second, "back to the first: {back:?}");
     otto.user_key("ctrl-_");
     assert_eq!(selected(&otto.user_key("ctrl-_")), second, "forward again");
+    for key in ["ctrl-=", "ctrl-+"] {
+        assert_eq!(selected(&otto.user_key("ctrl--")), None, "back to Home");
+        assert_eq!(selected(&otto.user_key(key)), second, "{key}: forward");
+    }
+}
+
+/// The top row's ›: a click goes forward to where ‹ came from; with nowhere to go, it does nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_forward_button_goes_forward_again() {
+    let otto = Otto::launch("forward-button");
+    let click = |id: &str| otto.user_click(at(otto.control(id), 0.5, 0.5));
+    let selected =
+        |reply: &Value| reply["spaces"].as_array().and_then(|s| s.iter().position(|s| s["selected"] == true));
+    let made = new_workspace_from_home(&otto);
+    let (made, pane) = (selected(&made), made["focus"].clone());
+    assert!(made.is_some());
+    // Nothing forward: it stays, and the sidebar keeps the keyboard.
+    // Its place read first: `control` goes through sneak mode, which takes the sidebar's keyboard.
+    let forward = at(otto.control("top:forward"), 0.5, 0.5);
+    let side = otto.user_key("cmd-alt-left")["focus"].clone();
+    assert_ne!(side, pane);
+    let dead = otto.user_click(forward);
+    assert_eq!((selected(&dead), &dead["focus"]), (made, &side));
+    assert_eq!(selected(&click("top:back")), None, "back to Home");
+    assert_eq!(selected(&click("top:forward")), made, "forward again");
 }
 
 /// The top row's ‹: a click goes back; a right click, or a hold, lists the spaces back, and an
@@ -14621,6 +14651,7 @@ fn no_feed_no_timeline() {
     assert_eq!(reply, json!({"ok": true, "configured": false}), "nothing but that");
     // `calendar_call` answers only in a test run; an agent cannot learn it from the guide.
     assert!(!include_str!("../skill/guide.md").contains("calendar_call"));
+    assert!(!include_str!("../skill/socket.md").contains("calendar_call"));
 }
 
 #[test]
@@ -16925,6 +16956,132 @@ fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A page taken as the internet's
+/// (`OTTOSPACE_E2E_WEB_SPACES`) fetches from a second server on this Mac: a card asks, no client's click
+/// answers it, and the fetch loads after Allow, fails at once after Block or ×, and never waits on.
+/// Allow and Block are kept, over a restart too; × is not, however often; ⋯ asks again. A notification
+/// ask, which has no card, is refused at once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_public_page_loads_from_this_mac_in_chromium_once_the_user_allows_it() {
+    let (mac, _) = page_server_seen("made-up bundle");
+    // Taken as another machine's on the local network.
+    let (lan, _) = page_server_seen("made-up bundle");
+    let page = format!(
+        "<h1>made-up page</h1><script>const at = location.pathname;
+        setTimeout(() => {{ fetch('/asking' + at); fetch('http://127.0.0.1:' + (at == '/lan' ? {lan} : {mac}) + '/').then(r => r.text()).then(() => fetch('/loaded' + at), () => fetch('/failed' + at)) }}, at == '/behind' ? 2000 : 0);
+        Notification.requestPermission().then(said => fetch('/' + said + at))</script>"
+    );
+    let (public, seen) = page_server_seen(page);
+    let home = user_folder("web-local", "{}");
+    let spaces = format!("127.0.0.1:{public}=public,127.0.0.1:{lan}=local");
+    let env =
+        [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_E2E_WEB_SPACES", &spaces)];
+    let mut otto = Otto::launch_with("web-local", &env);
+    // The user's own page, its address typed.
+    let go = |otto: &Otto, path: &str| {
+        otto.user_key("cmd-b");
+        let keys: Vec<String> = format!("http://127.0.0.1:{public}{path}").chars().map(String::from).collect();
+        otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap()
+    };
+    let local = |o: &Otto| o.call(json!({"cmd": "state"}))["local_access"].clone();
+    let asks = |o: &Otto| local(o)["asks"].as_array().map_or(0, Vec::len);
+    let has = |path: &str| seen.lock().unwrap().iter().any(|p| p == path);
+    let ends = |otto: &Otto, path: &str| {
+        otto.wait_for(path, |_| has(path).then_some(()));
+        assert_eq!(asks(otto), 0, "the card goes");
+    };
+    let asked = |otto: &Otto, path: &str| {
+        otto.wait_for("the card", |o| (asks(o) == 1).then_some(()));
+        assert!(!has(&format!("/loaded{path}")) && !has(&format!("/failed{path}")), "it waits for the user");
+        // A click in its first moment is the page's, not an answer.
+        std::thread::sleep(Duration::from_millis(600));
+    };
+    let answer = |otto: &Otto, name: &str, pane: u64| {
+        otto.user_click(at(otto.control(&format!("local-{name}:{pane}")), 0.5, 0.5));
+    };
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    // Put off more often than Chromium's own dismissals may be (three) before it stops asking.
+    for path in ["/a", "/b", "/c", "/d"] {
+        let pane = go(&otto, path);
+        asked(&otto, path);
+        answer(&otto, "later", pane);
+        ends(&otto, &format!("/failed{path}"));
+    }
+    let pane = go(&otto, "/allow");
+    asked(&otto, "/allow");
+    let ask = local(&otto)["asks"][0].clone();
+    assert_eq!(ask, json!({"pane": pane, "site": format!("http://127.0.0.1:{public}"), "target": "this_mac"}));
+    // A client's click answers nothing.
+    click_with(&otto, at(otto.control(&format!("local-allow:{pane}")), 0.5, 0.5), &[], false);
+    assert_eq!(asks(&otto), 1, "a client allowed it");
+    answer(&otto, "allow", pane);
+    ends(&otto, "/loaded/allow");
+    go(&otto, "/kept");
+    ends(&otto, "/loaded/kept");
+    // The local network is asked apart, and put off takes nothing from this Mac's Allow.
+    go(&otto, "/lan");
+    asked(&otto, "/lan");
+    assert_eq!(local(&otto)["asks"][0]["target"], "network");
+    answer(&otto, "later", pane);
+    ends(&otto, "/failed/lan");
+    go(&otto, "/still");
+    ends(&otto, "/loaded/still");
+    otto.wait_for("the answer kept", |o| (local(o)["kept"] == json!([pane])).then_some(()));
+    // ⋯, Ask Again About Local Access: under DevTools' two, the cookie import and Agent Permissions.
+    otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+    otto.wait_for("the answer forgotten", |o| (local(o)["kept"] == json!([])).then_some(()));
+    // The same site in a second pane: Allow in the first answers both, and both offer to ask again.
+    go(&otto, "/one");
+    asked(&otto, "/one");
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let second = go(&otto, "/two");
+    assert_ne!(second, pane);
+    otto.wait_for("both cards", |o| (asks(o) == 2).then_some(()));
+    // By the card's sneak label, as by its click.
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    otto.user_key(&letters(&labels[&format!("local-allow:{pane}")]));
+    ends(&otto, "/loaded/one");
+    ends(&otto, "/loaded/two");
+    otto.wait_for("kept in both", |o| (local(o)["kept"] == json!([pane, second])).then_some(()));
+    otto.call(json!({"cmd": "close", "pane": second}));
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+    otto.wait_for("forgotten again", |o| (local(o)["kept"] == json!([])).then_some(()));
+    // Asked while its tab is away and no agent uses it, it waits as Chromium has it, and asks once shown.
+    go(&otto, "/behind");
+    otto.user_key("cmd-t");
+    otto.wait_for("the ask, off show", |_| has("/asking/behind").then_some(()));
+    std::thread::sleep(Duration::from_secs(2));
+    let off_show = asks(&otto);
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    asked(&otto, "/behind");
+    assert_eq!(off_show, 0, "Chromium asks for a hidden page now: say so in web-agent-tools.md");
+    answer(&otto, "later", pane);
+    ends(&otto, "/failed/behind");
+    go(&otto, "/block");
+    asked(&otto, "/block");
+    answer(&otto, "block", pane);
+    ends(&otto, "/failed/block");
+    go(&otto, "/blocked");
+    ends(&otto, "/failed/blocked");
+    otto.wait_for("the notification refused", |_| {
+        has("/default/blocked").then_some(()).or(has("/denied/blocked").then_some(()))
+    });
+    otto.call(json!({"cmd": "quit"}));
+    // Longer than `exits`: on a busy machine Chromium's shutdown may take its watchdog's 10 s.
+    exits_within(&mut otto, Duration::from_secs(30));
+    let otto = Otto::launch_with("web-local", &env);
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    go(&otto, "/again");
+    ends(&otto, "/failed/again");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// A page server on 127.0.0.1 answering `/` with `body`, any other path 404.
 fn page_server(body: &'static str) -> u16 {
     use std::io::{BufRead, BufReader, Write};
@@ -17313,6 +17470,128 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     });
     assert_eq!(left["state"]["agent_mode"]["panes"][page.to_string()], json!({"level": "off"}));
     assert_eq!(left["status_bar"]["pages"], Value::Null, "off");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// In the web bundle, with `web_devtools`: one `web_steps` opens a menu, clicks its item (not the
+/// toolbar's button of the same name), waits for the dialog and clicks Cancel, each once it is there,
+/// enabled and uncovered; a step that fails says which and why; typing replaces; Off stops it midway.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_run_in_order_in_chromium() {
+    // The menu opens late, its item is enabled later still; the dialog is short-lived but for Cancel.
+    let port = page_server(
+        "<title>Debug made-up</title><button id=bar>Debug</button><button id=run>Run</button><button id=load>Load</button><div id=menu></div>\
+         <input aria-label='Made-up name' value='old words'><textarea id=note aria-label='Made-up note'>old note</textarea>\
+         <div role=textbox aria-label='Made-up rich' contenteditable>old <b>rich</b></div>\
+         <input type=password aria-label='Made-up secret' value=hunter2><p id=log>log:</p>\
+         <div id=cover style='position:fixed;inset:0;background:#0008;display:none'></div><script>\
+         const at = id => document.getElementById(id), log = t => at('log').textContent += ' ' + t;\
+         at('bar').onclick = () => log('bar');\
+         at('note').onkeydown = e => { if (e.metaKey && e.key === 'a') at('note').title = 'made-up all'; };\
+         at('load').onclick = () => { const c = document.createElement('div'); c.style = 'position:fixed;inset:0;z-index:3';\
+         document.body.append(c); setTimeout(() => c.remove(), 900); };\
+         at('run').onclick = () => { log('run'); setTimeout(() => { at('menu').innerHTML =\
+         '<div role=menu aria-label=Run><button role=menuitem disabled id=i>Debug</button><button role=menuitem>Debug step</button></div>';\
+         setTimeout(() => { at('i').disabled = false; }, 400);\
+         at('i').onclick = () => { log('item'); at('menu').innerHTML = ''; setTimeout(() => {\
+         document.body.insertAdjacentHTML('beforeend', '<div role=dialog aria-label=Confirm style=\"position:fixed;top:200px;left:20px;z-index:1\"><button id=c>Cancel</button></div>');\
+         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => at('cover').remove(), 600);\
+         at('c').onclick = () => { log('cancel'); at('c').parentNode.remove(); }; }, 300); }; }, 300); };</script>",
+    );
+    let (root, record, mut env) = native_setup("web-steps", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("web-steps", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let page = otto.call(json!({"cmd": "web_open", "pass": pass, "url": url}))["pane"].as_u64().unwrap();
+    // One call right after another: the list has no second to wait out.
+    let run = |steps: Value, timeout: u64| {
+        let line = json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps, "timeout_ms": timeout});
+        otto.raw(&line.to_string())
+    };
+    let node = |role: &str, name: &str| json!({"role": role, "name": name});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let ran = run(
+        json!([
+            {"do": "click", "target": node("button", "Run"), "timeout_ms": 20000},
+            {"do": "click", "target": {"role": "menuitem", "name": "Debug", "exact": true}},
+            {"do": "wait", "target": {"role": "dialog"}},
+            {"do": "click", "target": {"name": "Cancel", "within": node("dialog", "confirm")}},
+            {"do": "wait", "target": {"role": "dialog"}, "gone": true},
+            log, {"do": "snapshot"}, {"do": "requests", "pattern": "127.0.0.1"},
+        ]),
+        40000,
+    );
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let steps = ran["captured"]["steps"].as_array().unwrap();
+    let words: Vec<&str> = steps.iter().filter_map(|step| step["do"].as_str()).collect();
+    assert_eq!(words, ["click", "click", "wait", "click", "wait", "read", "snapshot", "requests"]);
+    assert_eq!(steps[1]["role"], "menuitem", "{ran}");
+    assert!(steps[3]["ms"].as_u64().is_some_and(|ms| ms >= 300), "it waited for the cover to go: {ran}");
+    assert!(steps[5]["tree"].to_string().contains("log: run item cancel"), "each once, in order: {ran}");
+    assert!(steps[6]["path"].as_str().is_some_and(|path| Path::new(path).exists()), "{ran}");
+    assert_eq!(ran["captured"]["untrusted"], true);
+    // In place of what each field holds; an empty text clears it.
+    let into = |role: &str, name: &str, text: &str| json!({"do": "type", "target": node(role, name), "text": text, "replace": true});
+    let typed = run(
+        json!([
+            into("textbox", "Made-up name", "new words"), into("textbox", "Made-up note", ""),
+            into("textbox", "Made-up rich", "new rich"), {"do": "click", "target": node("button", "Load")},
+            into("textbox", "Made-up name", "newer words"), {"do": "read"},
+        ]),
+        20000,
+    );
+    let read = typed["captured"]["steps"][5]["tree"].to_string();
+    assert!(read.contains("newer words") && read.contains("new rich"), "{typed}");
+    assert!(!read.contains("old") && !read.contains("hunter2"), "{typed}");
+    assert!(read.contains("made-up all"), "an editor hears the select all: {typed}");
+    let ms = typed["captured"]["steps"][4]["ms"].as_u64();
+    assert!(ms.is_some_and(|ms| ms >= 500), "a covered field waits for its cover to go: {typed}");
+    // A failure: which step, why, what is there; the steps after it never run.
+    let failed = |steps: Value, at: u64, why: &str| {
+        let reply = run(steps, 20000);
+        assert_eq!((&reply["ok"], &reply["failed"]["step"]), (&json!(true), &json!(at)), "{reply}");
+        assert!(reply["failed"]["why"].as_str().is_some_and(|said| said.contains(why)), "{why}: {reply}");
+        assert_eq!(reply["captured"]["steps"].as_array().map(Vec::len), Some(at as usize - 1), "{reply}");
+        assert!(reply["captured"]["tree"].to_string().contains("Made-up name"), "the page: {reply}");
+        reply
+    };
+    let missing = json!({"do": "wait", "target": {"role": "dialog"}, "timeout_ms": 600});
+    let after = json!({"do": "click", "target": node("button", "Debug")});
+    failed(json!([{"do": "read"}, missing, after]), 2, "no node fits its target");
+    let two = failed(json!([{"do": "click", "target": {"role": "button"}, "timeout_ms": 600}]), 1, "3 nodes fit");
+    assert_eq!(two["captured"]["matches"][0]["title"], "Debug", "{two}");
+    let secret = failed(json!([into("textbox", "Made-up secret", "x")]), 1, "never a password");
+    assert!(!secret.to_string().contains("hunter2"), "{secret}");
+    let still = run(json!([log]), 20000);
+    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item cancel\""), "{still}");
+    // Refused whole before any step runs.
+    let refused = run(json!([after, {"do": "key", "key": "q"}]), 20000);
+    assert!(refused["error"].as_str().is_some_and(|why| why.starts_with("step 2 (key): no key")), "{refused}");
+    // The user's Off midway stops it; nothing read is given.
+    let stopped = std::thread::scope(|scope| {
+        let long = json!([log, {"do": "wait", "target": {"role": "dialog"}, "timeout_ms": 30000}, after]);
+        let list = scope.spawn(|| run(long, 40000));
+        std::thread::sleep(Duration::from_millis(1500));
+        let again = run(json!([log]), 1000);
+        assert!(again["error"].as_str().is_some_and(|why| why.contains("already run")), "{again}");
+        otto.user_click(at(otto.control(&format!("agent:{page}")), 0.3, 0.5));
+        otto.user_click(at(otto.control("agent-item:0"), 0.5, 0.5));
+        list.join().unwrap()
+    });
+    let why = stopped["error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("stopped after 1 of 3 steps") && !why.contains("log:"), "{stopped}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -22064,6 +22343,69 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     drop(otto);
 }
 
+/// A task's agent types into, presses keys in and closes its own workspace's panes alone, and the state
+/// it gets has no text of another's terminal; with no pass, any pane, as before.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
+    let (_root, record, env) = native_setup("task-scope", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("task-scope", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(task);
+        otto.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let second = pass_of(2);
+    let first = pass_of(1);
+    let newest = |s: &Value| -> u64 {
+        s["terminals"].as_object().unwrap().keys().filter_map(|id| id.parse().ok()).max().expect("a terminal")
+    };
+    let theirs = newest(&otto.call(json!({"cmd": "split", "pass": second})));
+    let mine = newest(&otto.call(json!({"cmd": "split", "pass": first})));
+    assert_ne!(mine, theirs);
+    for (pane, said) in [(mine, "mine"), (theirs, "theirs")] {
+        otto.call(json!({"cmd": "type", "pane": pane, "text": format!("echo {said}-$((6*7))\r")}));
+        otto.call(json!({"cmd": "wait", "pane": pane, "pattern": format!("^{said}-42$"), "timeout_ms": 40000}));
+    }
+    // Task 1's agent: its own terminal, never task 2's.
+    let typed = otto.call(json!({"cmd": "type", "pane": mine, "text": "echo own-$((1+1))\r", "pass": first}));
+    assert_eq!(typed["ok"], true);
+    otto.call(json!({"cmd": "wait", "pane": mine, "pattern": "^own-2$", "timeout_ms": 40000}));
+    let refused = |request: Value| {
+        let reply = otto.raw(&request.to_string());
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("not in task")), "{request}: {reply}");
+    };
+    refused(json!({"cmd": "type", "pane": theirs, "text": "echo no\r", "pass": first}));
+    refused(json!({"cmd": "close", "pane": theirs, "pass": first}));
+    // Nor brings it into its own workspace, where it could.
+    refused(json!({"cmd": "drop_pane", "source": theirs, "target": mine, "zone": "left", "pass": first}));
+    let place = otto.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    refused(json!({"cmd": "move_pane", "pane": theirs, "tab": place, "pass": first}));
+    // The user is in task 1's terminal: task 2's agent's key and unnamed `close_tab` would reach it.
+    otto.user_click(at(otto.bounds(&[mine])[0], 0.5, 0.5));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "normal");
+    refused(json!({"cmd": "key", "keys": "x", "pass": second}));
+    refused(json!({"cmd": "swap", "dir": "left", "pass": second}));
+    refused(json!({"cmd": "close_tab", "pass": second}));
+    // The state: task 2's terminal has no text for task 1's agent; with no pass, all of it.
+    let s = otto.call(json!({"cmd": "state", "pass": first}));
+    let (own, other) = (&s["terminals"][mine.to_string()], &s["terminals"][theirs.to_string()]);
+    assert_eq!((&own["withheld"], &other["withheld"]), (&Value::Null, &json!(true)));
+    assert!(own.to_string().contains("mine-42") && !s.to_string().contains("theirs-42"), "{other}");
+    assert!(otto.call(json!({"cmd": "state"})).to_string().contains("theirs-42"));
+    // Its own, closed.
+    let s = otto.call(json!({"cmd": "close", "pane": mine, "pass": first}));
+    assert!(s["terminals"][mine.to_string()].is_null() && !s["terminals"][theirs.to_string()].is_null());
+    drop(otto);
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]
@@ -22124,7 +22466,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
     let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
     otto.user_click(item(&otto, 1));
-    assert_eq!(labels(&otto), ["✓ Off", "See"]);
+    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"]);
     otto.user_click(item(&otto, 1));
     otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
     let listed = otto.call(json!({"cmd": "windows"}));
@@ -22132,6 +22474,14 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(notes["level"], "see", "{listed}");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved["desktop_grants"], json!({"com.example.notes": "see"}), "{saved}");
+    // See and act, kept too.
+    otto.user_click(p);
+    otto.user_click(item(&otto, 1));
+    otto.user_click(item(&otto, 2));
+    otto.wait_for("act saved", |_| {
+        let text = std::fs::read_to_string(home.join("settings.json")).ok()?;
+        serde_json::from_str::<Value>(&text).ok().filter(|s| s["desktop_grants"]["com.example.notes"] == "act")
+    });
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
@@ -23260,24 +23610,29 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
 }
 
 /// A page served on 127.0.0.1, the same `body` for every path; each path asked, kept.
-fn page_server_seen(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+fn page_server_seen(body: impl Into<String>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Write};
+    let body = body.into();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = seen.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
-                if let Some(rest) = line.strip_prefix("GET ") {
-                    kept.lock().unwrap().push(rest.split(' ').next().unwrap_or_default().to_string());
+            let (body, kept) = (body.clone(), kept.clone());
+            // A thread each: Chromium may open a connection it sends nothing on.
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if let Some(rest) = line.strip_prefix("GET ") {
+                        kept.lock().unwrap().push(rest.split(' ').next().unwrap_or_default().to_string());
+                    }
+                    line.clear();
                 }
-                line.clear();
-            }
-            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n";
-            let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n";
+                let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+            });
         }
     });
     (port, seen)
@@ -26825,6 +27180,88 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     otto.user_key("down");
     let back = caret(&otto);
     assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
+}
+
+/// A pull request's review threads (`pr_threads`), from the stand-in gh of `scripts/shots/pr-threads`: on
+/// their lines in its diff, resolved ones folded, outdated ones not there; read only, never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pull_requests_review_threads_show_in_its_diff() {
+    let root = support::temp(&format!("ottospace-e2e-pr-threads-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    // In its own folder: it keeps the head it said beside it.
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/pr-threads/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    let commit = |text: &str| {
+        std::fs::write(app.join("src/store.rs"), text).unwrap();
+        git(&app, &["add", "."]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "made up"]);
+    };
+    let head = "//! A made-up store of notes.\n\npub struct Store {\n";
+    let new = "}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n";
+    let take = "\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n";
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    commit(&format!("{head}    next: u32,\n{new}}}\n"));
+    git(&app, &["checkout", "-q", "-b", "store-take"]);
+    commit(&format!("{head}    pub next: u32,\n{new}{take}}}\n"));
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "editor,pr_threads"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("pr-threads", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-g");
+    let row = otto.wait_for("the changed file", |o| {
+        let bar = o.drawn()["changes_bar"].clone();
+        (bar["branch"] == "read" && bar["rows"][0]["row"].is_array()).then(|| bar["rows"][0]["row"].clone())
+    });
+    otto.user_click(centre(&row));
+    let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
+    let all =
+        otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
+    let mut all: Vec<_> = all.as_array().unwrap().clone();
+    all.sort_by_key(|t| t["rows"][0].as_u64());
+    // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
+    let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
+    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
+    assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
+    let state = otto.wait_for("two insets", |o| {
+        let drawn = o.drawn();
+        (view(&drawn, 2)["insets"].as_array()?.len() == 2).then_some(drawn)
+    });
+    assert!(
+        !state.to_string().contains("already gave away") && !state.to_string().contains("ada-lovelace"),
+        "words in the state"
+    );
+    // Read only: gone to, `r` types nothing and `x` folds it.
+    let reply = otto.user_key("] n r");
+    assert_eq!(reply["state"]["mark_input"], Value::Null);
+    otto.user_key("x");
+    let shut = threads(&otto).as_array().unwrap().iter().filter(|t| t["folded"] == true).count();
+    assert_eq!((shut, threads(&otto).as_array().unwrap().len()), (3, 4));
+    // The two resolved on one line: a chip each, side by side.
+    let chips = otto.wait_for("three chips", |o| {
+        let drawn = o.drawn();
+        let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
+        let chips: Vec<_> = view["threads"]["chips"].as_object()?.values().filter(|c| c.is_array()).map(rect).collect();
+        (chips.len() == 3).then_some(chips)
+    });
+    let twin = |c: &&[f64; 4]| chips.iter().filter(|d| (d[1] - c[1]).abs() < 1.).count() == 2;
+    let of_line: Vec<_> = chips.iter().filter(twin).collect();
+    let [a, b] = of_line[..] else { panic!("{chips:?}") };
+    assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0], "chips over each other: {chips:?}");
+    // A commit not pushed: the lines are no longer those GitHub numbered.
+    commit(&format!("// more\n{head}    pub next: u32,\n{new}{take}}}\n"));
+    otto.wait_for("no threads", |o| (threads(o) == json!([])).then_some(()));
 }
 
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
@@ -32929,7 +33366,22 @@ impl Rig {
         let app = app.canonicalize().unwrap();
         let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
-        let otto = Otto::launch_with(name, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+        // A saved agent, and two skills: a page, and one with more files.
+        let skills = home.join("made-up/.claude/skills");
+        for (file, text) in [
+            (home.join("agents/ana.md"), "---\nmodel: claude/opus@high\n---\nBe brief.\n"),
+            (skills.join("tidy/SKILL.md"), "---\nname: tidy\n---\nTidy up after.\n"),
+            (skills.join("vast/SKILL.md"), "---\nname: vast\n---\nSee more.md\n"),
+            (skills.join("vast/more.md"), "more"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let made_up = home.join("made-up");
+        let otto = Otto::launch_with(
+            name,
+            &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", made_up.to_str().unwrap())],
+        );
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
         // Short: its control socket's path has room for about 100 bytes.
         let wdir = support::temp(&format!("ottospace-e2e-wt-{}", std::process::id()));
@@ -33104,6 +33556,34 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
     let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
     assert!(total > 0 && free <= total, "{disk}");
+}
+
+/// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:
+/// its runner's arguments there. One with more files does not, and the conversation says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_agent_is_told_its_persona_and_a_skill_of_one_page() {
+    let rig = Rig::new("machines-told", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    let task =
+        rig.file("s a y space h i space @ a n a space $ t i d y space $ v a s t space % a t l a s space > a p p");
+    assert!(task["machine"].is_u64(), "{task}");
+    let otto = rig.otto();
+    let stdin = otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    assert!(!stdin.contains("skill"), "the prompt names none: {stdin}");
+    let argv = std::fs::read_to_string(rig.fake.join("argv")).unwrap();
+    assert!(argv.contains("\n--effort\nhigh\n"), "{argv}");
+    let told = argv.split("--append-system-prompt=").nth(1).expect("told");
+    assert!(
+        told.starts_with("Be brief.\n\nUse the skill `tidy` for this task.") && told.contains("Tidy up after."),
+        "{argv}"
+    );
+    // Its words are not in the state: their length is.
+    let stays = "Not sent to the worker: the skill vast (it has more files than SKILL.md).";
+    otto.wait_for("what stays, said", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let notes: Vec<_> = entries.iter().filter(|e| e["kind"] == "note").map(|e| e["bytes"].clone()).collect();
+        (notes == [json!(stays.len())]).then_some(())
+    });
 }
 
 /// An agent's `machine` on `task_new` is only a suggestion (plan rule 7): the task stays here, a

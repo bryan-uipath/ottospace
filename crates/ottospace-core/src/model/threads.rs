@@ -21,6 +21,8 @@ pub enum Audience {
     Agent,
     /// The user alone: never sent.
     Me,
+    /// A pull request's, read from GitHub (`pr_comments`): never one the user picks.
+    Pr,
 }
 
 impl Audience {
@@ -28,6 +30,7 @@ impl Audience {
         match self {
             Audience::Agent => Audience::Me,
             Audience::Me => Audience::Agent,
+            Audience::Pr => Audience::Pr,
         }
     }
 }
@@ -140,6 +143,9 @@ impl Model {
 
     /// `Action::Thread`: the user's act on thread `id` of viewer `pane`.
     pub(super) fn thread_act(&mut self, pane: PaneId, id: u32, act: ThreadAct, effects: &mut Vec<Effect>) {
+        if act == ThreadAct::To(Audience::Pr) {
+            return;
+        }
         let typed = self.typed_comment(pane);
         // The comment being typed: who sees it, kept with it.
         if let (ThreadAct::To(audience), Some(typed)) = (act, typed) {
@@ -166,6 +172,15 @@ impl Model {
             self.act(Action::Focus { pane }, effects);
         }
         let Some(at) = self.diff_comments.iter().position(|c| c.id == id) else { return };
+        // Read only: nothing of it is the user's to answer, delete or show to another yet.
+        let act = match act {
+            ThreadAct::Reply | ThreadAct::To(_) if self.diff_comments[at].github.is_some() => return,
+            ThreadAct::Close if self.diff_comments[at].github.is_some() => {
+                self.diff_comments[at].folded = true;
+                return;
+            }
+            act => act,
+        };
         match act {
             ThreadAct::Focus => self.thread_focus(pane, id),
             ThreadAct::Reply => {

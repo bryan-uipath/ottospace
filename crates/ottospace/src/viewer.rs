@@ -27,6 +27,7 @@ use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
+use ottospace_core::model::pr_comments::Remote;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
@@ -219,11 +220,11 @@ struct Said {
     pad: f32,
 }
 
-/// Some words of a thread: from its inset's top, `who` wrote them said before them.
+/// Some words of a thread: from its inset's top, `who` wrote them said before them, if any.
 #[derive(Clone, Debug)]
 struct Part {
     y: f32,
-    who: bool,
+    who: Option<SharedString>,
     words: SharedString,
 }
 
@@ -551,8 +552,11 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
         name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
+    // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.
+    let here = matches!(revs, Some([_, "--merge-base", ..])).then(|| head_commit(&top)).flatten();
+    let head = base.head.clone().or(here);
     // Another pull request's commit in place of `HEAD`, its last commit's parent in place of `HEAD~1`.
-    let moved: Option<Vec<String>> = match (&base.head, revs) {
+    let moved: Option<Vec<String>> = match (&head, revs) {
         (None, _) => None,
         (Some(head), Some([_, "--merge-base", name, _])) if review::commit_id(head) => Some(
             ["-M", "--merge-base"]
@@ -569,11 +573,22 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
             match git_diff(&top, revs, &rels, path) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
+                (read, Some(Loaded::Diff(patch, marks))) => {
+                    (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
+                }
                 read => read,
             }
         }
         _ => (Read::Unreadable, None),
     }
+}
+
+/// The commit checked out at `top`.
+fn head_commit(top: &str) -> Option<String> {
+    let mut git = crate::child::git_read(Path::new(top));
+    git.args(["rev-parse", "--verify", "HEAD^{commit}"]);
+    let said = crate::child::run(git, DIFF_TIME, 1024).ok().filter(|said| said.ok)?;
+    Some(said.out.trim().to_string()).filter(|id| review::commit_id(id))
 }
 
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
@@ -1860,7 +1875,9 @@ impl Workspace {
     /// Over viewer `id`'s rows, moving with them: what of its threads takes the pointer or types.
     fn threads_over(&self, id: PaneId, cx: &mut Context<Self>) -> ThreadsOver {
         let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
-        let chips = folded.map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
+        let mut folded: Vec<_> = folded.collect();
+        folded.sort_by_key(|c| c.rows[1]);
+        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
 
@@ -1897,6 +1914,17 @@ impl Workspace {
                     .child(word)
                     .when(keys, |d| d.child(key(of)))
             };
+            // A pull request's: read only here, what was not read said.
+            if let Some(on) = self.model.focused_thread(id).and_then(|c| c.github.as_ref()) {
+                let more = (on.more > 0).then(|| format!("{} more on GitHub", on.more));
+                return div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .whitespace_nowrap()
+                    .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
+                    .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
+            }
             let reply = boxed()
                 .flex()
                 .flex_1()
@@ -1930,7 +1958,7 @@ impl Workspace {
         });
         let seen = match typed.to {
             Audience::Agent => "⌘↵ sends it once kept",
-            Audience::Me => "never sent",
+            Audience::Me | Audience::Pr => "never sent",
         };
         let size = if typed.tall { "smaller" } else { "bigger" };
         let switch = if typed.shared { "" } else { "⇥ switches · " };
@@ -2044,10 +2072,31 @@ impl Workspace {
         Some(Action::DiffCommentQuote { pane, rows, quote, lines: self.rows_lines(pane, rows) })
     }
 
-    /// `Effect::CommentsAnchor`: where viewer `pane`'s comments' quotes are in what it read.
-    pub(crate) fn comments_anchor(&self, pane: PaneId) -> Option<Action> {
+    /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
+    /// in what it read.
+    pub(crate) fn comments_anchor(&self, pane: PaneId) -> Vec<Action> {
+        self.own_anchor(pane).into_iter().chain(self.threads_place(pane)).collect()
+    }
+
+    /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
+    fn threads_place(&self, pane: PaneId) -> Option<Action> {
+        let (of, threads) = self.model.viewer_pr_threads(pane)?;
+        let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
+        // A commit not pushed: its lines are not those GitHub numbered, none is drawn.
+        let threads = if patch.head.as_ref() == Some(&of.head) { threads } else { Vec::new() };
+        let placed = threads.into_iter().filter_map(|thread| {
+            let rows = ottospace_core::pr_threads::place(thread, &patch.rows)?;
+            let lines = self.rows_lines(pane, rows);
+            Some(ottospace_core::model::pr_comments::Placed { thread: thread.id.clone(), rows, lines })
+        });
+        Some(Action::PrThreadsPlaced { pane, placed: placed.collect() })
+    }
+
+    /// Where the comments written here are, by what they quote.
+    fn own_anchor(&self, pane: PaneId) -> Option<Action> {
         let texts = self.row_texts(pane, None)?;
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
+            .filter(|c| c.github.is_none())
             .map(|c| {
                 let rows = ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
@@ -2069,7 +2118,7 @@ impl Workspace {
         // A thread in focus says its own keys, in its inset.
         let picked =
             self.model.viewer(id).filter(|_| self.model.focused_thread(id).is_none()).and_then(|view| view.selected());
-        let on = picked.is_some() && self.model.selected_comment(id).is_some();
+        let on = picked.is_some() && self.model.selected_comment(id).is_some_and(|c| c.github.is_none());
         let said: gpui::AnyElement = if on {
             let keys = "c writes it again · dc deletes it · esc ends the selection";
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
@@ -2497,6 +2546,8 @@ impl RowNotes {
 const BRACKET: f32 = 6.;
 /// The room for who wrote an inset's words, before them.
 const WHO: f32 = 34.;
+/// The most room others' names take.
+const NAMES: f32 = 130.;
 /// The comment button's slot before a file's numbers, and the room after them (the bracket's).
 const SLOT: f32 = 14.;
 const NUMBERS_GAP: f32 = 12.;
@@ -2548,10 +2599,6 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let new = typed.filter(|typed| threads.iter().all(|c| c.id != typed.id));
     let gutter = if threads.is_empty() && new.is_none() { None } else { gutter(model, id, body) };
     let Some(gutter) = gutter else { return Vec::new() };
-    // After who wrote them; in a narrow pane, from the bracket on.
-    let wide = SIDE + gutter.text + WHO;
-    let left = if width - SIDE - wide >= NARROW { wide } else { SIDE + gutter.edge + BRACKET + 4. };
-    let room = (width - SIDE - left).max(LINE);
     let shaped = |text: &str, room: Option<f32>| {
         let run = gpui::TextRun {
             len: text.len(),
@@ -2575,17 +2622,34 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         SharedString::from(label.unwrap_or_default())
     };
     let focus = model.focused_thread(id).map(|c| c.id);
-    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32| {
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, by: Option<&Remote>| {
+        // Who wrote each: the user, or a pull request's by their logins.
+        let who = |n: usize| -> SharedString {
+            let Some(by) = by else { return "You".into() };
+            by.by.get(n).cloned().flatten().unwrap_or("ghost".into()).into()
+        };
+        let widest = (0..said.len())
+            .filter(|_| by.is_some())
+            .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
+        let names = widest.fold(WHO, f32::max).min(NAMES);
+        // After who wrote them; in a narrow pane, from the bracket on.
+        let wide = SIDE + gutter.text + names;
+        let named = width - SIDE - wide >= NARROW;
+        let left = if named { wide } else { SIDE + gutter.edge + BRACKET + 4. };
+        let room = (width - SIDE - left).max(LINE);
         let typed = typed.filter(|typed| typed.id == id);
         // The last words written again are in the field.
         let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
         let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
-        let part = |y: &mut f32, who: bool, words: &str, room: f32| {
+        let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
             let tall = rows(words, room) as f32 * LINE;
             *y += tall;
             Part { y: *y - tall, who, words: words.to_string().into() }
         };
         for (n, words) in said.iter().enumerate() {
+            // With no room for names, another's are before their words.
+            let words = &if by.is_some() && !named { format!("{}: {words}", who(n)) } else { words.clone() };
+            let said_by = named.then(|| who(n));
             // The first words' first line leaves who sees it its room; the lines under it are whole.
             let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
             let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
@@ -2596,10 +2660,10 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
             });
             let (head, rest) = words.split_at(at);
             if n > 0 || rest.trim().is_empty() {
-                parts.push(part(&mut y, true, words, if n == 0 { short } else { room }));
+                parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
             } else {
-                parts.push(part(&mut y, true, head.trim_end(), short));
-                parts.push(part(&mut y, false, rest.trim_start(), room));
+                parts.push(part(&mut y, said_by, head.trim_end(), short));
+                parts.push(part(&mut y, None, rest.trim_start(), room));
             }
             y += if n + 1 < said.len() { BETWEEN } else { 0. };
         }
@@ -2610,7 +2674,9 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
                 rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
             });
             // The box, and under a field who sees it.
-            y = at + field.unwrap_or(REPLY_ROWS) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
+            // A pull request's has no box: read only.
+            let least = if by.is_some() { 1 } else { REPLY_ROWS };
+            y = at + field.unwrap_or(least) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
             Foot { y: at, typed }
         });
         // Whole rows, what is left over half above and half below.
@@ -2623,11 +2689,11 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
         Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
     };
-    let new = new.map(|t| open(t.id, t.rows, &[], Label::default(), colour(t.to)));
+    let new = new.map(|t| open(t.id, t.rows, &[], Label::default(), colour(t.to), None));
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c), colour(to))
+        open(c.id, c.rows, &c.said, Label::of(c), colour(to), c.github.as_ref())
     });
     threads.chain(new).collect()
 }
@@ -2646,6 +2712,7 @@ fn colour(to: Audience) -> u32 {
     match to {
         Audience::Agent => theme::PRIMARY,
         Audience::Me => ONLY_ME,
+        Audience::Pr => theme::MERGED,
     }
 }
 
@@ -2661,10 +2728,16 @@ impl Label {
         let state = match c.to {
             _ if c.outdated => "outdated",
             Audience::Me => "",
+            Audience::Pr => match &c.github {
+                Some(on) if on.pending => "not submitted",
+                Some(on) if on.resolved => "resolved",
+                _ => "",
+            },
             Audience::Agent if c.waits() => "draft",
             Audience::Agent => "sent",
         };
-        Label { to: named(c.to).into(), state: state.into() }
+        let to = c.github.as_ref().map_or(named(c.to).into(), |on| format!("PR #{}", on.of.number).into());
+        Label { to, state: state.into() }
     }
 
     /// Its width, each word's by `of`.
@@ -2687,6 +2760,7 @@ fn named(to: Audience) -> &'static str {
     match to {
         Audience::Agent => "Agent",
         Audience::Me => "Only me",
+        Audience::Pr => "GitHub",
     }
 }
 
@@ -2804,11 +2878,13 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
     };
     let placed = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y));
-    let named = said.at[0] >= SIDE + text + WHO;
     let parts = said.parts.iter().flat_map(|part| {
         let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
         let words = placed(said.at[0], part.y).w(px(said.at[1])).text_color(rgb(theme::TEXT));
-        [(named && part.who).then(|| who.child("You")), Some(words.child(part.words.clone()))]
+        [
+            part.who.clone().map(|by| who.w(px(said.at[0] - SIDE - text - 6.)).truncate().child(by)),
+            Some(words.child(part.words.clone())),
+        ]
     });
     div()
         .absolute()
@@ -2934,6 +3010,8 @@ impl gpui::UniformListDecoration for ThreadsOver {
             if !opened && this.model.typed_comment(pane).is_some() {
                 over.push(at(-2. * LINE, LINE).child(this.render_field("comment", cx)));
             }
+            // Those of one row side by side, the first at the right.
+            let mut rows: Vec<(u32, gpui::Div)> = Vec::new();
             for (thread, row, count, label, colour) in &self.chips {
                 let y = drawn.insets.shown(*row) as f32 * LINE + drawn.shift(*row) + f32::from(scroll.y);
                 if !shows(y, LINE) {
@@ -2941,8 +3019,8 @@ impl gpui::UniformListDecoration for ThreadsOver {
                 }
                 let count = div().text_color(rgb(theme::MUTED)).child(count.to_string());
                 let chip = div()
-                    .absolute()
-                    .right(px(SIDE))
+                    .relative()
+                    .flex_none()
                     .px(px(6.))
                     .rounded(px(3.))
                     .bg(rgb(FLOOR))
@@ -2951,8 +3029,13 @@ impl gpui::UniformListDecoration for ThreadsOver {
                     .child(label.drawn(*colour).child(count))
                     .child(crate::shown_mark(&this.marks, crate::Mark::ThreadChip(*thread)))
                     .on_mouse_down(gpui::MouseButton::Left, focus(*thread));
-                over.push(at(y, LINE).child(chip));
+                let on = || at(y, LINE).left_auto().right(px(SIDE)).flex().flex_row_reverse().gap(px(4.));
+                match rows.last_mut().filter(|(of, _)| of == row) {
+                    Some((_, on)) => on.extend([chip.into_any_element()]),
+                    None => rows.push((*row, on().child(chip))),
+                }
             }
+            over.extend(rows.into_iter().map(|(_, on)| on));
             over
         });
         div()
@@ -3429,6 +3512,9 @@ mod tests {
         // Another pull request's commit, not checked out: its file's change all the same.
         let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&top).output();
         let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        // The rows are of the commit checked out as they were read.
+        let read = base_patch(&format!("{root}/gone.rs"), &base(None), &roots).ok().flatten();
+        assert_eq!(read.and_then(|patch| patch.head), Some(feature.clone()));
         git(&["checkout", "-q", "main"]);
         let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
         assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots).0), Some((1, 1)));

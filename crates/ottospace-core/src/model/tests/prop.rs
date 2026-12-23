@@ -26,6 +26,7 @@ use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
+use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
@@ -527,6 +528,8 @@ impl Gen<'_> {
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: self.rng.coin().then(|| "high".into()),
+            told: self.rng.coin().then(|| "Be brief.".into()),
             stage,
             stopped: self.rng.coin(),
         }
@@ -989,6 +992,8 @@ impl Gen<'_> {
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "r".into() }),
             title: Some(g.text()),
+            base_ref_name: Some(g.rng.pick(&["main", "feature"]).into()),
+            head_ref_oid: Some("0123456789".repeat(4)),
             ..Default::default()
         };
         (0..self.rng.below(3)).map(|_| pr(self)).collect()
@@ -1651,6 +1656,7 @@ const MAKERS: &[Make] = &[
             path: c.path,
             name: c.branch,
             slug: Some("o/r".into()),
+            oid: Some("0123456789".repeat(4)),
             ..Default::default()
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
@@ -1742,6 +1748,24 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::WebAt { pane: g.pane(), url }
     },
+    |g| {
+        let target = g.rng.pick(&[LocalTarget::ThisMac, LocalTarget::Network]);
+        let (pane, id) = (g.pane(), g.rng.below(4) as u64);
+        Action::LocalAsk { pane, id, site: g.text(), target, users: g.rng.coin(), now: g.m.now }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        let answer = g.rng.pick(&[LocalAnswer::Allow, LocalAnswer::Block, LocalAnswer::NotNow]);
+        Action::LocalAnswer { pane, id, answer }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        Action::LocalGone { pane, id }
+    },
+    |g| Action::LocalKept { pane: g.pane(), kept: g.rng.coin() },
+    |g| Action::LocalForget { pane: g.pane() },
     |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
@@ -2600,6 +2624,31 @@ const MAKERS: &[Make] = &[
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
+    },
+    |g| {
+        use crate::model::pr_comments::Of;
+        let other = Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let of = g.m.prs_viewed().into_iter().next().unwrap_or(other);
+        let rel = g.m.viewers.keys().filter_map(|pane| g.m.pane(*pane)).find_map(|pane| match &pane.kind {
+            Kind::File { path } => path.strip_prefix(&of.root)?.strip_prefix('/').map(String::from),
+            _ => None,
+        });
+        let said = crate::pr_threads::Said { by: None, pending: g.rng.coin(), words: "words".into() };
+        let thread = crate::pr_threads::Thread {
+            id: "T".into(),
+            path: rel.unwrap_or_default(),
+            resolved: g.rng.coin(),
+            lines: None,
+            said: vec![said],
+            more: 0,
+            quote: None,
+        };
+        Action::SetPrThreads { of, threads: vec![thread] }
+    },
+    |g| {
+        let at = g.rng.below(50) as u32;
+        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
     },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
@@ -4320,6 +4369,8 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+    ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
     check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
@@ -8742,6 +8793,12 @@ impl Run {
                     let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
                     ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
+                // A site is let onto this Mac, blocked or forgotten by the user alone.
+                Effect::LocalAnswer { answer, .. } => {
+                    let theirs = user && matches!(action, Action::LocalAnswer { .. });
+                    ensure!(theirs || *answer == LocalAnswer::NotNow, "{origin:?}'s {action:?} answered {answer:?}");
+                }
+                Effect::LocalForget { .. } => ensure!(user, "{origin:?}'s {action:?} forgot a site's answer"),
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
                     // An agent ends its own task's alone.
@@ -9816,6 +9873,10 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Placed",
+        "Thread",
+        "Said",
+        "Of",
         "Tokens",
         "ModelTokens",
         "Worker",

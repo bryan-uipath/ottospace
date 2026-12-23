@@ -1,0 +1,10 @@
+# The top row's › beside ‹ (go forward): lit after ⌃- went back a workspace.
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"ctrl--","as":"user"}
+{"settle":500}
+{"shot":"row"}
