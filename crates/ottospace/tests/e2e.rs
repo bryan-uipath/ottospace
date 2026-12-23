@@ -24203,6 +24203,41 @@ fn agent_mode_brings_a_kept_level_back_to_its_app() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The status bar shows the shown conversation's usage limits (`usage_limits` flag), read from its
+/// agent with no turn: side by side, figures alone in a narrow window, none with it closed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bar_shows_the_shown_conversations_usage_limits() {
+    let usage = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "{ID}", "response": {
+        "rate_limits_available": true,
+        "rate_limits": {"five_hour": {"utilization": 38, "resets_at": "2099-01-01T00:00:00+00:00"}, "seven_day": {"utilization": 71}}}}});
+    let load = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
+    let turn = recorded("real-2.1.325-no-reply.jsonl");
+    let extra = [("OTTOSPACE_FEATURES", "usage_limits"), ("OTTOSPACE_SYSTEM_USAGE", load)];
+    let (root, record, env) =
+        native_setup("usage-limits", &[("turn1.jsonl", turn), ("usage.jsonl", usage.to_string())], &extra);
+    let otto = launch_env("usage-limits", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let bar = |o: &Otto| o.drawn()["status_bar"].clone();
+    assert_eq!(bar(&otto)["limits"], Value::Null, "no conversation");
+    otto.start_task(1);
+    let shown = otto.wait_for("the limits", |o| Some(bar(o)).filter(|b| b["limits"]["text"] == "5h 38% · wk 71%"));
+    assert_eq!((&shown["limits"]["bars"], &shown["limits"]["stale"]), (&json!(true), &json!(false)), "{shown}");
+    let (limits, load) = (rect(&shown["limits"]["rect"]), rect(&shown["usage"]["rect"]));
+    let mode = rect(&shown["resting"]);
+    let (before, after) = (limits[0] - (mode[0] + mode[2]), load[0] - (limits[0] + limits[2]));
+    assert!(before >= 0. && before < after, "at the bar's left, after the mode: {shown}");
+    let asked = std::fs::read_to_string(record.join("stdin")).unwrap_or_default().matches("get_usage").count();
+    assert_eq!(asked, 1, "once, not each tick");
+    otto.call(json!({"cmd": "window_width", "width": 340}));
+    let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["limits"]["bars"] == false));
+    assert_eq!((&narrow["limits"]["text"], &narrow["usage"]), (&json!("wk 71%"), &Value::Null), "{narrow}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The recorded 2.1.325 turn is read whole ("ok", once); once its agent is stopped, the
 /// composer still takes the user's words, and ↵ starts it again and sends them.
 #[test]
@@ -34300,6 +34335,43 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker
+/// lists it after this Mac; a line it cannot take stays in the box and says why, and never runs here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_picks_a_machine_and_says_when_it_cannot_take_the_line() {
+    let rig =
+        Rig::new("machines-pick", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
+    let otto = rig.otto();
+    let box_state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    assert_eq!(box_state(otto)["compose_choices"]["machine"], "this Mac");
+    otto.user_key("s a y space h i space @ c o d e x space % a t");
+    let menu = box_state(otto)["compose_menu"].clone();
+    assert!(menu["mark"] == "%" && menu["rows"][0]["name"] == "atlas", "{menu}");
+    otto.user_key("tab");
+    let choices = box_state(otto)["compose_choices"].clone();
+    assert_eq!((&choices["machine"], &choices["place"]), (&json!("atlas"), &json!("app")), "{choices}");
+    otto.user_key("enter");
+    let state = box_state(otto);
+    let note = state["compose_note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("atlas ") && note.ends_with("pick another agent or machine"), "{note:?}");
+    assert!(rig.tasks().is_empty(), "kept, not run here");
+    // Its picker: this Mac, then the worker. Picked, the tag stays out of the line.
+    otto.user_key("escape");
+    otto.user_key("cmd-n");
+    otto.user_key("cmd-a backspace s a y space h i");
+    otto.user_click(at(rect(&otto.drawn()["compose_rects"]["picker:%"]), 0.5, 0.5));
+    let rows = box_state(otto)["compose_picker"].clone();
+    let names: Vec<_> = rows["rows"].as_array().unwrap().iter().map(|r| r["name"].clone()).collect();
+    assert_eq!(names, ["this Mac", "atlas"], "{rows}");
+    otto.user_key("down enter enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().last().cloned());
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["title"] == "say hi", "{task}");
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
 }
 
 /// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:
