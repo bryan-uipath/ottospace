@@ -653,6 +653,8 @@ fn with_tabs_in_panes_a_new_task_grows_into_its_pane() {
             false => assert!(grown > 2, "{name}: the grow played: {grown}"),
         }
         assert_eq!(counts(&otto)["fly_frames"], 0, "not into the drawer");
+        let once: &[&str] = if calm { &["gave_up"] } else { &["start", "end"] };
+        assert_eq!(otto.motions("box_fill"), once, "{name}");
     }
 }
 
