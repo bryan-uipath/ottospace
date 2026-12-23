@@ -505,7 +505,8 @@ impl Workspace {
     /// one, where its robot turns them off.
     fn pages_segment(&self, text: String, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut tasks: Vec<String> = (self.model.pages_behind().into_iter())
-            .map(|(_, task)| self.model.space_title(&self.model.task_space(task)))
+            .flat_map(|(_, tasks)| tasks)
+            .map(|task| self.model.space_title(&self.model.task_space(task)))
             .collect();
         tasks.sort();
         tasks.dedup();
@@ -591,7 +592,7 @@ impl Workspace {
             }
             "agents" => self.next_task(window, cx),
             "pages" => {
-                if let Some((pane, _)) = self.model.pages_behind().first().copied() {
+                if let Some((pane, _)) = self.model.pages_behind().into_iter().next() {
                     self.dispatch(Action::Focus { pane }, self.input, window, cx);
                 }
             }
@@ -637,8 +638,8 @@ impl Workspace {
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
             // The pages agents use off show: their panes, the last used first.
-            "pages": self.model.pages_behind().first().map(|_| serde_json::json!({
-                "panes": self.model.pages_behind().iter().map(|(pane, _)| pane).collect::<Vec<_>>(),
+            "pages": Some(self.model.pages_behind()).filter(|pages| !pages.is_empty()).map(|pages| serde_json::json!({
+                "panes": pages.iter().map(|(pane, _)| pane).collect::<Vec<_>>(),
                 "rect": self.controls.bounds("status:pages").map(crate::rect),
             })),
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({

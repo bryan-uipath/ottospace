@@ -3592,6 +3592,7 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::PageUsed { task: g.task(), pane: g.app_pane(), at: g.time() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -4387,7 +4388,7 @@ fn check_recordings(m: &Model) -> Result<(), String> {
 
 /// A page a task uses is a web page at See or more, its use not over.
 fn check_page_uses(m: &Model) -> Result<(), String> {
-    for (pane, last) in &m.agent.using {
+    for ((pane, _), last) in &m.agent.using {
         let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
         ensure!(web && !m.shows_no_web_page(*pane), "a use of {pane}, no web page");
         ensure!(m.agent.level(*pane) >= crate::agent_mode::Level::See, "a use of {pane}, off");
@@ -8908,7 +8909,9 @@ impl Run {
                 Effect::WebPaints { .. } => {}
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                    // At the clock's last ms its cap comes in the same step.
+                    let held = held == Some(*task) || m.now == u64::MAX;
+                    ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");

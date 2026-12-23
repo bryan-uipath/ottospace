@@ -18,6 +18,6 @@
 {"section":"tasks"}
 {"click":"task:2","at":[0.3,0.3]}
 {"sleep_ms":1000}
-{"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"BUTTON"}
+{"cmd":"app_read","pane":2,"pass":"{PASS}"}
 {"settle":800}
 {"shot":"behind"}

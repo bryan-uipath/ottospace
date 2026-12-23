@@ -182,7 +182,7 @@ impl Pages {
         None
     }
 
-    pub(crate) fn hidden(&self, _pane: PaneId) -> bool {
+    pub(crate) fn is_open(&self, _pane: PaneId) -> bool {
         false
     }
 
@@ -1926,6 +1926,73 @@ mod cef_pages {
         }
     }
 
+    // A page live off show asks the user nothing: a dialog would open over what they are doing. Its
+    // `alert` and `confirm` are answered no at once; it may leave a page that asks to stay.
+    wrap_jsdialog_handler! {
+        struct Asks { painter: Painter }
+
+        impl JsdialogHandler {
+            fn on_jsdialog(
+                &self,
+                _browser: Option<&mut Browser>,
+                _origin_url: Option<&CefString>,
+                _dialog_type: JsdialogType,
+                _message_text: Option<&CefString>,
+                _default_prompt_text: Option<&CefString>,
+                _callback: Option<&mut JsdialogCallback>,
+                suppress_message: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                if self.painter.frame.borrow().behind && let Some(suppress) = suppress_message {
+                    *suppress = 1;
+                }
+                0
+            }
+
+            fn on_before_unload_dialog(
+                &self,
+                _browser: Option<&mut Browser>,
+                _message_text: Option<&CefString>,
+                _is_reload: ::std::os::raw::c_int,
+                callback: Option<&mut JsdialogCallback>,
+            ) -> ::std::os::raw::c_int {
+                match callback.filter(|_| self.painter.frame.borrow().behind) {
+                    Some(callback) => {
+                        callback.cont(1, None);
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
+    wrap_dialog_handler! {
+        struct Files { painter: Painter }
+
+        impl DialogHandler {
+            // As `Asks`: no file picker over the user's work; none is chosen.
+            fn on_file_dialog(
+                &self,
+                _browser: Option<&mut Browser>,
+                _mode: FileDialogMode,
+                _title: Option<&CefString>,
+                _default_file_path: Option<&CefString>,
+                _accept_filters: Option<&mut CefStringList>,
+                _accept_extensions: Option<&mut CefStringList>,
+                _accept_descriptions: Option<&mut CefStringList>,
+                callback: Option<&mut FileDialogCallback>,
+            ) -> ::std::os::raw::c_int {
+                match callback.filter(|_| self.painter.frame.borrow().behind) {
+                    Some(callback) => {
+                        callback.cancel();
+                        1
+                    }
+                    None => 0,
+                }
+            }
+        }
+    }
+
     wrap_client! {
         struct PageClient {
             render_handler: RenderHandler,
@@ -1933,10 +2000,20 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
+            jsdialog_handler: JsdialogHandler,
+            dialog_handler: DialogHandler,
             request_handler: Option<RequestHandler>,
         }
 
         impl Client {
+            fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+                Some(self.jsdialog_handler.clone())
+            }
+
+            fn dialog_handler(&self) -> Option<DialogHandler> {
+                Some(self.dialog_handler.clone())
+            }
+
             fn render_handler(&self) -> Option<RenderHandler> {
                 Some(self.render_handler.clone())
             }
@@ -2807,10 +2884,9 @@ mod cef_pages {
             }
         }
 
-        /// Whether pane `pane`'s page is open and hidden (not on show: it paints nothing).
-        pub(crate) fn hidden(&self, pane: PaneId) -> bool {
-            let Pages::Running(pages) = self else { return false };
-            pages.get(&pane).is_some_and(|page| page.hidden)
+        /// Whether pane `pane`'s page is open.
+        pub(crate) fn is_open(&self, pane: PaneId) -> bool {
+            matches!(self, Pages::Running(pages) if pages.contains_key(&pane))
         }
 
         /// Pane `pane`'s page's newest frame (our copy of Chromium's paint, never the screen), and its
@@ -3624,6 +3700,8 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
+            Asks::new(painter.clone()),
+            Files::new(painter.clone()),
             Some(match local.clone() {
                 Some((url, images)) => Local::new(url, !chat, images, painter),
                 None => Certs::new(painter),

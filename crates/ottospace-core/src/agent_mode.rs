@@ -339,12 +339,11 @@ pub struct Menu {
     pub selected: Option<usize>,
 }
 
-/// A task's last use of a web page: whose, when, and whether its agent's turn ran then.
+/// A task's last use of a web page: when, and the turn it came in (`Turn::from`), if one ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageUse {
-    pub task: TaskId,
     pub at: u64,
-    pub turn: bool,
+    pub turn: Option<u64>,
 }
 
 /// Agent mode's state. In the state: each app pane's grant, the default and the menu.
@@ -379,9 +378,9 @@ pub struct AgentMode {
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
     pub landed: BTreeMap<PaneId, (String, String)>,
-    /// The web pages a task's agent uses now: live off show too (`Model::web_paints`).
+    /// The web pages tasks' agents use now, by page and task: live off show too (`Model::web_paints`).
     #[serde(skip)]
-    pub using: BTreeMap<PaneId, PageUse>,
+    pub using: BTreeMap<(PaneId, TaskId), PageUse>,
 }
 
 impl Default for AgentMode {

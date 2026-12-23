@@ -50,16 +50,18 @@ impl Model {
         }
     }
 
-    /// After every step: a page its task is done with (its turn over, too long unused, Off) is live
-    /// no more; the shell hides it if it is off show.
+    /// After every step: a use that is over (its turn ended, too long ago, Off) goes; the shell hides
+    /// a page off show no other task uses.
     pub(super) fn settle_page_uses(&mut self, effects: &mut Vec<Effect>) {
-        let ended: Vec<PaneId> = (self.agent.using.iter())
-            .filter(|(pane, _)| !self.usable_page(**pane) || self.use_ends(pane).is_none_or(|at| at <= self.now))
-            .map(|(pane, _)| *pane)
+        let ended: Vec<(PaneId, TaskId)> = (self.agent.using.iter())
+            .filter(|((pane, task), last)| {
+                !self.usable_page(*pane) || self.use_ends(*task, last).is_none_or(|at| at <= self.now)
+            })
+            .map(|(of, _)| *of)
             .collect();
-        for pane in ended {
-            self.agent.using.remove(&pane);
-            effects.push(Effect::WebPaints { pane });
+        for of in ended {
+            self.agent.using.remove(&of);
+            effects.push(Effect::WebPaints { pane: of.0 });
         }
     }
 
@@ -70,38 +72,56 @@ impl Model {
             && !self.shows_no_web_page(pane)
     }
 
-    /// When the use of `pane` ends if nothing uses it again; none once its turn is over.
-    fn use_ends(&self, pane: &PaneId) -> Option<u64> {
-        let last = self.agent.using.get(pane)?;
-        match last.turn {
-            true => self.turn_runs(last.task).then(|| last.at.saturating_add(agent_mode::LIVE_TURN_MS)),
-            false => Some(last.at.saturating_add(agent_mode::LIVE_MS)),
-        }
+    /// When `task`'s use ends if it uses the page no more; none once its turn, and the background tasks
+    /// it left, are over. A queued message's turn is another.
+    fn use_ends(&self, task: TaskId, last: &agent_mode::PageUse) -> Option<u64> {
+        let Some(turn) = last.turn else { return Some(last.at.saturating_add(agent_mode::LIVE_MS)) };
+        let t = &self.chat(&crate::talk::Subject::Task(task))?.transcript;
+        let runs = t.live && t.turn.as_ref().map_or(t.waits_on_subtasks(), |now| now.from == turn);
+        runs.then(|| last.at.saturating_add(agent_mode::LIVE_TURN_MS))
     }
 
     /// The soonest a page's use ends.
     pub(super) fn page_use_ends(&self) -> Option<u64> {
-        self.agent.using.keys().filter_map(|pane| self.use_ends(pane)).min()
+        self.agent.using.iter().filter_map(|((_, task), last)| self.use_ends(*task, last)).min()
     }
 
-    fn turn_runs(&self, task: TaskId) -> bool {
-        self.chat(&crate::talk::Subject::Task(task)).is_some_and(|chat| chat.transcript.turn.is_some())
+    /// `task`'s agent starts to use `pane`'s page: live before the use reaches it, as a hidden one takes
+    /// no input and paints nothing.
+    fn page_used(&mut self, task: TaskId, pane: PaneId, at: u64, effects: &mut Vec<Effect>) {
+        if self.by_user || !self.usable_page(pane) {
+            return;
+        }
+        let chat = self.chat(&crate::talk::Subject::Task(task)).filter(|chat| chat.transcript.live);
+        let turn = chat.and_then(|chat| chat.transcript.turn.as_ref()).map(|turn| turn.from);
+        self.agent.using.insert((pane, task), agent_mode::PageUse { at, turn });
+        effects.push(Effect::WebPaints { pane });
     }
 
-    /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): on show, recorded,
-    /// or in use by a task.
+    /// Whether web pane `pane` is on show, or recorded as if it were.
+    pub fn web_drawn(&self, pane: PaneId) -> bool {
+        self.shown_panes().contains(&pane) || self.recordings.contains_key(&pane)
+    }
+
+    /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): drawn, or in use
+    /// by a task.
     pub fn web_paints(&self, pane: PaneId) -> bool {
-        self.shown_panes().contains(&pane)
-            || self.recordings.contains_key(&pane)
-            || self.agent.using.contains_key(&pane)
+        self.web_drawn(pane) || self.agent.using.keys().any(|(used, _)| *used == pane)
     }
 
-    /// The pages a task uses off show, for the status bar: each pane and its task, the last used first.
-    pub fn pages_behind(&self) -> Vec<(PaneId, TaskId)> {
+    /// The pages tasks use off show, for the status bar: each pane and its tasks, the last used first.
+    pub fn pages_behind(&self) -> Vec<(PaneId, Vec<TaskId>)> {
         let shown = self.shown_panes();
-        let mut behind: Vec<_> = self.agent.using.iter().filter(|(pane, _)| !shown.contains(pane)).collect();
-        behind.sort_by_key(|(pane, last)| (std::cmp::Reverse(last.at), **pane));
-        behind.into_iter().map(|(pane, last)| (*pane, last.task)).collect()
+        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !shown.contains(pane)).collect();
+        uses.sort_by_key(|(_, last)| std::cmp::Reverse(last.at));
+        let mut behind: Vec<(PaneId, Vec<TaskId>)> = Vec::new();
+        for ((pane, task), _) in uses {
+            match behind.iter_mut().find(|(of, _)| of == pane) {
+                Some((_, tasks)) => tasks.push(*task),
+                None => behind.push((*pane, vec![*task])),
+            }
+        }
+        behind
     }
 
     /// A web pane's profile, by name (`default` for none picked); none for another pane.
@@ -169,10 +189,7 @@ impl Model {
     /// `web_devtools` flag, granted above Off (a `web_open` pane the user set Off is not), showing
     /// no file the user opened (`FILES_USERS`).
     pub fn web_records(&self, pane: PaneId) -> bool {
-        self.features.on(Feature::WebDevtools)
-            && self.agent.level(pane) != Level::Off
-            && matches!(self.pane(pane).map(|pane| &pane.kind), Some(Kind::Web { .. }))
-            && !self.shows_no_web_page(pane)
+        self.features.on(Feature::WebDevtools) && self.usable_page(pane)
     }
 
     /// The profiles agents may use (`workspace`): `default`, those listed and those of open web
@@ -484,7 +501,8 @@ impl Model {
                 self.agent_level(Some(menu.pane), level, effects);
             }
             Action::AgentMenuClose => self.agent.menu = None,
-            Action::AppUsed { task, pane, what, refused, at } => self.app_used(task, pane, what, refused, at, effects),
+            Action::AppUsed { task, pane, what, refused, at } => self.app_used(task, pane, what, refused, at),
+            Action::PageUsed { task, pane, at } => self.page_used(task, pane, at, effects),
             _ => {}
         }
     }
@@ -508,27 +526,13 @@ impl Model {
 
     /// ottospace served (or refused) a task's read of an app pane: its record. A row in the
     /// task's conversation and a use of the dial's Apps station; served, the time, for the limit.
-    fn app_used(
-        &mut self,
-        task: TaskId,
-        pane: PaneId,
-        what: AppUse,
-        refused: Option<String>,
-        at: u64,
-        effects: &mut Vec<Effect>,
-    ) {
+    fn app_used(&mut self, task: TaskId, pane: PaneId, what: AppUse, refused: Option<String>, at: u64) {
         // The shell's own news, never the user's hand.
         if self.by_user {
             return;
         }
         if refused.is_none() && self.agent.panes.contains_key(&pane) {
             self.agent.last.entry(pane).or_default().insert(what, at);
-            // Live before the use reaches the page: a hidden one takes no input and paints nothing.
-            if self.usable_page(pane) {
-                let turn = self.turn_runs(task);
-                self.agent.using.insert(pane, agent_mode::PageUse { task, at, turn });
-                effects.push(Effect::WebPaints { pane });
-            }
         }
         let app = match self.pane(pane).map(|pane| &pane.kind) {
             Some(Kind::App { name, .. }) if !name.is_empty() => crate::capture::plain(name, 60),
@@ -570,23 +574,35 @@ mod tests {
         (m, task, page)
     }
 
-    fn used(m: &mut Model, task: TaskId, pane: PaneId, refused: Option<&str>, at: u64) -> Vec<Effect> {
-        let refused = refused.map(str::to_string);
-        m.update(Action::AppUsed { task, pane, what: AppUse::Read, refused, at }.sent_by(Origin::System))
+    fn used(m: &mut Model, task: TaskId, pane: PaneId, at: u64) -> Vec<Effect> {
+        m.update(Action::PageUsed { task, pane, at }.sent_by(Origin::System))
+    }
+
+    /// `task`'s agent's turn `from`; none: no turn.
+    fn turn(m: &mut Model, task: TaskId, from: Option<u64>) {
+        let subject = crate::talk::Subject::Task(task);
+        if m.chat(&subject).is_none() {
+            m.chats.push(crate::model::chat::Chat::new(subject.clone()));
+        }
+        if let Some(chat) = m.chat_mut(&subject) {
+            chat.transcript.live = true;
+            chat.transcript.turn =
+                from.map(|from| crate::transcript::Turn { since: 0, from, tool: None, tokens: None });
+        }
     }
 
     #[test]
     fn a_page_a_task_uses_is_live_behind_until_its_use_ends() {
         let (mut m, task, page) = page_behind();
         assert!(!m.web_paints(page), "unused: hidden");
-        used(&mut m, task, page, Some("no"), 1_000);
-        assert!(!m.web_paints(page), "refused: no use");
+        m.update(Action::PageUsed { task, pane: page, at: 1_000 }.sent_by(Origin::Socket));
+        assert!(!m.web_paints(page), "a client's");
         let focused = m.focused;
-        assert!(used(&mut m, task, page, None, 1_000).contains(&Effect::WebPaints { pane: page }));
+        assert!(used(&mut m, task, page, 1_000).contains(&Effect::WebPaints { pane: page }));
         assert!(m.web_paints(page));
-        assert_eq!((m.pages_behind(), m.focused), (vec![(page, task)], focused));
+        assert_eq!((m.pages_behind(), m.focused), (vec![(page, vec![task])], focused));
         // Used again: from then.
-        used(&mut m, task, page, None, 5_000);
+        used(&mut m, task, page, 5_000);
         assert_eq!(m.page_use_ends(), Some(5_000 + LIVE_MS));
         m.update(Action::Tick { now: 4_999 + LIVE_MS });
         assert!(m.web_paints(page));
@@ -595,35 +611,44 @@ mod tests {
     }
 
     #[test]
-    fn a_page_used_in_a_turn_is_live_until_the_turn_ends_or_it_is_long_unused() {
-        let turn = |m: &mut Model, task: TaskId, on: bool| {
-            let turn = crate::transcript::Turn { since: 0, from: 0, tool: None, tokens: None };
-            let subject = crate::talk::Subject::Task(task);
-            if m.chat(&subject).is_none() {
-                m.chats.push(crate::model::chat::Chat::new(subject.clone()));
-            }
-            if let Some(chat) = m.chat_mut(&subject) {
-                chat.transcript.turn = on.then_some(turn);
-            }
-        };
+    fn a_page_used_in_a_turn_is_live_until_that_turn_ends_or_it_is_long_unused() {
         let (mut m, task, page) = page_behind();
-        turn(&mut m, task, true);
-        used(&mut m, task, page, None, 1_000);
+        turn(&mut m, task, Some(1));
+        used(&mut m, task, page, 1_000);
         m.update(Action::Tick { now: 1_000 + LIVE_MS });
         assert!(m.web_paints(page), "its agent thinks");
-        turn(&mut m, task, false);
+        // A queued message's turn follows at once: it has not used the page.
+        turn(&mut m, task, Some(9));
         m.update(Action::Tick { now: 1_001 + LIVE_MS });
         assert!(!m.web_paints(page), "its turn over");
-        turn(&mut m, task, true);
-        used(&mut m, task, page, None, 100_000);
+        used(&mut m, task, page, 100_000);
         m.update(Action::Tick { now: 100_000 + LIVE_TURN_MS });
         assert!(!m.web_paints(page), "long unused");
     }
 
     #[test]
+    fn a_page_two_tasks_use_is_live_until_both_are_done() {
+        let (mut m, task, page) = page_behind();
+        let known = crate::compose::Known::default();
+        m.update(Action::TaskFromLine { line: "other".into(), known, open: false, body: None, by: None });
+        let other = m.tasks.list.iter().map(|t| t.id).find(|id| *id != task).unwrap_or_default();
+        turn(&mut m, task, Some(1));
+        turn(&mut m, other, Some(1));
+        used(&mut m, task, page, 1_000);
+        used(&mut m, other, page, 2_000);
+        assert_eq!(m.pages_behind(), vec![(page, vec![other, task])]);
+        turn(&mut m, other, None);
+        used(&mut m, other, 999, 3_000);
+        assert_eq!((m.web_paints(page), m.pages_behind()), (true, vec![(page, vec![task])]));
+        turn(&mut m, task, None);
+        used(&mut m, task, 999, 4_000);
+        assert!(!m.web_paints(page));
+    }
+
+    #[test]
     fn off_or_going_there_ends_what_the_bar_says() {
         let (mut m, task, page) = page_behind();
-        used(&mut m, task, page, None, 1_000);
+        used(&mut m, task, page, 1_000);
         m.update(Action::Focus { pane: page });
         assert_eq!((m.pages_behind(), m.web_paints(page)), (vec![], true), "on show");
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });

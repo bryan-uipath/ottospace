@@ -17293,7 +17293,7 @@ fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
 /// on show. The status bar says so; its click goes there, where the robot's Off ends it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_tasks_page_stays_live_behind_while_its_agent_uses_it() {
+fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     let Some(bin) = web_bin() else { return };
     // The click's words come by a frame and a timer; the page's own log says when it was hidden.
     let (port, seen) = page_server_seen(
@@ -17356,6 +17356,10 @@ fn a_tasks_page_stays_live_behind_while_its_agent_uses_it() {
         let own = node["ref"].as_u64().filter(|_| node["title"] == name);
         own.or_else(|| node["children"].as_array()?.iter().find_map(|child| found(child, name)))
     }
+    // The first use a script that waits for a frame: a hidden page draws none.
+    let first = "await new Promise(done => requestAnimationFrame(() => done('made-up frame')))";
+    let ran = ask(json!({"cmd": "web_eval", "expression": first}));
+    assert!(ran.to_string().contains("made-up frame"), "{ran}");
     let tree = read();
     assert!(tree.to_string().contains("made-up hidden"), "unused, it was hidden: {tree}");
     let (button, field) = (found(&tree, "Made-up button").unwrap(), found(&tree, "Made-up field").unwrap());
@@ -17368,6 +17372,10 @@ fn a_tasks_page_stays_live_behind_while_its_agent_uses_it() {
     shows("made-up scrolled");
     let typed = ask(json!({"cmd": "web_eval", "expression": "document.querySelector('input').value"}));
     assert!(typed.to_string().contains("made-up words"), "{typed}");
+    // A question of the page's opens nothing over the user: no, at once.
+    std::thread::sleep(Duration::from_millis(400));
+    let asked = ask(json!({"cmd": "web_eval", "expression": "'made-up ' + confirm('made-up?')"}));
+    assert!(asked.to_string().contains("made-up false"), "{asked}");
     let shot = ask(json!({"cmd": "pane_snapshot"}));
     let png = std::fs::read(shot["captured"]["path"].as_str().expect("a path")).unwrap();
     assert!(png.starts_with(b"\x89PNG"), "a PNG");

@@ -3122,8 +3122,7 @@ impl Workspace {
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
                 Effect::WebPaints { pane } => {
-                    let shown = self.model.shown_panes().contains(pane) || self.model.recordings.contains_key(pane);
-                    self.web.paints(*pane, self.model.web_paints(*pane), shown);
+                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
                 }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
@@ -12603,8 +12602,7 @@ impl Render for Workspace {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
                 // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
-                let drawn = shown.contains(&p.id) || self.model.recordings.contains_key(&p.id);
-                let drawn = (drawn, self.model.web_paints(p.id));
+                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
                 Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
             }
             _ => None,
