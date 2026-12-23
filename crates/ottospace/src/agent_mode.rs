@@ -433,6 +433,7 @@ impl Workspace {
         if let Err(why) = pick.check() {
             return drop(reply.send(control::error(&why)));
         }
+        self.page_used(pane, task, window, cx);
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
@@ -466,6 +467,14 @@ impl Workspace {
                 let _ = reply.send(answer);
             })
             .detach();
+    }
+
+    /// `task`'s agent is about to use `pane`'s page: live from now, off show too (`Model::web_paints`).
+    /// None open there: nothing to keep live.
+    pub(crate) fn page_used(&mut self, pane: PaneId, task: TaskId, window: &Window, cx: &mut Context<Self>) {
+        if self.web.is_open(pane) {
+            self.dispatch(Action::PageUsed { task, pane, at: now_ms() }, Origin::System, window, cx);
+        }
     }
 
     /// Still at See or more: an answer read before an Off is dropped.
@@ -502,6 +511,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let done = act.done();
         let what = act.used();
         cx.spawn_in(window, async move |this, cx| {
@@ -623,6 +633,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
         if self.web.inspected(pane) {
             return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
@@ -696,6 +707,9 @@ impl Workspace {
                 cx,
             );
         }
+        if let Ok(task) = access {
+            self.page_used(pane, task, window, cx);
+        }
         let answer = match access.map(|task| (task, self.web.requests(pane))) {
             Err(why) => control::error(&why),
             Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
@@ -754,6 +768,7 @@ impl Workspace {
             }
         };
         RUNNING.with_borrow_mut(|running| running.insert(pane));
+        self.page_used(pane, task, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
             RUNNING.with_borrow_mut(|running| running.remove(&pane));
@@ -867,6 +882,8 @@ impl Workspace {
                         let at = now_ms();
                         let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
                         this.dispatch(used, Origin::System, window, cx);
+                        // Its page opens at the next frame: live as it loads.
+                        this.dispatch(Action::PageUsed { task, pane, at }, Origin::System, window, cx);
                         serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
                     }
                     None => control::error("no page opened: its workspace is gone, or a rule changed"),
@@ -917,6 +934,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let (pick, gone) = match until {
             Until::Node { pick, gone } => (pick, gone),
             // On the page's requests, `web_network`'s: at See and act.
@@ -1213,10 +1231,6 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // A page not on show paints nothing: its picture would never come.
-        if self.web.hidden(pane) {
-            return drop(reply.send(control::error("the page is not on show: no picture until its tab is")));
-        }
         let params = serde_json::json!({ "format": "png" });
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));

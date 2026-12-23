@@ -2,6 +2,7 @@
 //! is, and the path under a ⌘-click in a terminal. Pure: the shell reads and watches the file,
 //! and never puts its text in the state. Design: `docs/ai/file-viewer.md`.
 
+use crate::insets::Insets;
 use serde::{Deserialize, Serialize};
 
 use crate::model::PaneId;
@@ -291,6 +292,13 @@ pub struct Viewer {
     /// on each pane of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conflict: Option<crate::caret::Conflict>,
+    /// What opens between its lines, as the shell measured them: `top`, `most` and `page` count
+    /// their rows too.
+    #[serde(skip_serializing_if = "Insets::is_empty")]
+    pub insets: Insets,
+    /// The comment just kept here: once its inset is laid out, the view moves to show its words.
+    #[serde(skip)]
+    pub(crate) reveal: Option<u32>,
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
@@ -396,19 +404,21 @@ impl Viewer {
             _ => Some(at),
         };
         if let Some(at) = at {
-            let room = if self.page == 0 { CONTEXT } else { self.page.saturating_sub(at.last - at.first + 1) };
-            self.top = at.first.saturating_sub(1 + CONTEXT.min(room));
+            let [first, last] = [at.first, at.last].map(|line| self.insets.shown(line.saturating_sub(1)));
+            let room = if self.page == 0 { CONTEXT } else { self.page.saturating_sub(last - first + 1) };
+            self.top = first.saturating_sub(CONTEXT.min(room));
             self.top = self.most.map_or(self.top, |most| self.top.min(most));
         }
         self.marked = at;
     }
 
     /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
-    /// last line rests clear of the bottom edge (`editor`).
-    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32) -> Option<u32> {
-        let moved = self.follow(row);
+    /// last line rests clear of the bottom edge (`editor`). `clear`: as `follow`'s (a key's
+    /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow(row, clear);
         match self.most {
-            Some(most) if row == last && most > self.top && most <= row => {
+            Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
                 self.top = most;
                 Some(most)
             }
@@ -416,13 +426,20 @@ impl Viewer {
         }
     }
 
-    /// Row `row` put on show, the view moving as little as it can. `Some`: its new top.
-    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
-        let page = self.page.max(1);
-        let top = if row < self.top {
-            row
-        } else if row >= self.top.saturating_add(page) {
-            row + 1 - page
+    /// Rows on show clear of the foot.
+    pub(crate) fn clear(&self) -> u32 {
+        self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
+    /// top and its bottom edge. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
+        let (row, page) = (self.insets.shown(row), self.page.max(1));
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = if row < self.top.saturating_add(above) {
+            row.saturating_sub(above)
+        } else if row.saturating_add(below) >= self.top.saturating_add(page) {
+            row.saturating_add(1 + below) - page
         } else {
             self.top
         };
@@ -433,6 +450,9 @@ impl Viewer {
         })
     }
 }
+
+/// Rows at a view's end that the comment foot covers.
+pub const FOOT_ROWS: u32 = 3;
 
 /// Lines shown above a marked range when the view goes to it.
 pub const CONTEXT: u32 = 3;

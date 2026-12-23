@@ -1346,7 +1346,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
-  it; lines are not wrapped). The caret glides to where a move or a click puts it and a key's scroll
+  it; lines are not wrapped). Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  the top or bottom edge says which way, and the next move or edit brings it back, a row clear of the edge (or of a foot). The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
   are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The
@@ -1361,7 +1362,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   file against its last commit). ⌘S saves nothing while it asks. One file in two panes (a link
   and its file too) is one text: typing in one shows in the other at once, each its own caret; ●,
   ⌘S, ⌘Z and the foot are the file's. Closing its last pane, quitting, Done or a workspace's ×
-  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. + in the gutter
+  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture. With `editor` on, no Edit where you type in place; a diff's
@@ -1415,7 +1416,7 @@ says so.
 - **Diff comments** in a diff or a file's viewer (not markdown drawn):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
-  it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
+  it writes that one again); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
@@ -1706,6 +1707,8 @@ The Mac's load sits left of the meeting: `CPU 23% · GPU 8% · Mem 61% · 412 GB
 Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, grey in Auto while nothing holds, crossed out when Off; a timed On adds its time left (`3h 12m`), which goes before anything else in a narrow window. A click opens its menu above the bar: Off, Auto (with why: `1 working · on power`, `next run in 3h · on power`, `held 5 min more`, `nothing at work or due`, `paused on battery`), On for 1, 4 or 8 hours (the one on says its time left), and Keep screen unlocked; ✓ marks what is in force. Auto holds on the adapter while an agent works, or an armed routine's run or an armed Later start is due within 12 hours (none while routines are paused): a run only due stops sleep alone, the screen free to lock until its agent works with Keep screen unlocked on; held 5 minutes after the last work; On holds on battery too, then turns to Auto (a restart too). Keep screen unlocked (off by default) keeps the display on and the screen from locking while it holds; off, only sleep is stopped. Only yours: a socket client's click opens nothing and picks nothing.
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off and See. See shows agents its windows' titles in `windows`; Off hides them. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
+
+`1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns ottospace does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
 
 ## Settings
 
@@ -2168,6 +2171,11 @@ Claude is signed in once a machine, not once a task. A machine where it is not s
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
+
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
+page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
+still counts as one: `gh auth login` there.
 
 **Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
 it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,

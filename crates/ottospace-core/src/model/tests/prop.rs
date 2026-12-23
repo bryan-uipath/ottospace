@@ -2041,10 +2041,23 @@ const MAKERS: &[Make] = &[
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
-    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostSignIn {
+        host: g.host_id(),
+        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+    },
     |g| Action::HostClone { host: g.host_id() },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
-    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostSigned {
+        host: g.host_id(),
+        ask: g.m.hosts.sign_asks,
+        claude: g.rng.coin().then(|| g.rng.coin()),
+        github: g.rng.pick(&[
+            None,
+            Some(crate::hosts::Gh::In),
+            Some(crate::hosts::Gh::Out),
+            Some(crate::hosts::Gh::Absent),
+        ]),
+    },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -2430,6 +2443,15 @@ const MAKERS: &[Make] = &[
         let (top, most, page) = (g.rng.below(300) as u32, g.rng.below(300) as u32, g.rng.below(60) as u32);
         let odd = g.rng.one_in(8).then_some(u32::MAX);
         Action::ViewerScrolled { pane: g.file_pane(), top: odd.unwrap_or(top), most, page }
+    },
+    |g| {
+        let one = |g: &mut Gen, id| crate::insets::Inset {
+            id,
+            after: g.rng.below(300) as u32,
+            rows: if g.rng.one_in(8) { u32::MAX } else { g.rng.below(9) as u32 },
+        };
+        let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
+        Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
         use crate::viewer::Read;
@@ -3601,6 +3623,7 @@ const MAKERS: &[Make] = &[
         id: g.rng.pick(&["0000000000000001", "0000000000000002", "../x"]).into(),
         kind: g.rng.pick(&["png", "exe"]).into(),
     },
+    |g| Action::PageUsed { task: g.task(), pane: g.app_pane(), at: g.time() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -4394,6 +4417,18 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A page a task uses is a web page at See or more, its use not over.
+fn check_page_uses(m: &Model) -> Result<(), String> {
+    for ((pane, _), last) in &m.agent.using {
+        let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+        ensure!(web && !m.shows_no_web_page(*pane), "a use of {pane}, no web page");
+        ensure!(m.agent.level(*pane) >= crate::agent_mode::Level::See, "a use of {pane}, off");
+        ensure!(m.now < last.at.saturating_add(crate::agent_mode::LIVE_TURN_MS), "a use of {pane} long over");
+        ensure!(m.web_paints(*pane), "{pane} is used and hidden");
+    }
+    Ok(())
+}
+
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
 /// either way of motion, is somewhere real, and marks only at rest.
 fn check_acts(m: &Model) -> Result<(), String> {
@@ -4448,6 +4483,7 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -6668,11 +6704,18 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = buffer.line_of(after.1) as u32;
+            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            // Or an inset's words fill the view.
+            let end = view.top.saturating_add(view.page.max(1) - 1);
+            let inset = |at: u32| match view.insets.at(at) {
+                crate::insets::Shown::Inset { index, .. } => view.insets.get(index).map(|inset| inset.after),
+                _ => None,
+            };
+            let filled = inset(view.top).is_some() && inset(view.top) == inset(end);
             let pinned = view.most.is_some_and(|most| view.top >= most);
             ensure!(
-                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned,
-                "{action:?}: the caret's line {line} off show, top {} page {} most {:?}",
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned || filled,
+                "{action:?}: the caret's row {line} off show, top {} page {} most {:?}",
                 view.top,
                 view.page,
                 view.most
@@ -8016,7 +8059,7 @@ impl Run {
                         && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
                     ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
                 }
-                Effect::HostSignIn { pane, host } => {
+                Effect::HostSignIn { pane, host, .. } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
@@ -8904,10 +8947,14 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // Its pane may have closed; the shell asks `web_paints` (`check_page_uses`).
+                Effect::WebPaints { .. } => {}
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    ensure!(origin != Origin::System && held == Some(*task), "{origin:?}'s {action:?} recorded {pane}");
+                    // At the clock's very end its cap is now: ended as it starts.
+                    let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
+                    ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
@@ -10062,6 +10109,8 @@ fn code(sent: &Envelope) -> String {
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
         ("ask", "crate::hosts::Ask"),
+        ("login", "crate::hosts::Login"),
+        ("github", "crate::hosts::Gh"),
         ("by", "crate::settings"),
         ("fields", "crate::settings"),
         ("os", "Os"),
@@ -10340,6 +10389,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
