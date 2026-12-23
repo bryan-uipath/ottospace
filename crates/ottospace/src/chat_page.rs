@@ -1152,7 +1152,13 @@ impl Workspace {
                 proof: subject.task().and_then(|t| chat_page::card_shelf(&self.model, t)),
                 ..ask
             });
-        let ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
+        let mut ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
+        // The question's markdown: the block that asks, and the context before it.
+        if let Some(((context, asked), _)) =
+            ask.as_ref().filter(|a| !a.review).and_then(|a| self.asked(subject, a.ticket, a.tab))
+        {
+            (ask_json["context"], ask_json["asked"]) = (context, asked);
+        }
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
@@ -1408,6 +1414,21 @@ impl Workspace {
         (gone || !new.is_empty()).then(|| json!({ "new": new, "ids": sent }))
     }
 
+    /// Question `tab` of `subject`'s card `ticket`, if first, as the page draws it: its context and
+    /// the block that asks (null: plain, as its title), and their links in that order. No picture is read.
+    fn asked(&self, subject: &Subject, ticket: u64, tab: usize) -> Option<((Value, Value), Vec<Target>)> {
+        let card = self.model.chat(subject)?.transcript.cards.front().filter(|card| card.ticket == ticket)?;
+        let (context, asked) =
+            crate::conversation::question_blocks(card.ask.as_ref()?.questions.get(tab)?.question.text());
+        let mut links = Vec::new();
+        let context = blocks_json(&context, &mut links, &|_| None);
+        let asked = match asked {
+            Some(asked) => blocks_json(std::slice::from_ref(&asked), &mut links, &|_| None),
+            None => Value::Null,
+        };
+        Some(((context, asked), links))
+    }
+
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
     /// notice's fixed words.
     fn row_json(
@@ -1601,6 +1622,7 @@ impl Workspace {
                 }
                 if panel {
                     drawn.borrow_mut().set_panel(bounds);
+                    crate::field::listen_pointing(&entity, window);
                 }
                 if active {
                     window.handle_input(&focus, gpui::ElementInputHandler::new(field.unwrap_or(bounds), entity), cx);
@@ -1991,6 +2013,17 @@ impl Workspace {
                 let target = drawn.and_then(|links| links.get(&id)).and_then(|links| links.get(n).cloned());
                 let at = if menu { sent.menu_at.take() } else { None };
                 drop(sent);
+                match (target, at) {
+                    (Some(target), Some(at)) => self.open_row_menu_at(MenuOf::Link(target, None), at, window, cx),
+                    (Some(target), None) if !menu => {
+                        self.open_link(&Links::Chat(subject.clone()), &target, cmd, window, cx)
+                    }
+                    _ => {}
+                }
+            }
+            Ask::QuestionLink { ticket, tab, n, cmd, menu } => {
+                let at = self.sent_at(host).and_then(|mut sent| sent.menu_at.take().filter(|_| menu));
+                let target = self.asked(subject, ticket, tab).and_then(|(_, links)| links.into_iter().nth(n));
                 match (target, at) {
                     (Some(target), Some(at)) => self.open_row_menu_at(MenuOf::Link(target, None), at, window, cx),
                     (Some(target), None) if !menu => {

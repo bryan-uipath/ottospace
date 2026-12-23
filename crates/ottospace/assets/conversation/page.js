@@ -118,6 +118,8 @@
           const code = pre.appendChild(el("code"));
           for (const [text, colour] of b.runs) code.appendChild(el("span", null, text)).style.color = colour || "";
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
+          // A question's code has no Copy: the app copies a reply's by its row.
+          if (pics.bare) { parent.appendChild(pre); break; }
           const c = pics.codes++;
           const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
           copy.dataset.n = c;
@@ -701,7 +703,14 @@
       a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
       d.appendChild(prog);
     }
-    const q = el("div", "c8-q", a.title);
+    // The question is its last block; what comes before it, context in a scroll box of its own.
+    if (a.context && a.context.length) {
+      const c = ctl(el("div", "c8-ctx say"), "talk:chat-ask-context");
+      blocks(c, a.context, { n: 0, codes: 0, bare: true });
+      d.appendChild(c);
+    }
+    const q = el("div", "c8-q", a.asked ? null : a.title);
+    if (a.asked) { const t = el("div", "say"); blocks(t, a.asked, { n: 0, codes: 0, bare: true }); q.appendChild(t); }
     q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
     d.appendChild(q);
     // A task decision's proof, above its options.
@@ -1351,6 +1360,10 @@
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
     const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
+    const ctx = foot.querySelector(".c8-ctx"), ctxTop = ctx ? ctx.scrollTop : 0;
+    const askOf = a => a ? a.ticket + ":" + a.tab : "", sameAsk = foot.dataset.asks === askOf(ask);
+    foot.dataset.asks = askOf(ask);
+    foot.classList.toggle("asking", !!(f && ask));
     foot.textContent = "";
     if (!f) return;
     const o = offer(f);
@@ -1373,6 +1386,9 @@
     }
     if (ask) {
       foot.appendChild(askEl(ask));
+      // Its context's scroll kept while the same question shows.
+      const c = foot.querySelector(".c8-ctx");
+      if (c && sameAsk) c.scrollTop = ctxTop;
       // A long card scrolls its rows: the cursor's kept in view.
       const cur = foot.querySelector(".c8-opts .cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
@@ -2046,6 +2062,8 @@
   // The dock's presses: each control acts on the press, as the native ones, and the field keeps
   // the keyboard; a press in the text places the caret there (the app's draft), a drag selects.
   let dragging = false, dragAt = null;
+  // A link in the question on show: the app opens the one it parsed there, by number.
+  const askLink = (a, how) => ask && post({ t: "ask_link", ticket: ask.ticket, tab: ask.tab, n: +a.dataset.link, ...how });
   foot.addEventListener("mousedown", e => {
     if (e.button !== 0) return;
     const t = e.target;
@@ -2054,6 +2072,8 @@
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
     const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
+    const ln = t.closest("a[data-link]");
+    if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (mn) return post({ t: "mention", n: +mn.dataset.mention });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
@@ -2109,6 +2129,7 @@
   window.chatMenu = (x, y) => {
     const at = document.elementFromPoint(x, y), link = at && at.closest("a[data-link]"), say = link && link.closest("[data-say]");
     if (say) post({ t: "link", id: +say.dataset.say, n: +link.dataset.link, menu: true });
+    else if (link && foot.contains(link)) askLink(link, { menu: true });
   };
   // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
   // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.

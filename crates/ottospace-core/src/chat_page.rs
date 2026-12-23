@@ -2378,6 +2378,15 @@ pub enum Ask {
         ticket: u64,
         act: crate::ask::Act,
     },
+    /// Link `n` of question card `ticket`'s question `tab`, the one on show, in its markdown's order;
+    /// `menu`: a right press on it.
+    QuestionLink {
+        ticket: u64,
+        tab: usize,
+        n: usize,
+        cmd: bool,
+        menu: bool,
+    },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
     /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
@@ -2540,6 +2549,7 @@ impl Ask {
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
+            | Ask::QuestionLink { .. }
             | Ask::Menu(_)
             | Ask::Mention(_)
             | Ask::Open
@@ -2755,6 +2765,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Mention(n.ok_or("not a row on show")?))
+        }
+        Some("ask_link") => {
+            let ask = view.ask.as_ref().filter(|ask| !ask.review).ok_or("no question")?;
+            let n = value["n"].as_u64().ok_or("no link")? as usize;
+            if value["ticket"].as_u64() != Some(ask.ticket) || value["tab"].as_u64() != Some(ask.tab as u64) {
+                return Err("not the question on show".into());
+            }
+            let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
+            Ok(Ask::QuestionLink { ticket: ask.ticket, tab: ask.tab, n, cmd, menu })
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
@@ -3032,7 +3051,7 @@ fn ask_control(ask: &AskView, name: &str) -> bool {
         name.strip_prefix(prefix).map(|rest| rest.split(':').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())
     };
     match name {
-        "chat-ask" | "chat-ask-send" | "chat-ask-decline" => true,
+        "chat-ask" | "chat-ask-context" | "chat-ask-send" | "chat-ask-decline" => true,
         "ask-other" => ask.rows.last().is_some_and(|row| row.other.is_some()),
         _ => match (at("chat-ask:"), at("chat-ask-tab:")) {
             (Some(Ok(at)), _) => matches!(at[..], [tab, row] if tab == ask.tab && row < ask.rows.len()),
@@ -3119,6 +3138,10 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
 
 /// A `talk:` control the page's composer draws now, by the native id after `talk:`.
 fn foot_control(foot: &Foot, name: &str) -> bool {
+    // A row of the `@` list, while it shows.
+    if let Some(n) = name.strip_prefix("mention:").and_then(|n| n.parse::<usize>().ok()) {
+        return foot.mention.as_ref().is_some_and(|list| n < list.rows.len());
+    }
     let n = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok());
     let queue = foot.queue.as_ref();
     let brief = foot.brief.as_ref();
@@ -4754,6 +4777,10 @@ mod tests {
         assert!(asked(&shown, rects("talk:chat-ask:0:1")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask-tab:2")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask:1:0")).is_err());
+        // A link of the question on show, by number; never another's.
+        let link = |ticket: u64, tab: usize| json!({"t": "ask_link", "key": "1", "ticket": ticket, "tab": tab, "n": 0});
+        assert!(matches!(asked(&shown, link(1, 0)), Ok(Ask::QuestionLink { ticket: 1, tab: 0, n: 0, .. })));
+        assert!(asked(&shown, link(1, 1)).is_err() && asked(&shown, link(2, 0)).is_err());
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
     }
 }

@@ -906,20 +906,27 @@ impl FieldElement {
             if event.pressed_button == Some(MouseButton::Left) {
                 shared.borrow_mut().pointer_y = event.position.y;
             }
-            workspace.update(cx, |this, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.field_drag(event.position.x, window, cx);
-                }
-                // With ⌥ held over the workspace, the new-task box shows what a click would reference.
-                this.compose_hover(event.position, event.modifiers.alt, cx);
-            });
+            if event.pressed_button == Some(MouseButton::Left) {
+                workspace.update(cx, |this, cx| this.field_drag(event.position.x, window, cx));
+            }
         });
         let shared = self.drawn.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| shared.borrow_mut().selecting = false);
-        // ⌥ let go, or pressed, with the pointer still: the outline follows the key.
-        let workspace = self.workspace.clone();
-        window.on_modifiers_changed(move |event: &gpui::ModifiersChangedEvent, _, cx| {
-            workspace.update(cx, |this, cx| this.compose_hover(this.hover_at, event.modifiers.alt, cx));
-        });
+        listen_pointing(&self.workspace, window);
     }
+}
+
+/// With ⌥ held over the workspace, the new-task box, drawn natively or by its page, outlines what a
+/// click would reference. ⌥ let go, or pressed, with the pointer still: the outline follows the key.
+pub(crate) fn listen_pointing(workspace: &Entity<Workspace>, window: &mut Window) {
+    let of = workspace.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble {
+            of.update(cx, |this, cx| this.compose_hover(event.position, event.modifiers.alt, cx));
+        }
+    });
+    let of = workspace.clone();
+    window.on_modifiers_changed(move |event: &gpui::ModifiersChangedEvent, _, cx| {
+        of.update(cx, |this, cx| this.compose_hover(this.hover_at, event.modifiers.alt, cx));
+    });
 }

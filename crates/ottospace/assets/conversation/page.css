@@ -259,6 +259,17 @@ body.calm * { transition: none !important; }
 .c8-card [data-card] { cursor: pointer; }
 /* A long question card scrolls its rows: its buttons and the composer stay in view. */
 .c8-opts { max-height: min(280px, 38vh); overflow-y: auto; }
+/* Short of room its context and rows shrink: the header, the question, the buttons and the composer never do. */
+.foot.asking { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.foot.asking > * { flex: none; }
+.foot.asking > .c8-card { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.foot.asking > .c8-card > * { flex: none; }
+.foot.asking > .c8-card > .c8-opts { flex: 0 1 auto; min-height: 44px; }
+.foot.asking > .c8-card > .c8-ctx { flex: 0 3 auto; min-height: 36px; }
+.c8-ctx { max-height: min(200px, 30vh); overflow-y: auto; padding: 8px 12px 0; font-size: 13px; color: var(--muted); }
+.c8-q > .say { min-width: 0; max-height: min(160px, 24vh); overflow-y: auto; font: inherit; }
+.c8-ctx > :first-child, .c8-q > .say > :first-child { margin-top: 0; }
+.c8-ctx > :last-child, .c8-q > .say > :last-child { margin-bottom: 0; }
 /* The model menu opens upward over the transcript, at the composer's left. */
 .c8-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .c8-menu.c8-up { position: absolute; bottom: calc(100% - 6px); left: 0; min-width: 220px; z-index: 5; max-height: 70vh; overflow-y: auto; }
