@@ -46,8 +46,6 @@ pub(crate) enum Links {
     File { pane: ottospace_core::PaneId, dir: String },
 }
 
-impl Links {}
-
 /// A native agent: its process, the requests it waits on by our number, and when it started.
 pub struct Native {
     driver: Box<dyn Process>,
@@ -1418,9 +1416,9 @@ impl Workspace {
         self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx)
     }
 
-    /// The drawer round its transcript (`rows`: native, or the page): the watch banner
+    /// The native parts round the transcript's place (`rows`): the watch banner
     /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
-    /// composer. One place: both renderers get every part.
+    /// composer.
     fn chat_frame(
         &self,
         subject: &Subject,

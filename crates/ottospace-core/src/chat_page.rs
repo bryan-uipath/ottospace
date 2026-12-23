@@ -3517,17 +3517,25 @@ mod tests {
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
-        for name in [format!("chat-copy:1:{say}"), format!("chat-copy-md:1:{say}"), format!("chat-code-copy:1:{say}:0")]
-        {
+        for name in [
+            format!("chat-copy:1:{say}"),
+            format!("chat-copy-md:1:{say}"),
+            format!("chat-code-copy:1:{say}:0"),
+            format!("chat-picture:1:{say}:0"),
+        ] {
             assert!(matches!(rects(&closed, name.clone()), Ok(Ask::Controls(_))), "{name}");
         }
         assert!(matches!(rects(&open, format!("chat-io-copy:1:{lone}:in")), Ok(Ask::Controls(_))));
         // A call's part's only while drawn: open, and it has it.
         assert!(rects(&closed, format!("chat-io-copy:1:{lone}:in")).is_err());
         assert!(rects(&open, format!("chat-io-copy:1:{lone}:out")).is_err());
-        for name in
-            [format!("chat-copy:1:{lone}"), format!("chat-io-copy:1:{say}:in"), format!("chat-io-copy:1:{lone}:x")]
-        {
+        for name in [
+            format!("chat-copy:1:{lone}"),
+            format!("chat-picture:1:{lone}:0"),
+            format!("chat-picture:1:{say}:x"),
+            format!("chat-io-copy:1:{say}:in"),
+            format!("chat-io-copy:1:{lone}:x"),
+        ] {
             assert!(rects(&open, name.clone()).is_err(), "{name}");
         }
     }

@@ -617,8 +617,8 @@ impl Workspace {
             && self.chat_page_foots(subject)
     }
 
-    /// The page is where `subject` is drawn, though it may still load: never the native drawer
-    /// meanwhile, nor as the drawer slides closed. Not once it stopped (`page_stop_body`).
+    /// The page is where `subject` is drawn, though it may still load, or the drawer
+    /// slide closed. Not once it stopped (`page_stop_body`).
     pub(crate) fn chat_page_draws(&self, subject: &Subject) -> bool {
         self.chat_page_foots(subject) && self.page_stop_at(None).is_none()
     }
@@ -628,7 +628,7 @@ impl Workspace {
         self.chat_page_placed(subject) && self.chat_page_shown()
     }
 
-    /// The page painted the conversation it holds, at its size: it shows in place of the native drawer.
+    /// The page painted the conversation it holds, at its size: it shows, its cover gone.
     pub(crate) fn chat_page_shown(&self) -> bool {
         self.page_shown(ChatHost::Talk)
     }
@@ -1469,7 +1469,7 @@ impl Workspace {
 
     /// Over `subject`'s page until it painted the conversation at its size: the ground, then
     /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
-    /// stretched frame, nor the native drawer flashing before the page.
+    /// stretched frame.
     pub(crate) fn chat_cover(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let shown = self.chat_page_shown();
         let (loading, begins) = self.drawer.page.borrow_mut().cover(&crate::talk::key(subject), shown);
@@ -1821,7 +1821,7 @@ impl Workspace {
         if sent.echo == Some(serial) {
             sent.drew = Some(std::time::Instant::now());
         }
-        // Under the native drawer still: its paint may have come before this, and an idle
+        // Under its cover still: its paint may have come before this, and an idle
         // page paints no other. One more, so it shows.
         let covered = serial >= sent.began && sent.painted < sent.began;
         drop(sent);
@@ -1961,7 +1961,7 @@ impl Workspace {
                         crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
                         all.into_iter().nth(n)
                     }
-                    // As drawn; the input cleaned as the native Copy's (`tool_part`).
+                    // As drawn; the input cleaned.
                     (CopyOf::Input | CopyOf::Output, _) => self.sent_at(host).and_then(|sent| {
                         let call = chat_page::shown_call(sent.view.as_ref()?, id)?;
                         match of {

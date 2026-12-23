@@ -15099,6 +15099,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("FAKE_DIR", record.to_str().unwrap()),
         ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        WEB[0],
     ];
     let otto = Otto::launch_with("native", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -15161,17 +15162,23 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     let over = [body[0].as_f64().unwrap() + 100., body[1].as_f64().unwrap() + 20.];
     let copy_in_view =
         |o: &Otto| o.controls().into_iter().find(|(id, _)| id.starts_with("chat-code-copy:1:")).map(|(_, f)| f);
+    let wheel = |dy: f64| {
+        let (x, y) = (over[0], over[1]);
+        otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": dy, "precise": true, "as": "user"}))
+    };
     let mut copy = copy_in_view(&otto);
     for _ in 0..20 {
         if copy.is_some() {
             break;
         }
-        otto.wheel(over, 20., true);
+        wheel(20.);
+        std::thread::sleep(Duration::from_millis(100));
         copy = copy_in_view(&otto);
     }
     let copy = copy.expect("a Copy on the code block");
-    assert_eq!(otto.user_click(at(copy, 0.5, 0.5))["copied"], "fn main() {}");
-    otto.wheel(over, -2000., true);
+    otto.user_click(at(copy, 0.5, 0.5));
+    otto.wait_for("the code copied", |o| (o.call(json!({"cmd": "state"}))["copied"] == "fn main() {}").then_some(()));
+    wheel(-2000.);
 
     // A client answers nothing, by key or click; ↵ on a card does nothing.
     assert_eq!(otto.call(json!({"cmd": "key", "keys": "a"}))["notice"], "only the user starts or stops a task's agent");
@@ -16206,7 +16213,9 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
         if otto.control_opt(last_head).is_some() {
             break;
         }
-        otto.wheel([body[0] + body[2] / 2., body[1] + body[3] / 2.], 5., false);
+        let (x, y) = (body[0] + body[2] / 2., body[1] + body[3] / 2.);
+        otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": 5, "as": "user"}));
+        std::thread::sleep(Duration::from_millis(50));
     }
     otto.user_click(at(otto.control(last_head), 0.5, 0.5));
     otto.wait_for("it shut again", |o| {
@@ -18425,7 +18434,7 @@ fn web_chat(
     chat_replied(name, true, fixtures, features, extra)
 }
 
-/// As `web_chat`; with `web` false, Chromium is not started (`OTTOSPACE_E2E_WEB` unset): drawn natively.
+/// As `web_chat`; with `web` false, Chromium is not started (`OTTOSPACE_E2E_WEB` unset).
 fn chat_replied(
     name: &str,
     web: bool,
@@ -20967,6 +20976,15 @@ fn a_replys_picture_shows_over_the_window_on_the_users_click_and_opens_in_a_pane
     assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}));
     assert_eq!(look(&otto.user_key("right")), json!({"at": 1, "of": 2}), "it stops at the last");
     assert_eq!(look(&otto.user_key("left")), json!({"at": 0, "of": 2}));
+    assert!(look(&otto.user_key("escape")).is_null());
+    // Its sneak label, typed by the user, is its click; a client's opens nothing.
+    sneak_to(&otto, &pictures[1].0);
+    assert!(look(&otto.call(json!({"cmd": "state"}))).is_null(), "a client's label");
+    let label = sneak(&otto).1[&pictures[1].0].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("the second, by its label", |o| {
+        (look(&o.call(json!({"cmd": "state"}))) == json!({"at": 1, "of": 2})).then_some(())
+    });
     assert!(look(&otto.user_key("escape")).is_null());
     // The second, then ↵ (Open in Pane): a viewer of it beside, the overlay gone.
     otto.user_click(at(pictures[1].1, 0.5, 0.5));
@@ -24908,7 +24926,7 @@ fn a_watched_sessions_prompt_shows_its_picture() {
     std::fs::write(claude.join("sessions/1.json"), live.to_string()).unwrap();
     let settings = json!({"repos": repos_in(&repos), "session_dirs": {"claude": [claude]}});
     let home = user_folder("watch-image", &settings.to_string());
-    let otto = Otto::launch_with("watch-image", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let otto = Otto::launch_with("watch-image", &[("OTTOSPACE_HOME", home.to_str().unwrap()), WEB[0]]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.call(json!({"cmd": "task_group", "heading": "sessions"}));
@@ -24929,8 +24947,10 @@ fn a_watched_sessions_prompt_shows_its_picture() {
     assert!(!state.contains(&data[..24]) && !state.contains(".png"), "never its bytes or its name");
     let kept: Vec<_> = std::fs::read_dir(home.join("images")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
-    let shown = otto.user_click(at(thumb.1, 0.5, 0.5));
-    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
+    otto.user_click(at(thumb.1, 0.5, 0.5));
+    otto.wait_for("it over the window", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["quick_look"] == json!({"at": 0, "of": 1})).then_some(())
+    });
     assert_eq!(std::fs::read(&file).unwrap(), before, "the session file is only read");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

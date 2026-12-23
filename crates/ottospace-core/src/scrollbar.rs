@@ -99,21 +99,22 @@ impl Extent {
         (self.at() + pages * self.viewport).clamp(0., self.max_offset())
     }
 
-    /// Which edges fade, `(start, end)`: those with more than `within` beyond them. Half a point
-    /// at least: that much is rounding.
-    pub fn beyond(&self, within: f32) -> (bool, bool) {
-        let (max, within) = (self.max_offset(), within.max(0.5));
-        if max < within || self.viewport.is_nan() || self.viewport <= 0. {
+    /// Which edges fade, `(start, end)`: those with more beyond them: over half a
+    /// point, less is rounding.
+    pub fn beyond(&self) -> (bool, bool) {
+        const LEAST: f32 = 0.5;
+        let max = self.max_offset();
+        if max < LEAST || self.viewport.is_nan() || self.viewport <= 0. {
             return (false, false);
         }
-        (self.at() >= within, max - self.at() >= within)
+        (self.at() >= LEAST, max - self.at() >= LEAST)
     }
 
     /// How strong each edge's fade is, `(start, end)`, 0 to 1: it grows with what lies beyond, whole
     /// at `EDGE_FADE`, so a view leaving its end (or a spring's bounce there) never flashes a row dim.
-    pub fn faded(&self, within: f32) -> (f32, f32) {
-        let (start, end) = self.beyond(within);
-        let grown = |on: bool, beyond: f32| if on { ((beyond - within) / EDGE_FADE).clamp(0., 1.) } else { 0. };
+    pub fn faded(&self) -> (f32, f32) {
+        let (start, end) = self.beyond();
+        let grown = |on: bool, beyond: f32| if on { (beyond / EDGE_FADE).clamp(0., 1.) } else { 0. };
         (grown(start, self.at()), grown(end, self.max_offset() - self.at()))
     }
 
@@ -196,21 +197,16 @@ mod tests {
             ((100., 400., f32::NAN), (false, true)),
         ];
         for ((viewport, content, offset), edges) in cases {
-            assert_eq!(extent(viewport, content, offset).beyond(0.), edges, "{viewport} {content} {offset}");
+            assert_eq!(extent(viewport, content, offset).beyond(), edges, "{viewport} {content} {offset}");
         }
-        // Within `within` of its end: no fade at its foot.
-        assert_eq!(extent(100., 400., 297.).beyond(4.), (true, false));
-        assert_eq!(extent(100., 400., 295.).beyond(4.), (true, true));
-        assert_eq!(extent(100., 102., 0.).beyond(4.), (false, false));
     }
 
     #[test]
     fn a_fade_grows_with_the_distance_from_its_end() {
-        assert_eq!(extent(100., 400., 0.).faded(0.), (0., 1.));
-        assert_eq!(extent(100., 400., 1.).faded(0.), (0.05, 1.), "a point's bounce barely shows");
-        assert_eq!(extent(100., 400., 290.).faded(0.), (1., 0.5));
-        assert_eq!(extent(100., 400., 296.).faded(4.), (1., 0.), "from its threshold");
-        assert_eq!(extent(100., 40., 0.).faded(0.), (0., 0.));
+        assert_eq!(extent(100., 400., 0.).faded(), (0., 1.));
+        assert_eq!(extent(100., 400., 1.).faded(), (0.05, 1.), "a point's bounce barely shows");
+        assert_eq!(extent(100., 400., 290.).faded(), (1., 0.5));
+        assert_eq!(extent(100., 40., 0.).faded(), (0., 0.));
     }
 
     #[test]

@@ -1094,6 +1094,8 @@ def build_ref(ref, scratch, args=(), side="before", web=False):
         os.symlink(os.path.realpath(cef), os.path.join(tree, "target", "cef"))
     try:
         dest = os.path.join(scratch, f"ottospace-{side}")
+        # A commit from before the bundle has its bare binary.
+        web = web and os.path.exists(os.path.join(tree, "scripts", "web-bundle"))
         return bundle(tree, dest, target) if web else build(tree, dest, target, args)
     finally:
         subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", tree], check=False)
