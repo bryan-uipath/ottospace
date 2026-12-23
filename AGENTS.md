@@ -117,9 +117,8 @@ Design note: `docs/ai/attention/plan.md`.
   `Origin`; `layout.rs`, `compose.rs` and `edit.rs` have their own. A new `Action` needs a maker in
   `MAKERS` (a test fails until it has one), and a new rule about the model belongs in `check`. A
   failure prints its seed and the least steps that still fail, as a test: paste it under
-  "Regressions" and fix the bug. `OTTOSPACE_PROP_SEED=<n>` runs one sequence again, and
-  `OTTOSPACE_PROP_WORKERS=<n>` sets each property test's threads (by default a quarter of the cores, every core in CI);
-  `cargo test -p ottospace-core --release -- --ignored random_actions` is the long run.
+  "Regressions" and fix the bug. Running one seed again, the thread count and the long run:
+  `DEVELOPMENT.md`.
 - **Outer loop:** `cargo e2e`. Launches the real app and drives it over the control socket
   (`crates/ottospace/tests/e2e.rs`). Use it for anything the core cannot prove: drawing, layout
   bounds, key bindings, socket protocol.
