@@ -19719,7 +19719,7 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
     assert!(!selected(&otto), "the composer's ⌘A");
     otto.user_key("enter");
     otto.wait_for("a running turn", |o| turn_on(o).then_some(()));
-    let blank = [body[0] + body[2] - 30., otto.wait_for("the last reply", copy).1[1] + 10.];
+    let blank = [body[0] + body[2] * 0.6, otto.wait_for("the last reply", copy).1[1] + 10.];
     otto.user_click(blank);
     otto.wait_for("⌘A taken", |o| {
         o.user_key("cmd-a");
