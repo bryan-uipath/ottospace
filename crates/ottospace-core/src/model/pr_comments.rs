@@ -203,7 +203,7 @@ pub(super) mod tests {
         let base =
             crate::review::Base { root: "/r".into(), base: "origin/main".into(), from: None, head: Some(HEAD.into()) };
         m.viewers.get_mut(&pane).unwrap().base = Some(base);
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/src/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         (m, pane)

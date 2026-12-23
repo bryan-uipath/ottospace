@@ -2996,7 +2996,14 @@ src/main.rs:9:loop
         m.viewer_read(
             pane,
             "/code/app/src/a.rs",
-            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12, 18], added: 2, removed: 1, cut: false },
+            crate::viewer::Read::Diff {
+                rows: 20,
+                hunks: vec![0, 12, 18],
+                added: 2,
+                removed: 1,
+                cut: false,
+                folds: vec![],
+            },
         );
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.

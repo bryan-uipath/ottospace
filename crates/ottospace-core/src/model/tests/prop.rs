@@ -2481,6 +2481,7 @@ const MAKERS: &[Make] = &[
         let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
+    |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| {
         use crate::viewer::Read;
         let read = match g.rng.below(9) {
@@ -2491,6 +2492,10 @@ const MAKERS: &[Make] = &[
             4 => Read::Picture { width: 640, height: 480, frames: 1 + g.rng.below(3) as u32, bytes: 1000 },
             5 => Read::TooManyPixels { width: 9000, height: 9000, frames: 1 },
             6 => Read::Broken,
+            7 | 8 => {
+                let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
+                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, folds }
+            }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
         let path = g.file_path();
@@ -8369,6 +8374,9 @@ impl Run {
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
+                Effect::DiffFolded { pane, .. } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} folds {pane}, no diff");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
