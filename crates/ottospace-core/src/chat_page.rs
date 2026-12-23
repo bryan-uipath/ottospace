@@ -2882,12 +2882,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
+                // picture alike, `chat-picture:…`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
                 let place = |rest: &str| -> Option<(u64, String)> {
                     let (id, last) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     Some((id.parse().ok()?, last.to_string()))
                 };
-                if let Some(rest) = name.strip_prefix("chat-code-copy:") {
+                if let Some(rest) = name.strip_prefix("chat-code-copy:").or_else(|| name.strip_prefix("chat-picture:"))
+                {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
                 }
@@ -3619,17 +3621,25 @@ mod tests {
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
-        for name in [format!("chat-copy:1:{say}"), format!("chat-copy-md:1:{say}"), format!("chat-code-copy:1:{say}:0")]
-        {
+        for name in [
+            format!("chat-copy:1:{say}"),
+            format!("chat-copy-md:1:{say}"),
+            format!("chat-code-copy:1:{say}:0"),
+            format!("chat-picture:1:{say}:0"),
+        ] {
             assert!(matches!(rects(&closed, name.clone()), Ok(Ask::Controls(_))), "{name}");
         }
         assert!(matches!(rects(&open, format!("chat-io-copy:1:{lone}:in")), Ok(Ask::Controls(_))));
         // A call's part's only while drawn: open, and it has it.
         assert!(rects(&closed, format!("chat-io-copy:1:{lone}:in")).is_err());
         assert!(rects(&open, format!("chat-io-copy:1:{lone}:out")).is_err());
-        for name in
-            [format!("chat-copy:1:{lone}"), format!("chat-io-copy:1:{say}:in"), format!("chat-io-copy:1:{lone}:x")]
-        {
+        for name in [
+            format!("chat-copy:1:{lone}"),
+            format!("chat-picture:1:{lone}:0"),
+            format!("chat-picture:1:{say}:x"),
+            format!("chat-io-copy:1:{say}:in"),
+            format!("chat-io-copy:1:{lone}:x"),
+        ] {
             assert!(rects(&open, name.clone()).is_err(), "{name}");
         }
     }

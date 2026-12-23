@@ -629,19 +629,6 @@ pub struct Item {
     pub entry: Entry,
 }
 
-impl Item {
-    /// What its row shows, in short: its revision, its bytes, a call's state, a reply still
-    /// streaming. A row standing in whose look changed is drawn again (`shown_rows`).
-    pub fn look(&self) -> (u64, usize, Option<Call>, bool) {
-        let (state, streaming) = match &self.entry {
-            Entry::Tool { state, task, .. } => (Some(state.with(*task)), false),
-            Entry::Assistant { streaming, .. } => (None, *streaming),
-            _ => (None, false),
-        };
-        (self.rev, self.entry.bytes(), state, streaming)
-    }
-}
-
 /// A run of calls drawn as one row (`groups`): its items (`at..end` of those given), each of its
 /// own calls' state, its first call's description (`Gist::description`), and whether it is open.
 #[derive(Clone, Debug, PartialEq)]
@@ -2165,39 +2152,6 @@ pub struct CardShape {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn an_items_look_changes_when_a_call_ends_or_a_reply_grows() {
-        let call = |state| Item {
-            id: 1,
-            rev: 0,
-            born: 0,
-            entry: Entry::Tool {
-                id: "t".into(),
-                parent: None,
-                tool: "Bash".into(),
-                label: "ls".into(),
-                detail: Text::default(),
-                state,
-                task: None,
-                diff: None,
-                gist: None,
-                output: None,
-                since: None,
-                ended: None,
-            },
-        };
-        assert_ne!(call(Call::Running).look(), call(Call::Done).look());
-        let reply = |text: &str, streaming| Item {
-            id: 2,
-            rev: 0,
-            born: 0,
-            entry: Entry::Assistant { text: Text::new(text), streaming },
-        };
-        assert_ne!(reply("a", true).look(), reply("ab", true).look());
-        assert_ne!(reply("ab", true).look(), reply("ab", false).look());
-        assert_eq!(reply("ab", false).look(), reply("ab", false).look());
-    }
-
     /// `c` a call, `s` a sub-agent's call (its `Agent` call the last `c`), `o` a resumed sub-agent's
     /// (its `Agent` call far back), `x` a failed call, `r` a running one, `t` text.
     fn run(of: &str) -> Vec<Item> {

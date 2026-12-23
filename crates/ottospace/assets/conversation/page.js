@@ -147,7 +147,7 @@
         case "img": {
           const n = pics.n++;
           if (!b.pic) { parent.appendChild(el("p", "cut", "[image: " + b.alt + "]")); break; }
-          const img = el("img", "pic");
+          const img = ctl(el("img", "pic"), "chat-picture:" + key + ":" + pics.id + ":" + n);
           img.src = b.pic.src; img.alt = b.alt; img.width = b.pic.w; img.height = b.pic.h; img.dataset.pic = n;
           if (b.pic.anim) img.dataset.anim = "";
           img.title = "Show it big";
