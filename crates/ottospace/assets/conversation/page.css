@@ -87,6 +87,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .say h1 { font-size: 18px; } .say h2 { font-size: 16px; } .say h3, .say h4, .say h5, .say h6 { font-size: 14px; }
 .say code { font: 12px var(--mono); color: var(--fg-2); background: var(--raised); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 .say pre { font: 12px/1.5 var(--mono); color: var(--fg-2); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; overflow-x: auto; }
+/* Its box is the block's, not one a line. */
+.say pre code { border: 0; padding: 0; background: none; }
 .say pre .label { display: block; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); margin-bottom: 4px; }
 .say blockquote { border-left: 2px solid var(--border-2); padding-left: 10px; color: var(--muted); }
 .say ul, .say ol { padding-left: 22px; }
