@@ -55,17 +55,31 @@ pub fn object(
     let times = count.unwrap_or(1).max(1) as usize;
     let text = Text { buffer, last };
     let grown = anchor.filter(|anchor| *anchor != head);
-    match object {
+    let mut taken = match object {
         // Grown backwards: not yet.
         Object::Word { .. } | Object::Paragraph if grown.is_some_and(|anchor| anchor > head) => None,
         Object::Word { big } => text.word(grown, head, big, around, times),
         Object::Pair(open, close) => text.pair(grown, head, (open, close), around, times),
-        Object::Quote(quote) => text.quote(head, quote, around, times),
+        Object::Quote(quote) => match grown {
+            Some(anchor) => text.quote_grown(anchor, head, quote, around, times),
+            // `vi"` on `""`: the quotes, as there is no character to select.
+            None => text
+                .quote(head, quote, around, times)
+                .filter(|taken| anchor.is_none() || !taken.region.range.is_empty())
+                .or_else(|| text.quote(head, quote, around, 2)),
+        },
         Object::Paragraph => {
             let [from, to] = text.paragraph(grown, buffer.line_of(head), lines, around, times)?;
             Some(Taken { region: vim_op::lines(buffer, from, to), exclusive: false })
         }
-    }
+    }?;
+    // On whole graphemes: an accent on a quote is the quote's, not inside it.
+    let Range { start, end } = taken.region.range;
+    taken.region.range = match around {
+        true => buffer.snap(start)..buffer.snap_up(end),
+        false => buffer.snap_up(start)..buffer.snap(end).max(buffer.snap_up(start)),
+    };
+    Some(taken)
 }
 
 /// An object's text. `exclusive`: it ends at a line's start, so an operator takes the lines before.
@@ -108,7 +122,7 @@ impl Text<'_> {
     }
 
     fn end(&self, p: usize) -> usize {
-        self.start(p) + self.buffer.line(self.line(p)).len()
+        vim_op::line_end(self.buffer, self.line(p))
     }
 
     /// 0: a blank or a line's end.
@@ -214,15 +228,10 @@ impl Text<'_> {
 
     /// Back to where the word or the blanks at `p` start in its line.
     fn run_start(&self, p: &mut usize, big: bool) {
-        let kind = self.kind(*p, big);
-        let (start, mut to) = (self.start(*p), *p);
-        while to > start {
-            self.dec(&mut to);
-            if self.kind(to, big) != kind {
-                break;
-            }
-            *p = to;
-        }
+        let (kind, start) = (self.kind(*p, big), self.start(*p));
+        let before = self.buffer.text()[start..*p].grapheme_indices(true).rev();
+        let run = before.take_while(|(i, _)| self.kind(start + i, big) == kind);
+        *p = run.last().map_or(*p, |(i, _)| start + i);
     }
 
     fn word(&self, grown: Option<usize>, head: usize, big: bool, around: bool, times: usize) -> Option<Taken> {
@@ -258,9 +267,10 @@ impl Text<'_> {
                 }
             } else {
                 self.past_word(&mut p, big);
-                match p == self.start(p) {
-                    true => inclusive = false,
-                    false => drop(self.dec(&mut p)),
+                if p == self.start(p) {
+                    inclusive = false;
+                } else {
+                    self.dec(&mut p);
                 }
             }
         }
@@ -321,17 +331,18 @@ impl Text<'_> {
         found.map(|i| p + i)
     }
 
-    /// Only blanks between `p`'s line's start and it.
+    /// `p` is one of the blanks its line starts with.
     fn in_indent(&self, p: usize) -> bool {
-        self.buffer.text()[self.start(p)..(p + 1).min(self.end(p))].bytes().all(|c| c == b' ' || c == b'\t')
-            && p < self.end(p)
+        p - self.start(p) < vim_edit::blanks(self.buffer.line(self.line(p)))
     }
 
     fn pair(&self, grown: Option<usize>, head: usize, ends: (u8, u8), around: bool, times: usize) -> Option<Taken> {
         let bytes = self.buffer.text().as_bytes();
         let mut p = grown.map_or(head, |anchor| anchor.min(head));
         if grown.is_none() {
-            while ends.0 == b'{' && self.in_indent(p) && self.inc(&mut p) == Step::On {}
+            if ends.0 == b'{' && self.in_indent(p) {
+                p = self.start(p) + vim_edit::blanks(self.buffer.line(self.line(p)));
+            }
             if bytes.get(p) == Some(&ends.0) {
                 p += 1;
             }
@@ -359,8 +370,8 @@ impl Text<'_> {
             let mut line = end == self.start(end);
             self.decl(&mut end);
             // A close on a line of its own: the lines before it.
-            while ends.0 == b'{' && self.in_indent(end) {
-                line = true;
+            while self.in_indent(end) {
+                (line, end) = (true, self.start(end));
                 if self.decl(&mut end) != Step::On {
                     break;
                 }
@@ -376,6 +387,25 @@ impl Text<'_> {
             }
             let end = if start <= end { vim_edit::next(self.buffer, end) } else { start };
             return chars(start..end, false);
+        }
+    }
+
+    /// A string where Visual has a selection: `i"` again takes its quotes, `a"` again the next string.
+    fn quote_grown(&self, anchor: usize, head: usize, quote: u8, around: bool, times: usize) -> Option<Taken> {
+        let (from, to) = (anchor.min(head), vim_edit::next(self.buffer, anchor.max(head)));
+        let bytes = self.buffer.text().as_bytes();
+        let quotes = bytes[from..to].iter().filter(|c| **c == quote).count();
+        let within = from > 0 && bytes[from - 1] == quote && bytes.get(to) == Some(&quote);
+        match (quotes, around) {
+            (0, false) if within => chars(from - 1..to + 1, false),
+            (0, _) => self.quote(head, quote, around, times),
+            // Whole strings already: on from them.
+            (n, true) if n % 2 == 0 && anchor < head => {
+                let rest = bytes[to..self.end(head)].iter().position(|c| *c == quote)?;
+                let next = self.quote(to + rest, quote, true, 1)?.region.range;
+                chars(from..next.end.max(to), false)
+            }
+            _ => None,
         }
     }
 
@@ -431,7 +461,7 @@ impl Text<'_> {
         times: usize,
     ) -> Option<[usize; 2]> {
         let last = self.last;
-        let blank = |n: usize| self.buffer.line(n).bytes().all(|c| c == b' ' || c == b'\t');
+        let blank = |n: usize| vim_edit::blanks(self.buffer.line(n)) == self.buffer.line(n).len();
         // A form feed starts one.
         let edge = |n: usize| blank(n) || self.buffer.line(n).starts_with('\u{c}');
         let more = |from: usize| {

@@ -1383,7 +1383,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   `p` / `P` put back what was taken last, after or before the caret, or over Visual's selection. `y` copies to the
   clipboard too, as ⌘C does; `d`, `c` and `x` leave it alone. `u` undoes, ⌃R redoes. Unlike vim, Visual never takes a line's break by
   `$` or `l`. After `d c y`, or in Visual, `i` (inside) or `a` (around) and a name take a text object: `w W` (a word), `( [ { <` or `b B`
-  (a bracket's text; outside any, the next), `" ' `` ` `` (a string on the line), `p` (a paragraph): `ciw`, `di(`, `yap`; in Visual again, more (`vipip`).
+  (a bracket's text; outside any, the next), `"`, `'`, `` ` `` (a string on the line), `p` (a paragraph): `ciw`, `di(`, `yap`; in Visual again, more (`vipip`).
   Sentences, tags and `.`: not yet.
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture. With `editor` on, no Edit where you type in place; a diff's

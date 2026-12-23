@@ -78,7 +78,7 @@ pub fn lines(buffer: &Buffer, a: usize, b: usize) -> Region {
 }
 
 /// Where line `line`'s text ends, before its break.
-fn line_end(buffer: &Buffer, line: usize) -> usize {
+pub(crate) fn line_end(buffer: &Buffer, line: usize) -> usize {
     buffer.line_start(line) + buffer.line(line).len()
 }
 

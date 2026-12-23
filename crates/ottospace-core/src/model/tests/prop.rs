@@ -129,6 +129,7 @@ const VIM_KEYS: &[&str] = &[
     "i",
     "a",
     "(",
+    "{",
     "\"",
     "A",
     "o",
@@ -159,7 +160,8 @@ const VIM_KEYS: &[&str] = &[
     "ctrl-w",
 ];
 /// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
-const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
+const VIEWER_TEXTS: &[&str] =
+    &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny", "{é} (\"\u{301}x\") \"\"\n  }"];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",

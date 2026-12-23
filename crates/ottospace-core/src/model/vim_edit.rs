@@ -136,7 +136,9 @@ impl Model {
                 let Some(taken) = taken.filter(|taken| !taken.region.range.is_empty()) else { return true };
                 let Region { range, lines } = taken.region;
                 // `vi{` over lines of their own: those lines, so `d` leaves no empty one.
-                let lines = lines || taken.exclusive && buffer.line_start(buffer.line_of(range.start)) == range.start;
+                let pair = matches!(object, vim_object::Object::Pair(..));
+                let lines =
+                    lines || pair && taken.exclusive && buffer.line_start(buffer.line_of(range.start)) == range.start;
                 vim.mode = if lines { Mode::VisualLine } else { Mode::Visual };
                 vim_edit::inclusive(buffer, &Caret::span(range.start, range.end, None))
             }
@@ -719,6 +721,14 @@ mod tests {
             ("x = \"a |b\" + c\n", "d i \"", "x = \"|\" + c\n"),
             ("x = \"a |b\" + c\n", "d a \"", "x = |+ c\n"),
             ("|x = 'a\\'b'\n", "d i '", "x = '|'\n"),
+            ("{|é}\n", "d i {", "{|}\n"),
+            ("\"\u{301}|x\"\n", "d i \"", "\"\u{301}|\"\n"),
+            ("f(\n  |x\n  )\n", "d i (", "f(\n  |)\n"),
+            ("x = |\"\"\n", "v i \" d", "x =| \n"),
+            ("x = \"a|b\" c\n", "v i \" i \" d", "x = | c\n"),
+            ("x = \"a|b\" \"cd\" c\n", "v a \" a \" d", "x = |c\n"),
+            // Of characters, though it ends on an empty line.
+            ("|foo\n\nbar baz\n", "v 2 i w e d", "| baz\n"),
             ("a\n|b\n\nc\n", "d a p", "|c\n"),
             ("a\n|b\n\nc\n", "d i p", "|\nc\n"),
             ("|a\n\nb\n\nc\n", "v i p i p d", "|b\n\nc\n"),
@@ -727,6 +737,12 @@ mod tests {
         ] {
             assert_eq!(after(from, pressed).0, to, "{from:?} {pressed}");
         }
+        // Its time grows with the line, not with its square.
+        let (mut m, id) = opened(&format!("{}{{x}}\n", " ".repeat(1 << 18)), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &["d", "i", "{", "d", "i", "w", "d", "a", "p"]);
+        assert!(start.elapsed().as_secs() < 5);
+        assert_eq!(text(&m, id), "");
         let (mut m, id) = opened("a b\n", true);
         keys(&mut m, &["2", "d", "i"]);
         assert_eq!(m.viewer_pending().as_deref(), Some("2di"));
