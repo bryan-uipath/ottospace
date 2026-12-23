@@ -11641,6 +11641,45 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// ⌘⇧↵ keeps the box's "new worktree": filed, git asked for nothing; the user's start makes it and
+/// the agent runs there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
+    let root = support::temp(&format!("ottospace-e2e-later-worktree-{}", std::process::id()));
+    let (bin, sessions, app) = (root.join("bin"), root.join("sessions"), root.join("repos/app"));
+    fake_agents(&bin, &sessions);
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let settings = json!({"repos": [app], "conversation_view": "terminal"});
+    let home = user_folder("later-worktree", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("later-worktree", &env);
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    // A terminal there: no box waits at an empty place.
+    otto.user_key("escape cmd-d");
+    otto.user_key("cmd-n");
+    let filed = otto.user_key("z o o m cmd-shift-enter");
+    let task = &filed["state"]["tasks"]["list"][0];
+    assert_eq!((&task["fresh"]["repo"], &task["repo"]), (&json!(app), &json!(app)), "{task}");
+    assert!(!home.join("worktrees").exists() && agent_argv(&bin, "claude").is_none(), "it waits");
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("task:{}", task["id"])), 0.3, 0.3));
+    otto.user_start();
+    let made = home.canonicalize().unwrap().join("worktrees/app").to_string_lossy().into_owned();
+    otto.wait_for("the agent, in a new worktree", |_| {
+        agent_argv(&bin, "claude").filter(|argv| argv.first().is_some_and(|dir| dir.starts_with(&made))).map(|_| ())
+    });
+}
+
 /// The owner's canvas: "the new-task box offers a new worktree as the other choice". In a
 /// workspace of a real repository, the user's choice and ↵: git makes a worktree named for the
 /// task, the stand-in agent starts there, and the workspace of one task follows. A branch that is
@@ -19181,6 +19220,34 @@ fn the_new_task_box_page_types_picks_and_starts() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
     check_task_box(true);
+}
+
+/// A new agent's box as the page: no repository picker, its workspace choice still there (it was
+/// drawn only beside that picker).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_agent_box_page_keeps_its_workspace_choice() {
+    let (root, _record, mut env) = native_setup("agent-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("agent-box-page", &env);
+    // A workspace with a pane: an empty one is taken by the task, no choice.
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
+    // Where the + rests: the same twice running.
+    let add = otto.wait_for("the + at rest", |o| {
+        let was = o.control_opt("bar:add")?;
+        std::thread::sleep(Duration::from_millis(100));
+        (o.control_opt("bar:add")? == was).then_some(was)
+    });
+    otto.user_click(at(add, 0.5, 0.5));
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
+    otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
+    let rects = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_rects"].clone();
+    let drawn = otto.wait_for("its agent picker", |o| Some(rects(o)).filter(|r| !r["picker:@"].is_null()));
+    assert!(!drawn["pick:worktree"].is_null() && drawn["picker:>"].is_null(), "{drawn}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn check_task_box(native: bool) {

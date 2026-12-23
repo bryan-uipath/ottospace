@@ -1169,13 +1169,16 @@
       return p;
     };
     if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
+    // Its own workspace, or this one: beside where's, or alone (a new agent's box has no where).
+    const placePick = () => {
+      const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
+      w.lastChild.textContent = "⇄";
+      w.dataset.act = "worktree";
+    };
+    if (t.place && !t.picks.some((p) => p.mark === ">")) placePick();
     for (const p of t.picks) {
       pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.place) {
-        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
-        w.lastChild.textContent = "⇄";
-        w.dataset.act = "worktree";
-      }
+      if (p.mark === ">" && t.place) placePick();
     }
     tools.appendChild(el("span", "sp"));
     if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
