@@ -32,7 +32,7 @@ use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, TaskId};
-use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, View, clean};
+use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, Uses, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
@@ -142,7 +142,8 @@ struct Rows {
     drilled: Option<String>,
 }
 
-type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool);
+/// An item's look, whether it is open, and how many uses its row stands for (`transcript::uses`).
+type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool, usize);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -1360,7 +1361,7 @@ impl Workspace {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
-        let all: Vec<&Item> = transcript.items().collect();
+        let all = ottospace_core::transcript::drawn(transcript.items().collect());
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
         let Some(group) = groups.iter().find(|group| all[group.items.clone()].iter().any(|item| item.id == id)) else {
@@ -1478,7 +1479,7 @@ impl Workspace {
             (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
             _ => false,
         };
-        let all: Vec<&Item> = t.items().filter(mine).collect();
+        let all = ottospace_core::transcript::drawn(t.items().filter(mine).collect());
         // A closed group's rows are not drawn: its head stands for them.
         // A sub-agent's view: its calls as rows (`chat_page::view` decides the same).
         let groups = match &drilled {
@@ -1486,10 +1487,15 @@ impl Workspace {
             None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
         };
         let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
+        // A run of uses of an app pane is one row, at its first.
+        let uses = ottospace_core::transcript::uses(&all);
+        let used = |n: usize| uses.iter().find(|run| run.items.contains(&n));
+        let joined = |n: usize| used(n).map_or(0, |run| run.items.len());
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()
             .enumerate()
             .filter(|(n, _)| in_group(*n).is_none_or(|group| group.open))
+            .filter(|(n, _)| used(*n).is_none_or(|run| run.items.start == *n))
             .map(|(n, i)| (n, *i))
             .unzip();
         let mut heads = groups.iter().peekable();
@@ -1506,8 +1512,10 @@ impl Workspace {
         // As it was: the same look, at its place then. Else not measured.
         let rows: Vec<ottospace_core::shown_rows::Laid> = items
             .iter()
-            .map(|item| {
-                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == (item.look(), opened(item.id)))?;
+            .zip(&at)
+            .map(|(item, n)| {
+                let look = (item.look(), opened(item.id), joined(*n));
+                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == look)?;
                 let b = scroll.bounds_for_item(*at)?;
                 Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
             })
@@ -1547,13 +1555,16 @@ impl Workspace {
             placed.push((
                 item.id,
                 before + children.len() + usize::from(stand.is_none()),
-                (item.look(), opened(item.id)),
+                (item.look(), opened(item.id), joined(*n)),
             ));
             match stand {
                 Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
                 None => {
                     children.push(self.drawer.texts.row(subject, item.id));
-                    children.push(self.chat_item(subject, &key, item, cx));
+                    children.push(match used(*n) {
+                        Some(run) => self.uses_row(subject, item.id, run),
+                        None => self.chat_item(subject, &key, item, cx),
+                    });
                 }
             }
         }
@@ -2069,6 +2080,40 @@ impl Workspace {
                     .into_any_element(),
             },
         }
+    }
+
+    /// A run of the task's uses of an app pane: the robot, the app, what it did there in order
+    /// (what only read is dimmer), the pane; refused, why, in red.
+    fn uses_row(&self, subject: &Subject, id: u64, run: &Uses) -> AnyElement {
+        let text = |part: &str, words: &str| self.picked_text(Some(subject), &format!("{part}:{id}"), words);
+        let refused = run.refused.is_some();
+        let steps = run.steps.iter().enumerate().map(|(n, step)| {
+            let color = if refused || !step.acts { theme::MUTED } else { theme::TEXT };
+            let chip = text(&format!("use-step-{n}"), &step.said()).max_w_full().truncate().px_1p5().rounded(px(4.));
+            chip.border_1().border_color(rgb(theme::BORDER)).text_color(rgb(color))
+        });
+        let robot = if refused { theme::ERROR } else { theme::PRIMARY };
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .child(gpui::svg().path("icons/robot.svg").flex_none().size(px(14.)).text_color(rgb(robot)))
+            .child(
+                text("use-app", &run.app)
+                    .flex_none()
+                    .max_w(gpui::relative(0.4))
+                    .truncate()
+                    .text_color(rgb(theme::TEXT)),
+            )
+            .child(div().flex().flex_1().min_w_0().flex_wrap().gap_1().children(steps))
+            .child(text("use-pane", &format!("pane {}", run.pane)).flex_none());
+        let why = run
+            .refused
+            .as_ref()
+            .map(|why| text("use-why", &format!("Refused: {why}")).pl(px(22.)).text_color(rgb(theme::ERROR)));
+        let row = div().flex().flex_col().gap_1().min_w_0().px_3().text_xs().text_color(rgb(theme::MUTED));
+        row.child(head).children(why).into_any_element()
     }
 
     /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
@@ -4291,7 +4336,7 @@ impl Workspace {
                 card["proof"] = tiles.collect::<Vec<_>>().into();
             }
             // And each group, whether it is open (`transcript::groups`, in the summary's order).
-            let items: Vec<&Item> = chat.transcript.items().collect();
+            let items = ottospace_core::transcript::drawn(chat.transcript.items().collect());
             let open = ottospace_core::transcript::groups(&items, |id| look.is_some_and(|look| look.opened(id)));
             if let Some(groups) = transcript["groups"].as_array_mut() {
                 for (group, open) in groups.iter_mut().zip(open) {
@@ -4943,11 +4988,8 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Paused => "Paused.".into(),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
-        // ottospace's own record of what the task did in an app pane (agent mode).
-        Notice::AppUsed { what, app, pane, refused: None } => format!("The task {} {app} (pane {pane}).", what.verb()),
-        Notice::AppUsed { what, app, pane, refused: Some(why) } => {
-            format!("Refused: the task {} {app} (pane {pane}): {why}", what.verb())
-        }
+        // Drawn as a row of its own (`uses_row`), never by these words.
+        Notice::AppUsed { what, app, .. } => format!("The task {} {app}.", what.verb()),
         Notice::Ended { by_user: true, .. } => "Stopped.".into(),
         Notice::Ended { code, signal, replied, .. } => {
             let how = how(*code, *signal).map_or(String::new(), |how| format!(" ({how})"));

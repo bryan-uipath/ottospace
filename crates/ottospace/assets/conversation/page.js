@@ -294,6 +294,20 @@
     return d;
   }
 
+  // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
+  // the pane; refused, why.
+  function uses(r) {
+    const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
+    d.appendChild(icon("robot", "ic"));
+    d.appendChild(el("span", "app", r.app));
+    const steps = el("span", "steps");
+    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+    d.appendChild(steps);
+    d.appendChild(el("span", "pane", "pane " + r.pane));
+    if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
+    return d;
+  }
+
   // A message's images under its words, by place: a thumbnail once read, else its number.
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
@@ -338,6 +352,7 @@
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
+      case "uses": return uses(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
     }

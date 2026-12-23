@@ -23318,6 +23318,8 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         });
         let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
         let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
+        let use_rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["uses"].as_u64();
+        let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
         let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
         assert_eq!(clicked["ok"], true, "{clicked}");
@@ -23348,6 +23350,9 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
         let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
         assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
+        // The click and the typing joined the last read's row (`transcript::uses`).
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(use_rows(&otto), read, "one row for a run of uses");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
