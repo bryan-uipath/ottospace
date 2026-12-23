@@ -518,6 +518,8 @@ mod cef_pages {
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
         waiting: Option<u32>,
+        /// How often its picture was asked for again after `WAIT` with none of its size (`ASKS`).
+        asks: u8,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
@@ -1210,6 +1212,9 @@ mod cef_pages {
                     frame.train = frame.train.max(2);
                     // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
                     frame.waiting = stale.then_some(0);
+                    if !stale {
+                        frame.asks = 0;
+                    }
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1241,6 +1246,8 @@ mod cef_pages {
             return false;
         }
         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+        let (seq, skipped) = (frame.seq, frame.skipped);
+        crate::chat_trace::mark("cef_skip", || serde_json::json!({ "seq": seq, "skipped": skipped }));
         let wait = frame.chat.then(|| {
             (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
             hold(frame.begun, REFRESH)
@@ -2419,6 +2426,9 @@ mod cef_pages {
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+    /// The most times a page on show with no picture of its size is asked for one again, `WAIT`
+    /// apart (10 s): a renderer slower than one `WAIT` (a loaded Mac) left it undrawn for good.
+    const ASKS: u8 = 20;
     /// The least time between a change's begin frame and the last, in seconds: a burst is one.
     const GAP: f64 = 0.004;
 
@@ -2434,7 +2444,7 @@ mod cef_pages {
     fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
-        f.waiting = Some(0);
+        (f.waiting, f.asks) = (Some(0), 0);
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2479,6 +2489,16 @@ mod cef_pages {
     fn pace(page: &Page) -> Option<f64> {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
+        let owed = frame.laid && !page.hidden && frame.stopped.is_none() && (frame.skipped > 0 || !frame.fits());
+        if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
+            (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
+            let asks = frame.asks;
+            crate::chat_trace::mark("cef_ask", || serde_json::json!({ "asks": asks }));
+            drop(frame);
+            resync(&host);
+            host.invalidate(PaintElementType::default());
+            frame = page.frame.borrow_mut();
+        }
         let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
@@ -3658,6 +3678,7 @@ mod cef_pages {
             begun: None,
             sent: None,
             waiting: None,
+            asks: 0,
             laid: false,
             stopped: None,
             guard: Guard {
