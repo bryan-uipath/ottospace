@@ -1076,7 +1076,9 @@ written a second after a change and at quit, readable by you alone.
   keeps them as they were; one in which you did adds what it printed below a second divider.
 - **Comments** on files and diffs come back with their workspace, sent or not, with the agent's answers and yours to a
   pull request's threads not posted, each on its lines where they are now (`outdated` if they are gone). Quitting asks
-  of none of them. A session's that is no task's is not kept: that one it asks of. Start Fresh forgets them.
+  of none of them. Not kept, so asked of: a session's that is no
+  task's, those past 1 MB in all (one on a whole log), a pull request's while its review may be on GitHub already.
+  Start Fresh forgets them.
 - **The Settings tab** (Open Settings) is kept as a mark on its pane, never as a command and with
   none of its screen. It comes back running your editor on `settings.json` again, built as ⌘,
   builds it from `$VISUAL` or `$EDITOR` now; ⌘, brings it forward. An editor that is gone exits

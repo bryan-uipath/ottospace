@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::marks::{self, Extra, PaneRecord, RecordKind, TabRecord, Target};
-use crate::model::kept_comments::{SavedComment, SavedReply, readable};
+use crate::model::kept_comments::{SavedComment, SavedReply, number};
 use crate::model::{Effect, HOME_TAB, Kind, Model, Owner, PaneId, Section, Space};
 use crate::sidebar;
 use crate::talk::{self, Talk};
@@ -75,7 +75,7 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cameras: Vec<SavedCamera>,
     /// The last comment's number: an agent may still answer one by it, so none is given twice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "number")]
     pub last_comment: Option<u32>,
     #[serde(flatten)]
     pub extra: Extra,
@@ -143,9 +143,9 @@ pub struct SavedSpace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<u32>,
     /// Its comments on files and diffs, and its answers to a pull request's threads not posted.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::tasks::valid_each")]
     pub comments: Vec<SavedComment>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "readable")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::tasks::valid_each")]
     pub replies: Vec<SavedReply>,
 }
 
@@ -430,6 +430,7 @@ impl Model {
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
+        let fit = self.comments_that_fit();
         let kept = |space: &Space| {
             let (kind, task, book) = match &space.of {
                 Owner::Home => ("workspace", None, None),
@@ -451,7 +452,7 @@ impl Model {
             let kept = self.canvases.get(&space.of);
             let canvas = kept.map(|(cam, _)| [cam.scale, cam.center[0], cam.center[1]]);
             let canvas_tiles = kept.map(|(_, tabs)| tabs.len());
-            let (comments, replies) = self.saved_comments(&space.of);
+            let (comments, replies) = self.saved_comments(&space.of, &fit);
             let saved = SavedSpace {
                 kind: kind.into(),
                 task,
@@ -640,15 +641,7 @@ impl Model {
             let held = layout.tabs.iter_mut().flat_map(|saved| saved.tab.panes.iter_mut()).rev();
             match held.into_iter().find(|pane| pane.extra.contains_key("history")) {
                 Some(pane) => drop(pane.extra.remove("history")),
-                None => {
-                    // Comments alone are over it: the last go.
-                    if layout.tabs.pop().is_none() {
-                        let held = layout.spaces.iter_mut().rfind(|space| !space.comments.is_empty());
-                        if held.is_none_or(|space| space.comments.pop().is_none()) {
-                            break;
-                        }
-                    }
-                }
+                None => drop(layout.tabs.pop()),
             }
         }
         layout.selected = layout.selected.filter(|at| *at < layout.tabs.len());
@@ -827,7 +820,7 @@ impl Model {
         for space in &mut self.spaces {
             space.last = None;
         }
-        self.next_comment = layout.last_comment.unwrap_or(0).min(u32::MAX - 1);
+        self.next_comment = layout.last_comment.unwrap_or(0);
         for (of, saved) in owners.iter().zip(&layout.spaces) {
             self.restore_comments(of, &saved.comments, &saved.replies);
             let live = |id: &TaskId| self.tasks.live(*id).is_some();
@@ -1109,7 +1102,7 @@ mod tests {
         let space = m.space().clone();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let place = m.comment_place(m.focused.unwrap_or_default()).unwrap();
-        let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abc".into() };
+        let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
         let spot = Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]) };
         let one = |id: u32, to, said: &[&str]| crate::model::diff_comments::DiffComment {
             id,
@@ -1142,7 +1135,7 @@ mod tests {
         assert!(asks(&m));
         // What this build could not have written, or cannot read, is left out; the layout stands.
         for (from, to) in [
-            (r#""slug": "o/notes""#, r#""slug": "--web/x""#),
+            (r#""slug": "o/notes""#, r#""slug": "../x""#),
             (r#""to": "agent""#, r#""to": "me""#),
             (r#""sent": 2"#, r#""sent": 9"#),
             (r#""sent": 2"#, r#""sent": "two""#),
@@ -1152,6 +1145,57 @@ mod tests {
             let (back, _) = restored(&m, file, &[], false);
             assert!(back.diff_comments.len() < 3 && back.tabs.len() == m.tabs.len(), "{to}");
         }
+        let mut file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let at = file["spaces"].as_array().unwrap().iter().position(|space| space["comments"].is_array()).unwrap();
+        let twice = file["spaces"][at]["replies"][0].clone();
+        file["spaces"][at]["replies"].as_array_mut().unwrap().push(twice);
+        let (back, _) = restored(&m, parse(&file.to_string()).unwrap(), &[], false);
+        assert_eq!(back.pr_replies.len(), 1, "one a thread");
+        file["spaces"][at]["comments"][0]["rows"] = serde_json::json!([u32::MAX, u32::MAX]);
+        file["spaces"][at]["comments"][1]["id"] = u32::MAX.into();
+        file["spaces"][at]["replies"] = serde_json::Value::Null;
+        file["last_comment"] = u32::MAX.into();
+        let (back, _) = restored(&m, parse(&file.to_string()).unwrap(), &[], false);
+        assert_eq!((back.diff_comments.len(), back.pr_replies.len(), back.next_comment), (1, 0, 6));
+        assert_eq!(back.tabs.len(), m.tabs.len());
+    }
+
+    /// One too big for the file, and those of a review that may be on GitHub: not kept, no tab
+    /// lost for them, and a quit asks.
+    #[test]
+    fn a_comment_the_file_does_not_keep_is_asked_about_at_a_quit() {
+        use crate::model::diff_comments::DiffComment;
+        use crate::model::pr_comments::Of;
+        use crate::model::pr_post::{Left, Spot, Submission};
+        use crate::model::threads::Audience;
+        let mut m = workspace();
+        m.update(Action::SelectTab { index: 0 });
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        m.update(Action::LayoutSaved { on: true }.sent_by(Origin::System));
+        let place = m.comment_place(m.focused.unwrap_or_default()).unwrap();
+        let one = |id: u32, quote: String| DiffComment {
+            id,
+            to: Audience::Me,
+            said: vec!["look".into()],
+            quote: vec![quote],
+            ..place.clone()
+        };
+        let kept = |m: &Model| -> Vec<u32> {
+            let file = m.layout_file(&[], &[], 0);
+            assert!(write(&file).len() <= MAX_FILE_BYTES && file.tabs.len() == m.tabs.len() - 1);
+            file.spaces.iter().flat_map(|space| space.comments.iter().map(|c| c.id)).collect()
+        };
+        m.diff_comments = vec![one(1, "\u{1}".repeat(200_000)), one(2, "x".into())];
+        assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 1));
+        m.diff_comments.remove(0);
+        assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 0));
+        let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
+        let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None });
+        m.diff_comments.push(DiffComment { spot, to: Audience::Pr, ..one(3, "y".into()) });
+        assert_eq!((kept(&m), m.comments_lost().len()), (vec![2, 3], 0));
+        let submission = Submission { of, fresh: Vec::new(), replies: Vec::new(), stays: Vec::new() };
+        m.review_left = vec![Left { review: "R".into(), submission }];
+        assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 1));
     }
 
     #[test]

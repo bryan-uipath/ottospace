@@ -7102,6 +7102,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) layout_kept: bool,
     /// The shell writes that file (`Action::LayoutSaved`).
+    #[serde(skip)]
     pub(crate) layout_saved: bool,
     /// The meeting timeline. Not in the state: its text is other people's (`calendar_snapshot`).
     #[serde(skip)]

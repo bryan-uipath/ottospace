@@ -12,6 +12,8 @@ impl Workspace {
     /// ⌘Q, Quit in the menu or the window's close button: the core quits, or asks if a terminal
     /// runs something.
     pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Written first: what it does not keep is asked about.
+        self.store_layout(true);
         let running = self.running();
         self.dispatch(Action::QuitAsked { running }, self.input, window, cx);
         // Asked from the menu while minimised or behind: the question must be seen. Not in a
