@@ -31221,7 +31221,7 @@ fn a_quick_read_holds_its_building_then_lets_go() {
         let lit = city["lit"].as_array().is_some_and(|l| l.len() == 1);
         let after = running("files") == Some(json!(0)) && running("shell") == Some(json!(1));
         let agent = &city["agents"][0];
-        // Its call as the sidebar says it: the shell's glyph at its corner, its line drawn under it.
+        // Its call as the sidebar says it: the shell's icon at its corner, its line drawn under it.
         let call = agent["station"] == json!("shell") && agent["caption"].is_array();
         (after && lit && call && agent["cone"] == json!(true)).then(Instant::now)
     };
@@ -31435,7 +31435,8 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
         // Green and red rows: none for the read, one each for an edit of 2 lines for 1.
         let rows = |n: [u32; 2]| subs.iter().any(|s| s["rows"] == json!(n));
         let placed = subs.len() == 3 && is("files", true) && is("shell", false);
-        (placed && rows([0, 0]) && rows([1, 1])).then_some(())
+        let tools = ["read", "shell", "edit"].iter().all(|tool| subs.iter().any(|s| s["tool"] == json!(tool)));
+        (placed && rows([0, 0]) && rows([1, 1]) && tools).then_some(())
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

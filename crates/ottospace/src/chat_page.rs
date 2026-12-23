@@ -38,10 +38,27 @@ mod task_box;
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
+        .replace("{{TOOL_ICONS}}", &tool_icons())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
         .replace("{{NONCE}}", nonce)
+}
+
+/// The app's tool icons (`assets/icons/tool-*.svg`) as the page's symbols, each by the page's name for it.
+pub(crate) fn tool_icons() -> String {
+    let named = |tool: &'static str| match tool {
+        "agents" => "agent",
+        "skills" => "skill",
+        tool => tool,
+    };
+    let symbol = |tool| {
+        let svg = gpui::AssetSource::load(&crate::Assets, &crate::dial::tool_icon(tool)).ok()??;
+        let svg = std::str::from_utf8(&svg).ok()?.replace("#000", "currentColor");
+        let drawn = svg.split_once('>')?.1.trim_end().strip_suffix("</svg>")?;
+        Some(format!(r#"<symbol id="i-{}" viewBox="0 0 16 16">{drawn}</symbol>"#, named(tool)))
+    };
+    crate::dial::tools().filter_map(symbol).collect()
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.

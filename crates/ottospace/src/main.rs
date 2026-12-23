@@ -631,6 +631,18 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
+            "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
+            "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
+            "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
+            "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
+            "icons/tool-mcp.svg" => Some(include_bytes!("../assets/icons/tool-mcp.svg")),
+            "icons/tool-apps.svg" => Some(include_bytes!("../assets/icons/tool-apps.svg")),
+            "icons/tool-agents.svg" => Some(include_bytes!("../assets/icons/tool-agents.svg")),
+            "icons/tool-skills.svg" => Some(include_bytes!("../assets/icons/tool-skills.svg")),
+            "icons/tool-memory.svg" => Some(include_bytes!("../assets/icons/tool-memory.svg")),
+            "icons/tool-hooks.svg" => Some(include_bytes!("../assets/icons/tool-hooks.svg")),
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),

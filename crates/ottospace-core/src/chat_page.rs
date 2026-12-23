@@ -7,7 +7,7 @@ use crate::model::start_picks::StartPick;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::activity::Station;
+use crate::activity::{FileAct, Station};
 use crate::gist::{self, Gist, Kind};
 use crate::transcript::{self, Call, Entry, Item, NoteKind, Notice, Status, Transcript, clean};
 
@@ -642,13 +642,15 @@ fn answer(id: u64, verdict: Verdict, tool: &str, label: &str, said: &transcript:
 fn tool_icon(tool: &str) -> Icon {
     match tool {
         "Bash" | "PowerShell" | "BashOutput" | "KillShell" => Icon::Shell,
-        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => Icon::Edit,
-        "Read" | "NotebookRead" | "LS" => Icon::Read,
-        "Grep" | "Glob" => Icon::Search,
         "WebFetch" | "WebSearch" => Icon::Web,
         "Task" | "Agent" => Icon::Agent,
         "Skill" => Icon::Skill,
-        _ => Icon::Tool,
+        _ => match FileAct::of(tool) {
+            Some(FileAct::Read) => Icon::Read,
+            Some(FileAct::Edit) => Icon::Edit,
+            Some(FileAct::Search) => Icon::Search,
+            None => Icon::Tool,
+        },
     }
 }
 
@@ -2105,6 +2107,8 @@ pub enum DotLit {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StatusLine {
     pub icon: Station,
+    /// What its running call does, on files: its icon then.
+    pub act: Option<FileAct>,
     pub tone: Tone,
     pub text: String,
     pub time: Option<String>,
@@ -2193,8 +2197,9 @@ pub fn readout(t: &Transcript, now: u64, ended: Option<crate::activity::Ended>) 
         HeadState::Fail | HeadState::Idle => (last, Tone::Idle, now_line.unwrap_or_else(|| "Idle".into()), None),
     };
     let key = format!("{}:{}", serde_json::json!(state).as_str().unwrap_or_default(), icon.id());
+    let act = t.calling_act().filter(|_| state == HeadState::Run && calling.is_some());
     let context = dial.context.zip(dial.ring.clone()).map(|(used, tip)| ContextBar { used, level: dial.level, tip });
-    Readout { state, dots: dots.to_vec(), status: StatusLine { icon, tone, text, time, key }, spent, context }
+    Readout { state, dots: dots.to_vec(), status: StatusLine { icon, act, tone, text, time, key }, spent, context }
 }
 
 /// A header control the page may name: a button on show, Chat | Terminal, the drawer's arrows, the
@@ -4054,6 +4059,7 @@ mod tests {
         t.started(false);
         t.fold(Event::TurnStarted, 0);
         call_at(&mut t, "a", "Read", Station::Files, "src/a.rs", 1_000);
+        assert_eq!(readout(&t, 1_500, None).status.act, Some(FileAct::Read));
         t.fold(end("a", false), 2_000);
         call_at(&mut t, "b", "Bash", Station::Shell, "cargo", 3_000);
         let r = readout(&t, 11_000, None);
@@ -4064,7 +4070,7 @@ mod tests {
             (s.icon, s.tone, s.text.as_str(), s.time.as_deref()),
             (Station::Shell, Tone::Run, "Shell · cargo", Some("0:08"))
         );
-        assert_eq!(s.key, "run:shell");
+        assert_eq!((s.key.as_str(), s.act), ("run:shell", None));
         assert_eq!(r.dots[4].tip, "Shell · 1 call");
         // Its next tick says another time under the same key: no turn of the line.
         assert_eq!(readout(&t, 12_000, None).status.key, "run:shell");
