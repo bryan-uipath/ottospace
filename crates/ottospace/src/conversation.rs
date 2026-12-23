@@ -2890,7 +2890,9 @@ impl Workspace {
                 .hover(|s| s.underline())
                 .child("Wake now")
                 .child(self.controls.mark("talk:offer-wake"))
-                .on_click(cx.listener(|this, _, window, cx| this.dispatch(Action::TalkWake, this.input, window, cx)))
+                .on_click(
+                    cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkWake, this.input, window, cx))),
+                )
         });
         let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
