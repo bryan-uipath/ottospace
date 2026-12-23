@@ -321,6 +321,8 @@ mod tests {
 
     #[test]
     fn each_mode_has_its_own_accent() {
+        // By value, as above.
+        let accent = |mode| Theme::DARK.hex(accent(mode));
         assert_ne!(accent(Mode::Normal), accent(Mode::App));
         assert_ne!(accent(Mode::Normal), accent(Mode::Pick));
         assert_ne!(accent(Mode::App), accent(Mode::Pick));
