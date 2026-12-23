@@ -8,8 +8,8 @@ trust the ratios and counts.
 | Found | Fix |
 |---|---|
 | A running shell or network call, a mood or a radar redraws the whole window every refresh, for as long as it lasts; only the pulse is throttled (66 ms) | Loops move to Core Animation layers over the Metal one: no app frames |
-| Each agent, lit file and sub-agent is found by a scan of every file, each frame, on the UI thread | An index in `Atlas`: 19 µs → 0.4 µs a lookup at 10,000 files, 1,100 µs → 0.5 µs at 100,000 |
-| A file call reads the checkout twice (`git ls-files` and a stat of every file), as it starts and as it ends | Once, as it ends; or as it starts on a file the plan has not |
+| Each agent, lit file and sub-agent was found by a scan of every file, each frame, on the UI thread | Done (#1467), an index in `Atlas`: 27 µs → 1.9 µs a lookup at 10,000 files, 409 µs → 0.5 µs at 100,000 |
+| A file call reads the checkout twice (`git ls-files` and a stat of every file), as it starts and as it ends | Kept: the first is what shows an edit already over, or a sub-agent's, whose end is never told. It is off the UI thread |
 | A new layer (`city_layer`) reads the checkout again | Computed at layout from the counts already read |
 
 ## Agents' motion
@@ -34,7 +34,7 @@ trust the ratios and counts.
 
 A standing "Allow local tour" button asks for a permission nobody wants yet. Consent stays, the button goes: an
 agent that calls `city_focus` puts one offer on that city ("An agent wants to show you something", Show, ×).
-Show grants it and plays that request. × keeps later requests quiet on that pane.
+Show grants it and plays that request. × keeps later requests quiet on that pane for 10 minutes.
 
 ## In a file, and zoom
 
@@ -80,7 +80,7 @@ Recommended: Opus's, with Fable's rule that what has settled is what is uncommit
 
 ## Order
 
-1. Index and fewer reads.
+1. An index (#1467, done).
 2. Controls as icons; the tour as an offer; follow's faults.
 3. Agents' motion on Core Animation.
 4. Layers.
