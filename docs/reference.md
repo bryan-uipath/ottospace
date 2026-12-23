@@ -1910,6 +1910,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the
@@ -2266,8 +2267,8 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
-Choose **Allow local tour** on a dedicated city to let a local client frame a file or folder.
-A task agent can only guide a city in its workspace. **End tour** restores the prior view.
+An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
+guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
@@ -2392,7 +2393,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
   (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
   a new pane (⌘D's terminal, ⌘B's page, the picker's) opens above the city and keeps the task’s width.
-  **Follow terminal** frames the focused terminal’s shell directory within that checkout.
+  **Follow** (the crosshair at its corner) frames the focused terminal’s shell directory within that checkout,
+  or the last terminal's while another kind of pane has the keyboard. A folder the city has not frames the nearest above it.
   Return to the root to zoom out. Moving the camera or clicking the button again stops following.
   One dedicated city follows at a time.
 - While Go to lists a checkout's files, its city on show lights the best matches, the
@@ -2525,7 +2527,7 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | Event | Fields |
 |---|---|
 | `start` | `pid`, `version`, `commit`, `hosting`, `displays` (`count`, `sizes`) |
-| `quit` | `hosted`: windows given back |
+| `quit` | `hosted`: windows given back; `relaunch`: the app opens again after it |
 | `displays` | The displays changed (one plugged in or taken away): `count`, `sizes` in points |
 | `window_display` | The window is on another display: its number and size |
 | `window_state` | macOS says the window shows (`visible`, 1 or 0) or it has the keyboard (`key`, 1 or 0): written when either changes |
