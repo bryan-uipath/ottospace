@@ -316,6 +316,8 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `viewers[n].styled`: each coloured run of a viewer's lines on show (`row`, bytes
     `from` and `to` in it, never its text; `token`: `keyword`, `string`, `function` and the rest).
     Null outside a test run.
+  - State field `counts.native_chats`: frames that drew a conversation natively: none while Chromium
+    runs (its page's cover instead). Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
@@ -553,7 +555,9 @@ Design note: `docs/ai/attention/plan.md`.
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
   unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
-  (`pane`, null the drawer's; `stop`: `webrtc` or `crashed`; `reload`; `end`), never its address.
+  (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
+- `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page is not opened while
+  it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
 - `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
   animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
