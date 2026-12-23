@@ -15301,7 +15301,7 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     assert_eq!(cut["expanded"], false);
     assert!(stdin().contains(r#""text":"hi\nyo""#), "{}", stdin());
     // A key counts once the page drew the card, after it is in the state.
-    otto.wait_for("the cut card drawn", |o| o.control_opt("talk:chat-show-all"));
+    otto.wait_for("the cut card drawn", page_card_of);
     otto.user_key("a");
     assert!(!stdin().contains(r#""behavior":"allow""#), "a cut request is not allowed unseen");
     otto.user_key("s");
