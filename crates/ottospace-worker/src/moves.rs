@@ -4,7 +4,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -13,7 +13,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ottospace_core::clone::GIT_PLACES;
 use ottospace_core::paths::inside;
+use ottospace_core::repos::{branch_for, git_said};
+use ottospace_core::review::commit_id;
 use ottospace_link::msg::{JobId, MAX_PACK, Work};
+use ottospace_worker_core::jobs::Spec;
 
 /// The most commits an `Offer` may name.
 pub(crate) const MOST: usize = 256;
@@ -22,9 +25,34 @@ const WITHIN: Duration = Duration::from_secs(300);
 /// Where moved tasks work, inside their shared folder: its policy's file check holds as it is.
 const PLACE: &str = ".ottospace/worktrees";
 
-/// A pack on its way from a main, one at a time: a new `Offer` replaces it.
-pub(crate) struct Incoming {
+/// The most files a moved checkout may hold, and their bytes: a small pack can unfold to a full disk.
+const MOST_FILES: usize = 1_000_000;
+const MOST_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+/// The most of git's output read: a size a line of `MOST_FILES`.
+const MOST_SAID: u64 = 16 * 1024 * 1024;
+
+/// A main's move, one at a time. `n`: this move's number: what a thread says of an older one is dropped.
+/// `path`: the shared folder its commits were asked of; the pack lands there alone.
+pub(crate) struct Move {
+    pub(crate) n: u64,
     pub(crate) job: JobId,
+    pub(crate) path: String,
+    pub(crate) stage: Stage,
+}
+
+pub(crate) enum Stage {
+    /// git is asked which commits are here.
+    Asking(Incoming),
+    Coming(Incoming),
+    /// `stopped`: Stop came meanwhile; it never starts.
+    Landing {
+        spec: Box<Spec>,
+        stopped: bool,
+    },
+}
+
+/// A pack on its way, in parts.
+pub(crate) struct Incoming {
     file: File,
     next: u32,
     size: u64,
@@ -33,12 +61,12 @@ pub(crate) struct Incoming {
 
 impl Incoming {
     /// `at`: the main's own file in the worker's home, unlinked at once where the system lets it be.
-    pub(crate) fn new(job: JobId, at: &Path) -> std::io::Result<Self> {
+    pub(crate) fn new(at: &Path) -> std::io::Result<Self> {
         let _ = std::fs::remove_file(at);
         let file = crate::home::private().read(true).write(true).create_new(true).open(at)?;
         #[cfg(unix)]
         std::fs::remove_file(at)?;
-        Ok(Self { job, file, next: 0, size: 0, whole: false })
+        Ok(Self { file, next: 0, size: 0, whole: false })
     }
 
     /// Part `n`, in order: false for one out of turn, after the last, or past `MAX_PACK`.
@@ -60,21 +88,41 @@ impl Incoming {
     }
 }
 
-/// A commit's name as git writes it whole: never an option or another revision.
-pub(crate) fn is_commit(id: &str) -> bool {
-    matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn git(dir: &Path) -> Command {
+/// `git -C <dir>` that runs no program of the repository's: no hook, no monitor, and none of `filters`
+/// (drivers its config names, which the moved files' `.gitattributes` could pick).
+fn git(dir: &Path, filters: &[String]) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir);
-    for setting in ["core.hooksPath=/dev/null", "core.fsmonitor=false", "gc.auto=0", "maintenance.auto=false"] {
-        command.args(["-c", setting]);
-    }
     GIT_PLACES.iter().for_each(|name| drop(command.env_remove(name)));
-    // LFS objects stay on the Mac: their pointers are written, none fetched.
-    command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_LFS_SKIP_SMUDGE", "1").env("GIT_NO_LAZY_FETCH", "1");
+    let mut settings: Vec<(String, &str)> = [
+        ("core.hooksPath", "/dev/null"),
+        ("core.fsmonitor", "false"),
+        ("gc.auto", "0"),
+        ("maintenance.auto", "false"),
+        ("submodule.recurse", "false"),
+    ]
+    .map(|(key, value)| (key.to_string(), value))
+    .to_vec();
+    for name in filters {
+        let set = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+        settings.extend(set.map(|(key, value)| (format!("filter.{name}.{key}"), value)));
+    }
+    // By the environment, not `-c`: a driver's name may hold a `=`.
+    command.env("GIT_CONFIG_COUNT", settings.len().to_string());
+    for (n, (key, value)) in settings.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{n}"), key).env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    command.env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1");
     command
+}
+
+/// The filter drivers the config names, `filter.<name>.<key>` each.
+fn filters(dir: &Path) -> Result<Vec<String>, String> {
+    let mut command = git(dir, &[]);
+    command.args(["config", "-z", "--name-only", "--list"]);
+    let all = run(command, Stdio::null(), None)?;
+    let names = all.split('\0').filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0.to_string()));
+    Ok(names.collect::<std::collections::BTreeSet<_>>().into_iter().collect())
 }
 
 /// `command`'s output, its stdin `input`; `Err`: the end of what it said, failed or late.
@@ -94,7 +142,8 @@ fn run(mut command: Command, input: Stdio, text: Option<String>) -> Result<Strin
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut out = Vec::new();
-            let _ = pipe.map(|mut pipe| pipe.read_to_end(&mut out));
+            // Past the most, the pipe closes: git ends, failed.
+            let _ = pipe.map(|pipe| pipe.take(MOST_SAID).read_to_end(&mut out));
             tx.send(String::from_utf8_lossy(&out).into_owned())
         });
         rx
@@ -106,13 +155,7 @@ fn run(mut command: Command, input: Stdio, text: Option<String>) -> Result<Strin
         match child.try_wait().map_err(|e| format!("git: {e}"))? {
             Some(status) => break status,
             None if start.elapsed() > WITHIN => {
-                #[cfg(unix)]
-                // SAFETY: its own group, its leader not yet reaped.
-                unsafe {
-                    libc::killpg(child.id() as i32, libc::SIGKILL)
-                };
-                let _ = child.kill();
-                let _ = child.wait();
+                crate::clone::end(&mut child);
                 return Err("git took longer than 5 minutes".into());
             }
             None => std::thread::sleep(Duration::from_millis(20)),
@@ -122,108 +165,144 @@ fn run(mut command: Command, input: Stdio, text: Option<String>) -> Result<Strin
     if status.success() {
         return Ok(out.recv_timeout(last).unwrap_or_default());
     }
-    let said = err.recv_timeout(last).unwrap_or_default();
-    Err(said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("git failed").trim().to_string())
+    Err(git_said(&err.recv_timeout(last).unwrap_or_default()))
 }
 
 fn ask(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = git(dir);
+    ask_past(dir, &[], args)
+}
+
+fn ask_past(dir: &Path, filters: &[String], args: &[&str]) -> Result<String, String> {
+    let mut command = git(dir, filters);
     command.args(args);
     run(command, Stdio::null(), None).map(|out| out.trim().to_string())
 }
 
-/// Which of `commits` the repository at `folder` has. `Err`: it is no repository's top folder.
-pub(crate) fn has(folder: &Path, commits: &[String]) -> Result<Vec<String>, String> {
-    // Of a folder inside a repository, the work would land beside what is shared.
-    let top =
-        ask(folder, &["rev-parse", "--show-toplevel"]).map_err(|_| "that folder there is not a git repository")?;
-    if crate::paths::real(Path::new(&top)) != crate::paths::real(folder) {
+/// Whether `folder` (canonical) is a repository's own checkout, all of it in there. A folder inside one, or a
+/// linked worktree, keeps its history outside what is shared; a sparse one would hide moved files.
+fn whole(folder: &Path) -> Result<(), String> {
+    let at = |what: &str| {
+        let said = ask(folder, &["rev-parse", "--path-format=absolute", what]);
+        said.map(|path| crate::paths::real(Path::new(&path))).map_err(|_| "that folder there is not a git repository")
+    };
+    let here = crate::paths::real(folder);
+    let git = crate::paths::real(&folder.join(".git"));
+    if here.is_none() || at("--show-toplevel")? != here {
         return Err("that folder there is inside a repository, not its top".into());
     }
-    let mut command = git(folder);
+    let objects = crate::paths::real(&folder.join(".git").join("objects"));
+    let within = |path: &Option<String>| match (folder.to_str(), path) {
+        (Some(folder), Some(path)) => inside(folder, path),
+        _ => false,
+    };
+    if at("--git-common-dir")? != git || !within(&git) || !within(&objects) {
+        return Err("that folder there is a worktree of a repository elsewhere".into());
+    }
+    if ask(folder, &["config", "--type=bool", "--get", "core.sparseCheckout"]).is_ok_and(|on| on == "true") {
+        return Err("that repository there is a sparse checkout".into());
+    }
+    Ok(())
+}
+
+/// Which of `commits` the repository at `folder` has: one at least.
+pub(crate) fn has(folder: &Path, commits: &[String]) -> Result<Vec<String>, String> {
+    whole(folder)?;
+    let mut command = git(folder, &[]);
     command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
     let out = run(command, Stdio::null(), Some(commits.join("\n") + "\n"))?;
-    Ok(out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect())
+    let found: Vec<String> = out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect();
+    match found.is_empty() {
+        true => Err("the repository there has none of this one's recent commits: update it there first".into()),
+        false => Ok(found),
+    }
 }
 
-/// The folder `job` works in, from the shared one: a name of the worker's making.
-fn place(job: &JobId, name: &str) -> String {
-    let clean = |text: &str, most: usize| -> String {
-        let kept = text.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' });
-        kept.collect::<String>()
-            .split('-')
-            .filter(|p| !p.is_empty())
-            .collect::<Vec<_>>()
-            .join("-")
-            .chars()
-            .take(most)
-            .collect()
-    };
-    let (name, id) = (clean(name, 40), clean(&job.0, 80));
-    let id: String = id.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
-    format!("{}-{}", if name.is_empty() { "task" } else { name.trim_end_matches('-') }, id.trim_start_matches('-'))
+/// Whether `commit`'s files fit, with half the free disk left.
+fn fits(folder: &Path, commit: &str) -> Result<(), String> {
+    let sizes = ask(folder, &["ls-tree", "-r", "--format=%(objectsize)", commit]);
+    let sizes = sizes.map_err(|_| "its files are too many, or could not be listed")?;
+    // A submodule's is `-`.
+    let bytes = sizes.lines().filter_map(|l| l.trim().parse::<u64>().ok()).fold(0, u64::saturating_add);
+    let (free, _) = crate::run::disk(folder);
+    if sizes.lines().count() > MOST_FILES || bytes > MOST_BYTES.min(free / 2) {
+        return Err("its files are too large for the disk there".into());
+    }
+    Ok(())
 }
 
-/// `pack` landed in the repository at `folder` (canonical) as a worktree at `work.commit`, its changes not
-/// committed there as here. Its folder, from the shared one. The same job again finds what it made.
-pub(crate) fn land(folder: &Path, job: &JobId, work: &Work, pack: File) -> Result<String, String> {
-    if ![&work.commit, &work.head].into_iter().all(|id| is_commit(id)) {
+/// `pack` landed in the repository at `folder` (canonical) as a new branch and worktree, its changes not
+/// committed there as here. Its folder, from the shared one. Never one that was there before.
+pub(crate) fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
+    if !commit_id(&work.commit) || !commit_id(&work.head) {
         return Err("not a commit".into());
     }
-    let name = place(job, &work.name);
-    let parent = folder.join(PLACE);
-    let made = |e: std::io::Error| format!("{}: {e}", parent.display());
-    // The repository's own files may make a part of it a link out of the shared folder: nothing is written
-    // until what is there of it is known to be inside.
+    whole(folder)?;
+    let filters = filters(folder)?;
+    let mut index = git(folder, &[]);
+    index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
+    run(index, Stdio::from(pack), None).map_err(|why| format!("its work did not arrive whole: {why}"))?;
+    // Every object it needs is here, not only those the pack held.
+    for commit in [&work.commit, &work.head] {
+        ask(folder, &["rev-list", "--objects", "--quiet", commit, "--not", "--all"])
+            .map_err(|_| "some of its history is missing there: update that repository first")?;
+    }
+    fits(folder, &work.commit)?;
+    let parent = parent(folder)?;
+    let has_branch =
+        |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
+    let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
+    // Fails if one of that name came meanwhile: what is undone below is only ever made here.
+    ask(folder, &["branch", "--no-track", &branch(&name), &work.commit])?;
+    let rel = format!("{PLACE}/{name}");
+    let made = ask_past(folder, &filters, &["worktree", "add", "--quiet", &rel, &branch(&name)]).and_then(|_| {
+        match work.head == work.commit {
+            true => Ok(String::new()),
+            // As in the checkout it left: its changes not committed, its new files not added.
+            false => ask_past(&parent.join(&name), &filters, &["reset", "--quiet", &work.head]),
+        }
+    });
+    made.inspect_err(|_| discard(folder, &rel)).map(|_| rel)
+}
+
+fn branch(name: &str) -> String {
+    format!("ottospace/{name}")
+}
+
+/// Where `folder`'s worktrees go, made if it is not there. The repository's own files may make a part of it a
+/// link out of the shared folder: then nothing.
+fn parent(folder: &Path) -> Result<PathBuf, String> {
     let mut at = folder.to_path_buf();
     for part in PLACE.split('/') {
         at.push(part);
-        match std::fs::create_dir(&at) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(made(e)),
-            _ => {}
-        }
+        let new = match std::fs::create_dir(&at) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(e) => return Err(format!("{}: {e}", at.display())),
+        };
         if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
             return Err(format!("{} is not a folder", at.display()));
         }
+        // Unseen by the repository's own `git status`.
+        if new && PLACE.ends_with(part) {
+            std::fs::write(at.join(".gitignore"), "*\n").map_err(|e| format!("{}: {e}", at.display()))?;
+        }
     }
-    let real = crate::paths::real(&parent).ok_or("its worktrees' folder cannot be read")?;
-    if !folder.to_str().is_some_and(|folder| inside(folder, &real)) {
-        return Err("its worktrees' folder is outside the shared one".into());
+    match crate::paths::real(&at) {
+        Some(real) if folder.to_str().is_some_and(|folder| inside(folder, &real)) => Ok(at),
+        _ => Err("its worktrees' folder is outside the shared one".into()),
     }
-    let dest = parent.join(&name);
-    let rel = format!("{PLACE}/{name}");
-    if dest.exists() {
-        return Err(format!("{rel} is there already"));
-    }
-    // Unseen by the repository's own `git status`.
-    let ignore = parent.join(".gitignore");
-    if std::fs::symlink_metadata(&ignore).is_err() {
-        std::fs::write(&ignore, "*\n").map_err(made)?;
-    }
-    let mut index = git(folder);
-    index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
-    run(index, Stdio::from(pack), None).map_err(|why| format!("its work did not arrive whole: {why}"))?;
-    // Every object the commit needs is here, not only those the pack held.
-    ask(folder, &["rev-list", "--objects", "--quiet", &work.commit, "--not", "--all"])
-        .map_err(|_| "some of its history is missing there: fetch it there first")?;
-    let branch = format!("ottospace/{name}");
-    let undo = |why: String| {
-        let _ = ask(folder, &["worktree", "remove", "--force", &rel]);
-        let _ = ask(folder, &["branch", "-D", &branch]);
-        why
-    };
-    ask(folder, &["worktree", "add", "--quiet", "--no-track", "-b", &branch, &rel, &work.commit]).map_err(undo)?;
-    if work.head != work.commit {
-        // As in the checkout it left: its changes not committed, its new files not added.
-        ask(&dest, &["reset", "--quiet", &work.head]).map_err(undo)?;
-    }
-    Ok(rel)
+}
+
+/// What `land` made at `rel` in `folder`, taken away: no job began there.
+pub(crate) fn discard(folder: &Path, rel: &str) {
+    let Some(name) = rel.strip_prefix(PLACE).and_then(|rest| rest.strip_prefix('/')) else { return };
+    // Twice forced: a cut-off `worktree add` leaves it locked.
+    let _ = ask(folder, &["worktree", "remove", "--force", "--force", rel]);
+    let _ = ask(folder, &["branch", "-D", &branch(name)]);
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::paths::{Scratch, real};
 
@@ -244,7 +323,7 @@ mod tests {
     }
 
     fn sent(dir: &Path, bytes: &[u8]) -> File {
-        let mut incoming = Incoming::new(JobId("j".into()), &dir.join("p")).unwrap();
+        let mut incoming = Incoming::new(&dir.join("p")).unwrap();
         assert!(incoming.part(0, &STANDARD.encode(bytes), true));
         incoming.pack().unwrap()
     }
@@ -252,7 +331,7 @@ mod tests {
     #[test]
     fn parts_come_in_order_and_end_with_the_last() {
         let (dir, _) = scratch("parts");
-        let new = || Incoming::new(JobId("j".into()), &dir.0.join("p")).unwrap();
+        let new = || Incoming::new(&dir.0.join("p")).unwrap();
         let mut incoming = new();
         assert!(!incoming.part(1, "YQ==", false), "out of turn");
         assert!(!incoming.part(0, "not base64!", false));
@@ -266,24 +345,69 @@ mod tests {
     }
 
     #[test]
-    fn only_whole_commit_names_are_asked_of_git_and_only_a_repositorys_top_takes_work() {
-        assert!(
-            is_commit(&"a1".repeat(20)) && !is_commit("HEAD") && !is_commit("--all") && !is_commit(&"A1".repeat(20))
-        );
+    fn only_a_whole_repository_of_the_same_history_takes_work() {
         let (_dir, app) = scratch("has");
         assert!(has(&app, &[]).unwrap_err().contains("not a git repository"));
         let commit = repo(&app);
         assert_eq!(has(&app, &["0".repeat(40), commit.clone()]).unwrap(), [commit.clone()]);
         std::fs::create_dir(app.join("sub")).unwrap();
-        assert!(has(&app.join("sub"), &[commit]).unwrap_err().contains("not its top"));
+        let asked = [commit];
+        assert!(has(&app.join("sub"), &asked).unwrap_err().contains("not its top"));
+        assert!(has(&app, &["0".repeat(40)]).unwrap_err().contains("none of this one's"));
+        // A linked worktree: its history is outside what is shared.
+        ask(&app, &["worktree", "add", "-q", "--detach", "../linked"]).unwrap();
+        let linked = PathBuf::from(real(&app.join("../linked")).unwrap());
+        assert!(has(&linked, &asked).unwrap_err().contains("elsewhere"));
+        ask(&app, &["config", "core.sparseCheckout", "true"]).unwrap();
+        assert!(has(&app, &asked).unwrap_err().contains("sparse"));
     }
 
+    /// A pack of nothing more: the commit is here.
+    fn empty(dir: &Path, app: &Path) -> File {
+        let mut command = git(app, &[]);
+        command.args(["pack-objects", "--stdout", "-q"]).stdin(Stdio::null());
+        sent(dir, &command.output().unwrap().stdout)
+    }
+
+    fn work(name: &str, commit: &str) -> Work {
+        Work { name: name.into(), commit: commit.into(), head: commit.into() }
+    }
+
+    /// A branch of that name with commits of its own is never taken or removed.
     #[test]
-    fn a_name_is_never_a_path() {
-        let at = |name: &str| place(&JobId("0123-4567-89ab".into()), name);
-        assert_eq!(at("../../Etc/passwd"), "etc-passwd-567-89ab");
-        assert_eq!(at("--"), "task-567-89ab");
-        assert_eq!(place(&JobId("../..".into()), "x"), "x-");
+    fn a_name_is_never_a_path_and_never_anothers() {
+        let (dir, app) = scratch("name");
+        let commit = repo(&app);
+        ask(&app, &["branch", "ottospace/etc-passwd"]).unwrap();
+        let land = || land(&app, &work("../../Etc/passwd", &commit), empty(&dir.0, &app));
+        assert_eq!(land().unwrap(), format!("{PLACE}/etc-passwd-2"));
+        assert_eq!(land().unwrap(), format!("{PLACE}/etc-passwd-3"));
+        discard(&app, &format!("{PLACE}/etc-passwd-3"));
+        let left = ask(&app, &["branch", "--list", "--format=%(refname:short)", "ottospace/*"]).unwrap();
+        assert_eq!(left, "ottospace/etc-passwd\nottospace/etc-passwd-2");
+        assert!(!app.join(PLACE).join("etc-passwd-3").exists());
+    }
+
+    /// The moved files pick a filter the repository's config names, a program of theirs: it never runs.
+    #[cfg(unix)]
+    #[test]
+    fn moved_files_run_no_filter() {
+        let (dir, app) = scratch("filter");
+        repo(&app);
+        let ran = dir.0.join("ran");
+        let script = format!("#!/bin/sh\ntouch {}\ncat\n", ran.display());
+        std::fs::write(app.join("tool.sh"), script).unwrap();
+        std::fs::write(app.join(".gitattributes"), "* filter=a=b.c\n").unwrap();
+        ask(&app, &["add", "-A"]).unwrap();
+        ask(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "b"]).unwrap();
+        let commit = ask(&app, &["rev-parse", "HEAD"]).unwrap();
+        for key in ["clean", "smudge"] {
+            ask(&app, &["config", &format!("filter.a=b.c.{key}"), "sh ./tool.sh"]).unwrap();
+        }
+        ask(&app, &["config", "filter.a=b.c.required", "true"]).unwrap();
+        let head = ask(&app, &["rev-parse", "HEAD^"]).unwrap();
+        land(&app, &Work { name: "x".into(), commit, head }, empty(&dir.0, &app)).unwrap();
+        assert!(!ran.exists(), "a filter ran");
     }
 
     /// Work that is not whole, or a folder of the repository's that leads out: nothing is left behind.
@@ -291,19 +415,16 @@ mod tests {
     fn work_that_cannot_land_leaves_nothing() {
         let (dir, app) = scratch("land");
         let commit = repo(&app);
-        let job = JobId("job-00000001".into());
-        let work = |commit: &str| Work { name: "fix".into(), commit: commit.into(), head: commit.into() };
-        let why = land(&app, &job, &work(&commit), sent(&dir.0, b"junk")).unwrap_err();
+        let why = land(&app, &work("fix", &commit), sent(&dir.0, b"junk")).unwrap_err();
         assert!(why.contains("did not arrive whole"), "{why}");
-        assert!(land(&app, &job, &work("HEAD"), sent(&dir.0, b"")).is_err());
+        assert!(land(&app, &work("fix", "HEAD"), empty(&dir.0, &app)).is_err());
         assert_eq!(ask(&app, &["branch", "--list", "ottospace/*"]).unwrap(), "");
         #[cfg(unix)]
         {
             let out = dir.0.join("out");
             std::fs::create_dir(&out).unwrap();
-            std::fs::remove_dir_all(app.join(".ottospace")).unwrap();
             std::os::unix::fs::symlink(&out, app.join(".ottospace")).unwrap();
-            let why = land(&app, &job, &work(&commit), sent(&dir.0, b"")).unwrap_err();
+            let why = land(&app, &work("fix", &commit), empty(&dir.0, &app)).unwrap_err();
             assert!(why.contains("is not a folder"), "{why}");
             assert!(std::fs::read_dir(&out).unwrap().next().is_none(), "nothing written past the link");
         }

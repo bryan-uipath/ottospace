@@ -328,7 +328,9 @@ A task started here goes on on a worker, its work with it. *Bring back* is the s
   (`Took`). The `Start` names the commit, so a worker starts on whole work or not at all. None in common: refused.
 - **There:** a branch and worktree of its own, `<folder>/.ottospace/worktrees/<name>`: inside the shared folder, so
   the policy's file check holds unchanged, and never over the user's checkout. The folder must allow writing. git
-  runs by a fixed argv, no hooks, every object checked (`index-pack --strict`). Changes not committed here are
+  runs by a fixed argv, no hooks and no filter the repository's config names (the moved files could pick one),
+  every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
+  the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
 - **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
   a session's file stays on the machine that ran it.

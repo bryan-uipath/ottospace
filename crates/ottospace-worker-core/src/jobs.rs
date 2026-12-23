@@ -61,13 +61,9 @@ pub struct Job {
 impl Job {
     /// Where its agent works: the shared folder, or its own worktree in it.
     pub fn cwd(&self) -> String {
-        self.dir.as_ref().map_or_else(
-            || self.path.clone(),
-            |dir| {
-                let sep = std::path::MAIN_SEPARATOR_STR;
-                format!("{}{sep}{}", self.path, dir.replace('/', sep))
-            },
-        )
+        let Some(dir) = &self.dir else { return self.path.clone() };
+        let at = dir.split('/').fold(std::path::PathBuf::from(&self.path), |at, part| at.join(part));
+        at.to_string_lossy().into_owned()
     }
 }
 
