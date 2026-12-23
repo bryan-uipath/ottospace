@@ -1,4 +1,4 @@
-{"write":"home/settings.json","text":"{\"city_synthwave\":true}"}
+{"write":"home/settings.json","text":"{}"}
 {"tree":"repos/app","files":400}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
