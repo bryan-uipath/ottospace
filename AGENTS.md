@@ -118,7 +118,7 @@ Design note: `docs/ai/attention/plan.md`.
   `MAKERS` (a test fails until it has one), and a new rule about the model belongs in `check`. A
   failure prints its seed and the least steps that still fail, as a test: paste it under
   "Regressions" and fix the bug. `OTTOSPACE_PROP_SEED=<n>` runs one sequence again, and
-  `OTTOSPACE_PROP_WORKERS=<n>` caps each property test's threads (every core by default);
+  `OTTOSPACE_PROP_WORKERS=<n>` sets each property test's threads (by default a quarter of the cores, every core in CI);
   `cargo test -p ottospace-core --release -- --ignored random_actions` is the long run.
 - **Outer loop:** `cargo e2e`. Launches the real app and drives it over the control socket
   (`crates/ottospace/tests/e2e.rs`). Use it for anything the core cannot prove: drawing, layout
