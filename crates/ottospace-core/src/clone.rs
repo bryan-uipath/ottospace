@@ -94,6 +94,10 @@ pub fn destination(dir: &str, name: &str) -> Option<String> {
     (dir.starts_with('/') && parts_ok && valid_name(name)).then(|| format!("{}/{name}", dir.trim_end_matches('/')))
 }
 
+/// What would point a clone's git at another repository: never inherited.
+pub const GIT_PLACES: [&str; 5] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"];
+
 /// The prefix of a clone's staging folder: hidden, beside the destination.
 pub const STAGING: &str = ".ottospace-clone-";
 

@@ -570,7 +570,7 @@ impl Workspace {
                     button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
                     button("host-connect", ui::Button::Primary("Connect".into()), Action::HostDo { ask: connect }, cx),
                 ],
-                (None, false) if unfit.is_none() && hosts.connecting.is_none() => {
+                (None, false) if self.model.host_may(&connect) => {
                     let label = if worker.is_some() { "Set up again…" } else { "Connect…" };
                     vec![button("host-ask", ghost_label(label), ask(connect), cx)]
                 }

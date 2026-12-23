@@ -428,7 +428,7 @@ impl Model {
         let provider = |key: &str| self.workers_reach.providers.get(key);
         match ask {
             HostAsk::Connect(id) => {
-                let cloning = self.hosts.cloning.as_ref() == Some(id);
+                let cloning = self.hosts.cloning.as_ref().is_some_and(|at| at.id == id.id);
                 self.hosts.connecting.is_none() && !cloning && self.host_fits(id).is_some()
             }
             HostAsk::Create(key) => {
@@ -541,7 +541,8 @@ impl Model {
         self.hosts.cloning.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
-            && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at != host)
+            // By its id alone: two providers may list the same machine.
+            && self.hosts.connecting.as_ref().is_none_or(|(at, _)| at.id != host.id)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
     }
 
@@ -1500,6 +1501,9 @@ mod tests {
         assert!(m.clone.is_none() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()));
         let may = |m: &Model, ask| m.host_may(&ask);
         assert!(!may(&m, HostAsk::Delete(id.clone())) && !may(&m, HostAsk::Connect(id.clone())), "it would end it");
+        m.hosts.cloning = Some(HostId { provider: "another".into(), ..id.clone() });
+        assert!(!may(&m, HostAsk::Connect(id.clone())), "the same machine, by another provider");
+        m.hosts.cloning = Some(id.clone());
         user(&mut m, open.clone());
         assert_eq!(m.clone, None, "one at a time");
         let done = |result| Action::HostCloned { host: id.clone(), result };

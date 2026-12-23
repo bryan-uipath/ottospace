@@ -141,7 +141,10 @@ impl Machines {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
-            let done = ssh(&provider, &host, &[], CLONE).and_then(|clone| run(clone, ask.as_bytes(), CLONES));
+            // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
+            let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+            let done = ssh(&provider, &host, &alive, CLONE);
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
             let done = done.map(drop).map_err(|why| match why.contains("usage: ottospace-worker") {
                 true => "its worker is an older one: Set up again… first".into(),
                 // Its program's name says nothing here.
@@ -366,10 +369,21 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
+    run_with(command, input, within, most, false)
+}
+
+/// `hold`: its stdin stays open until it ends.
+fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
     let mut child = Group::spawn(command)?;
+    let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
         let input = input.to_vec();
-        std::thread::spawn(move || drop(stdin.write_all(&input)));
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+            if hold {
+                let _ = held.recv();
+            }
+        });
     }
     let read = |pipe: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
@@ -390,6 +404,7 @@ fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Resu
             None => return Err(format!("no answer in {} seconds", within.as_secs())),
         }
     };
+    drop(ended);
     let said = |rx: Receiver<String>| rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
     let out = said(out);
     match status.success() {

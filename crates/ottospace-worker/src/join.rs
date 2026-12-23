@@ -17,7 +17,7 @@ use crate::home::{self, Home, Main};
 use crate::keys::Store;
 
 /// The most folders shared: a hello's (`MAX_ALIASES`).
-const MOST: usize = 64;
+pub(crate) const MOST: usize = 64;
 
 #[derive(Deserialize)]
 struct Join {
@@ -112,7 +112,9 @@ fn share(home: &Home) -> Result<(), String> {
 
 /// One more, just cloned: what the user took out of the policy stays out.
 pub(crate) fn grant(home: &Home, path: String) -> Result<(), String> {
-    let policy = widen(home, vec![path.clone()])?;
+    // Another change may come between its reading and its writing: again.
+    let more = || widen(home, vec![path.clone()]);
+    let policy = more().or_else(|_| more()).or_else(|_| more())?;
     policy.folders.iter().any(|f| f.path == path).then_some(()).ok_or_else(|| "no room in its policy".into())
 }
 
