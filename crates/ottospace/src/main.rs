@@ -2961,11 +2961,11 @@ impl Workspace {
                         let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
                             let file = config::settings_file().map_err(std::io::Error::other);
                             file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
-                        } else if let Some(host) = effects.iter().find_map(|effect| match effect {
-                            Effect::HostSignIn { pane, host } if pane == id => Some(host),
+                        } else if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostSignIn { pane, host, login } if pane == id => Some((host, *login)),
                             _ => None,
                         }) {
-                            self.sign_in_terminal(host, &vars)
+                            self.sign_in_terminal(host, login, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
