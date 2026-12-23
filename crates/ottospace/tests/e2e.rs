@@ -27096,6 +27096,88 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
 }
 
+/// A pull request's review threads (`pr_threads`), from the stand-in gh of `scripts/shots/pr-threads`: on
+/// their lines in its diff, resolved ones folded, outdated ones not there; read only, never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pull_requests_review_threads_show_in_its_diff() {
+    let root = support::temp(&format!("ottospace-e2e-pr-threads-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    // In its own folder: it keeps the head it said beside it.
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/pr-threads/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    let commit = |text: &str| {
+        std::fs::write(app.join("src/store.rs"), text).unwrap();
+        git(&app, &["add", "."]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "made up"]);
+    };
+    let head = "//! A made-up store of notes.\n\npub struct Store {\n";
+    let new = "}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n";
+    let take = "\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n";
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    commit(&format!("{head}    next: u32,\n{new}}}\n"));
+    git(&app, &["checkout", "-q", "-b", "store-take"]);
+    commit(&format!("{head}    pub next: u32,\n{new}{take}}}\n"));
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "editor,pr_threads"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("pr-threads", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-g");
+    let row = otto.wait_for("the changed file", |o| {
+        let bar = o.drawn()["changes_bar"].clone();
+        (bar["branch"] == "read" && bar["rows"][0]["row"].is_array()).then(|| bar["rows"][0]["row"].clone())
+    });
+    otto.user_click(centre(&row));
+    let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
+    let all =
+        otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
+    let mut all: Vec<_> = all.as_array().unwrap().clone();
+    all.sort_by_key(|t| t["rows"][0].as_u64());
+    // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
+    let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
+    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
+    assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
+    let state = otto.wait_for("two insets", |o| {
+        let drawn = o.drawn();
+        (view(&drawn, 2)["insets"].as_array()?.len() == 2).then_some(drawn)
+    });
+    assert!(
+        !state.to_string().contains("already gave away") && !state.to_string().contains("ada-lovelace"),
+        "words in the state"
+    );
+    // Read only: gone to, `r` types nothing and `x` folds it.
+    let reply = otto.user_key("] n r");
+    assert_eq!(reply["state"]["mark_input"], Value::Null);
+    otto.user_key("x");
+    let shut = threads(&otto).as_array().unwrap().iter().filter(|t| t["folded"] == true).count();
+    assert_eq!((shut, threads(&otto).as_array().unwrap().len()), (3, 4));
+    // The two resolved on one line: a chip each, side by side.
+    let chips = otto.wait_for("three chips", |o| {
+        let drawn = o.drawn();
+        let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
+        let chips: Vec<_> = view["threads"]["chips"].as_object()?.values().filter(|c| c.is_array()).map(rect).collect();
+        (chips.len() == 3).then_some(chips)
+    });
+    let twin = |c: &&[f64; 4]| chips.iter().filter(|d| (d[1] - c[1]).abs() < 1.).count() == 2;
+    let of_line: Vec<_> = chips.iter().filter(twin).collect();
+    let [a, b] = of_line[..] else { panic!("{chips:?}") };
+    assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0], "chips over each other: {chips:?}");
+    // A commit not pushed: the lines are no longer those GitHub numbered.
+    commit(&format!("// more\n{head}    pub next: u32,\n{new}{take}}}\n"));
+    otto.wait_for("no threads", |o| (threads(o) == json!([])).then_some(()));
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]

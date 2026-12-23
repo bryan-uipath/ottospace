@@ -1168,7 +1168,7 @@ the way.
   through `/usr/bin/curl`: `https:` only, no redirects (a feed that has moved is not read: a
   toast asks for its final address), only from a host on the internet (looked up once,
   checked, and curl pinned to that address), at most 5 MB, 30 seconds. A proxy set in your
-  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and for a clone you start (From GitHub…), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
+  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads (`pr_threads`) and for a clone you start (From GitHub…), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
   its arguments, and is never shown, logged or put in the state. A read that fails keeps the
   events of the last one, and is tried again 15 seconds later, then 30, doubling up to
   `calendar_refresh_minutes`. Each fetch is in the app's log (`<home>/log`): its try, then its
@@ -1437,6 +1437,10 @@ says so.
   again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones are
   a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
   box they are its draft, and in `compose` as any box text is.
+  With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and
+  `PR #n`: the diff from its base to its pushed head, read with `gh` while it is open and every minute after. One
+  resolved starts folded; one outdated, or on a whole file, is not shown. They are read only: `]n`, `za` and a click work, `r` does not;
+  `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
@@ -1873,6 +1877,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `warm_target` | Experimental | off | Warm Cargo target in new worktrees: A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md) |
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
+| `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Read only: answering and posting come later (design: docs/ai/editor/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: a remote device's say, dictation's commands), the

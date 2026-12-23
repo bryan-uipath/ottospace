@@ -63,6 +63,9 @@ pub struct DiffComment {
     pub lines: Option<[u32; 2]>,
     /// Its rows are no longer in the file as quoted: drawn where they were, said so, as it is sent.
     pub outdated: bool,
+    /// A pull request's thread (`pr_comments`): read only.
+    #[serde(skip)]
+    pub github: Option<super::pr_comments::Remote>,
 }
 
 /// The shell's quote of a viewer's selection (`Effect::CommentQuote`), for the comment written on it.
@@ -167,7 +170,7 @@ impl DiffComment {
 
     /// Another has seen it: who does is fixed.
     pub fn shared(&self) -> bool {
-        self.sent > 0
+        self.sent > 0 || self.github.is_some()
     }
 
     /// The words `was` had that it has not, after its own: unsent, as they were.
@@ -204,7 +207,8 @@ impl Model {
         };
         let Some(space) = self.pane_space(pane) else { return Vec::new() };
         let mut on: Vec<_> = self.diff_comments.iter().filter(|c| c.of(space, path, view)).collect();
-        on.sort_by_key(|c| c.rows);
+        // The user's own before a pull request's on the same rows.
+        on.sort_by_key(|c| (c.rows, c.github.is_some()));
         on
     }
 
@@ -231,12 +235,13 @@ impl Model {
     }
 
     /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
-    /// overlaps. What the foot shows, `c` writes again and `dc` deletes.
+    /// overlaps; the user's own before a pull request's. What the foot shows, `c` writes again and
+    /// `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
         let comments = self.drawn_comments(pane);
-        let exact = comments.iter().find(|c| c.rows == rows);
-        exact.or_else(|| comments.iter().find(|c| overlaps(c.rows, rows))).copied()
+        let on = comments.iter().filter(|c| overlaps(c.rows, rows));
+        on.min_by_key(|c| (c.github.is_some(), c.rows != rows)).copied()
     }
 
     /// The workspace of the tab that holds `pane`.
@@ -305,7 +310,16 @@ impl Model {
     /// `c` over a selection: a field for its comment, the last words of the one it overlaps written
     /// again, or answered once those are sent. By `line`, `gm`'s and the bubble's: on its rows.
     pub(super) fn comment_open(&mut self, id: PaneId, line: bool) -> Vec<Effect> {
-        let old = self.selected_comment(id);
+        let mut old = self.selected_comment(id);
+        // A pull request's: gone to; from there, or over picked rows, a comment of the user's own.
+        if let Some(c) = old.filter(|c| c.github.is_some()) {
+            if line && self.focused_thread(id).map(|on| on.id) != Some(c.id) {
+                let thread = c.id;
+                self.thread_focus(id, thread);
+                return Vec::new();
+            }
+            old = None;
+        }
         if let Some(c) = old.filter(|c| c.sent == c.said.len()) {
             let (thread, mut effects) = (c.id, Vec::new());
             self.thread_act(id, thread, super::threads::ThreadAct::Reply, &mut effects);
@@ -433,61 +447,69 @@ impl Model {
             let id = c.id;
             return self.thread_kept(pane, id);
         }
-        let (Some(rows), Some(path)) = (self.viewers.get(&pane).and_then(Viewer::selected), self.file_path(pane))
-        else {
-            return;
-        };
+        let Some(rows) = self.viewers.get(&pane).and_then(Viewer::selected) else { return };
+        let Some(place) = self.comment_place(pane) else { return };
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         view.select = None;
         self.diff_comments.retain(|c| Some(c.id) != comment);
         if text.is_empty() {
             return;
         }
-        let (diff, base, root) = (view.diff, base(view), view.base.as_ref().map(|base| base.root.clone()));
-        let Some(space) = self.pane_space(pane).cloned() else { return };
         self.next_comment += 1;
         let id = comment.unwrap_or(self.next_comment);
         let quoted = self.comment_quote.take().filter(|q| q.pane == pane && q.rows == rows);
         let (quote, lines) = quoted.map_or((Vec::new(), None), |q| (q.quote, q.lines));
+        self.diff_comments.push(DiffComment { id, rows, said: vec![text.into()], to, quote, lines, ..place });
+        self.thread_kept(pane, id);
+    }
+
+    /// A comment with no rows or words yet, on what viewer `pane` shows.
+    pub(super) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
+        let (view, path) = (self.viewers.get(&pane)?, self.file_path(pane)?);
         // The agent reads it by its place in the checkout.
         let file = std::path::Path::new(&path);
-        let root = root.or_else(|| self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo)));
-        let shown = crate::diff::shown_path(&path, root.as_deref());
-        self.diff_comments.push(DiffComment {
-            id,
-            space,
+        let repo = || self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo));
+        let root = view.base.as_ref().map(|base| base.root.clone()).or_else(repo);
+        Some(DiffComment {
+            id: 0,
+            space: self.pane_space(pane)?.clone(),
+            shown: crate::diff::shown_path(&path, root.as_deref()),
             path,
-            shown,
-            diff,
-            base,
-            rows,
-            said: vec![text.into()],
+            diff: view.diff,
+            base: base(view),
+            rows: [0, 0],
+            said: Vec::new(),
             sent: 0,
-            to,
+            to: Audience::Agent,
             folded: false,
-            quote,
-            lines,
+            quote: Vec::new(),
+            lines: None,
             outdated: false,
-        });
-        self.thread_kept(pane, id);
+            github: None,
+        })
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
     /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        // From the thread in focus: the caret may be on any of its lines.
-        let picked = self.focused_thread(id).map(|c| c.rows[0]).or(self.viewer_on(id));
-        let from = picked.map_or((view.insets.row(view.top), false), |first| (first, true));
-        let mut comments = self.drawn_comments(id);
-        match forward {
-            true => comments.retain(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
-            false => {
-                comments.retain(|c| c.rows[0] < from.0);
-                comments.reverse();
-            }
-        }
-        let to = comments.get((count.max(1) as usize).min(comments.len()).saturating_sub(1));
+        let comments = self.drawn_comments(id);
+        // From the thread in focus, by its place: others may start on its row.
+        let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
+        let (at, picked) = self.viewer_on(id).map_or((view.insets.row(view.top), false), |row| (row, true));
+        let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
+        let before = comments.partition_point(|c| c.rows[0] < at);
+        let count = count.max(1) as usize;
+        let to = match forward {
+            true => comments
+                .get(focused.map_or(next, |on| on + 1)..)
+                .filter(|on| !on.is_empty())
+                .map(|on| on[(count - 1).min(on.len() - 1)]),
+            false => comments
+                .get(..focused.unwrap_or(before))
+                .filter(|on| !on.is_empty())
+                .map(|on| on[on.len().saturating_sub(count)]),
+        };
         let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
         self.thread_focus(id, comment);
         let [lead, _] = self.viewer_clear(id);
@@ -650,10 +672,15 @@ impl Model {
     /// (while discarded, or while one was written).
     pub(crate) fn comments_anchor_all(&self, effects: &mut Vec<Effect>) {
         for (&pane, view) in &self.viewers {
-            if view.selectable() && !self.viewer_comments(pane).is_empty() {
+            if view.selectable() && self.anchors(pane) {
                 effects.push(Effect::CommentsAnchor { pane });
             }
         }
+    }
+
+    /// Viewer `pane` has comments, or a pull request's threads, to find in what it read.
+    pub(super) fn anchors(&self, pane: PaneId) -> bool {
+        !self.viewer_comments(pane).is_empty() || self.viewer_pr_threads(pane).is_some_and(|(_, all)| !all.is_empty())
     }
 
     /// Viewer `pane` read again with no rows (a diff now empty): its comments' rows are gone.
@@ -664,7 +691,7 @@ impl Model {
         }
     }
 
-    fn file_path(&self, pane: PaneId) -> Option<String> {
+    pub(super) fn file_path(&self, pane: PaneId) -> Option<String> {
         match &self.pane(pane)?.kind {
             Kind::File { path } => Some(path.clone()),
             _ => None,
