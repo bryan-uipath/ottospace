@@ -188,7 +188,7 @@ pub(crate) fn fires(pattern: &str, now: u64) -> Result<(Option<u64>, Option<u64>
 }
 
 /// A file's SHA-256, hex: what arming records. A run may edit its own file, so no weaker hash.
-fn hash(text: &str) -> String {
+pub fn hash(text: &str) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }

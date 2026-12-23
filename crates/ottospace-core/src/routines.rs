@@ -629,6 +629,13 @@ impl Routines {
         }
     }
 
+    /// The routine `name`'s file and its hash as armed, if it changed since.
+    pub(crate) fn changed(&self, name: &str) -> Option<(String, String)> {
+        let routine = self.listed.iter().find(|r| r.name == name)?;
+        let arm = self.arm_of(name).filter(|_| self.armed(routine) == Armed::Changed)?;
+        Some((routine.file.clone(), arm.hash.clone()))
+    }
+
     /// Arms the listed cron routine `name` as its file is now (`on`), or disarms it. An event
     /// trigger is not run by ottospace: never armed. True if anything changed.
     pub fn arm(&mut self, name: &str, on: bool, now: u64) -> bool {
@@ -1418,6 +1425,56 @@ mod tests {
         let long = format!("/{}/ci", "r".repeat(300));
         assert!(memory_folder(&long).len() <= MEMORY_SLUG + 17);
         assert_ne!(memory_folder(&long), memory_folder(&format!("{long}2")));
+    }
+
+    #[test]
+    fn a_changed_routines_diff_is_from_its_armed_text_one_a_tab() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Effect, Kind, Model, Origin};
+        use crate::review::{ARMED, Base};
+        use crate::row_menu::{Item, MenuOf};
+        let file = |name: &str, hash: &str| Routine {
+            name: name.into(),
+            file: format!("/r/{name}.md"),
+            hash: hash.into(),
+            ..cron("ci", None)
+        };
+        let set = |hash: &str| {
+            let listed = vec![file("ci", hash), file("ops", hash)];
+            Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() }.sent_by(Origin::System)
+        };
+        let mut m = Model::default();
+        m.update(set("armed"));
+        for name in ["ci", "ops"] {
+            m.update(Action::RoutineArm { name: name.into(), on: true });
+        }
+        // As armed: no diff to open, by its action or its menu.
+        let row = MenuOf::Row(ListRow::Routine("ci".into()));
+        assert_eq!(m.update(Action::RoutineDiff { name: "ci".into() }), vec![]);
+        assert_eq!(m.menu_items(&row), [Item::RoutineFile, Item::DeleteRoutine]);
+        m.update(set("edited"));
+        assert_eq!(m.menu_items(&row), [Item::RoutineFile, Item::OpenDiff, Item::DeleteRoutine]);
+        let diffs = |m: &Model| -> Vec<(crate::model::PaneId, Kind, Option<Base>)> {
+            let of = |(id, view): (&crate::model::PaneId, &crate::viewer::Viewer)| {
+                Some((*id, m.pane(*id)?.kind.clone(), view.base.clone())).filter(|_| view.diff)
+            };
+            m.viewers.iter().filter_map(of).collect()
+        };
+        m.update(Action::RoutineDiff { name: "ci".into() });
+        let first = diffs(&m);
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some("armed".into()), head: None };
+        assert_eq!(first.len(), 1);
+        assert_eq!((&first[0].1, &first[0].2), (&Kind::File { path: "/r/ci.md".into() }, &Some(base)));
+        // Again: the same pane, not read again.
+        let again = m.update(Action::RoutineDiff { name: "ci".into() });
+        assert!(!again.iter().any(|e| matches!(e, Effect::ViewFile { .. })), "{again:?}");
+        assert_eq!((diffs(&m), m.focused), (first.clone(), Some(first[0].0)));
+        // Another routine's, from its menu: in that pane.
+        m.update(Action::ToggleSection { section: crate::model::Section::Routines });
+        m.update(Action::RowMenu { row: MenuOf::Row(ListRow::Routine("ops".into())), dots: None, keys: false });
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        let next = diffs(&m);
+        assert_eq!((next.len(), &next[0].1), (1, &Kind::File { path: "/r/ops.md".into() }));
     }
 
     #[test]

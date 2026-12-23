@@ -171,6 +171,9 @@ impl FileView {
             std::thread::spawn(move || {
                 let at = diff_stamp(&path);
                 let (read, loaded) = match &base {
+                    Some(base) if base.base == review::ARMED => {
+                        read_armed_diff(&path, base, crate::config::armed_dir())
+                    }
                     Some(base) => read_base_diff(&path, base, &roots),
                     None => read_diff(&path, &roots),
                 };
@@ -377,6 +380,32 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     }
 }
 
+/// The change to the routine file at `path` since the user armed it: from its text's copy in `kept`
+/// (`routines::keep_armed`). `Unreadable`: no copy.
+fn read_armed_diff(path: &str, base: &review::Base, kept: Option<std::path::PathBuf>) -> (Read, Option<Loaded>) {
+    let hash = base.from.as_deref().unwrap_or_default();
+    let copy = kept.and_then(|dir| {
+        crate::routines::armed_text(&dir, hash)?;
+        Some((crate::routines::armed_copy(&dir, hash)?, dir))
+    });
+    let Some((copy, dir)) = copy else { return (Read::Unreadable, None) };
+    if !Path::new(path).is_file() {
+        return (Read::Missing, None);
+    }
+    let mut diff = crate::child::git_read(&dir);
+    diff.args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--"]).arg(copy).arg(path);
+    let patch = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
+        // `--no-index` ends with 1 where they differ, so its output says, not its status.
+        Ok(said) if said.ok || !said.out.is_empty() => patch_of(&said.out),
+        _ => Err(Read::Unreadable),
+    };
+    match patch {
+        Ok(patch) => diff_of(patch, path),
+        Err(Read::NoChange) => (Read::NoChange, worktree_lines(path)),
+        Err(read) => (read, None),
+    }
+}
+
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
@@ -398,7 +427,12 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<revie
         Ok(said) if said.ok => said,
         _ => return Err(Read::Unreadable),
     };
-    let patch = review::parse(&said.out);
+    patch_of(&said.out)
+}
+
+/// Git's output for one file as its patch; `Err`: binary, or no line changed.
+fn patch_of(out: &str) -> Result<review::Patch, Read> {
+    let patch = review::parse(out);
     if patch.binary {
         return Err(Read::Binary);
     }
@@ -412,10 +446,14 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<revie
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
 fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
-    let patch = match git_patch(top, revs, rels) {
-        Ok(patch) => patch,
-        Err(read) => return (read, None),
-    };
+    match git_patch(top, revs, rels) {
+        Ok(patch) => diff_of(patch, path),
+        Err(read) => (read, None),
+    }
+}
+
+/// `patch` as a viewer draws it, its lines coloured as `path`'s kind.
+fn diff_of(patch: review::Patch, path: &str) -> (Read, Option<Loaded>) {
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
     let text: Vec<&str> = (patch.rows.iter())
         .map(|row| match row {
@@ -937,6 +975,7 @@ impl Workspace {
                 .into_any_element()
         };
         let view = self.viewers.get(&id);
+        let from = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
         let shown = match read {
             Read::Reading => return self.viewer_loading(view),
             Read::Missing => return said("File not found".into()),
@@ -951,6 +990,10 @@ impl Workspace {
             }
             Read::NotFile => return said("Not a regular file".into()),
             Read::Binary => return said("Not text: the viewer shows text, markdown and pictures".into()),
+            // A routine armed before its text was kept (`routines::keep_armed`).
+            Read::Unreadable if from == Some(review::ARMED) => {
+                return said("No copy of it as you armed it: arm it again, and its next change shows here".into());
+            }
             Read::Unreadable => return said("Could not be read".into()),
             Read::TooManyPixels { width, height, frames } => {
                 let of = if frames > 1 { format!(" × {frames} frames or more") } else { String::new() };
@@ -965,10 +1008,10 @@ impl Workspace {
                 view.map(|view| &view.body)
             }
             Read::NoChange => {
-                let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
-                let text = match base {
+                let text = match from {
                     Some(review::STAGED) => "No line staged",
                     Some(review::UNSTAGED) => "No line changed since it was staged",
+                    Some(review::ARMED) => "No line changed since it was armed",
                     _ => "No line changed since the last commit",
                 };
                 return said(text.into());
@@ -2043,6 +2086,28 @@ mod tests {
         assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots).0, Read::NoChange, "combined: no rows");
         let read = read_base_diff(&path, &base(review::CONFLICTED), &roots).0;
         assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+    }
+
+    #[test]
+    fn an_armed_routines_diff_is_from_its_kept_copy_alone() {
+        let dir = dir();
+        let kept = dir.0.join("kept");
+        fs::create_dir_all(&kept).expect("a folder");
+        let file = dir.0.join("ci.md");
+        let path = file.to_string_lossy().into_owned();
+        let (armed, edited) = ("Check CI.\nReport.\n", "Check CI twice.\nReport.\n");
+        let hash = ottospace_routines::hash(armed);
+        let base = review::Base { base: review::ARMED.into(), from: Some(hash.clone()), ..Default::default() };
+        let read = || read_armed_diff(&path, &base, Some(kept.clone())).0;
+        fs::write(&file, edited).expect("an edit");
+        assert_eq!(read(), Read::Unreadable, "no copy");
+        fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
+        assert_eq!(read(), Read::Diff { rows: 4, hunks: vec![0], added: 1, removed: 1, cut: false });
+        fs::write(&file, armed).expect("put back");
+        assert_eq!(read(), Read::NoChange);
+        // A copy something else wrote is not what the user armed.
+        fs::write(kept.join(format!("{hash}.md")), edited).expect("a forged copy");
+        assert_eq!(read(), Read::Unreadable, "its hash is another's");
     }
 
     #[test]

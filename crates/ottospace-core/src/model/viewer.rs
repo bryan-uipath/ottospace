@@ -4,6 +4,7 @@
 
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::layout::Axis;
+use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 
@@ -353,6 +354,33 @@ impl Model {
         // Its opener's next file comes here too.
         self.viewers.insert(id, Viewer::diff(&path, from.filter(|from| *from != id), base));
         effects.push(Effect::ViewFile { pane: id });
+        self.focus(id, effects);
+    }
+
+    /// `RoutineDiff`: what changed in the routine `name`'s file since the user armed it. One diff of
+    /// a routine a tab: the next shows in its pane. Not listed, or not changed: nothing.
+    pub(crate) fn routine_diff(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some((path, hash)) = self.routines.changed(name) else { return };
+        // No root: a comment on it names the file by its whole path.
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), head: None };
+        let tab = self.focused.and_then(|id| self.tab_of(id));
+        let armed = |id: &PaneId| {
+            let of = self.viewers[id].base.as_ref();
+            of.is_some_and(|base| base.base == ARMED) && self.tab_of(*id) == tab
+        };
+        let Some(id) = self.viewers.keys().copied().find(armed) else {
+            return self.open_diff(path, None, Some(base), effects);
+        };
+        let kind = Kind::File { path: path.clone() };
+        let (was, opener) = (self.viewers[&id].base.clone(), self.viewers[&id].opener);
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id)
+            && (pane.kind != kind || was.as_ref() != Some(&base))
+        {
+            pane.kind = kind;
+            self.marks.forget_pane(id);
+            self.viewers.insert(id, Viewer::diff(&path, opener, Some(base)));
+            effects.push(Effect::ViewFile { pane: id });
+        }
         self.focus(id, effects);
     }
 

@@ -28,10 +28,16 @@ pub struct Read {
     epoch: u64,
 }
 
+/// What a read is asked for: the routines folder, the listed repositories' paths, `epoch` when
+/// asked, and the arms' hashes (`keep_armed`).
+type Ask = (PathBuf, Vec<String>, u64, Vec<String>);
+
 /// The reader thread, and when the folder was last asked for.
 pub struct Reader {
-    /// The routines folder, the listed repositories' paths, and `epoch` when asked.
-    asks: Sender<(PathBuf, Vec<String>, u64)>,
+    asks: Sender<Ask>,
+    /// The arms' hashes last asked with: others are read for at once, so an armed text is kept
+    /// before its file changes.
+    hashes: Vec<String>,
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
@@ -53,7 +59,7 @@ pub struct Reader {
 
 impl Reader {
     pub fn new() -> Self {
-        let (asks, inbox) = channel::<(PathBuf, Vec<String>, u64)>();
+        let (asks, inbox) = channel::<Ask>();
         let (done, reads) = channel();
         std::thread::spawn(move || {
             while let Ok(mut ask) = inbox.recv() {
@@ -61,9 +67,12 @@ impl Reader {
                 while let Ok(newer) = inbox.try_recv() {
                     ask = newer;
                 }
-                let (dir, repos, epoch) = ask;
+                let (dir, repos, epoch, hashes) = ask;
                 let (listed, broken) = ottospace_routines::read(&dir, &repos, now_ms());
                 let notes = notes_of(&listed);
+                if let Some(kept) = config::armed_dir() {
+                    keep_armed(&kept, &listed, &hashes);
+                }
                 if done.send(Read { dir, repos, listed, broken, notes, epoch }).is_err() {
                     return;
                 }
@@ -73,6 +82,7 @@ impl Reader {
         let (written, changed) = (None, false);
         Self {
             asks,
+            hashes: Vec::new(),
             reads,
             last: None,
             open: false,
@@ -114,10 +124,13 @@ impl Workspace {
         // An armed routine, or a routine's viewer open (its notes' header and dot), reads on a cadence.
         let viewing = self.model.viewers.values().any(|view| view.routine.is_some());
         let armed = !self.model.routines.arms.is_empty() || viewing;
-        if let Some(dir) = dir.clone().filter(|_| routines::read_due(open, opened, armed, self.routines.last, now)) {
+        let hashes: Vec<String> = self.model.routines.arms.iter().map(|arm| arm.hash.clone()).collect();
+        let due = hashes != self.routines.hashes || routines::read_due(open, opened, armed, self.routines.last, now);
+        if let Some(dir) = dir.clone().filter(|_| due) {
             self.routines.last = Some(now);
+            self.routines.hashes = hashes.clone();
             let repos = self.model.repos.iter().map(|repo| repo.path.clone()).collect();
-            let _ = self.routines.asks.send((dir, repos, self.routines.epoch));
+            let _ = self.routines.asks.send((dir, repos, self.routines.epoch, hashes));
             // The arms file is checked on the Mac's own cadence only: a device's read writes nothing.
             if shown || armed {
                 self.routines.changed |= self.routines.written_elsewhere();
@@ -366,7 +379,26 @@ impl Workspace {
                                 }
                             }))
                     });
-                    // `notes` and ⋯ float over the time on hover (the time hidden), taking no room, so
+                    // `diff` on hover, once its file changed since armed: what changed, in a viewer.
+                    let diff = (armed == Armed::Changed).then(|| {
+                        let name = routine.name.clone();
+                        div()
+                            .id(("routine-diff", at))
+                            .relative()
+                            .flex_none()
+                            .px_1()
+                            .rounded_sm()
+                            .text_xs()
+                            .text_color(rgb(theme::SNEAK))
+                            .hover(|s| s.bg(rgb(theme::BACKGROUND)))
+                            .child("diff")
+                            .child(self.controls.mark(format!("routine-diff:{at}")))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dispatch(Action::RoutineDiff { name: name.clone() }, this.input, window, cx);
+                            }))
+                    });
+                    // `diff`, `notes` and ⋯ float over the time on hover (the time hidden), taking no room, so
                     // every row's time lines up. Shown at rest while sneak labels or its menu is open.
                     let inline = self.model.sneak.is_some() || menu_open;
                     let hovered = crate::words::words("routine-row", inline)
@@ -376,6 +408,7 @@ impl Workspace {
                         .items_center()
                         .gap_1()
                         .px_1()
+                        .children(diff)
                         .children(notes)
                         .child(dots);
                     let meta = meta.group_hover("routine-row", |s| s.invisible());
@@ -588,6 +621,46 @@ impl Reader {
     }
 }
 
+/// The largest routine text kept: a routine file read is smaller (256 KB).
+const ARMED_BYTES: u64 = 256 * 1024;
+
+/// The text armed as `hash`, from its copy in `dir`. None: no copy, or one something else wrote.
+pub(crate) fn armed_text(dir: &std::path::Path, hash: &str) -> Option<String> {
+    let copy = armed_copy(dir, hash)?;
+    let text = String::from_utf8(crate::collect::read_plain(&copy, ARMED_BYTES)?).ok()?;
+    (ottospace_routines::hash(&text) == hash).then_some(text)
+}
+
+/// Where that copy is, by its hash. None: no SHA-256, e.g. from a `routines.json` edited by hand.
+pub(crate) fn armed_copy(dir: &std::path::Path, hash: &str) -> Option<PathBuf> {
+    let sound = hash.len() == 64 && ottospace_core::review::commit_id(hash);
+    sound.then(|| dir.join(format!("{hash}.md")))
+}
+
+/// Keeps in `dir` a copy of each armed text (`hashes`) a listed file still holds, and removes the
+/// copies of those armed no more: what a changed routine's diff is from.
+fn keep_armed(dir: &std::path::Path, listed: &[Routine], hashes: &[String]) {
+    for hash in hashes.iter().filter(|hash| armed_text(dir, hash).is_none()) {
+        let file = listed.iter().find(|routine| routine.hash == *hash).map(|routine| PathBuf::from(&routine.file));
+        let bytes = file.and_then(|file| crate::collect::read_plain(&file, ARMED_BYTES));
+        // Changed since it was listed: not the armed text.
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        if let Some(text) = text.filter(|text| ottospace_routines::hash(text) == *hash)
+            && armed_copy(dir, hash).is_some()
+        {
+            let _ = config::write_private(dir, &format!("{hash}.md"), text.as_bytes());
+        }
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Only its own copies, never another file someone put there.
+        let hash = name.strip_suffix(".md").filter(|hash| armed_copy(dir, hash).is_some());
+        if hash.is_some_and(|hash| !hashes.iter().any(|kept| kept == hash)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Each listed routine's notes (`config::memory_file`): its folder itself and its `notes.md` a
 /// plain file, neither a link; when it changed and its size.
 fn notes_of(listed: &[Routine]) -> Vec<Notes> {
@@ -718,7 +791,9 @@ fn tip(
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
         Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
-        Armed::Changed => "changed since armed: fires nothing; ◐ disarms, then ○ arms it as it is now",
+        Armed::Changed => {
+            "changed since armed, see its diff: fires nothing; ◐ disarms, then ○ arms it as it is now"
+        }
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });
     let armed = armed.map(String::from);

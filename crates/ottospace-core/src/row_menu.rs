@@ -77,7 +77,7 @@ pub enum Item {
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
     TranscriptShow,
-    /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
+    /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -341,7 +341,10 @@ impl Model {
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_) | Target::Page(_), _) => &[Item::CopyPath],
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
-                &[Item::RoutineFile, Item::DeleteRoutine]
+                match self.routines.changed(name) {
+                    Some(_) => &[Item::RoutineFile, Item::OpenDiff, Item::DeleteRoutine],
+                    None => &[Item::RoutineFile, Item::DeleteRoutine],
+                }
             }
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -691,8 +694,8 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
-            // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
-            (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::DeleteRoutine) => {
+            // the question is asked as the menu closes (`routine_delete_ask`), a diff opened too. None waits.
+            (MenuOf::Row(ListRow::Routine(_)), Item::RoutineFile | Item::OpenDiff | Item::DeleteRoutine) => {
                 return Some(Action::RowMenuClose);
             }
             // Taken as the menu closes (`agent_colour`).
@@ -727,9 +730,14 @@ impl Model {
             return;
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Routine(name)), selected, items, .. }) = &menu
-            && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
+            && let Some(item) = index.or(*selected).and_then(|at| items.get(at))
         {
-            return self.routine_delete_ask(name.clone(), effects);
+            match item {
+                Item::DeleteRoutine => self.routine_delete_ask(name.clone(), effects),
+                Item::OpenDiff => self.routine_diff(name, effects),
+                _ => {}
+            }
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Agent(key)), selected, items, .. }) = &menu
             && let Some(Item::AgentColour(colour)) = index.or(*selected).and_then(|at| items.get(at))

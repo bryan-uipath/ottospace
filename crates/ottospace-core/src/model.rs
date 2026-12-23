@@ -3167,6 +3167,10 @@ pub enum Action {
         notes: String,
         memory: bool,
     },
+    /// What changed in the routine `name`'s file since the user armed it, as a diff in a viewer.
+    RoutineDiff {
+        name: String,
+    },
     /// Each routine's notes file as the shell last read it, by name. The shell's alone.
     SetRoutineNotes {
         notes: Vec<crate::routines::Notes>,
@@ -3865,6 +3869,7 @@ impl Action {
                 | Action::EditSettings
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
+                | Action::RoutineDiff { .. }
                 | Action::ViewerTab { .. }
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
@@ -4142,6 +4147,7 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::ViewerTab { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
@@ -5156,6 +5162,7 @@ impl Action {
             | Action::RoutineGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::SetRoutineNotes { .. }
             | Action::ViewerTab { .. }
             | Action::RoutineArm { .. }
@@ -11421,6 +11428,7 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
+            Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::SetRoutineNotes { notes } => {
                 self.routines.notes = notes;
                 // Notes rewritten while their tab shows, in the tab on show, are seen.
@@ -16963,6 +16971,7 @@ mod tests {
         Action::SkillGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
+        Action::RoutineDiff { .. },
         Action::SetRoutineNotes { .. },
         Action::ViewerTab { .. },
         Action::RoutineArm { .. },
@@ -17622,6 +17631,7 @@ mod tests {
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
+            Action::RoutineDiff { name: "ci".into() },
             Action::SetRoutineNotes { notes: Vec::new() },
             Action::ViewerTab { pane: None, memory: None },
             Action::RoutineNew,

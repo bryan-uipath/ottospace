@@ -525,6 +525,11 @@ impl Workspace {
                 }
                 None
             }
+            // Its `diff`, by its row's place: what changed since armed.
+            ("routine-diff", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineDiff { name })
+            }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
