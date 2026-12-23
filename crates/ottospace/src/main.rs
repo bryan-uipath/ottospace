@@ -934,6 +934,7 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -1583,6 +1584,8 @@ struct Workspace {
     typing_program: Option<typing::Program>,
     /// A test run's city under a terminal pane (`city_under`), and that pane's background opacity.
     city_under: Option<(PaneId, f32)>,
+    /// The usage limits as last drawn.
+    limits_said: Option<ottospace_core::limits::Shown>,
     status_fit: Cell<ottospace_core::status_bar::Fit>,
     status_said: Option<(u64, Option<u64>, bool)>,
     /// A timed On's time left as last drawn (`3h 12m`), to draw again when it changes.
@@ -2067,6 +2070,17 @@ impl Workspace {
                                 this.status_said = said;
                                 cx.notify();
                             }
+                            // The shown conversation's usage limits, while the window is in front (a test
+                            // run's never is). Drawn again as their minute, or what they say, changes.
+                            let front = window.is_window_active() || std::env::var_os("OTTOSPACE_E2E").is_some();
+                            if front && this.model.limits_wanted(now) {
+                                this.dispatch(Action::LimitsAsk { now }, Origin::System, window, cx);
+                            }
+                            let limits = this.model.limits_shown(now / 60_000 * 60_000);
+                            if limits != this.limits_said {
+                                this.limits_said = limits;
+                                cx.notify();
+                            }
                             // A timed On's minute gone: the bar, and the open menu's rows, say it.
                             let left = this.awake_left();
                             if left != this.awake_said {
@@ -2462,6 +2476,7 @@ impl Workspace {
             typing_timed: None,
             typing_program: None,
             city_under: None,
+            limits_said: None,
             status_fit: Cell::default(),
             status_said: None,
             awake_said: None,
@@ -2970,6 +2985,7 @@ impl Workspace {
                         terminal.write_remote(text.clone().into_bytes());
                     }
                 }
+                Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -6359,11 +6375,8 @@ impl Workspace {
                 "city_rises": self.city_rises(),
                 // Frames an agent's icon in the code city asked for as it glided: none at rest or under Reduce Motion.
                 "city_agent_frames": self.city_agent_frames(),
-                // Frames a busy agent's pulse in the code city asked for: none once its calls end, none under Reduce Motion.
-                "city_pulse_frames": self.city_pulse_frames(),
-                // Frames a needs-you radar's ping in the code city asked for: none while it rests, none under Reduce Motion.
-                "city_radar_frames": self.city_radar_frames(),
-                "city_station_frames": self.city_station_frames(),
+                // The marks Core Animation moves over the code cities now, with no frame of ours: none under Reduce Motion.
+                "city_motions": self.city_motions(),
                 // Frames a read's flash, a search's sweep or its result's light in the code city asked for: none once they end, none under Reduce Motion.
                 "city_glimmer_frames": self.city_glimmer_frames(),
                 // Frames a city's camera asked for easing back after a reset: none at rest, none under Reduce Motion.
@@ -6450,6 +6463,7 @@ impl Workspace {
                     "compose-start",
                     "picker:#",
                     "picker:>",
+                    "picker:%",
                     "picker:@",
                     "picker:!",
                     "picker:~",
@@ -6584,7 +6598,7 @@ impl Workspace {
             "calendar": self.calendar_snapshot(),
             // The status bar's segments: the place (`text`, `rect`), whether a meeting shows (its
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
-            // steps they were shortened (`shrink`, 0 to 3).
+            // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
@@ -11704,6 +11718,8 @@ Open the conversation (⌘⇧R)"
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            // Its conversation's usage limits.
+            .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
             .child(
                 div()
@@ -12834,6 +12850,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip

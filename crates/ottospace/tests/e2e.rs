@@ -24241,6 +24241,41 @@ fn agent_mode_brings_a_kept_level_back_to_its_app() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The status bar shows the shown conversation's usage limits (`usage_limits` flag), read from its
+/// agent with no turn: side by side, figures alone in a narrow window, none with it closed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_status_bar_shows_the_shown_conversations_usage_limits() {
+    let usage = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "{ID}", "response": {
+        "rate_limits_available": true,
+        "rate_limits": {"five_hour": {"utilization": 38, "resets_at": "2099-01-01T00:00:00+00:00"}, "seven_day": {"utilization": 71}}}}});
+    let load = r#"{"cpu":23,"gpu":8,"memory":61,"disk":[412000000000,994000000000]}"#;
+    let turn = recorded("real-2.1.325-no-reply.jsonl");
+    let extra = [("OTTOSPACE_FEATURES", "usage_limits"), ("OTTOSPACE_SYSTEM_USAGE", load)];
+    let (root, record, env) =
+        native_setup("usage-limits", &[("turn1.jsonl", turn), ("usage.jsonl", usage.to_string())], &extra);
+    let otto = launch_env("usage-limits", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let bar = |o: &Otto| o.drawn()["status_bar"].clone();
+    assert_eq!(bar(&otto)["limits"], Value::Null, "no conversation");
+    otto.start_task(1);
+    let shown = otto.wait_for("the limits", |o| Some(bar(o)).filter(|b| b["limits"]["text"] == "5h 38% · wk 71%"));
+    assert_eq!((&shown["limits"]["bars"], &shown["limits"]["stale"]), (&json!(true), &json!(false)), "{shown}");
+    let (limits, load) = (rect(&shown["limits"]["rect"]), rect(&shown["usage"]["rect"]));
+    let mode = rect(&shown["resting"]);
+    let (before, after) = (limits[0] - (mode[0] + mode[2]), load[0] - (limits[0] + limits[2]));
+    assert!(before >= 0. && before < after, "at the bar's left, after the mode: {shown}");
+    let asked = std::fs::read_to_string(record.join("stdin")).unwrap_or_default().matches("get_usage").count();
+    assert_eq!(asked, 1, "once, not each tick");
+    otto.call(json!({"cmd": "window_width", "width": 340}));
+    let narrow = otto.wait_for("the narrow bar", |o| Some(bar(o)).filter(|b| b["limits"]["bars"] == false));
+    assert_eq!((&narrow["limits"]["text"], &narrow["usage"]), (&json!("wk 71%"), &Value::Null), "{narrow}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The recorded 2.1.325 turn is read whole ("ok", once); once its agent is stopped, the
 /// composer still takes the user's words, and ↵ starts it again and sends them.
 #[test]
@@ -31429,8 +31464,30 @@ fn a_quick_read_holds_its_building_then_lets_go() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The marks Core Animation moves over the cities on show (`counts.city_motions`).
+fn city_motions(state: &Value) -> u64 {
+    state["counts"]["city_motions"].as_u64().unwrap()
+}
+
+/// The city asks for no frame for a second, whatever moves over it: what moves is the window
+/// server's. Its paints less those the conversation's shimmer and the top row's mark asked for (a
+/// request paints once; the pulse's old timer was 15 a second).
+fn assert_city_rests(otto: &Otto, what: &str) {
+    let paints = || {
+        let state = otto.call(json!({"cmd": "state"}));
+        let asked = |count: &str| state["counts"][count].as_i64().unwrap();
+        state["city"]["paints"].as_i64().unwrap() - asked("shimmer_frames") - asked("space_pulse_frames")
+    };
+    let (start, before) = (Instant::now(), paints());
+    std::thread::sleep(Duration::from_secs(1));
+    let (painted, ms) = (paints() - before, start.elapsed().as_millis() as i64);
+    eprintln!("{what}: {painted} paints in {ms} ms");
+    assert!(painted * 1000 < 8 * ms, "{what}: {painted} paints in {ms} ms");
+}
+
 /// A running call draws round its agent's icon: a shell line's beam falling from it, a network
-/// call's antenna rising over it, moving while it runs; under Reduce Motion drawn still, no frame.
+/// call's antenna rising over it, moving while it runs, by Core Animation: the city is not painted
+/// again for it. Under Reduce Motion drawn still.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
@@ -31468,12 +31525,9 @@ fn a_shell_line_beams_down_and_a_network_call_rises_from_the_agent() {
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let state = |o: &Otto| o.call(json!({"cmd": "state"}));
-        let frames = |o: &Otto| state(o)["counts"]["city_station_frames"].as_u64().unwrap_or(0);
         otto.wait_for(effect, |o| (state(o)["city"]["agents"][0]["effect"] == json!(effect)).then_some(()));
-        let before = frames(&otto);
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(frames(&otto) > before, !calm, "{effect}: moving unless Reduce Motion");
-        assert_eq!(calm, frames(&otto) == 0, "{effect}: no frame under Reduce Motion");
+        otto.wait_for("its motion", |o| Some(()).filter(|_| (city_motions(&state(o)) > 0) == !calm));
+        assert_city_rests(&otto, effect);
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -31857,38 +31911,14 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
-        let radar = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["city_radar_frames"].as_u64().unwrap();
         let waits = otto.wait_for("it waits on the user, over src/main.rs", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["cone"] == json!(true))
         });
         assert_eq!(waits["pulsing"], json!(false), "{waits}");
-        // A ping, then a rest: frames come, then none for a while. 6.5 s holds a whole rest.
-        let (mut counts, start) = (Vec::new(), Instant::now());
-        while start.elapsed() < Duration::from_millis(6500) {
-            counts.push((start.elapsed(), radar(&otto)));
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let (first, last) = (counts[0].1, counts[counts.len() - 1].1);
-        if calm {
-            assert_eq!((first, last), (0, 0), "a still ring: no frames");
-        } else {
-            assert!(last > first, "frames while it pings: {counts:?}");
-            // The longest stretch with no new frame: the rest.
-            let mut still = Duration::ZERO;
-            let mut since = counts[0];
-            for &(at, n) in &counts[1..] {
-                if n != since.1 {
-                    since = (at, n);
-                }
-                still = still.max(at - since.0);
-            }
-            assert!(still >= Duration::from_millis(2000), "a rest with no frames: {counts:?}");
-            // Left alone (a state asked for draws a frame): the next ping comes by itself, and plays.
-            let before = radar(&otto);
-            std::thread::sleep(Duration::from_millis(4500));
-            let after = radar(&otto);
-            assert!(after >= before + 10, "a ping, unasked: {before} then {after}");
-        }
+        // Its ring stays; the wave that leaves it is the one mark that moves.
+        let moves = |o: &Otto| city_motions(&o.call(json!({"cmd": "state"})));
+        otto.wait_for("its ping", |o| Some(()).filter(|_| moves(o) == u64::from(!calm)));
+        assert_city_rests(&otto, "a radar");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -31896,7 +31926,7 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
 
 /// Shell lines as activity in the code city: while `cd <checkout> && ls src/ui` runs, the agent
 /// stands over that folder's plinth, its cone on it, pulsing; while `git status` (no path) runs, it
-/// hovers, its icon pulsing; its turn over, it waits on the user and no frame pulses. Under Reduce
+/// hovers, its icon pulsing; its turn over, it waits on the user and only its radar moves. Under Reduce
 /// Motion nothing pulses.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31949,7 +31979,7 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
         otto.start_task(1);
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let agent = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0].clone();
-        let pulses = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["city_pulse_frames"].as_u64().unwrap();
+        let moves = |o: &Otto| city_motions(&o.call(json!({"cmd": "state"})));
         // Over the folder's plinth, its cone on it.
         let over = otto.wait_for("over src/ui", |o| Some(agent(o)).filter(|a| a["cone"] == json!(true)));
         assert_eq!(over["pulsing"], json!(!calm), "{over}");
@@ -31958,39 +31988,19 @@ fn a_shell_line_in_the_city_stands_its_agent_over_the_path_it_names_and_pulses()
             Some(agent(o)).filter(|a| a["cone"] == json!(false) && (calm || a["pulsing"] == json!(true)))
         });
         assert_eq!(hovers["pulsing"], json!(!calm), "{hovers}");
-        // A tool with no beam leaves only the pulse to wake the city.
+        // A tool with no beam leaves only the pulse.
         otto.wait_for("pulse alone", |o| {
             let a = agent(o);
             (a["effect"].is_null() && (calm || a["pulsing"] == true) && a["station"] == "other").then_some(())
         });
-        std::thread::sleep(Duration::from_millis(500));
-        // Each socket request draws a frame. Read both counts together and leave the window alone.
-        let counts = || {
-            let state = otto.call(json!({"cmd": "state"}));
-            (state["city"]["paints"].as_u64().unwrap(), state["counts"]["city_pulse_frames"].as_u64().unwrap())
-        };
-        let start = Instant::now();
-        let (first, before) = counts();
-        std::thread::sleep(Duration::from_secs(1));
-        let (last, after) = counts();
-        let elapsed = start.elapsed().as_millis() as u64;
-        if calm {
-            assert_eq!(after, 0);
-        } else {
-            // The pulse should keep waking, never at display rate. Other activity also paints.
-            let wakes = after - before;
-            let paints = last - first;
-            assert!((4..=1 + elapsed / 66).contains(&wakes), "{wakes} pulse wakes in {elapsed} ms");
-            assert!(paints >= wakes && paints * 1000 < 45 * elapsed, "{paints} paints in {elapsed} ms");
-        }
-        // The turn over: it waits on the user (needs you), no pulse frame.
+        otto.wait_for("its pulse", |o| Some(()).filter(|_| (moves(o) > 0) == !calm));
+        assert_city_rests(&otto, "a pulse");
+        // The turn over: it waits on the user (needs you), its radar alone.
         otto.wait_for("the turn over", |o| {
             Some(agent(o)).filter(|a| a["needs"] == json!(true) && a["pulsing"] == json!(false))
         });
-        std::thread::sleep(Duration::from_millis(300));
-        let rest = pulses(&otto);
-        std::thread::sleep(Duration::from_millis(600));
-        assert_eq!(pulses(&otto), rest, "no frames at rest");
+        otto.wait_for("the radar alone", |o| Some(()).filter(|_| moves(o) == u64::from(!calm)));
+        assert_city_rests(&otto, "at rest");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -34338,6 +34348,43 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker
+/// lists it after this Mac; a line it cannot take stays in the box and says why, and never runs here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_picks_a_machine_and_says_when_it_cannot_take_the_line() {
+    let rig =
+        Rig::new("machines-pick", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
+    let otto = rig.otto();
+    let box_state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    assert_eq!(box_state(otto)["compose_choices"]["machine"], "this Mac");
+    otto.user_key("s a y space h i space @ c o d e x space % a t");
+    let menu = box_state(otto)["compose_menu"].clone();
+    assert!(menu["mark"] == "%" && menu["rows"][0]["name"] == "atlas", "{menu}");
+    otto.user_key("tab");
+    let choices = box_state(otto)["compose_choices"].clone();
+    assert_eq!((&choices["machine"], &choices["place"]), (&json!("atlas"), &json!("app")), "{choices}");
+    otto.user_key("enter");
+    let state = box_state(otto);
+    let note = state["compose_note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("atlas ") && note.ends_with("pick another agent or machine"), "{note:?}");
+    assert!(rig.tasks().is_empty(), "kept, not run here");
+    // Its picker: this Mac, then the worker. Picked, the tag stays out of the line.
+    otto.user_key("escape");
+    otto.user_key("cmd-n");
+    otto.user_key("cmd-a backspace s a y space h i");
+    otto.user_click(at(rect(&otto.drawn()["compose_rects"]["picker:%"]), 0.5, 0.5));
+    let rows = box_state(otto)["compose_picker"].clone();
+    let names: Vec<_> = rows["rows"].as_array().unwrap().iter().map(|r| r["name"].clone()).collect();
+    assert_eq!(names, ["this Mac", "atlas"], "{rows}");
+    otto.user_key("down enter enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().last().cloned());
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["title"] == "say hi", "{task}");
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
 }
 
 /// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:
