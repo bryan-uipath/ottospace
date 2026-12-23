@@ -1218,7 +1218,8 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
             out.push(instance(&lit, -1., Some((bright, edge)), 1., roof.min[1], None));
         }
         let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
-        let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
+        let (x, z, w) =
+            ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2. * (1. - 0.8 * scene.opened(i)));
         let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
         let hue = ottospace_core::palette::dim(colour, 0xffffff);
         out.push(instance(&Block { kind: Kind::Lit(colour), ..shaft }, -1., Some((hue, hue)), 1., shaft.min[1], None));
@@ -1237,31 +1238,59 @@ pub(crate) fn row_blocks(scene: &Scene, i: usize) -> Option<[(Block, RowOf); ROW
     Some(rows.map(block))
 }
 
-/// Every worked roof's page, a dark slab edged in its light's colour (amber: one there needs the
-/// person), and its rows: code in that colour, dimmer beside an edit's red and green.
+/// Every page of code: a dark slab edged in its worker's colour (amber: one there needs the person),
+/// and on it rows of code in that colour, dimmer beside an edit's red and green. An open roof's
+/// (`Scene::open`) go down into the page as it nears, and its file's own lines rise out of it.
 fn worked(scene: &Scene) -> Vec<[f32; 21]> {
+    use ottospace_core::palette::{dim, mix};
     let mut out = Vec::new();
-    for &(i, colour, _) in &scene.worked {
-        let Some(([lo, hi], rows)) = scene.page(i).zip(row_blocks(scene, i)) else { continue };
+    let open = scene.open.as_ref().map(|open| (open.block, scene.opened(open.block))).filter(|(_, shown)| *shown > 0.);
+    let idle = open.filter(|(i, _)| scene.worked.iter().all(|(at, ..)| at != i));
+    let rim = dim(crate::look::hex(theme::PRIMARY), PAGE);
+    let pages = scene.worked.iter().map(|(i, colour, _)| (*i, *colour)).chain(idle.map(|(i, _)| (i, rim)));
+    for (i, colour) in pages {
+        let Some(page) = scene.page(i) else { continue };
         let b = &scene.blocks[i];
+        let shown = open.filter(|(at, _)| *at == i).map_or(0., |(_, shown)| shown);
         let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
-        let dark = (0..4).fold(colour, |c, _| ottospace_core::palette::dim(c, PAGE));
-        let (min, max) = ([lo[0], b.max[1], lo[1]], [hi[0], roof_top(b), hi[1]]);
-        let slab = Block { min, max, kind: Kind::Lit(colour), ..*b };
-        out.push(instance(&slab, -1., Some((dark, colour)), 1., min[1], None));
-        let edits = rows.iter().any(|(_, of)| of.is_some());
-        let code = ottospace_core::palette::dim(colour, if edits { PAGE } else { 0xffffff });
-        for (block, of) in rows {
-            let colour = of.map_or(code, |of| of.colour());
-            let lit = Block { kind: Kind::Lit(colour), ..block };
-            out.push(instance(&lit, -1., Some((colour, colour)), 1., block.min[1], None));
+        // Darker as it opens: its lines' colours stand out.
+        let dark = mix((0..4).fold(colour, |c, _| dim(c, PAGE)), DEEP, 0.85 * shown);
+        // No one's page opens from the roof's middle.
+        let wide = if idle.is_some_and(|(at, _)| at == i) { shown } else { 1. };
+        let page: [[f32; 2]; 2] = std::array::from_fn(|end| {
+            std::array::from_fn(|k| (page[0][k] + page[1][k]) / 2. * (1. - wide) + page[end][k] * wide)
+        });
+        let top = b.max[1] + (roof_top(b) - b.max[1]) * wide;
+        let lit = |min: [f32; 2], max: [f32; 2], y: [f32; 2], top: u32, edge: u32| {
+            let block = Block { min: [min[0], y[0], min[1]], max: [max[0], y[1], max[1]], kind: Kind::Lit(top), ..*b };
+            instance(&block, -1., Some((top, edge)), 1., y[0], None)
+        };
+        out.push(lit(page[0], page[1], [b.max[1], top], dark, colour));
+        for (block, of) in row_blocks(scene, i).filter(|_| shown < 1.).into_iter().flatten() {
+            let edits = scene.worked.iter().any(|(at, _, rows)| *at == i && rows.iter().any(Option::is_some));
+            let own = of.map_or_else(|| dim(colour, if edits { PAGE } else { 0xffffff }), |of| of.colour());
+            let own = mix(own, dark, shown);
+            let tall = (block.max[1] - block.min[1]) * (1. - shown);
+            let flat = |p: [f32; 3]| [p[0], p[2]];
+            out.push(lit(flat(block.min), flat(block.max), [top, top + tall], own, own));
         }
+        let lines = scene.open.as_ref().filter(|_| shown > 0.).map_or(&[][..], |open| &open.lines);
+        out.extend(lines.iter().map(|bar| {
+            let [[u0, u1], [v0, v1]] = [bar.across, bar.down];
+            let (p, q) = (scene.on_page(page, u0, v0), scene.on_page(page, u1, v1));
+            let (min, max) = ([p[0].min(q[0]), p[1].min(q[1])], [p[0].max(q[0]), p[1].max(q[1])]);
+            let tall = (max[0] - min[0]).min(max[1] - min[1]) * ROW_TALL * shown;
+            let own = mix(dark, bar.colour, shown);
+            lit(min, max, [top, top + tall], own, own)
+        }));
     }
     out
 }
 
 /// The dark a worked roof goes toward, and its rows' height, a share of their depth.
 const PAGE: u32 = 0x12141c;
+/// An open page's own.
+const DEEP: u32 = 0x090a10;
 const ROW_TALL: f32 = 0.4;
 
 /// The top of a perched building's glowing slab: where its radar lies (`city::radar`).

@@ -608,6 +608,26 @@ struct Key {
     perched: Vec<(String, u32)>,
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
+    /// The open roof's file (a place id) and its lines (`Roof`), drawn on it once near.
+    open: Option<(String, Lined)>,
+}
+
+/// An open roof's lines as a picture's key holds them: compared by where they are, one read each.
+#[derive(Clone)]
+struct Lined(Arc<[scene::Bar]>);
+
+impl PartialEq for Lined {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Lined {}
+
+impl std::hash::Hash for Lined {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.as_ptr().hash(state);
+    }
 }
 
 /// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
@@ -693,6 +713,7 @@ impl Key {
             walls: false,
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
             ..self.clone()
         }
     }
@@ -1512,6 +1533,12 @@ fn make(
     let worked: Vec<_> = worked.filter_map(|(id, colour, rows)| Some((block(id)?, *colour, *rows))).collect();
     scene.perched = perched;
     scene.work_on(worked);
+    let open = key.open.as_ref().filter(|_| key.rise == 1000).and_then(|(id, lines)| {
+        let file = plan.index(id).filter(|place| !plan.places[*place].group)?;
+        let block = scene.blocks.iter().position(|b| b.place == Some(file)).filter(|i| scene.is_shown(*i))?;
+        Some(scene::Open { block, lines: lines.0.clone(), height: 100. * h as f32 / key.scale as f32 })
+    });
+    scene.open = open;
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     scene.agent_room = 56. * key.scale as f32 / (100. * h as f32);
@@ -2363,8 +2390,6 @@ impl Workspace {
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
-                // The roof its file's own parts are drawn on (`roof::paint`): no made-up rows under them.
-                let parted = place.roof.as_ref().filter(|_| !place.tiles.is_empty()).map(|roof| roof.path.as_str());
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2388,11 +2413,8 @@ impl Workspace {
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
-                    worked: worked
-                        .iter()
-                        .filter(|(at, ..)| Some(at.trim_end_matches('/')) != parted)
-                        .cloned()
-                        .collect(),
+                    worked: worked.clone(),
+                    open: place.roof.as_ref().and_then(roof::Roof::lined),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -3813,6 +3835,9 @@ fn paint(
         let was: Vec<lod::Member> = drawn.places.get(&floor).map(|p| p.pin_keys.clone()).unwrap_or_default();
         let kept = |d: &lod::Dot| d.members.first().is_some_and(|m| was.contains(m));
         let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
+        // An open roof's file is named over the city: no pin on its code.
+        let open = |m: &lod::Member| matches!(m, lod::Member::File(i) if made.scene.opened(*i) > 0.);
+        wanted.retain(|d| !d.members.iter().any(open));
         wanted.sort_by_key(|d| (!has(d), !kept(d), std::cmp::Reverse(d.lines)));
         wanted.truncate(SHAPED);
         let texts: Vec<String> = (wanted.iter())
@@ -4392,9 +4417,9 @@ fn agents(
         Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
     };
     // A roof's rows: how many are green and red, and each one's top in the window. None under
-    // its file's parts (`Key::worked`).
+    // its file's own lines (`Key::open`).
     let rows_on = |i: usize| {
-        let rows = crate::city_gpu::row_blocks(&made.scene, i)?;
+        let rows = crate::city_gpu::row_blocks(&made.scene, i).filter(|_| made.scene.opened(i) <= 0.)?;
         let count = |of| rows.iter().filter(|(_, is)| *is == of).count();
         let counts = [Status::Added, Status::Removed].map(|of| count(Some(of)));
         let top = |b: &Block| {
@@ -5173,6 +5198,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -5287,6 +5313,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -5481,6 +5508,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         assert!(key.grid());
         let (made, _) =
@@ -5525,6 +5553,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         let mut last = Layouts::new();
         let mut detail = None;

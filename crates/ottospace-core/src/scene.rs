@@ -150,7 +150,30 @@ pub struct Scene {
     pub worked: Vec<Worked>,
     /// The least a worked roof's page is on screen, along each side, as a share of the picture's height.
     pub rows_room: f32,
+    /// The roof whose file's own lines are drawn (`Open`).
+    pub open: Option<Open>,
 }
+
+/// A roof near enough to read: its block, its file's lines, and the picture's height in points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Open {
+    pub block: usize,
+    pub lines: Arc<[Bar]>,
+    pub height: f32,
+}
+
+/// A run of a line of code on a roof's page: where it is across the page and down it (0 to 1), and
+/// its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub across: [f32; 2],
+    pub down: [f32; 2],
+    pub colour: u32,
+}
+
+/// A roof's shorter side on screen, in points: its file's lines start to show, and show whole.
+pub const FAINT: f32 = 90.;
+pub const FULL: f32 = 140.;
 
 /// A row on a worked roof: its ends and near and far edges on the ground plan, and what it stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -643,6 +666,7 @@ impl Layout {
                 agent_room: 0.,
                 worked: Vec::new(),
                 rows_room: 0.,
+                open: None,
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -664,6 +688,7 @@ impl Layout {
             agent_room: 0.,
             worked: Vec::new(),
             rows_room: 0.,
+            open: None,
         }
     }
 }
@@ -963,10 +988,36 @@ impl Scene {
         Some([edge(1), edge(3)])
     }
 
-    /// Worked block `i`'s page: its roof on the ground plan (near and far corners), grown about its
+    /// How much a roof's lines show at its size, the picture `height` points: 0 up to `FAINT`, 1 from `FULL`.
+    pub fn nearness(&self, i: usize, height: f32) -> f32 {
+        let side = self.roof_edges(i).map_or(0., |[x, z]| x.min(z) * height);
+        ((side - FAINT) / (FULL - FAINT)).clamp(0., 1.)
+    }
+
+    /// How much of its file's lines block `i`'s roof shows in place of made-up rows: 0 if it is not `open`.
+    pub fn opened(&self, i: usize) -> f32 {
+        self.open.as_ref().filter(|open| open.block == i).map_or(0., |open| self.nearness(i, open.height))
+    }
+
+    /// Where `u` across and `v` down a page (0 to 1) is on the ground plan, the page from `min` to `max`:
+    /// its top away from the camera, by the quarter turn nearest, so its lines read level.
+    pub fn on_page(&self, [min, max]: [[f32; 2]; 2], u: f32, v: f32) -> [f32; 2] {
+        let back = self.camera.map_or([0.; 3], |c| sub(c.eye, c.target));
+        let (a, c) = match ((-back[0]).atan2(-back[2]).to_degrees() / 90.).round().rem_euclid(4.) as u8 {
+            0 => (1. - u, 1. - v),
+            1 => (1. - v, u),
+            2 => (u, v),
+            _ => (v, 1. - u),
+        };
+        [min[0] + (max[0] - min[0]) * a, min[1] + (max[1] - min[1]) * c]
+    }
+
+    /// Worked (or open) block `i`'s page: its roof on the ground plan (near and far corners), grown about its
     /// middle to `rows_room` on screen, so a thin tower's rows show. None: not worked on, or not drawn.
     pub fn page(&self, i: usize) -> Option<[[f32; 2]; 2]> {
-        self.worked.iter().find(|(at, ..)| *at == i)?;
+        if !self.worked.iter().any(|(at, ..)| *at == i) && self.opened(i) <= 0. {
+            return None;
+        }
         let edges = self.roof_edges(i).filter(|_| self.is_shown(i))?;
         let b = &self.blocks[i];
         let sides = [b.max[0] - b.min[0], b.max[2] - b.min[2]];
@@ -979,20 +1030,17 @@ impl Scene {
         Some([[x - w, z - d], [x + w, z + d]])
     }
 
-    /// The rows on block `i`'s page, along its longer side.
+    /// The rows on block `i`'s page, down it as its lines are.
     pub fn roof_rows(&self, i: usize) -> Option<[Row; ROWS]> {
         let kinds = self.worked.iter().find(|(at, ..)| *at == i)?.2;
-        let [min, max] = self.page(i)?;
-        let (wide, deep) = (max[0] - min[0], max[1] - min[1]);
+        let page = self.page(i)?;
         Some(std::array::from_fn(|k| {
             let ((indent, long), pitch) = (PAGE[k], 0.8 / ROWS as f32);
             let along = [0.1 + indent * 0.8, 0.1 + (indent + long) * 0.8];
             let across = [0.1 + pitch * (k as f32 + 0.15), 0.1 + pitch * (k as f32 + 0.85)];
-            let at = |u: f32, v: f32| {
-                let (x, z) = if wide >= deep { (u, v) } else { (v, u) };
-                [min[0] + wide * x, min[1] + deep * z]
-            };
-            Row { min: at(along[0], across[0]), max: at(along[1], across[1]), of: kinds[k] }
+            let (a, b) = (self.on_page(page, along[0], across[0]), self.on_page(page, along[1], across[1]));
+            let low = |of: fn(f32, f32) -> f32| std::array::from_fn(|k| of(a[k], b[k]));
+            Row { min: low(f32::min), max: low(f32::max), of: kinds[k] }
         }))
     }
 
@@ -1563,6 +1611,19 @@ mod tests {
         let [min, max] = s.page(i).unwrap();
         let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
         assert!(near(min[0], b.min[0]) && near(max[1], b.max[2]), "its roof");
+        // An open one's lines are down the same page, whoever works on it.
+        s.work_on(Vec::new());
+        assert_eq!(s.page(i), None);
+        let near_enough = FULL / s.roof_edges(i).unwrap().into_iter().fold(f32::MAX, f32::min);
+        s.open = Some(Open { block: i, lines: Arc::new([]), height: near_enough * 1.01 });
+        assert_eq!((s.opened(i), s.page(i).is_some()), (1., true));
+        // Seen from the fitted view: its top away from the camera, its left on the left.
+        let on = |u: f32, v: f32| {
+            let [x, z] = s.on_page([[b.min[0], b.min[2]], [b.max[0], b.max[2]]], u, v);
+            s.camera.unwrap().project([x, b.max[1], z]).unwrap()
+        };
+        assert!(on(0.5, 0.).1 < on(0.5, 1.).1 && on(0., 0.5).0 < on(1., 0.5).0);
+        s.work_on(vec![(i, 2, edit)]);
         s.rows_room = 1.;
         let [min, max] = s.page(i).unwrap();
         assert!(min[0] < b.min[0] && max[1] > b.max[2] && near((min[0] + max[0]) / 2., b.top()[0]));

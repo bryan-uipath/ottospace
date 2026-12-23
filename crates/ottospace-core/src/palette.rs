@@ -44,6 +44,15 @@ pub fn dim(fg: u32, bg: u32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
+/// `from` gone `share` (0 to 1) of the way to `to`.
+pub fn mix(from: u32, to: u32, share: f32) -> u32 {
+    let one = |shift: u32| {
+        let (a, b) = ((from >> shift & 0xff) as f32, (to >> shift & 0xff) as f32);
+        ((a + (b - a) * share.clamp(0., 1.)).round() as u32) << shift
+    };
+    one(16) | one(8) | one(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BACKGROUND, FOREGROUND, dim, queried, xterm};

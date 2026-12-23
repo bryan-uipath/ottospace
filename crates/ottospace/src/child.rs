@@ -121,6 +121,27 @@ pub fn git_read(dir: &std::path::Path) -> Command {
     command
 }
 
+/// Has `command` (a `git_read` that reads `dir`'s files) run no filter the repository's own config names
+/// (`filter.<name>.clean`, picked by its `.gitattributes`). The user's own, e.g. LFS, still run.
+pub fn git_unfiltered(dir: &std::path::Path, command: &mut Command) -> Option<()> {
+    let mut config = git_read(dir);
+    config.args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\."]);
+    let said = run(config, Duration::from_secs(5), 64 * 1024).ok()?;
+    let words: Vec<&str> = said.out.split('\0').collect();
+    let own = words.chunks_exact(2).filter(|pair| matches!(pair[0], "local" | "worktree"));
+    let names: std::collections::BTreeSet<&str> =
+        own.filter_map(|pair| Some(pair[1].strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
+    let off = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+    let mut count = 0;
+    for (name, (key, value)) in names.iter().flat_map(|name| off.map(|set| (name, set))) {
+        command.env(format!("GIT_CONFIG_KEY_{count}"), format!("filter.{name}.{key}"));
+        command.env(format!("GIT_CONFIG_VALUE_{count}"), value);
+        count += 1;
+    }
+    command.env("GIT_CONFIG_COUNT", count.to_string());
+    Some(())
+}
+
 /// A thread of its own that answers jobs with `read`, only the newest of those waiting (a
 /// focus that moved on while git ran needs no read of the old one), and wakes the app for
 /// each answer. It ends when either end is dropped.

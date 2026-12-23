@@ -2305,13 +2305,14 @@ The MCP tool and control command `city_focus` take a pane ID, a checkout-relativ
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
 The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
 
-Option-click a building or zoom in to face its roof. It is a page of the file's code: its
-sections top to bottom, as tall as their lines, a nested one indented. They fade in as it nears, over
-the rows of code an agent's work shows there, and stay open while the file is edited.
-Purple marks types and implementations, cyan marks functions and methods.
+Option-click a building or zoom in to face its roof. It is its file's code, small: each line as
+bars in its syntax's colours, each type and function named where it starts, down the page as in the file.
+The lines rise out of the roof as it nears, in place of the rows an agent's work shows there, and
+follow the file while it is edited. Lines added are green, lines removed red, where they were. A file
+over 1,600 lines shows one in so many.
 Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
-The red and green strips beside the sections show deletions and additions since the review's base,
+The red and green strips at the left mark deletions and additions since the review's base,
 else since the last commit, those not committed yet too.
 Click a strip to open its hunk; in a file with edits not committed, the file at that line. Deletions sit at the next surviving line or the end.
 **Reset view** returns to the city. Option-click a folder to frame its district.

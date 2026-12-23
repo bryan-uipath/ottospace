@@ -1,5 +1,5 @@
-//! A near file's roof is a page of its code: its types and functions, top to bottom, as long as their
-//! lines, a nested one indented; its edits in a gutter beside the lines they are at.
+//! A near file's roof is a page of its code, small: its lines as bars in their syntax's colours, an
+//! edit's green and red, drawn in the picture (`Scene::open`); here, its sections' names over them.
 use super::*;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
@@ -9,11 +9,6 @@ use ottospace_core::{
 };
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
-/// A roof's shorter side on screen, in points: its parts are read and start to show, then show
-/// whole, answer clicks and the camera faces them.
-const FAINT: f32 = 90.;
-const FULL: f32 = 140.;
-
 pub(super) struct Roof {
     /// Its box in the newest plan drawn: an edit makes a new plan, the roof stays (`Roof::block`).
     on: RefCell<(std::sync::Weak<Atlas>, Option<usize>)>,
@@ -22,7 +17,6 @@ pub(super) struct Roof {
     /// The camera turned to face it once.
     faced: bool,
     pub(super) path: String,
-    turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
     /// A read of it is on its way; its file may have changed since the last was asked for.
@@ -30,16 +24,16 @@ pub(super) struct Roof {
     stale: bool,
     base: Option<review::Base>,
     parts: Vec<Part>,
-    lines: usize,
+    page: Page,
     pub(super) selected: Option<Lines>,
 }
 
-/// What was read of a file: its sections (none: it does not parse), its edits, its lines, and the
+/// What was read of a file: its sections (none: it does not parse), its edits, its page, and the
 /// commits its edits are between (none: some are not committed).
 struct Found {
     sections: Option<Vec<Part>>,
     edits: Vec<Part>,
-    lines: usize,
+    page: Page,
     revisions: Option<(String, String)>,
 }
 
@@ -141,8 +135,9 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
     Some(parts)
 }
 
-fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
-    let mut parts = Vec::new();
+/// The runs of lines a change adds and removes, and each line removed with the one it was before.
+fn edits(patch: review::Patch, lines: usize) -> (Vec<Part>, Vec<(usize, String)>) {
+    let (mut parts, mut gone) = (Vec::new(), Vec::new());
     // Which change it is, by its place among them (`Patch::hunks`).
     let (mut hunk, mut pos) = (0u32, 0);
     let mut editing = false;
@@ -157,10 +152,13 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
                 pos = new.unwrap_or_default() as usize;
                 editing = false;
             }
-            Row::Line { sign, new, .. } => {
+            Row::Line { sign, new, text, .. } => {
                 let added = *sign == Sign::Added;
                 let color = if added { theme::PICK } else { theme::ERROR };
                 let line = pos.min(lines - 1);
+                if !added {
+                    gone.push((pos, text.clone()));
+                }
                 if !editing {
                     (hunk, changes) = (changes, changes + 1);
                 }
@@ -189,7 +187,7 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
             }
         }
     }
-    parts
+    (parts, gone)
 }
 
 /// The file `rel` as it is now, with its edits since `base` (the reviewed change), else since the
@@ -243,12 +241,10 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
     };
     let show = crate::viewer::Show { space: true, whole: false };
     let patch = crate::viewer::git_patch(top.to_str()?, &between, &rels, show);
-    Some(Found {
-        sections: scopes(rel, &text),
-        edits: patch.map(|patch| edits(patch, lines)).unwrap_or_default(),
-        lines,
-        revisions: commits.and_then(|(ancestor, head)| Some((ancestor, head?))),
-    })
+    let (edits, gone) = patch.map(|patch| edits(patch, lines)).unwrap_or_default();
+    let sections = scopes(rel, &text);
+    let page = Page::new(rel, &text, sections.as_deref().unwrap_or_default(), &edits, gone);
+    Some(Found { sections, edits, page, revisions: commits.and_then(|(ancestor, head)| Some((ancestor, head?))) })
 }
 
 impl Workspace {
@@ -295,7 +291,8 @@ impl Workspace {
         let id = target.id.clone();
         let path = id.trim_end_matches('/').to_owned();
         let near = !made.key.view().is_whole();
-        let shown = shown(made, block, place.bounds).filter(|_| near && !target.group);
+        let height = f32::from(place.bounds.size.height);
+        let shown = Some(made.scene.nearness(block, height)).filter(|shown| *shown > 0. && near && !target.group);
         let same = place.roof.as_ref().filter(|r| r.path == path);
         let faced = same.is_some_and(|r| r.faced);
         let explicit = look == Look::Chosen;
@@ -310,7 +307,7 @@ impl Workspace {
                 let roof = if known { place.roof.take() } else { None };
                 let roof = place.roof.insert(roof.unwrap_or_else(|| Roof::new(path)));
                 roof.base = base;
-                (roof.turn, roof.faced) = ((from.yaw / 90.).round() as i32, faced || frame);
+                roof.faced = faced || frame;
             }
             drop(drawn);
             if explicit || !fresh {
@@ -380,14 +377,13 @@ impl Roof {
             visible: Default::default(),
             faced: false,
             path,
-            turn: 0,
             revisions: None,
             requested: Instant::now(),
             reading: false,
             stale: false,
             base: None,
             parts: Vec::new(),
-            lines: 1,
+            page: Page::default(),
             selected: None,
         }
     }
@@ -397,7 +393,7 @@ impl Roof {
     fn take(&mut self, found: Option<Found>) {
         self.reading = false;
         let Some(found) = found else {
-            (self.parts, self.revisions, self.selected) = (Vec::new(), None, None);
+            (self.parts, self.page, self.revisions, self.selected) = (Vec::new(), Page::default(), None, None);
             return;
         };
         if found.sections.is_none() && self.parts.iter().any(|p| p.hunk.is_none()) {
@@ -410,12 +406,17 @@ impl Roof {
             named().find(|lines| *lines == of).or_else(|| named().next().filter(|_| named().count() == 1))
         });
         self.parts = sections.into_iter().chain(found.edits).collect();
-        (self.lines, self.revisions) = (found.lines, found.revisions);
+        (self.page, self.revisions) = (found.page, found.revisions);
+    }
+
+    /// Its lines, for its place's picture: none read yet.
+    pub(super) fn lined(&self) -> Option<(String, Lined)> {
+        (!self.page.bars.is_empty()).then(|| (self.path.clone(), Lined(self.page.bars.clone())))
     }
 
     /// Whether its page shows whole: it answers clicks, and its path is named.
     fn whole(&self, made: &Made, b: Bounds<Pixels>) -> bool {
-        !self.parts.is_empty() && self.shown(made, b) >= 1. && on_screen(self, made)
+        !self.page.bars.is_empty() && self.shown(made, b) >= 1. && on_screen(self, made)
     }
 
     /// Its box in `made`'s picture, found once a plan; none where its file is gone or in a closed folder.
@@ -430,15 +431,8 @@ impl Roof {
 
     /// How much its parts show in `made`'s picture: 0 not at all, 1 whole.
     fn shown(&self, made: &Made, b: Bounds<Pixels>) -> f32 {
-        self.block(made).and_then(|i| shown(made, i, b)).unwrap_or(0.)
+        self.block(made).map_or(0., |i| made.scene.nearness(i, f32::from(b.size.height)))
     }
-}
-
-/// How much box `i`'s parts show at its size: none under `FAINT`, 1 from `FULL`.
-fn shown(made: &Made, i: usize, b: Bounds<Pixels>) -> Option<f32> {
-    let [x, z] = made.scene.roof_edges(i)?;
-    let side = x.min(z) * f32::from(b.size.height);
-    (side > FAINT).then(|| ((side - FAINT) / (FULL - FAINT)).min(1.))
 }
 
 /// Whether the roof's building is on show and faces the camera, as `paint` draws it.
@@ -457,13 +451,130 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
 
 /// The room at each end of a page, a share of it.
 const TOP: f32 = 0.03;
+/// Where its edits' strips are across it, and where its lines begin and end.
+const GUTTER: [f32; 2] = [0.02, 0.045];
+const CODE: [f32; 2] = [0.07, 0.97];
+/// The most rows drawn: a longer file shows one in so many. The most runs of a row, and lines removed.
+const ROWS: usize = 1600;
+const RUNS: usize = 12;
+const GONE: usize = 1000;
 
-/// How far down a page of `lines` its `line` is (0 to 1), after `headed` of its `sections` began: each
-/// has a row for its name too, all of them half as long as the code.
-fn down(line: usize, headed: usize, lines: usize, sections: usize) -> f32 {
-    let names = if sections == 0 { 0. } else { 0.5 };
-    let headed = names * headed as f32 / sections.max(1) as f32;
-    (line as f32 / lines.max(1) as f32 + headed) / (1. + names)
+/// A page as laid out: its rows are the file's lines and, before the line each was at, those removed;
+/// a section has a row for its name too, all of them a third as long as the code.
+struct Page {
+    /// Where each line is among the rows; last, how many rows.
+    rows: Vec<u32>,
+    /// The line each section starts at.
+    starts: Vec<usize>,
+    bars: Arc<[scene::Bar]>,
+}
+
+impl Default for Page {
+    fn default() -> Page {
+        Page { rows: vec![0, 1], starts: Vec::new(), bars: Arc::new([]) }
+    }
+}
+
+impl Page {
+    fn new(path: &str, text: &str, sections: &[Part], edits: &[Part], mut gone: Vec<(usize, String)>) -> Page {
+        gone.truncate(GONE);
+        let lines: Vec<&str> = text.lines().collect();
+        let marks = crate::syntax::once(crate::viewer::extension(path), text, Duration::from_millis(100));
+        let marks = crate::highlight::by_line(text, &marks);
+        let mut added = vec![false; lines.len()];
+        for edit in edits.iter().filter(|e| e.color == theme::PICK) {
+            added.iter_mut().take(edit.end).skip(edit.start).for_each(|line| *line = true);
+        }
+        // Each row: the line it is at, its text, its colour if an edit's.
+        let (red, green) = (Status::Removed.colour(), Status::Added.colour());
+        let mut gone = gone.iter().peekable();
+        let (mut rows, mut all) = (Vec::with_capacity(lines.len() + 1), Vec::new());
+        for at in 0..=lines.len() {
+            while let Some((_, text)) = gone.next_if(|(line, _)| *line <= at) {
+                all.push((at, text.as_str(), Some(red)));
+            }
+            rows.push(all.len() as u32);
+            if let Some(line) = lines.get(at) {
+                all.push((at, line, added[at].then_some(green)));
+            }
+        }
+        // Lines removed at the end are past the last one.
+        *rows.last_mut().expect("one a line and one more") = all.len().max(1) as u32;
+        if lines.is_empty() {
+            rows.push(1);
+        }
+        let mut page = Page { rows, starts: sections.iter().map(|p| p.start).collect(), bars: Arc::new([]) };
+        let edited = all.iter().any(|(.., edit)| edit.is_some());
+        let columns = all.iter().map(|(_, text, _)| columns(text)).max().unwrap_or(1).clamp(60, 120) as f32;
+        let across = |column: usize| CODE[0] + (CODE[1] - CODE[0]) * (column as f32 / columns).min(1.);
+        let step = all.len().div_ceil(ROWS).max(1);
+        let mut bars = Vec::new();
+        for (n, group) in all.chunks(step).enumerate() {
+            // Of the rows one stands for: an edit first, else one with code.
+            let of = group.iter().position(|(.., edit)| edit.is_some());
+            let of = of.or_else(|| group.iter().position(|(_, text, _)| !text.trim().is_empty())).unwrap_or(0);
+            let (at, text, edit) = group[of];
+            let row = (n * step) as f32;
+            let headed = page.starts.partition_point(|s| *s <= at);
+            let tall = page.at(row + group.len() as f32, headed) - page.at(row, headed);
+            let top = page.at(row, headed) + tall * 0.12;
+            let marks = marks.get(at).filter(|_| edit.is_none()).map_or(&[][..], |marks| marks);
+            bars.extend(runs(text, marks).into_iter().take(RUNS).filter(|run| run.0 < columns as usize).map(
+                |(from, to, token)| {
+                    // Plain words are most of it: quieter than what has a colour.
+                    let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
+                    let own = ottospace_core::palette::mix(crate::look::hex(own), 0x12141c, quiet);
+                    // Beside an edit, code steps back.
+                    let own = if edited { ottospace_core::palette::mix(own, 0x12141c, 0.25) } else { own };
+                    let down = [top, top + tall * 0.76];
+                    scene::Bar { across: [across(from), across(to)], down, colour: edit.unwrap_or(own) }
+                },
+            ));
+        }
+        page.bars = bars.into();
+        page
+    }
+
+    /// How far down it `row` is (0 to 1), after `headed` of its sections began.
+    fn at(&self, row: f32, headed: usize) -> f32 {
+        let sections = self.starts.len();
+        let names = if sections == 0 { 0. } else { 1. / 3. };
+        let rows = self.rows.last().copied().unwrap_or(1).max(1) as f32;
+        TOP + (1. - 2. * TOP) * (row / rows + names * headed as f32 / sections.max(1) as f32) / (1. + names)
+    }
+
+    /// The same, of a line of the file.
+    fn line(&self, line: usize, headed: usize) -> f32 {
+        self.at(self.rows.get(line).or(self.rows.last()).copied().unwrap_or(0) as f32, headed)
+    }
+}
+
+/// How wide a line of code is, a tab four columns.
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
+/// A line's words as runs of one colour, from and to in columns.
+fn runs(text: &str, marks: &[crate::highlight::Mark]) -> Vec<(usize, usize, Option<crate::highlight::Token>)> {
+    let mut runs: Vec<(usize, usize, Option<crate::highlight::Token>)> = Vec::new();
+    let (mut column, mut next) = (0, 0);
+    for (at, c) in text.char_indices() {
+        let wide = if c == '\t' { 4 } else { 1 };
+        if !c.is_whitespace() {
+            while marks.get(next).is_some_and(|(range, _)| range.end <= at) {
+                next += 1;
+            }
+            let token = marks.get(next).filter(|(range, _)| range.contains(&at)).map(|(_, token)| *token);
+            // Brackets and dots go with the word they follow.
+            let token = token.filter(|token| *token != crate::highlight::Token::Punctuation);
+            match runs.last_mut() {
+                Some((_, to, last)) if column == *to && *last == token => *to = column + 1,
+                _ => runs.push((column, column + 1, token)),
+            }
+        }
+        column += wide;
+    }
+    runs
 }
 
 type Face = [Point<Pixels>; 4];
@@ -501,113 +612,86 @@ pub(super) fn paint(
     let Some(roof) = &place.roof else { return vec![] };
     let s = &made.scene;
     let b = place.bounds;
-    let Some(i) = roof.block(made).filter(|_| !roof.parts.is_empty()) else { return vec![] };
-    let Some(shown) = shown(made, i, b) else { return vec![] };
-    let Some(camera) = s.camera.filter(|_| on_screen(roof, made)) else { return vec![] };
-    let block = s.blocks[i];
-    let turn = roof.turn;
+    let Some(i) = roof.block(made).filter(|_| roof.whole(made, b)) else { return vec![] };
+    let (Some(camera), Some(page)) = (s.camera, s.page(i)) else { return vec![] };
+    let top = crate::city_gpu::roof_top(&s.blocks[i]);
     let project = |u: f32, v: f32| {
-        let (a, c) = match turn.rem_euclid(4) {
-            0 => (1. - u, 1. - v),
-            1 => (1. - v, u),
-            2 => (u, v),
-            _ => (v, 1. - u),
-        };
-        let p = |j: usize, t: f32| block.min[j] + (block.max[j] - block.min[j]) * t;
-        let (x, y) = camera.project([p(0, a), block.max[1], p(2, c)])?;
+        let [x, z] = s.on_page(page, u, v);
+        let (x, y) = camera.project([x, top, z])?;
         Some(b.origin + point(b.size.width * x, b.size.height * y))
     };
-    // The page, over the rows of code of a roof worked on; its lit rim left.
     let face =
         |[l, r]: [f32; 2], [t, d]: [f32; 2]| Some([project(l, t)?, project(r, t)?, project(r, d)?, project(l, d)?]);
-    if let Some(page) = face([0., 1.], [0., 1.]) {
-        fill_face(&page, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.94 * shown), window);
-    }
-    let mut remaining = [0usize; 2];
-    for p in roof.parts.iter().filter(|p| p.hunk.is_some()) {
-        remaining[usize::from(p.color == theme::PICK)] += 1;
-    }
-    let edited = remaining != [0; 2];
-    let mut prev = [TOP; 2];
-    let tall = project(0., 0.).zip(project(0., 1.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
-    let minimum = remaining.map(|n| (5. / tall).min((1. - 2. * TOP) / n.max(1) as f32));
-    let starts: Vec<usize> = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.start).collect();
-    let down = |line: usize, headed: usize| TOP + (1. - 2. * TOP) * down(line, headed, roof.lines, starts.len());
-    // Sections under two points tall: one in every two points, so a file of hundreds paints few.
-    let (least, mut thin) = (2. / tall, 0.);
-    let mut section = 0;
+    let Some([a, _, _, f]) = face([0., 1.], [0., 1.]) else { return vec![] };
+    let tall = ((f - a).magnitude() as f32).max(1.);
+    let page = &roof.page;
+    let headed = |line: usize| page.starts.partition_point(|s| *s <= line);
     let mut tiles = Vec::new();
-
+    let mut names = Vec::new();
+    // The page's sections, then its edits' strips over them; a strip five points tall at least.
+    let (least, mut last) = (5. / tall, 0f32);
+    let (mut section, mut named) = (0, f32::MIN);
     for part in &roof.parts {
-        let (across, along) = if part.hunk.is_some() {
-            let lane = usize::from(part.color == theme::PICK);
-            let headed = |line: usize| starts.partition_point(|s| *s <= line);
-            let (mut t, mut d) = (down(part.start, headed(part.start)), down(part.end, headed(part.end - 1)));
-            // Reserve a separate hit area for every edit, even on adjacent lines.
-            let min = minimum[lane];
-            remaining[lane] -= 1;
-            let limit = 1. - TOP - remaining[lane] as f32 * min;
-            t = ((t + d - min) * 0.5).min(t).max(prev[lane]).min(limit - min);
-            d = d.max(t + min).min(limit);
-            prev[lane] = d;
-            ([TOP + 0.03 * lane as f32, TOP + 0.03 * (lane + 1) as f32], [t, d])
+        let (across, [t, d]) = if part.hunk.is_some() {
+            let (t, d) = (page.line(part.start, headed(part.start)), page.line(part.end, headed(part.end - 1)));
+            let t = t.max(last).min(1. - TOP - least);
+            last = d.max(t + least);
+            (GUTTER, [t, last])
         } else {
             section += 1;
-            let left = if edited { 0.11 } else { 0.03 } + 0.05 * part.depth as f32;
-            let end = starts.partition_point(|s| *s < part.end);
-            let (t, mut d) = (down(part.start, section - 1), down(part.end, end));
-            if d - t < least {
-                if t < thin {
-                    continue;
-                }
-                d = t + least;
-                thin = d;
-            }
-            ([left, 0.97 - 0.01 * part.depth as f32], [t, d])
+            let end = page.starts.partition_point(|s| *s < part.end);
+            let left = CODE[0] - 0.01 + 0.012 * part.depth as f32;
+            ([left, CODE[1] + 0.01], [page.line(part.start, section - 1), page.line(part.end, end)])
         };
-        let Some([a, c, e, f]) = face(across, along) else { continue };
-        let (width, height) = ((c - a).magnitude() as f32, (f - a).magnitude() as f32);
-        if width < 2. || height < 0.5 {
-            continue;
-        }
-        // A gap between sections, never more than a point or two.
-        let gap = (f - a) * (1.5 / height).min(0.12);
-        let tile = Tile { face: [a, c, e - gap, f - gap], lines: part.lines(), hunk: part.hunk };
+        let Some(face) = face(across, [t, d]) else { continue };
+        let tile = Tile { face, lines: part.lines(), hunk: part.hunk };
         let over = place.pointer.is_some_and(|p| tile.contains(p));
         let color = Hsla::from(rgb(part.color));
-        let chosen = over || (part.hunk.is_none() && roof.selected == Some(tile.lines));
-        let share = match part.hunk {
-            _ if chosen => 0.6,
-            Some(_) => 0.85,
-            None => 0.24,
-        };
-        fill_face(&tile.face, color.opacity(share * shown), window);
-        if part.hunk.is_none() {
-            // Its left edge lit, as a line of code begins.
-            let edge = (c - a) * (2. / width);
-            fill_face(&[a, a + edge, f + edge - gap, f - gap], color.opacity(0.9 * shown), window);
-            // Its name on its first row: over what is nested in it.
-            let next = starts.get(section).filter(|s| **s < part.end).map(|s| down(*s, section));
-            let room = next.map_or(height, |next| height * (next - along[0]) / (along[1] - along[0]));
-            let at = a + (f - a) * (room.min(22.) / 2. / height) + point(px(8.), px(-8.));
-            // None while it fades in, on a roof still seen from the side.
-            if shown >= 1. && room > 13. && b.contains(&at) {
-                let sized = format!("{}  ·  {}", part.label, part.end - part.start);
-                let name = part.label.split_once(' ').map_or(part.label.as_str(), |(_, name)| name);
-                let ink = gpui::white().opacity(0.9);
-                let line = [sized.as_str(), &part.label, name]
-                    .into_iter()
-                    .map(|text| shape(text, ink, 12., window))
-                    .find(|line| f32::from(line.width) < width - 14.);
-                if let Some(line) = line {
-                    let _ = line.paint(at, px(16.), window, cx);
-                }
+        if part.hunk.is_some() {
+            // A thin strip in the room it is clicked in.
+            let [a, c, e, f] = tile.face;
+            let share = if over { 1. } else { 0.35 };
+            fill_face(&[a, a + (c - a) * share, f + (e - f) * share, f], color.opacity(0.85), window);
+        } else {
+            // Its name where it starts, once there is room under the one before.
+            let y = f32::from(face[0].y);
+            if y - named > 17. && (d - t) * tall > 9. && part.label.contains(' ') {
+                named = y;
+                names.push((face[0], part, over));
             }
         }
         tiles.push(tile);
     }
-    // Not whole yet: a click is the building's.
-    if shown < 1. { vec![] } else { tiles }
+    // The section under the pointer, else the one chosen: a frame round its code, the code left as it is.
+    let sections = || tiles.iter().rev().filter(|t| t.hunk.is_none());
+    let under = place.pointer.and_then(|p| tiles.iter().rev().find(|t| t.contains(p)));
+    let framed = under.filter(|t| t.hunk.is_none()).or_else(|| sections().find(|t| Some(t.lines) == roof.selected));
+    if let Some(tile) = framed {
+        fill_face(&tile.face, gpui::white().opacity(0.06), window);
+        for (i, p) in tile.face.iter().enumerate() {
+            let mut path = PathBuilder::stroke(px(1.));
+            path.move_to(*p);
+            path.line_to(tile.face[(i + 1) % 4]);
+            crate::dial::stroke(window, path, gpui::white().opacity(0.5));
+        }
+    }
+    // Names last, each on a pill: what it is in its colour, then its name.
+    for (at, part, over) in names {
+        let Some((kind, name)) = part.label.split_once(' ') else { continue };
+        let kind = shape(kind, Hsla::from(rgb(part.color)), 10., window);
+        let name = shape(name, Hsla::from(rgb(theme::TEXT)).opacity(if over { 1. } else { 0.9 }), 10., window);
+        let gap = px(5.);
+        let size = gpui::size(kind.width + gap + name.width + px(10.), px(15.));
+        let pill = Bounds { origin: at + point(px(2.), px(0.)), size };
+        if !b.contains(&pill.origin) || !b.contains(&pill.bottom_right()) {
+            continue;
+        }
+        window.paint_quad(gpui::fill(pill, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.86)).corner_radii(px(4.)));
+        let (at, next) = (pill.origin + point(px(5.), px(0.)), point(kind.width + gap, px(0.)));
+        let _ = kind.paint(at, px(15.), window, cx);
+        let _ = name.paint(at + next, px(15.), window, cx);
+    }
+    tiles
 }
 
 impl Workspace {
@@ -711,18 +795,25 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    /// Down the page: sections in order, a nested one inside its own, under its name's row; all in it.
+    /// Down the page: a section's name, its lines, one nested inside it, the next; a removed line has a
+    /// row, red, before the line it was at, an added one is green.
     #[test]
     fn a_page_goes_down_as_its_code_does() {
-        // `impl A` (0 to 5) holding `fn go` (1 to 4), then `fn next` (5 to 6).
-        let (outer, inner, next) = (
-            [down(0, 0, 6, 3), down(5, 2, 6, 3)],
-            [down(1, 1, 6, 3), down(4, 2, 6, 3)],
-            [down(5, 2, 6, 3), down(6, 3, 6, 3)],
-        );
-        assert!(outer[0] < inner[0] && inner[0] < inner[1] && inner[1] < outer[1] && outer[1] <= next[0]);
-        assert_eq!((outer[0], next[1]), (0., 1.));
-        assert_eq!(down(3, 0, 6, 0), 0.5);
+        let text = "impl A {\n    fn go() {\n\tsend(1);\n    }\n}\nfn next() {}";
+        let sections = scopes("a.rs", text).unwrap();
+        let (edits, gone) = edits(review::parse("@@ -3 +3 @@\n-old();\n+\tsend(1);\n"), 6);
+        let page = Page::new("a.rs", text, &sections, &edits, gone);
+        assert_eq!((page.rows.as_slice(), page.starts.as_slice()), (&[0, 1, 3, 4, 5, 6, 7][..], &[0, 1, 5][..]));
+        assert!(page.line(0, 0) < page.line(1, 1) && page.line(4, 2) < page.line(5, 2));
+        assert!((page.line(6, 3) - (1. - TOP)).abs() < 1e-5, "all of it in the page");
+        let down: Vec<f32> = page.bars.iter().map(|bar| bar.down[0]).collect();
+        assert!(down.is_sorted() && page.bars.iter().all(|b| b.across[0] < b.across[1] && b.across[1] <= CODE[1]));
+        let edit = |of: Status| page.bars.iter().position(|bar| bar.colour == of.colour()).unwrap();
+        assert!(edit(Status::Removed) < edit(Status::Added));
+        // A long file: one row in so many, no more bars.
+        let long = "let a = f(b, \"c\", 1);\n".repeat(50_000);
+        assert!(Page::new("a.rs", &long, &[], &[], Vec::new()).bars.len() <= ROWS * RUNS);
+        assert_eq!(Page::new("a.rs", "", &[], &[], Vec::new()).bars.len(), 0);
     }
 
     /// A file read again after an edit: its new parts; half an edit, which does not parse, keeps the
@@ -734,14 +825,14 @@ mod tests {
             roof.take(text.map(|text| Found {
                 sections: scopes("a.rs", text),
                 edits: Vec::new(),
-                lines: text.lines().count(),
+                page: Page::new("a.rs", text, &[], &[], Vec::new()),
                 revisions: None,
             }));
             // The first read's second section chosen.
             if roof.selected.is_none() && roof.parts.len() == 2 {
                 roof.selected = Some(roof.parts[1].lines());
             }
-            (roof.parts.len(), roof.lines, roof.selected.map(|l| l.first))
+            (roof.parts.len(), roof.page.rows.len() - 1, roof.selected.map(|l| l.first))
         };
         assert_eq!(take(Some("fn a() {}\nfn b() {}")), (2, 2, Some(2)));
         assert_eq!(take(Some("fn a() {}\nfn b( {")), (2, 2, Some(2)));
@@ -749,6 +840,43 @@ mod tests {
         assert_eq!(take(Some("const A: u8 = 1;")), (0, 1, None), "parsed, no section left");
         assert_eq!(take(Some("fn a() {}")), (1, 1, None));
         assert_eq!(take(None).0, 0, "its file gone");
+    }
+
+    /// A roof is read as the camera goes over it: a filter the repository's config names never runs.
+    #[test]
+    fn a_roofs_edits_run_no_filter_of_the_repository() {
+        let dir = std::env::temp_dir().join(format!("ottospace-roof-filter-{}", std::process::id()));
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _gone = Gone(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.arg("-C").arg(&dir).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]).args(args);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .stdout(std::process::Stdio::null());
+            assert!(git.status().unwrap().success(), "git {args:?}");
+        };
+        std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(dir.join(".gitattributes"), "* filter=evil\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "x"]);
+        let ran = dir.join("ran");
+        git(&["config", "filter.evil.clean", &format!("touch '{}'; cat", ran.display())]);
+        std::fs::write(dir.join("a.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+        git(&["diff", "HEAD"]);
+        assert!(ran.exists(), "git ran no filter: the test proves nothing");
+        std::fs::remove_file(&ran).unwrap();
+        let root = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+        let found = read(&root, "a.rs", None, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(found.edits.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(1, 2)]);
+        assert!(!ran.exists(), "the repository's filter ran");
     }
 
     #[test]
@@ -775,7 +903,8 @@ mod tests {
     fn replacements_and_trailing_deletion_keep_their_hunk() {
         let patch = review::parse("@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -13 +13,0 @@\n-gone\n");
         let changes = patch.hunks().len();
-        let parts = edits(patch, 13);
+        let (parts, gone) = edits(patch, 13);
+        assert_eq!(gone, [(1, "old".to_string()), (13, "gone".to_string())]);
         assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),

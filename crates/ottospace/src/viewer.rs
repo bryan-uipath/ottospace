@@ -771,6 +771,10 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> 
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    // Of files as they are on disk, not of two commits or the index.
+    if revs.iter().filter(|rev| !rev.starts_with('-')).count() < 2 && !revs.contains(&"--cached") {
+        crate::child::git_unfiltered(Path::new(top), &mut diff).ok_or(Read::Unreadable)?;
+    }
     // More lines than any file read has.
     diff.arg(if show.whole { "-U1000000" } else { "-U3" });
     diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);
@@ -979,7 +983,7 @@ fn row_of_line(body: &Body, line: u32, before: bool) -> Option<u32> {
 }
 
 /// The extension of the file at `path`: `rs` of `src/main.rs`, empty for none.
-fn extension(path: &str) -> &str {
+pub(super) fn extension(path: &str) -> &str {
     Path::new(path).extension().and_then(|ext| ext.to_str()).unwrap_or("")
 }
 
