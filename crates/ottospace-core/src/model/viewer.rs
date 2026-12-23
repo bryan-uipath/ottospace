@@ -769,11 +769,11 @@ impl Model {
         view.hold = Some(at);
     }
 
-    /// `za` with no thread there: the unchanged stretch at `at`, else the next, else the last.
+    /// `za` with no thread there: the unchanged stretch at `at`, else the next.
     pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
         let Some(view) = self.viewers.get(&pane) else { return };
         let all = view.stretches();
-        if let Some(&[first, last]) = all.iter().find(|[_, last]| at <= *last).or(all.last()) {
+        if let Some(&[first, last]) = all.iter().find(|[_, last]| at <= *last) {
             self.diff_fold(pane, Some(at.clamp(first, last)));
             // Maybe off show: what is on show stays instead.
             self.viewers.entry(pane).and_modify(|view| view.hold = None);
@@ -795,8 +795,10 @@ impl Model {
         for pane in panes {
             let mut shows: Vec<[u32; 2]> = self.drawn_comments(pane).iter().map(|c| c.rows).collect();
             shows.extend(self.typed_comment(pane).map(|typed| typed.rows));
-            shows.sort_unstable();
             let Some(view) = self.viewers.get_mut(&pane) else { continue };
+            // An inset not yet gone keeps its row, or the lines around it would open until it is.
+            shows.extend((0..).map_while(|n| view.insets.get(n)).map(|inset| [inset.after; 2]));
+            shows.sort_unstable();
             let mut pieces = Vec::new();
             for &[mut first, last] in view.folded.iter().filter_map(|n| view.stretches().get(*n)) {
                 for [from, to] in shows.iter().filter(|[from, _]| *from <= last) {
@@ -1442,9 +1444,23 @@ mod tests {
         assert_eq!(picked(&m), Some([16, 42]));
         keys(&mut m, &["k"]);
         assert_eq!(picked(&m), Some([16, 17]));
+        keys(&mut m, &["k", "2", "j"]);
+        assert_eq!(picked(&m), Some([16, 42]), "a count steps as as many keys");
+        keys(&mut m, &["G"]);
+        assert_eq!(picked(&m), Some([16, 59]), "folded lines that end the file are all taken");
+        keys(&mut m, &["k"]);
+        assert_eq!(picked(&m), Some([16, 48]));
         m.viewers.get_mut(&id).map(|v| v.select = Some([25, 26]));
         keys(&mut m, &["c"]);
         assert_eq!(m.viewer(id).map(|v| v.insets.folds().to_vec()), Some(vec![[0, 9], [17, 24], [27, 41], [49, 59]]));
+        // Given up: its opening still laid out, the lines around it stay folded; gone, they are one again.
+        let inset = |after| Action::ViewerInsets { pane: id, insets: vec![Inset { id: 1, after, rows: 3 }] };
+        m.update(inset(26).sent_by(Origin::System));
+        keys(&mut m, &["escape"]);
+        let folds = |m: &Model| m.viewer(id).map(|v| v.insets.folds().to_vec());
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 25], [27, 41], [49, 59]]));
+        m.update(Action::ViewerInsets { pane: id, insets: vec![] }.sent_by(Origin::System));
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 41], [49, 59]]));
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`

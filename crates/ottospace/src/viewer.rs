@@ -229,6 +229,8 @@ struct Motion {
     closing: RefCell<Vec<(Said, Glide)>>,
     /// A diff's unchanged lines folding or opening, in order.
     folding: RefCell<Vec<Folding>>,
+    /// The list's offset as they began.
+    folding_at: Cell<f32>,
     /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), 2 a
     /// line under its character (an operator waits), and
     /// the block's width: the character under it, as its row was laid out.
@@ -378,7 +380,7 @@ impl FileView {
         let by = now.shown(held) as f32 - was.shown(held) as f32;
         let (top, height) = ((m.top_to(&handle) + by * LINE).max(0.), f32::from(handle.bounds().size.height));
         m.jump(&handle, top);
-        (self.told, *m.opening.borrow_mut(), *m.closing.borrow_mut()) = (None, Vec::new(), Vec::new());
+        self.told = None;
         let before = m.folding.replace(Vec::new());
         // Its file only now read, or no motion: at once.
         if self.place || crate::dial::calm() {
@@ -403,6 +405,10 @@ impl FileView {
             (-LINE..=height).contains(&y).then_some(Folding { from, last, folds, tall })
         });
         m.folding.replace(eased.collect());
+        m.folding_at.set(top);
+        if !m.folding.borrow().is_empty() {
+            (*m.opening.borrow_mut(), *m.closing.borrow_mut()) = (Vec::new(), Vec::new());
+        }
     }
 
     fn new(
@@ -1137,6 +1143,10 @@ impl Workspace {
                 let mut text = None;
                 // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
                 let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
+                // A diff with folded lines read again: the line at its top is there still.
+                let core = self.model.viewer(*id).filter(|core| !core.folded.is_empty());
+                let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
+                let line = core.and_then(|core| top_line(core, &view.body));
                 view.body = match loaded {
                     _ if kept => std::mem::replace(&mut view.body, Body::None),
                     Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
@@ -1166,8 +1176,8 @@ impl Workspace {
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 // Read again by `gw`: the line that was at the top is there still.
-                let line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                if let Some((_, line)) = line {
+                let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
+                if let Some(line) = held_line.map(|(_, line)| line).or(line) {
                     held.insert(*id);
                     self.lines_held.push((*id, line));
                 }
@@ -2309,7 +2319,12 @@ impl Workspace {
         let now = m.now.get();
         m.opening.borrow_mut().retain(|(_, glide)| glide.moving(now));
         m.closing.borrow_mut().retain(|(_, glide)| glide.moving(now));
-        m.folding.borrow_mut().retain(|fold| fold.tall.moving(now));
+        // Lines opening past the view's end are drawn as far as the view was: scrolled, they are open.
+        let scrolled = (m.folding_at.get() + f32::from(view.handle().offset().y)).abs() > 1.;
+        m.folding.borrow_mut().retain(|fold| {
+            let cut = !fold.folds && fold.tall.to() < (fold.last - fold.from) as f32 * LINE;
+            fold.tall.moving(now) && !(cut && scrolled)
+        });
         let drawn =
             |&Folding { from, last, folds, tall }: &Folding| Folding { from, last, folds, tall: tall.at(now).max(0.) };
         let folding: Vec<_> = m.folding.borrow().iter().map(drawn).collect();
@@ -3682,6 +3697,8 @@ fn diff_rows(
                 Shown::Fold { first, last } => {
                     let row =
                         div().h(px(LINE)).w_full().px(px(3.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED));
+                    let picked = notes.picked.is_some_and(|[from, to]| from <= last && first <= to);
+                    let row = row.when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6)));
                     let said = SharedString::from(format!("▸ {} unchanged lines", last - first + 1));
                     let row =
                         turns(row.hover(|row| row.text_color(rgb(theme::TEXT))).whitespace_nowrap().child(said), first);
@@ -3779,7 +3796,8 @@ fn diff_rows(
         if insets.folding.is_empty() {
             return with_more(range, count, [insets.spare(), insets.more()], |at| one(insets.insets.at(at as u32)));
         }
-        with_more(range, count, [0, 0], |at| {
+        // One above the view reaches into it.
+        with_more(range, count, [1, 0], |at| {
             div().children(insets.pieces(at).into_iter().map(|(shown, y, tall)| {
                 let piece = div().absolute().left_0().min_w(gpui::relative(1.)).top(px(y)).h(px(tall));
                 piece.when(tall < LINE, |piece| piece.overflow_hidden()).child(one(shown))

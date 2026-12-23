@@ -2484,7 +2484,7 @@ const MAKERS: &[Make] = &[
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| {
         use crate::viewer::Read;
-        let read = match g.rng.below(9) {
+        let read = match g.rng.below(11) {
             0 => Read::Missing,
             1 => Read::TooLarge { bytes: 6_000_000 },
             2 => Read::NotFile,

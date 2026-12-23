@@ -11,13 +11,14 @@ use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
 use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
+use crate::insets::Insets;
 use crate::marks::MarkInput;
 use crate::pr_threads::Lines;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::clean;
 use crate::viewer::Viewer;
-use crate::vim::{self, Press};
+use crate::vim::{self, Motion, Press};
 
 /// Why a client may not send, discard or bring back the user's comments.
 pub const USERS_ALONE: &str = "only the user sends or discards review comments";
@@ -350,13 +351,18 @@ impl Model {
             }
             (_, Some([anchor, cursor])) => match view.pending.press(key) {
                 Press::Move { motion, count } => {
-                    let (from, to) = (cursor, vim::moved(motion, count, cursor, last, view.page));
-                    // Folded lines are stepped over as one: past them going down, to their one row going up.
-                    let cursor = match view.insets.fold_of(to) {
-                        Some([first, end]) if to > from && first <= from && end < last => end + 1,
-                        Some([first, _]) => first,
-                        None => to,
+                    // Folded lines are stepped over as the one row they show as; a line named is the file's.
+                    let folds = Insets::default().folding(view.insets.folds().to_vec());
+                    let to = match (motion, count) {
+                        (Motion::Top | Motion::Bottom, _) => vim::moved(motion, count, cursor, last, view.page),
+                        _ => {
+                            let [at, end] = [cursor, last].map(|row| folds.shown(row));
+                            folds.row(vim::moved(motion, count, at, end, view.page))
+                        }
                     };
+                    // On those that end the file, all of them.
+                    let ends = folds.fold_of(to).is_some_and(|[_, end]| end == last && to > cursor);
+                    let cursor = if ends { last } else { to };
                     (view.select, view.change) = (Some([anchor, cursor]), None);
                     // The cursor stays on show.
                     if let Some(top) = view.follow(cursor, [0, 0]) {
