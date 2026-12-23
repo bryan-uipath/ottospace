@@ -311,10 +311,12 @@
     return d;
   }
 
-  // A message's images under its words (or a look's picture), by place: a thumbnail once read, else its number.
+  // A message's images under its words (or a look's picture), by place: a thumbnail once read, else its number
+  // (`false`, a capture not read: nothing).
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
     r.pics.forEach((p, n) => {
+      if (p === false) return;
       if (!p) { s.appendChild(ctl(el("span", "shot-n", "Image " + (n + 1)), "chat-image:" + key + ":" + r.id + ":" + n)); return; }
       const img = ctl(el("img", "shot"), "chat-image:" + key + ":" + r.id + ":" + n);
       img.src = p.src; img.alt = "Image " + (n + 1); img.width = p.w; img.height = p.h; img.dataset.pic = n;
