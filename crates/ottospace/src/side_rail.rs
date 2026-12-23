@@ -18,6 +18,7 @@ use ottospace_mac::{icon, input, wheel};
 
 use crate::ask_panel::test_run;
 use crate::motion::Slide;
+use crate::scrollbar::{Bars, Fade};
 use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};
 
 /// A press on the rail, carried out on the next tick in the main window.
@@ -111,7 +112,11 @@ impl Pinned {
     }
 
     fn says(&self) -> SharedString {
-        if self.path.is_some() { self.name().into() } else { format!("{}: not found on this Mac", self.app).into() }
+        if self.path.is_some() {
+            self.name().into()
+        } else {
+            format!("{}: not found on this Mac. Click to unpin", self.app).into()
+        }
     }
 }
 
@@ -135,6 +140,8 @@ pub(crate) struct SideRail {
     chosen: Vec<Chosen>,
     /// The grid's icons, by where the app is; none: it has none.
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
+    /// The grid's scroll.
+    bars: Bars,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -203,6 +210,10 @@ impl Workspace {
         }
         for Chosen { app, path, pin } in std::mem::take(&mut self.side_rail.chosen) {
             if pin {
+                // By its name, unless that is not found again (`Editor .app`): then by its bundle id.
+                let pinned = self.side_rail.apps.iter().any(|pin| pin.app == app);
+                let found = pinned || apps::installed(app.trim()).is_some_and(|at| at == path);
+                let app = if found { app } else { icon::bundle_id(&path).unwrap_or(app) };
                 self.dispatch(Action::SideRail(Act::PinApp { app }), Origin::User, window, cx);
                 self.side_rail.drawn.clear();
             } else {
@@ -242,10 +253,18 @@ impl Workspace {
                 // As drawn: the settings may name others by now.
                 let Some(app) = self.side_rail.apps.get(at) else { return };
                 let (named, path) = (app.app.clone(), app.path.clone());
+                // Not on this Mac: the grid has no pin of it to click.
+                if path.is_none() && self.model.side_rail_app_unseen(&named) {
+                    self.dispatch(Action::SideRail(Act::PinApp { app: named }), Origin::User, window, cx);
+                    return;
+                }
                 self.side_rail_open(named, path.as_deref(), window, cx);
             }
             Press::Grid => {
-                self.offer_installed(cx);
+                if !self.model.side_rail().is_some_and(|rail| rail.grid) {
+                    self.side_rail.bars = Bars::default();
+                    self.offer_installed(cx);
+                }
                 self.dispatch(Action::SideRail(Act::Grid), Origin::User, window, cx);
             }
             Press::Comment => {
@@ -280,6 +299,10 @@ impl Workspace {
         self.dispatch(action.clone(), Origin::User, window, cx);
         // Its window is in a pane: ottospace is where it shows.
         if matches!(action, Action::Focus { .. }) {
+            // Chosen from the grid: that is done with.
+            if self.model.side_rail().is_some_and(|rail| rail.grid) {
+                self.dispatch(Action::SideRail(Act::Grid), Origin::User, window, cx);
+            }
             self.side_rail_to_main(window, cx);
         }
     }
@@ -291,7 +314,7 @@ impl Workspace {
             return;
         }
         let known = &self.side_rail.icons;
-        let due = self.model.side_rail_grid().into_iter().map(|(app, _)| app.path.clone());
+        let due = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone());
         let due: Vec<String> = due.filter(|path| !known.contains_key(path)).take(ICONS_A_TICK).collect();
         if due.is_empty() {
             return;
@@ -443,17 +466,19 @@ impl Workspace {
     /// Every app, those running first (a dot under each, as in the Dock); its pin at its corner.
     fn side_rail_grid_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.model.side_rail_grid_frame()?;
-        let cells: Vec<AnyElement> = (self.model.side_rail_grid().into_iter().enumerate())
-            .map(|(at, (app, runs))| self.side_rail_grid_cell(at, app, runs, cx).into_any_element())
+        let cells: Vec<AnyElement> = (self.model.side_rail_grid().iter().enumerate())
+            .map(|(at, (app, runs))| self.side_rail_grid_cell(at, app, *runs, cx).into_any_element())
             .collect();
         let none =
             cells.is_empty().then(|| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Looking for apps…"));
+        self.side_rail.bars.begin();
         // Its edge is of its padding.
         let grid = div().id("side-rail-grid").size_full().overflow_y_scroll().p(px(GRID_PAD as f32 - 1.));
         let grid = grid.child(div().flex().flex_wrap().children(cells)).children(none);
-        let panel =
-            div().size_full().overflow_hidden().rounded(px(9.)).border_1().border_color(rgb(theme::BORDER_STRONG));
-        Some(panel.bg(rgb(theme::RAISED)).child(grid).into_any_element())
+        let fade = Fade { radius: (8., 8.), ..Fade::to(theme::RAISED) };
+        let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
+        let panel = panel.border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
+        Some(panel.child(self.side_rail.bars.rounded("side-rail-grid", grid, fade)).into_any_element())
     }
 
     fn side_rail_grid_cell(
@@ -464,7 +489,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let path = PathBuf::from(&app.path);
-        // Pinned by its bundle id, it is unpinned by that.
+        // Unpinned by what it was pinned by, its name or bundle id.
         let pin = self.side_rail.apps.iter().find(|pin| pin.path.as_ref() == Some(&path)).map(|pin| pin.app.clone());
         let choose = |app: String, path: PathBuf, pin: bool| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {

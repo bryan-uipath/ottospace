@@ -10841,6 +10841,7 @@ impl Model {
             }
             Action::SetInstalled { apps, running } => {
                 self.installed = (apps, running);
+                self.side_rail_list();
                 // The transcript's picker lists sound apps alone: no installed app joins it.
                 // Nor the second step: its rows are one app's windows.
                 if let Some(picker) = self.picker.as_mut().filter(|picker| !picker.transcribe && picker.app.is_none()) {

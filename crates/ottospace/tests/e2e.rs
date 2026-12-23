@@ -22813,6 +22813,13 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
     press("side-rail:grid-0");
     grid(false);
+    // One not on this Mac has no cell there: its own icon unpins it.
+    press("side-rail:app-0");
+    otto.wait_for("no pin left", |_| {
+        let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).ok()?;
+        (settings["rail_apps"] == json!([])).then_some(())
+    });
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app

@@ -85,8 +85,9 @@ pub struct SideRail {
     areas: Vec<Display>,
     /// The pinned apps, by name or bundle id (`rail_apps`).
     apps: Vec<String>,
-    /// The grid is open.
+    /// The grid is open, and its apps.
     grid: bool,
+    listed: Vec<(Installed, bool)>,
 }
 
 /// The rail as the shell draws it.
@@ -180,6 +181,11 @@ impl Model {
         }
     }
 
+    /// No window of `app` is on the desktop: with none installed either, its icon opens nothing.
+    pub fn side_rail_app_unseen(&self, app: &str) -> bool {
+        self.desktop_window(app, None).is_none()
+    }
+
     /// Where an app fills the rail's display: beside the rail while that is pinned.
     pub(super) fn side_rail_fill(&self) -> Option<Frame> {
         let rail = self.side_rail()?;
@@ -224,17 +230,19 @@ impl Model {
         Some(Shown { display, side, out, pinned, boxed, grid, frame: Frame { x, w: WIDTH, ..area } })
     }
 
-    /// Every app installed, as last scanned, and whether it runs: those that do first, then by name.
-    pub fn side_rail_grid(&self) -> Vec<(&Installed, bool)> {
+    /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
+    pub(super) fn side_rail_list(&mut self) {
         let (apps, running) = &self.installed;
-        let mut listed: Vec<(&Installed, bool)> = Vec::new();
-        for app in apps {
-            if !listed.iter().any(|(other, _)| other.path == app.path) {
-                listed.push((app, running.contains(&app.path)));
-            }
-        }
+        let mut seen = std::collections::HashSet::new();
+        let once = apps.iter().filter(|app| seen.insert(app.name.to_lowercase()));
+        let mut listed: Vec<_> = once.map(|app| (app.clone(), running.contains(&app.path))).collect();
         listed.sort_by_cached_key(|(app, runs)| (!runs, app.name.to_lowercase()));
-        listed
+        self.side_rail.listed = listed;
+    }
+
+    /// The grid's apps and whether each runs: those that do first, then by name.
+    pub fn side_rail_grid(&self) -> &[(Installed, bool)] {
+        &self.side_rail.listed
     }
 
     /// Where the grid is, while it is open: beside the rail, near its top.
@@ -284,17 +292,17 @@ impl Model {
             Side::Left => (edge.x, if rail.out { at.x + at.w } else { edge.x + EDGE }),
             Side::Right => (if rail.out { at.x } else { edge.x + edge.w - EDGE }, edge.x + edge.w),
         };
-        // The grid, and the way to it.
-        let (from, to) = match self.side_rail_grid_frame() {
-            Some(grid) => (from.min(grid.x), to.max(grid.x + grid.w)),
-            None => (from, to),
-        };
         Frame { x: from, w: to - from, ..at }
     }
 
     /// Whether the pointer is on the rail (out), or at its edge (in).
     fn side_rail_at(&self, rail: Shown, x: f64, y: f64) -> bool {
-        self.side_rail_zone(rail).contains(x, y)
+        // The grid, and the way to it.
+        let grid = self.side_rail_grid_frame().is_some_and(|grid| {
+            let from = grid.x.min(rail.frame.x);
+            Frame { x: from, w: (grid.x + grid.w).max(rail.frame.x) - from, ..grid }.contains(x, y)
+        });
+        grid || self.side_rail_zone(rail).contains(x, y)
     }
 
     /// Where the rail goes if dropped at a point; none on its own display, or off them all.
@@ -403,9 +411,9 @@ impl Model {
         // Its window is on none (minimized): nothing to be far from.
         let Some(main) = self.main_display.clone().filter(|_| self.main_display().is_some()) else {
             if self.side_rail_display().is_none() {
-                let SideRail { pinned, ref mut areas, ref mut apps, .. } = self.side_rail;
-                let (areas, apps) = (std::mem::take(areas), std::mem::take(apps));
-                self.side_rail = SideRail { pinned, areas, apps, ..SideRail::default() };
+                let was = std::mem::take(&mut self.side_rail);
+                let (display, side, since) = (None, Side::default(), None);
+                self.side_rail = SideRail { display, side, since, out: false, boxed: false, grid: false, ..was };
             }
             return;
         };
@@ -678,7 +686,7 @@ mod tests {
     fn the_grid_lists_every_app_and_closes_with_the_pointer_gone_or_an_app_chosen() {
         let (mut m, _) = two();
         let app_at = |name: &str| Installed { name: name.into(), path: format!("/Applications/{name}.app") };
-        let apps = ["Zoom", "Mail", "notes", "Mail"].map(app_at).to_vec();
+        let apps = ["Zoom", "Mail", "notes", "mail"].map(app_at).to_vec();
         m.update(Action::SetInstalled { apps, running: vec!["/Applications/notes.app".into()] });
         let names: Vec<_> = m.side_rail_grid().iter().map(|(app, runs)| (app.name.clone(), *runs)).collect();
         assert_eq!(names, [("notes".into(), true), ("Mail".into(), false), ("Zoom".into(), false)]);
@@ -688,7 +696,7 @@ mod tests {
         user(&mut m, Act::Grid);
         let grid = m.side_rail_grid_frame().unwrap();
         assert_eq!((grid.x, grid.h), (-1920. + WIDTH + 8., 72. + 16.));
-        assert!(at(&mut m, grid.x + grid.w - 1., 0) && m.side_rail().unwrap().grid);
+        assert!(at(&mut m, -1900., 0) && m.side_rail().unwrap().grid);
         assert!(at(&mut m, -500., 1000) && at(&mut m, -500., 1000 + LEAVE_MS));
         assert!(!m.side_rail().unwrap().grid);
         user(&mut m, Act::Pin);
@@ -697,6 +705,21 @@ mod tests {
         windows(&mut m, vec![window(3, "Mail")]);
         assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, Frame::new(-1920., 30., 1920., 1050.))]);
         assert_eq!(m.side_rail_grid_frame(), None);
+    }
+
+    #[test]
+    fn the_pointer_under_the_grid_is_off_it() {
+        let (mut m, _) = two();
+        user(&mut m, Act::Grid);
+        let grid = m.side_rail_grid_frame().unwrap();
+        let mut to = |x, y, now| {
+            m.update(Action::SideRail(Act::Pointer { x, y, now }).sent_by(Origin::System));
+            m.side_rail().unwrap().grid
+        };
+        let x = grid.x + 20.;
+        // Between the two, on it, then just under it.
+        assert!(to(grid.x - 2., grid.y + 5., 0) && to(x, grid.y + 5., 2000));
+        assert!(to(x, grid.y + grid.h + 5., 3000) && !to(x, grid.y + grid.h + 5., 3000 + LEAVE_MS));
     }
 
     #[test]
