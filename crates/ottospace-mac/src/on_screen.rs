@@ -124,14 +124,35 @@ fn titles_of(pid: i32) -> std::collections::HashMap<u32, String> {
 }
 
 /// Moves and sizes window `id` of `pid` to `frame` (global points), never raising it; each call
-/// brief. A window gone, or an app that will not, says why.
-pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame) -> Result<(), String> {
+/// brief. One that keeps its size still moves. `insist` (the user asked): it leaves full screen
+/// first, and an app that will not at once is asked again for a second. A window gone, or an app
+/// that will not, says why.
+pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame, insist: bool) -> Result<(), String> {
+    use std::time::Duration;
     use objc2_core_foundation::{CGPoint, CGSize};
     let window = crate::ax::Window::all_quick(pid).into_iter().find(|w| w.id() == Some(id));
     let window = window.ok_or("the window is gone")?;
     let (at, size) = (CGPoint::new(frame.x, frame.y), CGSize::new(frame.w, frame.h));
+    if insist && window.full_screen() {
+        window.leave_full_screen();
+        // macOS sets the window's old frame as its animation ends: after that.
+        std::thread::sleep(Duration::from_millis(1200));
+    }
     // Sized, moved, sized again: a window too big for where it goes is cut to fit there.
-    let moved = window.set_size(size).and_then(|()| window.set_position(at)).and_then(|_| window.set_size(size));
+    let put = || {
+        let _ = window.set_size(size);
+        let moved = window.set_position(at);
+        let _ = window.set_size(size);
+        moved
+    };
+    let mut moved = put();
+    for _ in 0..if insist { 4 } else { 0 } {
+        if moved.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        moved = put();
+    }
     moved.map_err(|err| format!("the app would not move it ({err:?})"))
 }
 

@@ -430,7 +430,7 @@ impl Model {
                 self.desktop.undo.pop();
                 self.desktop_moved(&back);
                 if !back.is_empty() {
-                    effects.push(Effect::MoveWindows { moves: back });
+                    effects.push(Effect::MoveWindows { moves: back, by_user: origin == Origin::User });
                 }
             }
             _ => {}
@@ -527,7 +527,7 @@ impl Model {
             self.desktop.undo.remove(0);
         }
         self.desktop_moved(&moves);
-        effects.push(Effect::MoveWindows { moves });
+        effects.push(Effect::MoveWindows { moves, by_user });
     }
 
     /// The apps the status bar's list offers, by name: each with a window on the desktop, and each
@@ -711,10 +711,16 @@ mod tests {
         let place = Action::WindowPlace { window: 1, display: Some(1), region: Region::Right };
         let effects = m.update(place.sent_by(Origin::Socket));
         let to = Frame::new(2400., 0., 800., 1000.);
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: to }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: to }], by_user: false }]
+        );
         assert_eq!(frame(&m, 1), to);
         let effects = m.update(Action::LayoutUndo.sent_by(Origin::Socket));
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 1, pid: 10, frame: was }], by_user: false }]
+        );
         assert_eq!(m.update(Action::LayoutUndo.sent_by(Origin::Socket)), []);
     }
 
@@ -790,7 +796,7 @@ mod tests {
             Move { window: 1, pid: 10, frame: Frame::new(0., 0., 800., 1000.) },
             Move { window: 2, pid: 20, frame: Frame::new(800., 0., 800., 1000.) },
         ];
-        assert_eq!(effects, [Effect::MoveWindows { moves }]);
+        assert_eq!(effects, [Effect::MoveWindows { moves, by_user: true }]);
     }
 
     #[test]
@@ -826,7 +832,10 @@ mod tests {
         windows.push(window(5, "Slack", 300., false));
         let effects = m.update(Action::DesktopWindows { windows: windows.clone() }.sent_by(Origin::System));
         let to = Frame::new(800., 0., 800., 1000.);
-        assert_eq!(effects, [Effect::MoveWindows { moves: vec![Move { window: 5, pid: 50, frame: to }] }]);
+        assert_eq!(
+            effects,
+            [Effect::MoveWindows { moves: vec![Move { window: 5, pid: 50, frame: to }], by_user: false }]
+        );
         windows.push(window(6, "Slack", 300., false));
         assert_eq!(m.update(Action::DesktopWindows { windows }.sent_by(Origin::System)), []);
     }
