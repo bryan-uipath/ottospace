@@ -30673,7 +30673,7 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
     let app = root.join("repos/app");
     std::fs::create_dir_all(app.join("src")).unwrap();
     git(&app, &["init", "-q"]);
-    let source = format!("fn go() {{\n{}}}\n", "    run();\n".repeat(40));
+    let source = format!("{}fn go() {{\n{}}}\n", "// said\n".repeat(60), "    run();\n".repeat(100));
     for file in ["src/east.rs", "src/west.rs"] {
         std::fs::write(app.join(file), &source).unwrap();
     }
@@ -30687,15 +30687,15 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
             otto.wait_for("a building", |o| Some(state(o)["city"]["spots"]["file"].clone()).filter(|s| !s.is_null()));
         click_with(&otto, [spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap()], &["alt"], true);
         otto.wait_for("Read →", |o| o.control_opt(read));
-        // Its one function covers the roof, now in the middle of the city.
+        // Its one function, from line 61, covers the middle of the roof, now in the middle of the city.
         otto.user_click(at(rect(&state(&otto)["city"]["bounds"]), 0.5, 0.5));
         otto.wait_for("Read → at rest", |o| o.control_opt(read))
     };
     let opened = |o: &Otto| {
         let s = state(o);
         let path = s["state"]["panes"].as_array()?.iter().find_map(|p| p["kind"]["path"].as_str().map(String::from))?;
-        let marked = s["viewers"].as_object()?.values().any(|v| !v["marked_rect"].is_null());
-        marked.then(|| (path, s["state"]["panes"].as_array().map_or(0, Vec::len)))
+        let gone = s["state"]["viewers"].as_object()?.values().any(|v| v["top"] == 57 && v["marked"].is_null());
+        gone.then(|| (path, s["state"]["panes"].as_array().map_or(0, Vec::len)))
     };
     let in_app = |path: &str| path.starts_with(app.join("src").to_str().unwrap());
     otto.call(json!({"cmd": "open_repo", "path": app}));
@@ -30704,13 +30704,13 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
     face(&read);
     let (_, labels) = sneak(&otto);
     otto.user_key(&letters(&labels[&read]));
-    let (path, panes) = otto.wait_for("its file at the lines", opened);
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
     assert!(in_app(&path) && panes == 3, "beside the terminal and the city: {path}, {panes}");
     (0..3).for_each(|_| {
         otto.call(json!({"cmd": "close"}));
     });
     otto.user_click(at(face("city:read:tab"), 0.5, 0.5));
-    let (path, panes) = otto.wait_for("its file at the lines", opened);
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
     assert!(in_app(&path) && panes == 1, "in the tab's place: {path}, {panes}");
 }
 

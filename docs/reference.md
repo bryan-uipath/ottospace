@@ -2300,7 +2300,7 @@ The numbered list preserves repeated frames. Each request replaces the trail. No
 
 Option-click a building or zoom in to face its roof. Width follows line count in source order.
 Purple marks types and implementations, cyan marks functions and methods.
-Click a section and choose **Read** to open the file at those lines: beside a city pane, or in
+Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
 The red and green strips above the sections show deletions and additions in the reviewed revision.
 Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
