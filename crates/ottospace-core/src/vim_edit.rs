@@ -435,13 +435,17 @@ pub fn moved(
         Motion::Find { to, forward, till, again } => {
             // Next to it already, `;` after a `t` goes on to the one after, as in vim.
             let skip = again && till && times == 1;
-            found(buffer, at, to, forward, till, times, skip).unwrap_or(at)
+            match found(buffer, at, to, forward, till, times, skip) {
+                Some(to) => to,
+                None => return (at, goal),
+            }
         }
         Motion::Paragraph { forward } => match paragraph(buffer, line, last, forward, times) {
             // Down from the last paragraph: the text's end.
+            _ if forward && line > last => return (at, goal),
             Some(to) if forward && to == last => buffer.line_start(to) + buffer.line(to).len(),
             Some(to) => buffer.line_start(to),
-            None => at,
+            None => return (at, goal),
         },
         Motion::LineStart => start,
         Motion::FirstNonBlank => first_non_blank(buffer, line),
@@ -496,18 +500,25 @@ fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
 fn found(buffer: &Buffer, at: usize, to: char, forward: bool, till: bool, times: usize, skip: bool) -> Option<usize> {
     let line = buffer.line_of(at);
     let start = buffer.line_start(line);
-    let is = |g: &str| g.chars().eq([to]);
-    let all = buffer.text();
+    // Read only as far as the hit: a line may be megabytes. `é` typed as two is an `e`, as in vim.
+    let hit = |chars: &mut dyn Iterator<Item = (usize, &str)>| {
+        let (mut short, mut left) = (at, times);
+        for (n, (i, g)) in chars.enumerate() {
+            if g.starts_with(to) && (n > 0 || !skip) {
+                left -= 1;
+                if left == 0 {
+                    return Some(if till { short } else { i });
+                }
+            }
+            short = i;
+        }
+        None
+    };
     if forward {
-        let rest = all[at..start + buffer.line(line).len()].grapheme_indices(true).map(|(i, g)| (at + i, g));
-        let steps: Vec<(usize, &str)> = rest.collect();
-        let hit = (1 + usize::from(skip)..steps.len()).filter(|i| is(steps[*i].1)).nth(times - 1)?;
-        return Some(steps[if till { hit - 1 } else { hit }].0);
+        let rest = &buffer.text()[at..start + buffer.line(line).len()];
+        return hit(&mut rest.grapheme_indices(true).skip(1).map(|(i, g)| (at + i, g)));
     }
-    let before = all[start..at].grapheme_indices(true).map(|(i, g)| (start + i, g));
-    let steps: Vec<(usize, &str)> = before.collect();
-    let hit = (0..steps.len().saturating_sub(usize::from(skip))).rev().filter(|i| is(steps[*i].1)).nth(times - 1)?;
-    Some(if till { steps.get(hit + 1).map_or(at, |step| step.0) } else { steps[hit].0 })
+    hit(&mut buffer.text()[start..at].grapheme_indices(true).rev().map(|(i, g)| (start + i, g)))
 }
 
 /// The line `times` paragraphs on from `line`: an empty one past a line that is not, or the text's
@@ -525,11 +536,12 @@ fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool, times: us
                 break;
             };
             at = next;
-            let empty = buffer.line(at).is_empty();
-            if text && empty {
+            let row = buffer.line(at);
+            text |= !row.is_empty();
+            // A form feed starts a page, and a paragraph.
+            if text && (row.is_empty() || row.starts_with('\u{c}')) {
                 break;
             }
-            text |= !empty;
         }
     }
     Some(at)
@@ -547,7 +559,8 @@ fn big_kind(g: &str) -> u8 {
 /// (letters, digits, `_`).
 fn kind(g: &str) -> u8 {
     match g.chars().next().unwrap_or(' ') {
-        c if c.is_whitespace() => 0,
+        // A form feed is no blank to vim.
+        c if c.is_whitespace() && !matches!(c, '\u{b}' | '\u{c}') => 0,
         c if c.is_alphanumeric() || c == '_' => 2,
         _ => 1,
     }
@@ -598,11 +611,12 @@ fn word_back(text: &str, at: usize, kind: Kinds) -> usize {
     start
 }
 
-/// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end).
+/// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end);
+/// none left, the text's end.
 fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     let graphemes = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g));
     let mut chars = graphemes.skip(1).skip_while(|(_, g)| kind(g) == 0);
-    let Some((mut end, g)) = chars.next() else { return at };
+    let Some((mut end, g)) = chars.next() else { return text.len() };
     let k = kind(g);
     for (i, g) in chars {
         if kind(g) != k {
@@ -747,7 +761,10 @@ mod tests {
         assert_eq!(press(&mut vim, &["f", "2"])[1], Command::Move { motion: find_by('f', '2', false), count: None });
         assert_eq!(press(&mut vim, &["3", "f"]), [Command::Pending, Command::Pending]);
         assert_eq!((vim.pending().as_deref(), vim.press("escape")), (Some("3f"), Command::Cleared));
-        assert_eq!(go(&b, 0, find_by('f', ',', false), Some(3)), 0);
+        // Nowhere to go: it stays, and so does `$`'s column.
+        assert_eq!(moved(&b, 0, Some(usize::MAX), find_by('f', ',', false), Some(3)), (0, Some(usize::MAX)));
+        let two = Buffer::new("xe\u{301}y e");
+        assert_eq!(go(&two, 0, find_by('f', 'e', false), None), 1, "an accent of its own");
     }
 
     #[test]
@@ -760,6 +777,7 @@ mod tests {
         assert_eq!([line(start(8), false, None), line(start(7), false, None), line(start(3), false, None)], [7, 3, 0]);
         assert_eq!((line(0, true, Some(2)), line(0, true, Some(9))), (7, 0), "past the last: it stays");
         assert_eq!(go(&b, start(8), Motion::Paragraph { forward: true }, None), b.text().find('f').unwrap());
+        assert_eq!(go(&b, b.text().len(), Motion::Paragraph { forward: true }, None), b.text().len(), "`⌘↓`'s row");
         let b = Buffer::new("foo.bar(x) é-é\n\nend");
         let at = |s: &str| b.text().find(s).unwrap();
         assert_eq!(go(&b, 0, Motion::BigWord, None), at("é-é"));

@@ -27979,7 +27979,8 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
     assert_eq!(view(&otto.user_key("j 0 f _"), 2)["cursor"], text.find('_').unwrap());
     assert_eq!(view(&otto.user_key(";"), 2)["cursor"], text.find("_up").unwrap());
-    otto.user_key("}");
+    let reply = otto.user_key("}");
+    assert_eq!(view(&reply, 2)["cursor"], text.trim_end().len() - 1);
     caret_shows(&otto, "}");
     otto.user_key("g g");
     // `v` then `e`: both ends' characters in the selection; ⌘C copies them.
