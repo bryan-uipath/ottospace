@@ -787,7 +787,7 @@
     const meta = el("span", "meta");
     const time = el("span", "elapsed");
     meta.appendChild(time);
-    if (w.tokens) meta.appendChild(el("span", null, w.tokens));
+    meta.appendChild(el("span", "tokens", w.tokens));
     const stop = el("span");
     stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
     meta.appendChild(stop);
@@ -1711,7 +1711,7 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.tokens === working.tokens;
+    const same = workingEl && patch.working && working && patch.working.label === working.label;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
@@ -1721,6 +1721,8 @@
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
       const g = workingEl.querySelector(".glyph"), now = spun("think");
       if (g.textContent !== now) g.textContent = now;
+      const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
+      if (n.textContent !== count) n.textContent = count;
     }
     if (workingEl) tick();
     // While idle, how long ago the last message came (`View::said`), under the last row.
