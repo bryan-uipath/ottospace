@@ -107,8 +107,10 @@ impl Marks<'_> {
         // Its glow, wide and faint, then the drop. Both about 26 points long whatever the way's length.
         let long = (26. / way[0].hypot(way[1])).min(0.6);
         for (name, width, alpha) in [("glow", 6., 0.22), ("drop", 2., 1.)] {
+            // Still, the way alone shows.
+            let rest = if self.calm { 0. } else { 1. };
             let mark = self.mark(name, from, line.clone(), FALL);
-            (mark.line, mark.opacity) = (Some((rgba(colour.opacity(alpha)), width)), if self.calm { 0. } else { 1. });
+            (mark.line, mark.opacity) = (Some((rgba(colour.opacity(alpha)), width)), rest);
             self.plays(vec![
                 Track(Of::Start, vec![(0., 0.), (long * 0.6, 0.), (0.62, 1.), (1., 1.)]),
                 Track(Of::End, vec![(0., 0.), (0.62 * (1. - long * 0.6), 1.), (1., 1.)]),
