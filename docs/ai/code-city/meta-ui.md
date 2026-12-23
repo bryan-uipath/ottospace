@@ -78,6 +78,20 @@ Three mockups of one brief ([brief](rain/brief.md)); none draws a frame at rest.
 
 Recommended: Opus's, with Fable's rule that what has settled is what is uncommitted.
 
+Reading lines changed (`git log --numstat`) for the commit ranges, CPU time in this repository:
+
+| Commits | CPU |
+|---|---|
+| 1,524 (12 months), names only, as today | 0.2 s |
+| 1,524, with lines | 6.8 s |
+| 400, with lines | 2.8 s |
+| 160, with lines | 1.5 s |
+
+So: the ranges stand on the names already read (how many commits), and lines come after, off the UI thread, newest
+160 first. A commit never changes: its counts are kept by hash, and only new ones are read.
+Frame times were not measured: the machine was too loaded (load 319 on 14 cores).
+Each step below runs `scripts/bench --compare` on a quiet one, or in CI (`pr-bench`).
+
 ## How agents look
 
 Two sets of three mockups of one brief ([brief](agents/brief.md)): [Opus](agents/opus.html), [Astra](agents/astra.html).
@@ -90,6 +104,22 @@ Two sets of three mockups of one brief ([brief](agents/brief.md)): [Opus](agents
 | A crane at work (Cranes) | Opus | Posture says the state | Busy with twelve |
 
 Recommended: Tenants, with the route of the one agent you point at.
+
+Second round, over the synthwave city ([mockup](agents/tenants.html)): Tenants; Beacons, the first code city's pull
+request markers (an author's disc on a cone of light over the files of a change), for agents too; and both,
+agents in their files and pull requests as beacons. Not picked yet.
+
+## A diff in the city
+
+The city lights a change (added, edited, removed) and opens a file's diff on a click. It does not say what the list and
+the viewer know. Proposed ([mockup](agents/tenants.html), Diff):
+
+- **Commits behind it** (the owner's idea): those that touched the change's files stay bright, the same folders half,
+  the rest dim. Point at a file for its commits, at a bar for its files.
+- **Read or not**: a file whose diff you opened keeps its outline and a tick (`Review`'s ticks, not in the city today).
+- **Comments**: how many are open, on the file.
+- **Also changed elsewhere**: a red cage when another pull request changes the file too, from the first code city.
+  Needs each pull request's file list.
 
 ## Commit history behind the city
 
@@ -121,5 +151,6 @@ Open:
 2. Controls as icons; the tour as an offer; follow's faults (#1472, done).
 3. Agents' motion on Core Animation (#1480).
 4. Layers, the commit mountains among them.
-5. Every worktree's agents on the repository's checkout, then pull requests.
-6. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
+5. The diff: its commits lit behind it, then read ticks and comments.
+6. Every worktree's agents on the repository's checkout, then pull requests.
+7. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
