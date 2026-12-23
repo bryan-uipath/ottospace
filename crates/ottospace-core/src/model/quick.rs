@@ -1,6 +1,7 @@
 //! The quick note box (⌘⇧N): the new-task box centred over the panes, with a pill
 //! for each piece of context it will attach (`docs/ai/attention/plan.md` §6). ↵ files a note for
-//! later, nothing starts; ⌘↵ starts it now in its own space and goes there. Nothing without a pill
+//! later, nothing starts; ⌘↵ starts it now and goes there: in its own space, or where its worktree
+//! choice says (`box_worktree`, as the new-task box's). Nothing without a pill
 //! is attached, and × on a pill leaves it out. Only the user opens it, or takes a pill off.
 
 use serde::Serialize;
@@ -76,8 +77,8 @@ impl Model {
         if self.compose.is_some() && !empty {
             return;
         }
-        // The box's choices are not the note's: it shows its project alone.
-        self.compose_picked = super::Picked::default();
+        // The box's choices are not the note's: it starts with its own.
+        (self.compose_picked, self.compose_picker) = (super::Picked::default(), None);
         let meeting = self.calendar.events.iter().find(|e| calendar::meeting(e) && e.start <= now && now < e.end);
         let meeting = meeting.map(|e| NoteMeeting { title: e.title.clone(), start: e.start, end: e.end });
         let heard = self.listen.on.as_ref().zip(transcript);
@@ -116,19 +117,28 @@ impl Model {
     }
 
     /// ↵ or ⌘⇧↵ (`open` false): the line filed as a task for later, nothing started. ⌘↵: started now,
-    /// in its own space, which is shown. Either way its pills are its note's (`Effect::NoteKept`).
+    /// where its worktree choice says, else in its own space, and shown. Either way its pills are its note's (`Effect::NoteKept`).
     pub(super) fn quick_submit(&mut self, open: bool, effects: &mut Vec<Effect>) {
         if !open {
             match self.enter() {
-                Enter::Take(row) => return self.accept(row),
+                Enter::Take(row) => return self.accept(row, effects),
                 Enter::Wait => return,
                 Enter::Add => {}
             }
+        }
+        if let Some(why) = self.box_refused() {
+            self.compose_note = Some(why);
+            return;
         }
         let line = self.compose_line().cloned().unwrap_or_default();
         let Some(quick) = self.quick.clone() else { return };
         // Its ✎'s captures name it when nothing is typed, as a draft's do.
         let named = self.capture_title().filter(|_| self.draft(&line).title.is_empty());
+        // Read while the box is open: ⌘↵'s choice, as the new-task box's.
+        let starts = open && self.by_user;
+        let choice = self.box_worktree().filter(|_| self.by_user);
+        let shares = !self.compose_picked.no_repo;
+        let (fresh, joins) = (self.compose_worktree, self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
         let task = self.tasks.get(id).filter(|task| task.project.is_none()).map(|task| task.repo.clone());
@@ -142,8 +152,17 @@ impl Model {
             true => self.capture_keep_noted(id, Some(note), effects),
             false => self.keep_note(id, note, &quick.word, effects),
         }
-        if open && self.by_user {
-            self.talk_to(Subject::Task(id), true, effects);
+        // For later: where the box said, kept for the user's start, as the new-task box's.
+        if !open && self.by_user {
+            self.file_place(id, shares, choice.filter(|_| fresh));
+        } else if starts {
+            match choice {
+                Some(new) if fresh && !self.on_worker(&Subject::Task(id)) => self.start_in_worktree(id, new, effects),
+                // A worker's task takes no folder of this Mac's.
+                Some(_) => self.start_sharing(id, true, !fresh, joins, effects),
+                // In its own space, where its picker says.
+                None => self.start_sharing(id, true, shares, joins, effects),
+            }
             self.act(Action::TaskGo { id: Some(id) }, effects);
         }
     }
@@ -334,8 +353,8 @@ mod tests {
         assert_eq!((task.title.as_str(), task.project.as_deref()), ("check C:\\", Some("canvas")));
         open(&mut m, 600_000);
         assert_eq!(
-            (m.quick_project().as_deref(), m.compose_pickers(), m.compose_choices()),
-            (Some("canvas"), &['#'][..], None)
+            (m.quick_project().as_deref(), m.compose_choices().and_then(|c| c.project).as_deref()),
+            (Some("canvas"), Some("canvas"))
         );
         let said = "↵ file for later · ⌘↵ start now · Esc";
         assert_eq!(m.compose_status().as_deref(), Some(said));
@@ -352,19 +371,67 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ file for later · ⌘↵ start now · Esc"));
         m.update(Action::ComposeEnter);
         assert_eq!(m.tasks.list.last().and_then(|task| task.project.clone()), None);
-        // Its list, from Tab: "no project" first, the project on; a row taken is the note's, off the line.
+        // Its list, from ⇧Tab: "no project" first, the project on; a row taken is the note's, off the line.
         open(&mut m, 600_000);
-        m.update(Action::ComposeComplete);
+        m.update(Action::ComposePickerStep { delta: -1 });
         let menu = m.picker_menu().expect("the project's list");
         assert_eq!((menu.mark, menu.rows[menu.selected.unwrap_or(0)].name.as_str()), ('#', "canvas"));
         m.update(Action::ComposeMove { delta: -1 });
         m.update(Action::ComposeEnter);
         assert_eq!((m.quick_project(), m.compose_line().map(String::as_str)), (None, Some("")));
-        // Tab: its list, then the line again. There is no agent or repository to pick.
-        m.update(Action::ComposeComplete);
+        // Every picker of the new-task box's but the clock: its ↵ files it.
+        assert!(['#', '>', '@'].iter().all(|mark| m.compose_pickers().contains(mark)));
+        assert!(!m.compose_pickers().contains(&'~'));
+        m.update(Action::ComposePickerStep { delta: -1 });
         assert_eq!(m.picker_menu().map(|menu| menu.mark), Some('#'));
-        m.update(Action::ComposeComplete);
+        m.update(Action::ComposePickerStep { delta: 1 });
         assert_eq!(m.picker_menu(), None);
+    }
+
+    /// Its ⌘↵ starts where its picker says, in its own space: the task in front's folder, as ↵ keeps for later.
+    #[test]
+    fn its_start_takes_the_folder_its_picker_shows() {
+        for start in [true, false] {
+            let mut m = model();
+            m.update(Action::TaskFromLine {
+                line: "ship it #canvas".into(),
+                known: Default::default(),
+                open: true,
+                body: None,
+                by: None,
+            });
+            let front = m.tasks.list.last().map(|task| task.id).expect("in front");
+            m.tasks.set_folder(front, Some("/made/notes".into()));
+            open(&mut m, 600_000);
+            let place = m.compose_shown().into_iter().find(|s| s.mark == '>').map(|s| s.label).unwrap_or_default();
+            type_line(&mut m, "ask about it");
+            m.update(if start { Action::ComposeSubmit { open: true } } else { Action::ComposeEnter });
+            let task = m.tasks.list.last().expect("filed");
+            assert_eq!(
+                (task.dir().map(String::as_str), place.contains("notes")),
+                (Some("/made/notes"), true),
+                "{start} {place}"
+            );
+        }
+    }
+
+    /// What it points at, in one list: a row taken is left out, the list open while any is left.
+    #[test]
+    fn its_attachments_are_listed_by_id_and_left_out_from_the_list() {
+        let mut m = model();
+        open(&mut m, 600_000);
+        m.update(Action::ComposePicker { mark: Some('&') });
+        let ids = |m: &Model| -> Option<Vec<String>> {
+            Some(m.picker_menu()?.rows.into_iter().map(|row| row.name).collect())
+        };
+        assert_eq!(ids(&m), Some(vec!["pill:meeting".into(), "pill:front".into()]), "never a title");
+        // A client takes nothing of the user's away.
+        m.update(Action::ComposeAccept { index: 0 }.sent_by(Origin::Socket));
+        assert_eq!(m.quick_pills().map(<[Pill]>::len), Some(2));
+        m.update(Action::ComposeAccept { index: 0 });
+        assert_eq!(ids(&m), Some(vec!["pill:front".into()]));
+        m.update(Action::ComposeEnter);
+        assert_eq!((ids(&m), m.compose_attached(), m.compose.is_some()), (None, vec![], true));
     }
 
     /// Two tasks in one space: the project is that of the one in front, not of the space's owner.

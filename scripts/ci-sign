@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Usage: scripts/ci-sign [--web] <out dir>
-# CI's publish jobs only, after `scripts/package.sh [--web] <out dir>`: signs the packed app again with
+# Usage: scripts/ci-sign <out dir>
+# CI's publish jobs only, after `scripts/package.sh <out dir>`: signs the packed app again with
 # the release certificate, then packs it again. One certificate for every published build: macOS keeps
 # a user's grants across updates. Reads MACOS_SIGN_P12 (base64) and MACOS_SIGN_PASSWORD, never a pull
 # request's. The key is in a throwaway keychain only while codesign runs: no build code runs then, and
@@ -8,17 +8,10 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-web="" out=""
-for arg in "$@"; do
-  case "$arg" in
-    --web) web=--web ;;
-    -*) echo "ci-sign: unknown option $arg" >&2; exit 1 ;;
-    *) out="$arg" ;;
-  esac
-done
-: "${out:?usage: ci-sign [--web] <out dir>}" "${MACOS_SIGN_P12:?}" "${MACOS_SIGN_PASSWORD:?}"
+out="${1:-}"
+: "${out:?usage: ci-sign <out dir>}" "${MACOS_SIGN_P12:?}" "${MACOS_SIGN_PASSWORD:?}"
 
-zip="$out/ottospace-aarch64-apple-darwin${web:+-web}.app.zip"
+zip="$out/ottospace-aarch64-apple-darwin-web.app.zip"
 tmp="$(mktemp -d)"
 keychain="$tmp/signing.keychain-db"
 searched="$(security list-keychains -d user | tr -d '"')"
@@ -42,7 +35,7 @@ security list-keychains -d user -s "$keychain" $searched
 id="$(security find-identity "$keychain" | awk '/^ *1\)/ { print $2; exit }')"
 [ -n "$id" ] || { echo "ci-sign: no identity in the certificate" >&2; exit 1; }
 
-# Inside out, as scripts/web-bundle: helpers and Chromium's framework (web), then the app.
+# Inside out, as scripts/web-bundle: helpers and Chromium's framework, then the app.
 for nested in "$app"/Contents/Frameworks/*.app "$app"/Contents/Frameworks/*.framework; do
   [ -e "$nested" ] && codesign --force --sign "$id" "$nested"
 done
@@ -52,4 +45,4 @@ unset MACOS_SIGN_P12 MACOS_SIGN_PASSWORD
 
 codesign --verify --deep --strict "$app"
 codesign -d -r- "$app" 2>&1 | grep designated
-"$root/scripts/package.sh" $web --app "$app" "$out"
+"$root/scripts/package.sh" --app "$app" "$out"

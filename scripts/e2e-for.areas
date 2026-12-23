@@ -32,12 +32,13 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # Read by no e2e test.
 ^(docs|site)/|^(README|AGENTS|CLAUDE|DEVELOPMENT|ARCHITECTURE)\.md$|^LICENSE$|^\.gitignore$          -
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
-^\.github/workflows/                                                         -
+^\.github/(workflows|actions)/                                               -
 ^sdk/                                                                        -
 ^install\.sh$|^deny\.toml$|^duped\.json$                                     -
-^scripts/                                                                    -
+^scripts/web-bundle$                                                         ALL
+^scripts/(?!web-bundle$)                                                      -
 ^crates/ottospace/skill/                                                     -
-^crates/ottospace/src/bin/                                                   -
+^crates/ottospace/src/bin/(?!web_helper\.rs$)                                 -
 ^crates/ottospace/tests/e2e_apps\.rs$                                        -
 ^crates/ottospace-core/src/(.*/)?tests(\.rs|/)|^crates/ottospace-core/src/fixtures/   -
 # Nothing makes a call's member yet (#1435).
@@ -46,6 +47,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
 ^crates/ottospace-core/src/hosts\.rs                                           machines
+^crates/ottospace-core/src/load\.rs                                            status_bar|machines|a_paired_worker_runs_there
 ^crates/ottospace-link/                                                       machines
 ^crates/ottospace-worker-core/                                                -
 ^crates/ottospace-worker/                                                     machines
@@ -73,7 +75,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(stacks|pane_tabs|talk_panes)(\.rs|/)                                               tab_keys|tab_strip|split|drop|focus_and_close|tabs_keep|tabs_in_panes
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
 /src/(.*/)?(edit|field|compose|complete|tags)(\.rs|/)                        text_field|new_task|tag|dropdown|path_typed|files_dropped|composer|ctrl_g|multi_select|several_questions|long_question|side_question|message_
-/src/(.*/)?(conversation|chat|chat_page|chat_select|chat_trace|shown_rows|btw|ask|talk|agent|agents|editor|escape)(\.rs|/)   conversation|(?<!quit_)question|btw|cards|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue|briefed_once|page_header
+/src/(.*/)?(conversation|chat|chat_page|chat_trace|btw|ask|talk|agent|agents|editor|escape)(\.rs|/)   conversation|(?<!quit_)question|btw|cards|tool_rows|transcript_text|long_transcript|composer|talked|stopped_agent|later_asks|real_cli|agent_chip|agent_that_ends|message_|ctrl_g|unsent|working_line|messages_queue|briefed_once|page_header
 ^crates/ottospace-remote/(src|tests)/|/src/(.*/)?remote(_brief|_changes|_city)?(\.rs|/)                  a_remote_device
 /src/(.*/)?remote_prs\.rs                                                    a_remote_device_reads_pull_requests
 /src/model/remote_agents\.rs                                                 a_remote_device
@@ -103,6 +105,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?repo_dots(\.rs|/)                                                 checkouts_dot|repo
 /src/(.*/)?(home|spaces|space_history|go_back|zones|rail|drawer_rail|titlebar|slide)(\.rs|/)       rail|drawer|sidebar|collapse|home|workspace|space|window_buttons|focus_moves|secondary_bar|tab_strip
 /src/(.*/)?(overlay|overlays|sidebar|fly|quick)(\.rs|/)                           overlay|rail|drawer|sidebar|secondary_bar|collapse|new_task|quick_note|each_slide_plays_once
+/src/(.*/)?side_rail\.rs                                                     side_rail
 /src/(.*/)?(zoom|canvas)(\.rs|/)                                                      zoom|each_slide_plays_once
 # No e2e test of its own yet: give it a row of its tests when it has some.
 /src/(.*/)?bug(\.rs|/)                                                       ^bug_
@@ -127,7 +130,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?(caps_return|dock)(\.rs|/)                                             -
 /src/(.*/)?scrollbar(\.rs|/)                                                 scrollbar|scrolls|fades|long_list|wheel
-/src/(.*/)?(status_bar|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block
+/src/(.*/)?(status_bar|load|limits|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block|usage_limits
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/model/call_rows\.rs                                                    a_pane_a_call_opened|a_task_a_call_filed
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
@@ -145,21 +148,24 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace/src/desktop\.rs$                                         windows_lists_the_desktop|an_agent_places_a_window
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
+^crates/ottospace-core/src/(call|model/(calls|rounds))\.rs$                       a_native_conversation|done_on_an_idle_task
+^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
+^crates/ottospace-core/src/model/sending\.rs$                              machines|a_handoff|paired_worker
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
 /src/(.*/)?(viewer|viewer_picture|unsaved|diff_comments|kept_comments|threads|pr_comments|pr_post|pr_threads|review_post|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|vim_change|vim_edit|vim_object|vim_op|vim_repeat)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff|review_threads|review_is_posted|answers_a_comment|comment_comes_back|unsaved_text
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
-/src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane
+/src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
 /src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
 /src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
 /src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run|skills_section|changes_section|history_section
-/src/(.*/)?(event_log|typing_log)(\.rs|/)                                    log_says
+/src/(.*/)?(event_log|typing_log|task_times)(\.rs|/)                         log_says
 /src/(.*/)?(links|diff)(\.rs|/)                                              tool_rows|watched|cmd_click
 /src/(.*/)?runner(\.rs|/)                                                    native_conversation|codex|btw|agent_tag|real_cli
 
@@ -177,5 +183,6 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-mac/src/(context_menu|quit)\.rs$                           web_pane
 ^crates/ottospace-mac/src/(speech|mic|app_audio|status_item)\.rs$            transcript|hears|lost_stream|speaks|heard|dictat
 ^crates/ottospace-mac/src/usage\.rs$                                         status_bar
+^crates/ottospace-core/src/load\.rs$                                             status_bar|machine
 ^crates/ottospace-mac/src/oslog\.rs$                                         log_says
 ^crates/ottospace-mac/src/live_layer\.rs$                                    city|typing_is_timed

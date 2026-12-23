@@ -1,0 +1,14 @@
+# Rows of code on the roofs agents work on: the agent edits a made-up file (12 lines for 5: green
+# and red rows), a sub-agent reads another; a second waits under it. A base with none shows plain roofs.
+{"tree": "repos/app", "files": 60}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "tidy the parser >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.agents.0.subs", "len": 2, "timeout_ms": 30000}
+{"settle": 3000}
+{"shot": "rows"}

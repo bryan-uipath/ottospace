@@ -208,7 +208,7 @@ impl Workspace {
     }
 
     /// `Effect::OpenEvidence`: piece `n`'s kept copy beside the brief, in the one viewer the last
-    /// click opened; an HTML page as a page of ours (a build with no browser: its source); a video
+    /// click opened; an HTML page as a page of ours (no Chromium: its source); a video
     /// in the browser, which plays it. The user's click asked for it.
     pub(crate) fn open_evidence(&mut self, task: TaskId, n: u32, window: &Window, cx: &mut Context<Self>) {
         let Some(p) = self.model.evidence.of(task).find(|p| p.n == n) else { return };
@@ -242,9 +242,8 @@ impl Workspace {
             tab: false,
         };
         let open = match p.kind {
-            Kind::Html if cfg!(feature = "web") => {
-                Action::OpenPage { path, beside: None, owner: Some(task), tab: false }
-            }
+            // Without Chromium its source, in a viewer.
+            Kind::Html if self.web.running() => Action::OpenPage { path, beside: None, owner: Some(task), tab: false },
             _ => viewer(path),
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -453,6 +452,11 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
 /// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
 pub(crate) fn tree(checkout: &Path) -> Option<String> {
+    tree_with(checkout, "--update", std::time::Duration::from_secs(30))
+}
+
+/// `tree`, by `git add <add>`: with `--all`, new files git does not ignore too. Each git at most `within`.
+pub(crate) fn tree_with(checkout: &Path, add: &str, within: std::time::Duration) -> Option<String> {
     /// Past any real index (a million files is ~100 MB).
     const MAX_INDEX: u64 = 512 << 20;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -475,7 +479,7 @@ pub(crate) fn tree(checkout: &Path) -> Option<String> {
         if let Some(index) = index {
             git.env("GIT_INDEX_FILE", index);
         }
-        let said = child::run(git, std::time::Duration::from_secs(30), 4096).ok().filter(|said| said.ok)?;
+        let said = child::run(git, within, 4096).ok().filter(|said| said.ok)?;
         Some(said.out.trim().to_string())
     };
     child::git_head(checkout)?;
@@ -490,7 +494,7 @@ pub(crate) fn tree(checkout: &Path) -> Option<String> {
     // The index's own time: git rechecks entries as new as it (a same-size edit in the tick of a
     // commit); a copy timed now would hide that edit.
     to.set_modified(meta.modified().ok()?).ok()?;
-    git(&["add", "--update"], Some(&copy.0))?;
+    git(&["add", add], Some(&copy.0))?;
     let tree = git(&["write-tree"], Some(&copy.0))?;
     (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
 }

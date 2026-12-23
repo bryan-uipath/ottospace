@@ -12,7 +12,7 @@ pub(super) struct Roof {
     plan: std::sync::Weak<Atlas>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
     block: usize,
-    path: String,
+    pub(super) path: String,
     turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
@@ -99,12 +99,13 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
 
 fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
     let mut parts = Vec::new();
-    let (mut hunk, mut pos) = (0, 0);
+    // Which change it is, by its place among them (`Patch::hunks`).
+    let (mut hunk, mut pos) = (0u32, 0);
     let mut editing = false;
-    for (i, row) in patch.rows.iter().enumerate() {
+    let mut changes = 0u32;
+    for row in &patch.rows {
         match row {
             Row::Hunk { new, .. } => {
-                hunk = i as u32;
                 pos = new.saturating_sub(1) as usize;
                 editing = false;
             }
@@ -116,6 +117,9 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
                 let added = *sign == Sign::Added;
                 let color = if added { theme::PICK } else { theme::ERROR };
                 let line = pos.min(lines - 1);
+                if !editing {
+                    (hunk, changes) = (changes, changes + 1);
+                }
                 if editing
                     && let Some(Part { color: last, end, .. }) = parts.last_mut()
                     && *last == color
@@ -200,7 +204,12 @@ fn read(
             .into_iter()
             .chain([rel])
             .collect();
-        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
+        if let Ok(patch) = crate::viewer::git_patch(
+            top.to_str()?,
+            &["-M", ancestor, head],
+            &rels,
+            crate::viewer::Show { space: true, whole: false },
+        ) {
             parts.extend(edits(patch, lines));
         }
     }
@@ -347,13 +356,7 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
 }
 
 fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
-    made.scene.outline(i).is_some_and(|corners| {
-        let edge = |j: usize| {
-            ((corners[0].0 - corners[j].0) * f32::from(b.size.width))
-                .hypot((corners[0].1 - corners[j].1) * f32::from(b.size.height))
-        };
-        edge(1).min(edge(3)) > 140.
-    })
+    made.scene.roof_edges(i).is_some_and(|[x, z]| x.min(z) * f32::from(b.size.height) > 140.)
 }
 
 type Face = [Point<Pixels>; 4];
@@ -617,10 +620,12 @@ mod tests {
     #[test]
     fn replacements_and_trailing_deletion_keep_their_hunk() {
         let patch = review::parse("@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -13 +13,0 @@\n-gone\n");
+        let changes = patch.hunks().len();
         let parts = edits(patch, 13);
+        assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
-            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(4))]
+            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]
         );
     }
 }

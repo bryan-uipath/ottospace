@@ -66,6 +66,8 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
+                // `gw`: its changes of white space; `gb`: its other side.
+                || (view.diff && matches!(key, "w" | "b") && view.pending.after_g())
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -375,6 +377,10 @@ impl Model {
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
+        // Only `]c` again goes past the last change.
+        if !matches!(key, "]" | "[" | "c") {
+            view.past = None;
+        }
         // A routine's viewer: Tab, its other tab (after `f`, the character it goes to).
         let waits = view.vim.as_ref().is_some_and(|vim| vim.pending().is_some());
         if key == "tab" && view.routine.is_some() && !waits {
@@ -427,38 +433,10 @@ impl Model {
                     effects.extend(self.comment_step(id, forward, 1));
                     return;
                 }
-                // The next hunk below the top, or the last above it, at the top.
-                (Some(forward), "c") if view.diff => {
-                    let at = match &view.read {
-                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.insets.row(view.top), forward)
-                            .map(|at| view.insets.shown(at)),
-                        _ => None,
-                    };
-                    if let Some(at) =
-                        at.map(|at| view.most.map_or(at, |most| at.min(most))).filter(|at| *at != view.top)
-                    {
-                        view.top = at;
-                        effects.push(Effect::ViewerScroll { pane: id, top: at });
-                    }
-                    return;
-                }
+                (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
                 // The next or previous file of the review list that opened it, from the one on show.
                 (Some(forward), "f") if view.diff => {
-                    let list = view.opener.filter(|opener| self.reviews.contains_key(opener));
-                    let shown = view.base.as_ref().map(|base| base.root.clone());
-                    if let Some(list) = list {
-                        let path = match self.pane(id).map(|pane| &pane.kind) {
-                            Some(Kind::File { path }) => path.clone(),
-                            _ => String::new(),
-                        };
-                        let rel = shown.and_then(|root| {
-                            Some(path.strip_prefix(root.trim_end_matches('/'))?.trim_start_matches('/').to_string())
-                        });
-                        if let (Some(rel), Some(review)) = (rel, self.reviews.get_mut(&list))
-                            && review.files().iter().any(|file| file.path == rel)
-                        {
-                            review.selected = Some(crate::review::Pick::File(rel));
-                        }
+                    if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
                     }
                     return;
@@ -466,6 +444,17 @@ impl Model {
                 // Any other key after `]`: dropped with it, and taken as itself.
                 _ => {}
             }
+        }
+        // Before a selection's keys: its rows are other lines after.
+        if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
+            return self.whitespace_turn(effects);
+        }
+        if key == "b"
+            && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.diff && view.pending.after_g())
+        {
+            view.drop_typed();
+            let before = !view.before;
+            return self.diff_side(id, before);
         }
         if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
@@ -479,6 +468,7 @@ impl Model {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         match view.pending.press(key) {
             Press::Move { motion, count } => {
+                view.change = None;
                 let lines = view.rows().saturating_sub(1);
                 let (was, page) = (view.top, view.page);
                 let most = view.most.unwrap_or(lines);
@@ -532,11 +522,135 @@ impl Model {
         }
     }
 
+    /// `]c` or `[c` in diff `id`: the next or previous change, `CONTEXT` rows below the top. At the last
+    /// that way, the next file is named (`viewer_past`); again, its first change (`[c`: its last).
+    fn change_step(&mut self, id: PaneId, forward: bool, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        // No line changed (a rename, a picture): on to the next file.
+        let hunks: &[u32] = match &view.read {
+            Read::Reading => return,
+            Read::Diff { hunks, .. } => hunks,
+            _ => &[],
+        };
+        // From the change it is at, else from the top.
+        let at = match view.change_shown() {
+            Some(at) => crate::review::step(hunks, at, forward),
+            None if forward => hunks.iter().copied().find(|at| *at >= view.insets.row(view.top)),
+            None => crate::review::step(hunks, view.insets.row(view.top), false),
+        };
+        if let Some(at) = at {
+            (view.change, view.past) = (Some(at), None);
+            let top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
+            let top = view.most.map_or(top, |most| top.min(most));
+            if top != view.top {
+                view.top = top;
+                effects.push(Effect::ViewerScroll { pane: id, top });
+            }
+            return;
+        }
+        let again = view.past == Some(forward);
+        view.past = None;
+        if self.review_next(id, forward).is_none() {
+            return;
+        }
+        if !again {
+            if let Some(view) = self.viewers.get_mut(&id) {
+                view.past = Some(forward);
+            }
+            return;
+        }
+        let Some(list) = self.review_of(id) else { return };
+        self.review_step(list, forward, effects);
+        if let Some(view) = self.focused.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
+            view.start_last = !forward;
+        }
+    }
+
+    /// The review list that opened diff `id`, its cursor on the file shown.
+    fn review_of(&mut self, id: PaneId) -> Option<PaneId> {
+        let (list, shown) = self.review_shown(id)?;
+        let review = self.reviews.get_mut(&list)?;
+        if shown.is_some() {
+            review.selected = shown;
+        }
+        Some(list)
+    }
+
+    /// The file after the one diff `id` shows in its review list, or before it, wherever the list's cursor is.
+    fn review_next(&self, id: PaneId, forward: bool) -> Option<crate::review::Pick> {
+        let (list, shown) = self.review_shown(id)?;
+        let review = self.reviews.get(&list)?;
+        review.step_from(shown.as_ref().or(review.selected.as_ref()), forward, true)
+    }
+
+    /// The review list that opened diff `id`, and the file of it shown, if it is one.
+    fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
+        let view = self.viewers.get(&id)?;
+        let list = view.opener.filter(|opener| self.reviews.contains_key(opener))?;
+        let rel = match (&self.pane(id)?.kind, &view.base) {
+            (Kind::File { path }, Some(base)) => path.strip_prefix(base.root.trim_end_matches('/')),
+            _ => None,
+        };
+        let rel = rel.map(|rel| rel.trim_start_matches('/').to_string());
+        let files = self.reviews.get(&list)?.files();
+        let shown = rel.filter(|rel| files.iter().any(|file| file.path == *rel));
+        Some((list, shown.map(crate::review::Pick::File)))
+    }
+
+    /// Past its last change the focused diff goes on to this file, by `]c` (`true`) or `[c` again.
+    pub fn viewer_past(&self) -> Option<(bool, String)> {
+        let id = self.keyboard_viewer()?;
+        let forward = self.viewer(id)?.past?;
+        match self.review_next(id, forward)? {
+            crate::review::Pick::File(path) => Some((forward, path)),
+            crate::review::Pick::Generated => None,
+        }
+    }
+
+    /// Diffs leave out changes of white space only (`editor.ignore_whitespace`, `gw`).
+    pub fn whitespace_ignored(&self) -> bool {
+        self.whitespace_turned.unwrap_or(self.ignore_whitespace)
+    }
+
+    /// `gw`: every diff with changes of white space only, or without, until turned again.
+    fn whitespace_turn(&mut self, effects: &mut Vec<Effect>) {
+        self.whitespace_turned = Some(!self.whitespace_ignored());
+        self.diffs_again(effects);
+    }
+
+    /// The setting as read: changed, it is what every diff does now.
+    pub(super) fn whitespace_set(&mut self, ignored: bool, effects: &mut Vec<Effect>) {
+        if self.ignore_whitespace == ignored {
+            return;
+        }
+        let was = self.whitespace_ignored();
+        (self.ignore_whitespace, self.whitespace_turned) = (ignored, None);
+        if was != ignored {
+            self.diffs_again(effects);
+        }
+    }
+
+    /// Every diff read again, its selection ended; one with a comment being typed stays as it is.
+    fn diffs_again(&mut self, effects: &mut Vec<Effect>) {
+        let typed = |pane| self.typed_comment(pane).is_some();
+        let panes: Vec<PaneId> =
+            self.viewers.iter().filter(|(pane, view)| view.diff && !typed(**pane)).map(|(pane, _)| *pane).collect();
+        for pane in panes {
+            if let Some(view) = self.viewers.get_mut(&pane) {
+                (view.select, view.delete, view.pending) = (None, false, vim::Keys::default());
+            }
+            effects.push(Effect::DiffAgain { pane });
+        }
+    }
+
     /// The shell drew viewer `pane`: where it is, and how far it goes.
     pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32, effects: &mut Vec<Effect>) {
         let (typed, on) = (self.typed_comment(pane).map(|typed| typed.id), self.viewer_on(pane));
         let [lead, _] = self.viewer_clear(pane);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
+        if view.top != top.min(most) {
+            view.past = None;
+        }
         (view.top, view.most, view.page) = (top.min(most), Some(most), page);
         // A comment just kept, its inset laid out: its words on show, the view moving as little as
         // it can; one taller than the view, from its line, the caret on show; typed in, its field.
@@ -560,7 +674,7 @@ impl Model {
     pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
         let typed = self.typed_comment(pane).map(|typed| typed.id);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        let insets = Insets::new(insets, view.rows());
+        let insets = Insets::new(insets, view.rows()).folding(view.insets.folds().to_vec());
         let was = view.insets.rows();
         view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
         view.top = view.insets.moved(view.top, &insets);
@@ -616,15 +730,108 @@ impl Model {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
-            if matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. }) {
+            let fresh = matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. });
+            if fresh {
                 view.top = 0;
             }
-            if let (Some(row), Read::Diff { hunks, .. }) = (view.start_hunk.take(), &read)
-                && hunks.contains(&row)
-            {
-                view.top = view.insets.shown(row);
+            // A diff opens at the change asked for, else its first.
+            let last = std::mem::take(&mut view.start_last).then_some(u32::MAX);
+            let start = view.start_hunk.take().or(last);
+            if let Read::Diff { hunks, .. } = &read {
+                // Read again, the change gone to is by its place among as many; else none.
+                let was = match &view.read {
+                    Read::Diff { hunks: was, .. } if was.len() == hunks.len() => was.as_slice(),
+                    _ => &[],
+                };
+                let place = view.change.and_then(|at| was.iter().position(|was| *was == at));
+                view.change = place.map(|n| hunks[n]);
+                let start = start.or(fresh.then_some(0)).map(|n| (n as usize).min(hunks.len().saturating_sub(1)));
+                if let Some(at) = start.and_then(|n| hunks.get(n)).copied() {
+                    view.change = Some(at);
+                    view.top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
+                }
+            } else {
+                view.change = None;
             }
+            // Its stretches by place, as many as before; else all folded still, or none.
+            let (all, was) = (view.only_changes(), view.stretches().len());
             view.read = read;
+            view.before = matches!(view.read, Read::Diff { gone, .. } if view.side.unwrap_or(gone));
+            if fresh || view.stretches().len() != was {
+                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
+            }
+        }
+    }
+
+    /// Diff `pane`'s page: the file as it was (`before`), or as it is.
+    pub(super) fn diff_side(&mut self, pane: PaneId, before: bool) {
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| matches!(view.read, Read::Diff { .. })) {
+            (view.side, view.before) = (Some(before), before);
+        }
+    }
+
+    /// Diff `pane`'s unchanged stretch at row `at`, folded or open again; `None`: every one.
+    pub(super) fn diff_fold(&mut self, pane: PaneId, at: Option<u32>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let Some(at) = at else {
+            let all = !view.only_changes();
+            return self.diff_folds(pane, all);
+        };
+        let Some(n) = view.stretches().iter().position(|&[first, last]| first <= at && at <= last) else { return };
+        if !view.folded.remove(&n) {
+            view.folded.insert(n);
+        }
+        view.hold = Some(at);
+    }
+
+    /// `za` with no thread there: the unchanged stretch at `at`, else the next.
+    pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
+        if !view.folded.remove(&n) {
+            view.folded.insert(n);
+        }
+        // Maybe off show: what is on show stays instead.
+        view.hold = None;
+    }
+
+    /// Every unchanged stretch of diff `pane` folded, or open.
+    pub(super) fn diff_folds(&mut self, pane: PaneId, fold: bool) {
+        if let Some(view) = self.viewers.get_mut(&pane) {
+            view.folded = (0..view.stretches().len()).filter(|_| fold).collect();
+        }
+    }
+
+    /// After every step: each diff's folds as its rows show them, all but a comment's rows, what is
+    /// held staying where it is.
+    pub(super) fn settle_folds(&mut self, effects: &mut Vec<Effect>) {
+        let folds = |view: &Viewer| !view.folded.is_empty() || !view.insets.folds().is_empty();
+        let panes: Vec<PaneId> = self.viewers.iter().filter(|(_, view)| folds(view)).map(|(id, _)| *id).collect();
+        for pane in panes {
+            let mut shows: Vec<[u32; 2]> = self.drawn_comments(pane).iter().map(|c| c.rows).collect();
+            shows.extend(self.typed_comment(pane).map(|typed| typed.rows));
+            let Some(view) = self.viewers.get_mut(&pane) else { continue };
+            // An inset not yet gone keeps its row, or the lines around it would open until it is.
+            shows.extend((0..).map_while(|n| view.insets.get(n)).map(|inset| [inset.after; 2]));
+            shows.sort_unstable();
+            let mut pieces = Vec::new();
+            for &[mut first, last] in view.folded.iter().filter_map(|n| view.stretches().get(*n)) {
+                for [from, to] in shows.iter().filter(|[from, _]| *from <= last) {
+                    pieces.extend(from.checked_sub(1).filter(|end| *end > first).map(|end| [first, end]));
+                    first = first.max(to + 1);
+                }
+                pieces.extend((first < last).then_some([first, last]));
+            }
+            let (held, next) = (view.hold.take().unwrap_or(view.here()), view.insets.clone().folding(pieces));
+            if next == view.insets {
+                continue;
+            }
+            let less = view.insets.less();
+            view.most = view.most.map(|most| most.saturating_add(less).saturating_sub(next.less()));
+            view.top = view.top.saturating_add(next.shown(held)).saturating_sub(view.insets.shown(held));
+            view.top = view.most.map_or(view.top, |most| view.top.min(most));
+            let was = std::mem::replace(&mut view.insets, next);
+            effects.push(Effect::DiffFolded { pane, was, held });
         }
     }
 
@@ -1116,8 +1323,220 @@ mod tests {
         assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == DOC)), "{effects:?}");
     }
 
+    /// `gb` turns a diff's page over, nothing moving; a removed file opens on what it was.
+    #[test]
+    fn gb_turns_a_diffs_page_over_and_a_removed_file_opens_on_what_it_was() {
+        let (mut m, id) = folding();
+        let side = |m: &Model| m.viewer(id).map(|v| (v.before, v.top));
+        keys(&mut m, &["g"]);
+        assert!(m.viewer_takes("b"));
+        assert_eq!((keys(&mut m, &["b"]), side(&m)), (vec![], Some((true, 10))));
+        refold(&mut m, id, vec![]);
+        assert_eq!(side(&m), Some((true, 10)), "read again, the same page");
+        keys(&mut m, &["g", "b"]);
+        assert_eq!((side(&m), m.viewer_pending()), (Some((false, 10)), None));
+        m.update(Action::DiffSide { pane: id, before: true }.sent_by(Origin::User));
+        assert_eq!(side(&m), Some((true, 10)));
+        m.update(Action::OpenDiff { path: "/r/gone.rs".into(), beside: None });
+        let gone = m.focused.unwrap_or_default();
+        let mut read = |read: Read| {
+            m.update(Action::ViewerRead { pane: gone, path: "/r/gone.rs".into(), read }.sent_by(Origin::System));
+            m.viewer(gone).map(|v| v.before)
+        };
+        // Cut, so a hunk's start is a row of it too.
+        let diff = |gone| Read::Diff { rows: 9, hunks: vec![1], added: 0, removed: 8, cut: true, gone, folds: vec![] };
+        assert_eq!(read(diff(true)), Some(true));
+        assert_eq!(read(diff(false)), Some(false), "there again: as it is");
+    }
+
+    /// The page turned to is kept over a read with no change to show, which has no page.
+    #[test]
+    fn a_diffs_page_is_kept_while_it_has_no_change() {
+        let (mut m, id) = folding();
+        let before = |m: &Model| m.viewer(id).map(|v| v.before);
+        keys(&mut m, &["g", "b"]);
+        let path = file(&m, id).unwrap_or_default();
+        m.update(Action::ViewerRead { pane: id, path, read: Read::NoChange }.sent_by(Origin::System));
+        assert_eq!(before(&m), Some(false));
+        m.update(Action::DiffSide { pane: id, before: false }.sent_by(Origin::User));
+        refold(&mut m, id, vec![]);
+        assert_eq!(before(&m), Some(true));
+    }
+
+    /// `gw` in a diff reads every diff again, without its changes of white space or with; so does the
+    /// setting when it changes, which then has the say. `w` alone, or in a file, does neither.
+    #[test]
+    fn gw_turns_white_space_in_every_diff() {
+        const SRC: &str = "/w/app/src/main.rs";
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
+        m.update(Action::OpenDiff { path: SRC.into(), beside: m.focused });
+        let pane = m.focused.unwrap_or_default();
+        let again = |effects: &[Effect]| effects.contains(&Effect::DiffAgain { pane });
+        assert!(!again(&keys(&mut m, &["w"])) && !m.whitespace_ignored());
+        keys(&mut m, &["g"]);
+        assert!(m.viewer_takes("w"));
+        assert!(again(&keys(&mut m, &["w"])) && m.whitespace_ignored() && m.viewer_pending().is_none());
+        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false, gone: false, folds: vec![] };
+        m.update(Action::ViewerRead { pane, path: SRC.into(), read }.sent_by(Origin::System));
+        keys(&mut m, &["V", "j"]);
+        assert!(again(&keys(&mut m, &["g", "w"])) && !m.whitespace_ignored());
+        assert_eq!(m.viewer(pane).and_then(|v| v.select), None, "its rows are other lines now");
+        let set = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        assert!(again(&set(&mut m, r#"{"editor": {"ignore_whitespace": true}}"#)) && m.whitespace_ignored());
+        keys(&mut m, &["g", "w"]);
+        // Another setting read: what was turned stays.
+        assert!(!again(&set(&mut m, r#"{"editor": {"ignore_whitespace": true, "vim": true}}"#)));
+        assert!(!m.whitespace_ignored());
+        assert!(!again(&set(&mut m, "{}")) && !m.whitespace_ignored(), "shown already");
+    }
+
+    /// Two changes on show at once are still a step each; a move leaves them: the next is from the
+    /// top. A diff opens at its first change, a few lines over it.
+    #[test]
+    fn each_change_is_a_step_though_the_view_stays() {
+        const SRC: &str = "/w/app/src/main.rs";
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: SRC.into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        let diff = Read::Diff {
+            rows: 90,
+            hunks: vec![40, 44, 88],
+            added: 9,
+            removed: 4,
+            cut: false,
+            gone: false,
+            folds: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
+        assert_eq!(m.viewer(id).map(|v| (v.top, v.change)), Some((37, Some(40))));
+        m.update(Action::ViewerScrolled { pane: id, top: 37, most: 70, page: 20 }.sent_by(Origin::System));
+        let at = |m: &Model| m.viewer(id).map(|v| (v.change, v.top)).unwrap_or_default();
+        let step = |m: &mut Model, typed: [&str; 2]| {
+            keys(m, &typed);
+            at(m)
+        };
+        assert_eq!(step(&mut m, ["]", "c"]), (Some(44), 41));
+        assert_eq!(step(&mut m, ["]", "c"]), (Some(88), 70), "as far as the view goes");
+        assert_eq!(step(&mut m, ["]", "c"]), (Some(88), 70), "none past it, and no list to go on in");
+        assert_eq!(step(&mut m, ["[", "c"]), (Some(44), 41));
+        assert_eq!(step(&mut m, ["g", "g"]), (None, 0));
+        assert_eq!(step(&mut m, ["]", "c"]), (Some(40), 37));
+        // Read again with 4 lines more above: the same change. One change fewer: none.
+        let again = |hunks: &[u32]| {
+            let read = Read::Diff {
+                rows: 94,
+                hunks: hunks.to_vec(),
+                added: 9,
+                removed: 4,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            };
+            Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System)
+        };
+        m.update(again(&[44, 48, 92]));
+        assert_eq!(m.viewer(id).and_then(|v| v.change), Some(44));
+        m.update(again(&[48, 92]));
+        assert_eq!(m.viewer(id).and_then(|v| v.change), None);
+        // A selection's move leaves it too: the next V is from the top.
+        assert_eq!(step(&mut m, ["]", "c"]).0, Some(48));
+        keys(&mut m, &["V", "j"]);
+        assert_eq!(at(&m).0, None);
+    }
+
+    /// A diff of 60 rows, changed at 13 and 45, 20 on show from 10.
+    fn folding() -> (Model, PaneId) {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        refold(&mut m, id, vec![[0, 9], [17, 41], [49, 59]]);
+        m.update(Action::ViewerScrolled { pane: id, top: 10, most: 40, page: 20 }.sent_by(Origin::System));
+        (m, id)
+    }
+
+    fn refold(m: &mut Model, pane: PaneId, folds: Vec<[u32; 2]>) {
+        let read = Read::Diff { rows: 60, hunks: vec![13, 45], added: 2, removed: 0, cut: false, gone: false, folds };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+    }
+
+    /// `za` folds the unchanged lines there, else the next ones; `zM`, `zR` and the header's button all. The
+    /// change gone to stays where it was on show.
+    #[test]
+    fn a_diffs_unchanged_lines_fold_and_what_is_held_stays() {
+        let (mut m, id) = folding();
+        let at = |m: &Model| {
+            let view = m.viewer(id).unwrap();
+            (view.top, view.insets.folds().to_vec(), view.most)
+        };
+        assert_eq!(at(&m), (10, vec![], Some(40)), "all open at first");
+        // At the change on row 13: the stretch after it, under it.
+        let folded = |was: &[[u32; 2]]| {
+            vec![Effect::DiffFolded { pane: id, was: Insets::default().folding(was.to_vec()), held: 13 }]
+        };
+        assert_eq!(keys(&mut m, &["z", "a"]), folded(&[]));
+        assert_eq!(at(&m), (10, vec![[17, 41]], Some(16)));
+        assert_eq!(keys(&mut m, &["z", "a"]), folded(&[[17, 41]]));
+        // All: the first stretch, above, goes too, and the view with it.
+        assert_eq!(keys(&mut m, &["z", "M"]), folded(&[]));
+        assert_eq!(at(&m), (0, vec![[0, 9], [17, 41], [49, 59]], Some(0)), "19 rows, all on show");
+    }
+
+    #[test]
+    fn a_click_folds_and_the_button_folds_all_or_none() {
+        let (mut m, id) = folding();
+        let folds = |m: &Model| m.viewer(id).map(|v| (v.insets.folds().len(), v.only_changes()));
+        let fold = |m: &mut Model, at| drop(m.update(Action::DiffFold { pane: id, at }.sent_by(Origin::User)));
+        fold(&mut m, Some(17));
+        assert_eq!(folds(&m), Some((1, false)));
+        fold(&mut m, None);
+        assert_eq!(folds(&m), Some((3, true)));
+        // Read again with other stretches: all folded still; one of them opened, then others: none.
+        refold(&mut m, id, vec![[0, 9], [17, 41]]);
+        assert_eq!(folds(&m), Some((2, true)));
+        fold(&mut m, Some(20));
+        fold(&mut m, Some(13));
+        assert_eq!(folds(&m), Some((1, false)), "a changed row folds nothing");
+        refold(&mut m, id, vec![[0, 9]]);
+        assert_eq!(folds(&m), Some((0, false)));
+    }
+
+    /// A comment's lines show within folded ones; a selection steps over what is hidden.
+    #[test]
+    fn a_comment_shows_among_folded_lines_and_a_selection_steps_over_them() {
+        let (mut m, id) = folding();
+        keys(&mut m, &["z", "M"]);
+        let picked = |m: &Model| m.viewer(id).and_then(|v| v.select);
+        m.viewers.get_mut(&id).map(|v| v.select = Some([16, 16]));
+        keys(&mut m, &["j"]);
+        assert_eq!(picked(&m), Some([16, 17]));
+        keys(&mut m, &["j"]);
+        assert_eq!(picked(&m), Some([16, 42]));
+        keys(&mut m, &["k"]);
+        assert_eq!(picked(&m), Some([16, 17]));
+        keys(&mut m, &["k", "2", "j"]);
+        assert_eq!(picked(&m), Some([16, 42]), "a count steps as as many keys");
+        keys(&mut m, &["G"]);
+        assert_eq!(picked(&m), Some([16, 59]), "folded lines that end the file are all taken");
+        keys(&mut m, &["k"]);
+        assert_eq!(picked(&m), Some([16, 48]));
+        m.viewers.get_mut(&id).map(|v| v.select = Some([25, 26]));
+        keys(&mut m, &["c"]);
+        assert_eq!(m.viewer(id).map(|v| v.insets.folds().to_vec()), Some(vec![[0, 9], [17, 24], [27, 41], [49, 59]]));
+        // Given up: its opening still laid out, the lines around it stay folded; gone, they are one again.
+        let inset = |after| Action::ViewerInsets { pane: id, insets: vec![Inset { id: 1, after, rows: 3 }] };
+        m.update(inset(26).sent_by(Origin::System));
+        keys(&mut m, &["escape"]);
+        let folds = |m: &Model| m.viewer(id).map(|v| v.insets.folds().to_vec());
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 25], [27, 41], [49, 59]]));
+        m.update(Action::ViewerInsets { pane: id, insets: vec![] }.sent_by(Origin::System));
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 41], [49, 59]]));
+    }
+
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`
-    /// (at the top; none past the ends; a key between drops the `]`), and the same viewer shows
+    /// (near the top; none past the ends; a key between drops the `]`), and the same viewer shows
     /// the file again for an `OpenFile` of it.
     #[test]
     fn a_diff_view_steps_between_hunks_and_gives_way_to_the_file() {
@@ -1132,23 +1551,32 @@ mod tests {
         // A file's read is not a diff's: refused.
         read(&mut m, id, SRC, 40);
         assert_eq!(m.viewer(id).map(|v| v.read.clone()), Some(Read::Reading));
-        let diff = Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false };
+        let diff = Read::Diff {
+            rows: 60,
+            hunks: vec![0, 20, 45],
+            added: 9,
+            removed: 4,
+            cut: false,
+            gone: false,
+            folds: vec![],
+        };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
         let top = |m: &Model| m.viewer(id).map(|v| v.top);
         assert!(m.viewer_takes("]") && !m.viewer_takes("c"));
         assert_eq!(keys(&mut m, &["]"]), vec![]);
         assert_eq!((m.viewer_pending().as_deref(), m.viewer_takes("c")), (Some("]"), true));
-        assert_eq!(keys(&mut m, &["c"]), vec![Effect::ViewerScroll { pane: id, top: 20 }]);
+        assert_eq!(m.viewer(id).and_then(|v| v.change), Some(0), "opened at its first");
+        assert_eq!(keys(&mut m, &["c"]), vec![Effect::ViewerScroll { pane: id, top: 17 }]);
         // The last hunk is past where the view can go: at its end, and no further.
         keys(&mut m, &["]", "c"]);
         assert_eq!(top(&m), Some(40));
         assert_eq!(keys(&mut m, &["]", "c"]), vec![]);
         keys(&mut m, &["[", "c"]);
-        assert_eq!(top(&m), Some(20));
+        assert_eq!(top(&m), Some(17));
         // `]` then another key: the `]` is dropped, the key moves as itself.
         keys(&mut m, &["]", "j"]);
-        assert_eq!((top(&m), m.viewer_pending()), (Some(21), None));
+        assert_eq!((top(&m), m.viewer_pending()), (Some(18), None));
         // Staged meanwhile: no line changed, its file from the top; changed again, its diff from the top.
         let read_as = |m: &mut Model, read: Read| {
             m.update(Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System))
@@ -1156,7 +1584,18 @@ mod tests {
         read_as(&mut m, Read::NoChange);
         assert_eq!(top(&m), Some(0));
         m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
-        read_as(&mut m, Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false });
+        read_as(
+            &mut m,
+            Read::Diff {
+                rows: 60,
+                hunks: vec![0, 20, 45],
+                added: 9,
+                removed: 4,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            },
+        );
         assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.
         let effects = open(&mut m, SRC, Some(from), true);

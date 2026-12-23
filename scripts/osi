@@ -1,10 +1,9 @@
 #!/bin/sh
 # ottospace-installer
 # osi: installs builds of ottospace and switches between them. No sudo.
-#   osi install main         the latest build of the main branch (web panes: Chromium inside)
+#   osi install main         the latest build of the main branch
 #   osi install pr 30        the build of a pull request (needs gh, signed in)
 #   osi install v0.1.0       a release; `osi install stable` is the latest release
-#   osi install main --lite  the build without web panes: the bare binary
 #   osi current | update | rollback | uninstall | self-update
 # Design and trade-offs: docs/ai/install-and-update.md
 set -eu
@@ -15,19 +14,23 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
 repo="bryan-uipath/ottospace"
-# Asset names and the main tag must match scripts/package.sh and .github/workflows/build.yml.
+# These names must match scripts/package.sh and .github/workflows/build-web.yml: the app's zip
+# (Chromium inside), a release's BUILD and SHA256SUMS, and a pull request's workflow, label and artifact.
 target="aarch64-apple-darwin"
-tarball="ottospace-$target.tar.gz"
-appzip="ottospace-$target.app.zip"
-main_tag="main-latest"
-# The build with web panes: its zip, in main-latest beside BUILD-web and SHA256SUMS-web
-# (build-web.yml, package.sh --web).
 webzip="ottospace-$target-web.app.zip"
+main_tag="main-latest"
+rel_build=BUILD-web
+rel_sums=SHA256SUMS-web
+workflow="build-web.yml"
+build_label="pr-build-web"
+artifact="ottospace-$target-web"
+# jq: "true" when a pull request carries $build_label.
+has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
 # Second line of this file. install.sh and self-update replace only an osi that carries it.
 marker="# ottospace-installer"
 # Bump on every change to this file: an install replaces an older installed osi with the one
 # its build carries, never with an older or equal one.
-OSI_VERSION=8
+OSI_VERSION=9
 # The oldest macOS the app runs on (LSMinimumSystemVersion).
 min_macos=15
 
@@ -44,31 +47,9 @@ die() {
   exit 1
 }
 
-# Sets what a build of kind $1 is read from: web (the default: an app, Chromium inside) or lite
-# (--lite: the bare binary). The workflow, its label (it builds a pull request), its artifact,
-# the file the artifact must hold, and main-latest's BUILD and SHA256SUMS.
-use_kind() {
-  kind="$1"
-  if [ "$kind" = web ]; then
-    workflow="build-web.yml" build_label="pr-build-web" artifact="ottospace-$target-web" need="$webzip"
-    rel_build=BUILD-web rel_sums=SHA256SUMS-web again=""
-  else
-    workflow="build.yml" build_label="pr-build" artifact="ottospace-$target" need="$tarball"
-    rel_build=BUILD rel_sums=SHA256SUMS again=" --lite"
-  fi
-  # jq: "true" when a pull request carries $build_label.
-  has_label='([.labels[].name] | index("'"$build_label"'") != null | tostring)'
-}
-
-# The kind installed; a record from before kinds is lite. None installed: web.
-installed_kind() {
-  if [ -f "$state_dir/current" ]; then
-    k="$(get kind "$state_dir/current")"
-    echo "${k:-lite}"
-  else
-    echo web
-  fi
-}
+# True when the build installed is a lite one: a bare binary, no Chromium, no longer built. A record
+# with no kind is older than web builds.
+is_lite() { [ -f "$state_dir/current" ] && [ "$(get kind "$state_dir/current")" != web ]; }
 
 usage() {
   cat <<'EOF'
@@ -80,16 +61,13 @@ usage: osi <command>
   install <vX.Y.Z>           that release
   list                       builds you can install: main, and each open pull request
   current                    what is installed: channel, version, commit, date
-  update [--check]           install the channel's newer build, if there is one (--no-wait too)
+  update [--check]           install the channel's newer build, if there is one (--no-wait, --force too)
   rollback                   put the previous build back (again: undo the rollback)
   uninstall                  remove ottospace and osi; settings and tasks are kept
   self-update                replace osi with the one on main
   --version                  osi's version, and the build it installed
 
-  A build has web panes (Chromium inside): ottospace.app in ~/Applications, and the command
-  ottospace that runs it. update follows the kind installed.
-  --lite         the build without web panes: the bare binary as the command
-  --app          with --lite: also install ottospace.app into ~/Applications
+  A build is ottospace.app in ~/Applications, and the command ottospace that runs it.
   --force        replace an `ottospace` command or app that osi did not install
   --allow-fork   allow a pull request from a fork (asks you to type its commit)
   --no-wait      do not wait for a pull request build (a missing one is still requested)
@@ -378,7 +356,7 @@ pr_build() {
         fi
         # A run takes a little while to appear after a label or a push.
         if [ "$no_wait" = 1 ] || [ $(($(date +%s) - began)) -ge "$start_max" ]; then
-          die "no build for commit $(short "$pr_sha"): it has not started (gh pr checks $1 -R $repo), it changes only docs, or it is older than 14 days."
+          die "no build for commit $(short "$pr_sha"): it has not started (gh pr checks $1 -R $repo), it changes only docs, or it is older than 5 days."
         fi
         state=requested
         url="https://github.com/$repo/pull/$1/checks"
@@ -432,7 +410,7 @@ pr_download() {
     say "Its build is code that nobody with write access to $repo pushed. Installed, it runs"
     say "with your terminal's permissions, which include Accessibility and Screen Recording."
     [ "$allow_fork" = 1 ] ||
-      die "refusing to install a build from a fork. Read the diff first; then: osi install pr $1${again:-} --allow-fork"
+      die "refusing to install a build from a fork. Read the diff first; then: osi install pr $1 --allow-fork"
     printf 'Type the first 7 characters of the head commit to install it: '
     read -r typed || typed=""
     [ "$typed" = "$(printf '%.7s' "$pr_sha")" ] || die "that is not the head commit. Nothing was changed."
@@ -443,7 +421,7 @@ pr_download() {
   spin_quiet $! "Downloading the build from run $run" || die "could not download the build of run $run: $(clean <"$dl.err")"
   # gh puts a lone artifact straight into the directory; older versions used a subdirectory.
   if [ ! -f "$dl/BUILD" ] && [ -f "$dl/$artifact/BUILD" ]; then dl="$dl/$artifact"; fi
-  [ -f "$dl/BUILD" ] && [ -f "$dl/SHA256SUMS" ] && [ -f "$dl/$need" ] || die "the build of run $run is incomplete"
+  [ -f "$dl/BUILD" ] && [ -f "$dl/SHA256SUMS" ] && [ -f "$dl/$webzip" ] || die "the build of run $run is incomplete"
 }
 
 # Reads and checks BUILD file $1. Sets b_version, b_commit, b_date.
@@ -597,14 +575,14 @@ install_build() {
   if { [ -e "$cmd" ] || [ -L "$cmd" ]; } && [ ! -f "$state_dir/current" ] && [ "$force" != 1 ]; then
     die "$cmd exists and osi did not install it. Remove it, or run again with --force."
   fi
-  # The same for the app: one built by hand with scripts/bundle.sh is not osi's to replace.
+  # The same for the app: one built by hand is not osi's to replace.
   owned=0
   if app_owned; then owned=1; fi
-  if [ "$want_app" = 1 ] && { [ -e "$app" ] || [ -L "$app" ]; } && [ "$owned" != 1 ] && [ "$force" != 1 ]; then
+  if { [ -e "$app" ] || [ -L "$app" ]; } && [ "$owned" != 1 ] && [ "$force" != 1 ]; then
     die "$app exists and osi did not install it. Remove it, or run again with --force."
   fi
 
-  # A pull request's artifact names it BUILD; main-latest, beside the lite build's, BUILD-web.
+  # A pull request's artifact names it BUILD; a release, BUILD-web.
   bfile=BUILD
   if [ "$channel" = pr ]; then
     pr_download "$ref"
@@ -613,16 +591,12 @@ install_build() {
     release_base "$channel" "$ref"
     # Behind a spinner; what went wrong is said after it.
     (
-      fetch "$base/$bfile" "$dl/$bfile" || die "no $kind build at $base (download failed)"
+      fetch "$base/$bfile" "$dl/$bfile" || die "no build at $base (download failed)"
       fetch "$base/$rel_sums" "$dl/SHA256SUMS" || die "download failed: $base/$rel_sums"
-      fetch "$base/$need" "$dl/$need" || die "download failed: $base/$need"
-      if [ "$kind" = web ]; then
-        # The osi it carries, when its checksums list one.
-        if awk '$2 == "osi" { found = 1 } END { exit !found }' "$dl/SHA256SUMS"; then
-          fetch "$base/osi" "$dl/osi" || die "download failed: $base/osi"
-        fi
-      elif [ "$want_app" = 1 ]; then
-        fetch "$base/$appzip" "$dl/$appzip" || die "download failed: $base/$appzip"
+      fetch "$base/$webzip" "$dl/$webzip" || die "download failed: $base/$webzip"
+      # The osi it carries, when its checksums list one.
+      if awk '$2 == "osi" { found = 1 } END { exit !found }' "$dl/SHA256SUMS"; then
+        fetch "$base/osi" "$dl/osi" || die "download failed: $base/osi"
       fi
     ) 2>"$tmp/fetch.err" &
     if ! spin_quiet $! "Downloading $(describe "$channel" "$ref")"; then
@@ -633,54 +607,28 @@ install_build() {
 
   # Everything is checked before anything is changed.
   verify "$bfile"
-  verify "$need"
+  verify "$webzip"
   build_read "$dl/$bfile"
   if [ "$channel" = pr ] && [ "$b_commit" != "$pr_sha" ]; then
     die "the build is of commit $(short "$b_commit"), not the pull request's head. Nothing was changed."
   fi
-  mkdir "$tmp/bin"
-  zip="$appzip"
-  if [ "$kind" = web ]; then
-    # The app is the build: Chromium sits beside its binary.
-    zip="$webzip"
-    if [ -f "$dl/osi" ]; then
-      verify osi
-      cp "$dl/osi" "$tmp/bin/osi"
-    fi
-  else
-    tar -xzf "$dl/$tarball" -C "$tmp/bin" ottospace || die "the download holds no ottospace binary"
-    [ -f "$tmp/bin/ottospace" ] && [ ! -L "$tmp/bin/ottospace" ] && [ -s "$tmp/bin/ottospace" ] ||
-      die "the download holds no ottospace binary"
-    # The osi this build carries, if any (older builds carry none). Same checksum as the binary.
-    tar -xzf "$dl/$tarball" -C "$tmp/bin" osi 2>/dev/null || true
-  fi
-  if [ "$want_app" = 1 ]; then
-    [ -f "$dl/$zip" ] || die "this build has no $zip"
-    # The web zip is $need, checked already.
-    if [ "$kind" = lite ]; then verify "$zip"; fi
-    ditto -x -k "$dl/$zip" "$tmp/app"
-    [ -x "$tmp/app/ottospace.app/Contents/MacOS/ottospace" ] || die "the zip holds no ottospace.app"
-    codesign --verify --deep --strict "$tmp/app/ottospace.app" 2>/dev/null || die "the app's signature does not verify"
-  fi
+  if [ -f "$dl/osi" ]; then verify osi; fi
+  ditto -x -k "$dl/$webzip" "$tmp/app"
+  [ -x "$tmp/app/ottospace.app/Contents/MacOS/ottospace" ] || die "the zip holds no ottospace.app"
+  codesign --verify --deep --strict "$tmp/app/ottospace.app" 2>/dev/null || die "the app's signature does not verify"
 
   mkdir -p "$bin_dir" "$state_dir"
   # Stage beside the destination: the swap is then one rename, and a running ottospace keeps
   # its old file. Writing over the file in place would get the running process killed.
   staged="$bin_dir/.ottospace.new.$$"
-  if [ "$kind" = web ]; then
-    # The command runs the app's binary where it lies, with the terminal's permissions.
-    quoted="$(printf '%s' "$app/Contents/MacOS/ottospace" | sed "s/'/'\\\\''/g")"
-    printf '#!/bin/sh\n# ottospace: starts ottospace.app from a terminal (osi installs it).\nexec '"'%s'"' "$@"\n' "$quoted" >"$staged"
-  else
-    cp "$tmp/bin/ottospace" "$staged"
-  fi
+  # The command runs the app's binary where it lies, with the terminal's permissions.
+  quoted="$(printf '%s' "$app/Contents/MacOS/ottospace" | sed "s/'/'\\\\''/g")"
+  printf '#!/bin/sh\n# ottospace: starts ottospace.app from a terminal (osi installs it).\nexec '"'%s'"' "$@"\n' "$quoted" >"$staged"
   chmod 755 "$staged"
-  if [ "$want_app" = 1 ]; then
-    mkdir -p "$app_dir"
-    staged_app="$app_dir/.ottospace.app.new.$$"
-    rm -rf "$staged_app"
-    ditto "$tmp/app/ottospace.app" "$staged_app"
-  fi
+  mkdir -p "$app_dir"
+  staged_app="$app_dir/.ottospace.app.new.$$"
+  rm -rf "$staged_app"
+  ditto "$tmp/app/ottospace.app" "$staged_app"
   # A copy of the build being replaced, for `osi rollback`. It gets its name after the swap.
   keep=0
   if [ -f "$cmd" ] && [ -f "$state_dir/current" ]; then
@@ -693,17 +641,15 @@ install_build() {
   was_running=0
   if is_running; then was_running=1; fi
   # Everything is staged: from here on only renames. A failure puts the old app back.
-  if [ "$want_app" = 1 ]; then
-    if [ -e "$app" ] || [ -L "$app" ]; then
-      aside_app="$app_dir/.ottospace.app.old.$$"
-      rm -rf "$aside_app"
-      mv "$app" "$aside_app"
-    fi
-    mv "$staged_app" "$app"
-    staged_app=""
+  if [ -e "$app" ] || [ -L "$app" ]; then
+    aside_app="$app_dir/.ottospace.app.old.$$"
+    rm -rf "$aside_app"
+    mv "$app" "$aside_app"
   fi
+  mv "$staged_app" "$app"
+  staged_app=""
   if ! mv -f "$staged" "$cmd"; then
-    if [ "$want_app" = 1 ]; then rm -rf "$app"; fi
+    rm -rf "$app"
     die "could not write $cmd. Nothing was changed."
   fi
   staged=""
@@ -715,17 +661,15 @@ install_build() {
   fi
   # previous.app is kept only while it is the app of the previous build.
   rm -rf "$state_dir/previous.app" "$state_dir/previous.app.record"
-  if [ "$want_app" = 1 ]; then
-    if [ -n "$aside_app" ] && [ "$owned" = 1 ] && [ "$keep" = 1 ]; then
-      mv "$aside_app" "$state_dir/previous.app"
-      cp "$state_dir/app" "$state_dir/previous.app.record"
-    elif [ -n "$aside_app" ]; then
-      # Not osi's (--force), or no previous build to pair it with.
-      rm -rf "$aside_app"
-    fi
-    aside_app=""
-    write_state "$state_dir/app" "path=$app" "kind=$kind" "version=$b_version" "commit=$b_commit"
+  if [ -n "$aside_app" ] && [ "$owned" = 1 ] && [ "$keep" = 1 ]; then
+    mv "$aside_app" "$state_dir/previous.app"
+    cp "$state_dir/app" "$state_dir/previous.app.record"
+  elif [ -n "$aside_app" ]; then
+    # Not osi's (--force), or no previous build to pair it with.
+    rm -rf "$aside_app"
   fi
+  aside_app=""
+  write_state "$state_dir/app" "path=$app" "kind=web" "version=$b_version" "commit=$b_commit"
   # A first install says how to run ottospace; later ones do not.
   first=0
   if [ ! -f "$state_dir/current" ]; then first=1; fi
@@ -733,33 +677,19 @@ install_build() {
   was_commit=""
   if [ "$channel" = main ] && [ "$(get channel "$state_dir/current")" = main ]; then was_commit="$(get commit "$state_dir/current")"; fi
   is_sha "$was_commit" 40 || was_commit=""
-  write_state "$state_dir/current" "channel=$channel" "ref=$ref" "kind=$kind" "version=$b_version" "commit=$b_commit" \
+  write_state "$state_dir/current" "channel=$channel" "ref=$ref" "kind=web" "version=$b_version" "commit=$b_commit" \
     "date=$b_date" "binary_sha256=$(sha256_of "$cmd")" "installed=$(now)"
   # The web build used to be its own app beside this one: ottospace now is.
   web_places
-  if [ "$kind" = web ] && web_owned; then
+  if web_owned; then
     if [ -d "$web_app" ] && [ ! -L "$web_app" ]; then rm -rf "$web_app"; fi
     if [ -f "$web_cmd" ] || [ -L "$web_cmd" ]; then rm -f "$web_cmd"; fi
     rm -f "$state_dir/web"
     say "Removed $web_app and $web_cmd: the web build is now ottospace."
   fi
 
-  lite=""
-  if [ "$kind" = lite ]; then lite=" (lite)"; fi
-  say "Installed ottospace$lite $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
+  say "Installed ottospace $b_version ($(printf '%.7s' "$b_commit")) from $(describe "$channel" "$ref")"
   if [ "$channel" = main ]; then note_new_commits "$was_commit" "$b_commit"; fi
-  if [ "$kind" = lite ] && [ "$want_app" = 1 ]; then
-    if [ "$owned" != 1 ]; then
-      # By its signature, not its channel: a pull request's, or a release from before the certificate, is ad hoc.
-      if codesign -dv "$app" 2>&1 | grep -q '^Signature=adhoc'; then
-        say "This build is signed ad hoc, a new identity to macOS: grant it Accessibility and Screen Recording after each install."
-      else
-        say "Grant the app Accessibility and Screen Recording once: later builds of main and releases share its signature and keep them."
-      fi
-    fi
-  elif [ "$kind" = lite ] && [ "$owned" = 1 ] && [ -e "$app" ]; then
-    say "$app is build $(short "$(get commit "$state_dir/app")") and was left as it is (add --app to update it)."
-  fi
   case ":$user_path:" in
     *":$bin_dir:"*) ;;
     *) say "$bin_dir is not on your PATH. Add it, e.g. in ~/.zshrc: export PATH=\"$bin_dir:\$PATH\"" ;;
@@ -771,7 +701,7 @@ install_build() {
   note_running
   # Not from a pull request: two branches can carry one OSI_VERSION with different code, and
   # a PR's osi would then outstay main's. Run that PR's scripts/osi directly to try it.
-  if [ "$channel" != pr ]; then update_self "$tmp/bin/osi"; fi
+  if [ "$channel" != pr ]; then update_self "$dl/osi"; fi
 }
 
 # Where the web build went before it was ottospace (osi 4): web_app, web_cmd.
@@ -829,8 +759,6 @@ state_line() {
 }
 
 cmd_install() {
-  want_app=0
-  want_kind=web
   force=0
   allow_fork=0
   no_wait=0
@@ -838,9 +766,8 @@ cmd_install() {
   ref=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --app) want_app=1 ;;
-      --lite) want_kind=lite ;;
-      # The default since osi 5; kept for the habit.
+      --lite | --app) die "there is one build now, ottospace.app with web panes: run this without $1" ;;
+      # The only build; kept for the habit.
       --web) ;;
       --force) force=1 ;;
       --allow-fork) allow_fork=1 ;;
@@ -872,9 +799,6 @@ cmd_install() {
   [ -n "$channel" ] || die "usage: osi install main | stable | pr <number> | vX.Y.Z"
   if [ "$channel" = main ]; then ref="$main_tag"; fi
   if [ "$channel" = stable ]; then ref=latest; fi
-  use_kind "$want_kind"
-  # The web build is the app.
-  if [ "$kind" = web ]; then want_app=1; fi
   setup
   need_macos
   install_build "$channel" "$ref"
@@ -883,8 +807,9 @@ cmd_install() {
 # The builds that can be installed, and which one is.
 cmd_list() {
   setup
-  use_kind "$(installed_kind)"
   have="$(get commit "$state_dir/current")"
+  # A lite build of the same commit is not the one listed.
+  if is_lite; then have=""; fi
   mark() { if [ -n "$have" ] && [ "$(short "$1")" = "$(short "$have")" ]; then printf '  (installed)'; fi; }
 
   release_base main
@@ -896,7 +821,7 @@ cmd_list() {
   fi
   if [ -n "$m_commit" ]; then
     say "main      $(printf '%.7s' "$m_commit")  ready$(mark "$m_commit")"
-    say "          osi install main$again"
+    say "          osi install main"
   else
     say "main      no build published"
   fi
@@ -934,13 +859,13 @@ cmd_list() {
     if build_read_run "$sha"; then state="$(build_state)"; else state="unknown (gh failed)"; fi
     spin_clear
     # Builds are made on request: install asks for one.
-    if [ "$state" = "no build" ] && [ "$labelled" != true ]; then state="no build (to build it: osi install pr $number$again)"; fi
+    if [ "$state" = "no build" ] && [ "$labelled" != true ]; then state="no build (to build it: osi install pr $number)"; fi
     if [ "$cross" != false ]; then state="$state, from a fork"; fi
     say "$(printf 'pr %-6s %.7s  %s' "$number" "$sha" "$state")$(mark "$sha")"
     say "          $title"
   done <"$tmp/prs"
   say ""
-  say "Install one: osi install pr <n>$again. A build that is missing is requested, and waited for."
+  say "Install one: osi install pr <n>. A build that is missing is requested, and waited for."
 }
 
 # osi's own version, and the build it installed.
@@ -959,7 +884,7 @@ cmd_current() {
   fi
   [ -f "$state_dir/current" ] || die "nothing is installed by osi (osi install main)"
   say "ottospace $(state_line "$state_dir/current")"
-  say "  kind:      $(installed_kind)"
+  if is_lite; then say "  kind:      lite, no longer built (osi update moves it to ottospace.app)"; fi
   say "  installed: $(get installed "$state_dir/current")"
   say "  osi:       version $OSI_VERSION"
   say "  command:   $cmd"
@@ -979,10 +904,12 @@ cmd_current() {
 cmd_update() {
   check=0
   update_no_wait=0
+  force=0
   for arg in "$@"; do
     case "$arg" in
       --check) check=1 ;;
       --no-wait) update_no_wait=1 ;;
+      --force) force=1 ;;
       *) die "unknown option: $arg" ;;
     esac
   done
@@ -993,23 +920,18 @@ cmd_update() {
   channel="$(get channel "$state_dir/current")"
   ref="$(get ref "$state_dir/current")"
   have="$(get commit "$state_dir/current")"
-  use_kind "$(installed_kind)"
-  # An app osi installed is kept at the same build as the command (a lite one by a lite build:
-  # the web app a rollback left is not one the user asked for); the web build is the app.
-  want_app=0
-  if [ "$kind" = web ] || { app_owned && [ "$(get kind "$state_dir/app")" != web ]; }; then want_app=1; fi
-  # A record from before kinds: said until the update records lite.
-  if [ -z "$(get kind "$state_dir/current")" ]; then
-    say "Builds with web panes are the default now; this one stays lite. To switch: osi install main"
-  fi
-  force=0
   allow_fork=0
   no_wait="$update_no_wait"
 
   case "$channel" in
-    main | stable)
+    main | stable | version)
+      # A pinned lite build still moves to the app, of the same release.
+      if [ "$channel" = version ] && ! is_lite; then
+        say "Pinned to $ref. Follow a channel instead: osi install main, or osi install stable."
+        return 0
+      fi
       release_base "$channel" "$ref"
-      fetch "$base/$rel_build" "$tmp/BUILD.latest" || die "no $kind build at $base (download failed)"
+      fetch "$base/$rel_build" "$tmp/BUILD.latest" || die "no build at $base (download failed)"
       latest="$(get commit "$tmp/BUILD.latest")"
       is_sha "$latest" 40 || die "the BUILD file is not valid"
       ;;
@@ -1019,18 +941,16 @@ cmd_update() {
       latest="$pr_sha"
       if [ "$pr_state" = MERGED ]; then say "Pull request #$ref is merged: osi install main"; fi
       ;;
-    version)
-      say "Pinned to $ref. Follow a channel instead: osi install main, or osi install stable."
-      return 0
-      ;;
     *) die "the state file is damaged: $state_dir/current" ;;
   esac
 
-  if [ "$latest" = "$have" ]; then
+  # A lite build of that same commit is not up to date: it moves to the app.
+  if [ "$latest" = "$have" ] && ! is_lite; then
     say "Up to date: $(state_line "$state_dir/current")"
     if [ "$channel" = main ]; then note_behind "$have"; fi
     return 0
   fi
+  if is_lite; then say "The installed build has no web panes and is no longer made: an update moves it to ottospace.app."; fi
   if [ "$check" = 1 ]; then
     say "$(describe "$channel" "$ref") is at $(short "$latest"); installed is $(short "$have")."
     say "Run: osi update"
