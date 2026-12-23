@@ -3128,10 +3128,11 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(6) {
+        Action::SideRail(match g.rng.below(7) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
+            3 => Act::App { at: g.rng.below(3) },
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
     },
@@ -8494,7 +8495,8 @@ impl Run {
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}");
+                    let rail = matches!(action, Action::SideRail(crate::model::side_rail::Act::App { .. }));
+                    ensure!(asked || ask || said_to_ask || rail, "{action:?} opened {app:?}");
                     // In front only for the user's own act: never an agent's.
                     ensure!(
                         *front == (origin == Origin::User || said_to_ask),

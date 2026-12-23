@@ -131,7 +131,8 @@ struct Undone {
 #[derive(Clone, Debug)]
 struct Pending {
     app: String,
-    region: Region,
+    /// None: it fills the side rail's display, wherever that is by then.
+    region: Option<Region>,
     /// The app's windows when it was asked for: a new one is not among them.
     seen: Vec<u32>,
     by_user: bool,
@@ -192,6 +193,11 @@ pub(crate) fn region_frame(display: Frame, region: Region) -> Frame {
 /// Whether a window at `a` is where `b` says: a point or two of rounding apart at most.
 pub fn near(a: Frame, b: Frame) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
+}
+
+/// Whether `app` can be an app's name or bundle id: never a path or a flag.
+pub(super) fn app_named(app: &str) -> bool {
+    !(app.trim().is_empty() || app.contains('/') || app.starts_with('-'))
 }
 
 /// Whether `region` is one a window can go to: a rect needs a size.
@@ -317,11 +323,7 @@ impl Model {
             Action::WindowTile { windows, .. } => windows.clone(),
             // What an undo would move back.
             Action::LayoutUndo => self.undoable(origin).iter().map(|m| m.window).collect(),
-            Action::AppOpen { app, .. }
-                if origin != Origin::User && (app.trim().is_empty() || app.contains('/') || app.starts_with('-')) =>
-            {
-                return Some(BAD_APP);
-            }
+            Action::AppOpen { app, .. } if origin != Origin::User && !app_named(app) => return Some(BAD_APP),
             Action::AppOpen { .. } => Vec::new(),
             _ => return None,
         };
@@ -397,9 +399,7 @@ impl Model {
             Action::AppOpen { app, region } => {
                 // The user's own with a rect of no size: opened, placed nowhere.
                 if let Some(region) = region.filter(|region| sized(*region)) {
-                    let seen = self.desktop.windows.iter().filter(|w| names(w, &app)).map(|w| w.id).collect();
-                    self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
-                    self.desktop.pending.push(Pending { app: app.clone(), region, seen, by_user, reads: 0 });
+                    self.place_new(&app, Some(region), by_user);
                 }
                 effects.push(Effect::OpenApp { app, front: by_user });
             }
@@ -413,6 +413,28 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// `app`'s next new window goes to `region` (`Pending`).
+    fn place_new(&mut self, app: &str, region: Option<Region>, by_user: bool) {
+        let seen = self.desktop.windows.iter().filter(|w| names(w, app)).map(|w| w.id).collect();
+        self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(app));
+        self.desktop.pending.push(Pending { app: app.into(), region, seen, by_user, reads: 0 });
+    }
+
+    /// The user's click on `app` in the side rail: to the front, its front window filling the rail's
+    /// display, or its first one once it opens.
+    pub(super) fn app_to_rail(&mut self, app: String, effects: &mut Vec<Effect>) {
+        // The windows are listed front to back.
+        let front = self.desktop.windows.iter().find(|w| names(w, &app)).map(|w| w.id);
+        match (front, self.side_rail_fill()) {
+            (Some(id), Some(to)) => {
+                self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
+                self.arrange(vec![(id, to)], true, effects);
+            }
+            _ => self.place_new(&app, None, true),
+        }
+        effects.push(Effect::OpenApp { app, front: true });
     }
 
     /// The usable area of the display a window goes to: `display`, else the one under the
@@ -518,8 +540,12 @@ impl Model {
                 continue;
             };
             let allowed = pending.by_user || (self.desktop.arrange && !front);
-            if let Some(at) = self.display_of(id, None).filter(|_| allowed) {
-                self.arrange(vec![(id, region_frame(at, pending.region))], pending.by_user, effects);
+            let to = match pending.region {
+                Some(region) => self.display_of(id, None).map(|at| region_frame(at, region)),
+                None => self.side_rail_fill(),
+            };
+            if let Some(to) = to.filter(|_| allowed) {
+                self.arrange(vec![(id, to)], pending.by_user, effects);
             }
         }
     }
