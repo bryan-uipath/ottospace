@@ -1333,6 +1333,11 @@ again, it reloads.
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
 and **Reveal in Finder**; a picture's, **Open in browser** too.
 
+A file pane's header is its breadcrumbs: its folders, its name, then the module, type and function the caret's line is in
+(or the first line on show, the caret out of sight), `…` where more is inside. Click one to list what is beside it, or press `gs` in a
+diff or with vim's keys: `j` `k` in the list, `h` `l` along the path, ↵ goes there (folded lines open), Esc closes. In a diff each part says
+its `+n −m`; opened from a Review list, a folder lists its changed files. In a narrow pane the folders go first, then the outer parts.
+
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
 there instead); else there, behind, the workspace on show untouched, and the

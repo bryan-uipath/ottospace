@@ -2418,6 +2418,11 @@ pub enum Action {
         pane: PaneId,
         before: bool,
     },
+    /// The parts of a viewer's file by its rows (`outline`): as it is, and as it was. The shell's alone.
+    ViewerOutline {
+        pane: PaneId,
+        of: std::sync::Arc<[crate::outline::Outline; 2]>,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -4726,6 +4731,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5437,6 +5443,7 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5974,6 +5981,10 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// Open `row`'s menu by keys, as its control's label does: only the shell knows where that is.
+    MenuOpen {
+        row: crate::row_menu::MenuOf,
     },
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
@@ -6527,6 +6538,7 @@ pub enum TabAt {
 pub mod zones;
 
 pub mod ask_bar;
+pub mod crumbs;
 pub mod desktop;
 pub mod displays;
 pub mod drafts;
@@ -8032,6 +8044,7 @@ impl Model {
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
             {
@@ -8043,6 +8056,7 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
+            Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
                 Some(editing::SHELLS_ALONE)
             }
@@ -8259,6 +8273,15 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Title(_))) =>
             {
                 Some(crate::row_menu::TITLE_USERS)
+            }
+            Action::RowMenu { row: crate::row_menu::MenuOf::Crumb(..), .. } => Some(crumbs::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self
+                    .row_menu
+                    .as_ref()
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::Crumb(..))) =>
+            {
+                Some(crumbs::USERS_ALONE)
             }
             // A pane's ⋯ holds its slot's acts: the user's alone, as the dialog is.
             Action::RowMenu { row: crate::row_menu::MenuOf::Pane(_), .. } => Some(crate::slot::USERS_ALONE),
@@ -11593,6 +11616,7 @@ impl Model {
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
@@ -17965,6 +17989,7 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
+        Action::ViewerOutline { .. },
         Action::DiffFold { .. },
         Action::DiffSide { .. },
         Action::ViewerRead { .. },
@@ -18666,6 +18691,7 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
@@ -19837,6 +19863,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
@@ -30652,6 +30679,7 @@ mod tests {
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
                     {
