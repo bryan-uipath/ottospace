@@ -1082,6 +1082,7 @@ impl Gen<'_> {
             drafts: Vec::new(),
             to_answer: Default::default(),
             asks: false,
+            call: None,
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -4073,7 +4074,7 @@ fn check_needs(m: &Model) -> Result<(), String> {
         true => foot(id).iter().any(|row| row.asks.ready),
         false => m.foot_asks(id),
     };
-    for task in &m.tasks.list {
+    for task in m.tasks.all() {
         ensure!(task.asks == acts(task.id), "task {} asks: {}, its foot {:?}", task.id, task.asks, foot(task.id));
         let needs = task.asks && task.undone() && task.snoozed_until().is_none() && task.group().is_some();
         ensure!(
@@ -4084,7 +4085,9 @@ fn check_needs(m: &Model) -> Result<(), String> {
         );
     }
     let next = m.next_task().and_then(|id| m.tasks.get(id));
-    let asks = |task: &Task| task.asks || ids.contains(&task.id);
+    // A member's shows on its task.
+    let hosts: Vec<TaskId> = ids.iter().map(|id| m.tasks.host(*id)).collect();
+    let asks = |task: &Task| hosts.contains(&task.id) || m.asks_user(task.id);
     let any = m.task_inbox().iter().any(|(_, task)| asks(task) && !m.snoozed(task.id));
     ensure!(!any || next.is_some_and(asks), "a task asks, and ⌘J goes to {:?}", next.map(|task| task.id));
     Ok(())
@@ -4270,6 +4273,36 @@ fn check_members(m: &Model) -> Result<(), String> {
         "a draft is a member's"
     );
     ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
+    // A task shows what its call says; the user's Done, hold or dismissal stays.
+    for task in &m.tasks.list {
+        let open = task.undone() && task.state != State::Parked && task.snoozed_until().is_none();
+        let said = m.call_state(task).filter(|_| open);
+        ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
+        // The same said from its members alone.
+        let of = |id: TaskId| m.tasks.members.iter().filter(move |t| t.member_of == Some(id) && !t.dismissed);
+        let card = |t: &Task| {
+            m.chat(&Subject::Task(t.id)).is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+        };
+        let asks = of(task.id).any(|t| t.asks || card(t));
+        ensure!(!(open && asks) || task.shown() == State::NeedsYou, "task {} does not say a member asks", task.id);
+        let works = of(task.id).any(|t| t.state == State::Running);
+        ensure!(!(open && works) || matches!(task.shown(), State::NeedsYou | State::Running), "task {} works", task.id);
+    }
+    // A member's question that waits is in the queue once, and its task is one that asks.
+    let queue = m.cards_waiting();
+    for chat in m.chats.iter().filter(|chat| chat.transcript.live && chat.form().is_some()) {
+        let Some(id) = chat.subject.task().filter(member) else { continue };
+        let Some(ticket) = chat.transcript.cards.front().map(|card| card.ticket) else { continue };
+        let times = queue.iter().filter(|w| (w.task, w.ticket) == (id, ticket)).count();
+        let free = |id: TaskId| {
+            let task = m.tasks.there(id).filter(|task| task.undone());
+            task.is_some_and(|task| m.back_at(task).is_none_or(|until| until <= m.now)) && !m.put_away(id)
+        };
+        let host = m.tasks.host(id);
+        let waits = free(id) && free(host);
+        ensure!(times == usize::from(waits), "member {id}'s question {ticket} is in the queue {times} times");
+        ensure!(!waits || m.asks_user(host), "task {host} does not ask, its member {id} does");
+    }
     Ok(())
 }
 
@@ -5067,7 +5100,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     if let Some(confirm) = &m.confirm {
         let loses = match confirm.dismiss {
-            Some(id) => m.agent_runs(&Subject::Task(id)),
+            Some(id) => m.call_runs(id),
             None if let Some(path) = &confirm.unlist => m.repos.iter().any(|r| r.path == *path),
             // "Delete this worktree?" of a listed linked worktree nothing is in.
             None if let Some(path) = &confirm.delete => m.deletable(path),
