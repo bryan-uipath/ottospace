@@ -1233,7 +1233,8 @@ impl Model {
             self.select_tab(index, effects);
             return self.retry_unfilled(effects);
         }
-        if self.marks.unavailable(&mark).is_some() {
+        // A page opens by the user's act: a client's go, key or ↵ reopens no tab holding one.
+        if self.marks.unavailable(&mark).is_some() || (!self.by_user && self.mark_opens_page(&MarkRef::Id(id))) {
             return;
         }
         match &mark.target {
@@ -1642,30 +1643,57 @@ mod tests {
         assert_eq!(level(&m), Some(Level::Act));
     }
 
-    /// A client's go to a closed tab's mark is refused while the tab holds a web page: a page opens
-    /// by the user's act. The user's go brings it back.
+    /// A go not the user's to a closed tab's mark opens no web page, by any route: `MarkGo` (refused,
+    /// with the reason), its letter after the prefix, or ↵ on its row. The user's brings it back.
     #[test]
     fn only_the_users_go_opens_a_marked_tabs_page_again() {
-        let mut m = Model::default();
-        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
-        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
-        m.update(Action::MarkAdd {
-            of: MarkOf::Tab(Some(m.tabs[m.active].id)),
-            name: Some("trip".into()),
-            key: None,
-            uid: uid(),
-            cwds: Vec::new(),
-        });
-        m.update(Action::CloseTab { index: Some(m.active) });
+        let closed = || {
+            let mut m = Model::default();
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+            m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+            m.update(Action::MarkAdd {
+                of: MarkOf::Tab(Some(m.tabs[m.active].id)),
+                name: Some("trip".into()),
+                key: Some('t'),
+                uid: uid(),
+                cwds: Vec::new(),
+            });
+            m.update(Action::CloseTab { index: Some(m.active) });
+            m
+        };
+        let mut m = closed();
         let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
         let go = Action::MarkGo { mark: MarkRef::Name("trip".into()), axis: Right };
-        for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(m.refusal(&go, origin), Some(PAGES_USERS));
-            m.update(go.clone().sent_by(origin));
-            assert_eq!(pages(&m), 0);
+        // Each route, sent by `origin`: the jump's prefix and the list's opening are the user's.
+        let route = |m: &mut Model, n: usize, origin: Origin| match n {
+            0 => drop(m.update(go.clone().sent_by(origin))),
+            1 => {
+                m.update(Action::MarkPrefix);
+                m.update(Action::MarkType { text: "t".into() }.sent_by(origin));
+            }
+            _ => {
+                if m.selected_mark().is_none() {
+                    m.update(Action::ToggleSection { section: crate::Section::Marks });
+                }
+                assert_eq!(
+                    m.selected_mark().and_then(|id| m.marks.get(id)).map(|mark| mark.name.as_str()),
+                    Some("trip")
+                );
+                m.update(Action::ListChoose { axis: Right }.sent_by(origin));
+            }
+        };
+        assert_eq!(m.refusal(&go, Origin::Socket), Some(PAGES_USERS));
+        for n in 0..3 {
+            for origin in [Origin::Socket, Origin::System] {
+                route(&mut m, n, origin);
+                assert_eq!((n, pages(&m), m.tabs.len()), (n, 0, 1), "{origin:?}");
+            }
         }
-        m.update(go.sent_by(Origin::User));
-        assert_eq!(pages(&m), 1);
+        for n in 0..3 {
+            let mut m = closed();
+            route(&mut m, n, Origin::User);
+            assert_eq!((n, pages(&m)), (n, 1));
+        }
     }
 
     fn mark(m: &mut Model, of: MarkOf, cwds: &[(PaneId, &str)]) {

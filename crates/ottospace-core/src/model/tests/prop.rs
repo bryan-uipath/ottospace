@@ -6299,6 +6299,12 @@ impl Run {
         let webs_before = webs(m);
         // Web pages waiting to be put back (a tab restored, a workspace reopened): their panes'.
         let waiting_webs = m.marks.unfilled.iter().filter(|empty| empty.record.web().is_some()).count();
+        // A go to a mark by its letter or its row's ↵: the user's brings a closed tab's page back.
+        let to_mark = match &action {
+            Action::MarkType { .. } => matches!(m.mark_input, Some(MarkInput::Jump)),
+            Action::ListChoose { .. } => m.rail_focus.is_none() && m.selected_mark().is_some(),
+            _ => matches!(action, Action::MarkGo { .. }),
+        };
         let drafts: Vec<(Subject, String)> =
             m.chats.iter().map(|chat| (chat.subject.clone(), chat.draft.text().to_string())).collect();
         let editing_before = m.editing.clone();
@@ -7627,14 +7633,14 @@ impl Run {
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
         // Or by their ⌘B, the picker's Web page, their click on a pull request (#1208), or their go
-        // to a closed tab's mark, which brings its page back.
+        // to a closed tab's mark (`to_mark`), which brings its page back.
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
                 Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. } | Action::MarkGo { .. });
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
