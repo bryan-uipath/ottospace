@@ -347,7 +347,7 @@ fn set_up(setup: Setup, at: impl Fn(Stage)) -> Result<Joined, String> {
     Ok(Joined { host, key: said.key, pairing: said.pairing, os, arch })
 }
 
-pub(crate) fn sha256(bytes: &[u8]) -> String {
+fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }

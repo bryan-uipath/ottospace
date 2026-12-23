@@ -30,7 +30,8 @@ read and posted, with back-and-forth navigation.
   back, and pressed twice would change what others see.
 - **After a crash** unsaved text is back, not offered: over the file as one change, so ⌘Z is the answer no. Kept in
   `~/.ottospace/unsaved`, a file each, by the one instance that holds `routines.lock`; let go by a save, a close or
-  a quit the user answers, never by a client's quit or a signal. A file never opened again: 30 days.
+  a yes to the quit question that named it, never by a client's quit or a signal. Until it is in the editor, what is on
+  disk stays, for good if its file is never opened again.
 - **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
   replaces what was copied elsewhere (⌘V pastes that).
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /

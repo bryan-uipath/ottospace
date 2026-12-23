@@ -85,6 +85,11 @@ impl Doc {
         }
     }
 
+    /// Its text is the file's as last read or saved, with nothing asked or on its way.
+    fn settled(&self) -> bool {
+        !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
+    }
+
     /// Closing every pane on it loses text: unsaved, or a write its save displaced, unanswered.
     pub(super) fn unsaved(&self) -> bool {
         self.buffer.dirty() || self.theirs.is_some()
@@ -308,6 +313,12 @@ impl Model {
         let Some((_, doc)) = self.view_doc(id) else { return false };
         let Some(back) = (if redo { doc.buffer.redo() } else { doc.buffer.undo() }) else { return false };
         (doc.run, doc.after) = (Run::Alone, None);
+        // Back at the text on disk: nothing left to ask.
+        if doc.conflict == Some(Conflict::Changed) && doc.theirs.as_deref() == Some(doc.buffer.text()) {
+            let revision = doc.buffer.revision();
+            doc.buffer.saved_as(revision);
+            (doc.base, doc.theirs, doc.conflict) = (doc.disk, None, None);
+        }
         self.caret_after(id, Caret::at(if start { back.start } else { back.end }), effects);
         true
     }
@@ -563,23 +574,30 @@ impl Model {
         dirty.map(|(file, doc)| (file.as_str(), doc.buffer.text(), doc.base, doc.buffer.version()))
     }
 
+    /// The files whose text could take back what a run before left unsaved, with it: open, and as
+    /// they are on disk.
+    pub fn settled_texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        let settled = self.buffers.iter().filter(|(file, doc)| doc.settled() && !self.file_viewers(file).is_empty());
+        settled.map(|(file, doc)| (file.as_str(), doc.buffer.text()))
+    }
+
+    /// The files whose unsaved text the quit question up says it loses: a yes lets them go.
+    pub fn quit_loses(&self) -> Vec<String> {
+        let rows = self.confirm.iter().filter(|confirm| confirm.quits()).flat_map(|confirm| &confirm.unsent);
+        rows.filter_map(|row| self.viewer(row.pane?)?.file.clone()).collect()
+    }
+
     /// File `file`'s unsaved text from a run that ended without a quit, over its text just read:
     /// one step, so undo is back at the file. The file changed since: the foot asks.
     pub(super) fn viewer_recovered(&mut self, file: &str, text: &str, stamp: Stamp, effects: &mut Vec<Effect>) {
         let Some(id) = self.file_viewers(file).first().copied() else { return };
         let Some((_, doc)) = self.view_doc(id) else { return };
         let was = doc.buffer.text();
-        if doc.unsaved() || doc.saving.is_some() || doc.conflict.is_some() || was == text {
+        if !doc.settled() || was == text {
             return;
         }
         // What differs alone, so a comment elsewhere keeps its lines.
-        let ahead = was.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
-        let start = doc.buffer.snap(ahead);
-        let most = was.len().min(text.len()) - start;
-        let behind = was.bytes().rev().zip(text.bytes().rev()).take(most).take_while(|(a, b)| a == b).count();
-        let end = doc.buffer.snap_up(was.len() - behind).max(start);
-        let new = text.get(start..text.len() - (was.len() - end));
-        let (over, new) = new.map_or((0..was.len(), text), |new| (start..end, new));
+        let (over, new) = doc.buffer.turned_into(text);
         if stamp != doc.base {
             // Its changes were made on `stamp` still: so kept, another crash asks again.
             (doc.base, doc.theirs, doc.conflict) = (stamp, Some(Arc::from(was)), Some(Conflict::Changed));
@@ -897,7 +915,23 @@ mod tests {
             assert_eq!(m.unsaved_texts().next().map(|(_, _, stamp, _)| stamp), Some(Some([7, 7, 7])));
             m.update(Action::ViewerConflict { pane: id, choice: Choice::Theirs });
             assert_eq!((text(&m, id).as_str(), m.viewer_dirty(id)), ("one\ntwo\nthree\n", false));
+            // Undo is theirs too: nothing asks.
+            let (mut m, id) = opened("one\ntwo\nthree\n");
+            back(&mut m, id, ours, Some([7, 7, 7]));
+            keys(&mut m, &["cmd-z"]);
+            assert_eq!((m.viewer_unsaved(id), m.viewers[&id].conflict, m.settled_texts().count()), (false, None, 1));
         }
+        // A yes to the quit question lets go of the files it names, one back since too.
+        let (mut m, id) = opened("one\n");
+        assert_eq!(m.quit_loses(), Vec::<String>::new());
+        m.update(Action::QuitAsked {
+            running: vec![crate::model::Running { pane: id, program: None, background: true }],
+        });
+        assert_eq!((m.confirm.is_some(), m.quit_loses()), (true, vec![]));
+        back(&mut m, id, "two\n", None);
+        assert_eq!(m.quit_loses(), [PATH]);
+        m.update(Action::QuitCancel);
+        assert_eq!(m.quit_loses(), Vec::<String>::new());
         // Typed in already, or the same as the file: left as it is.
         let (mut m, id) = opened("one\n");
         assert_eq!(back(&mut m, id, "one\n", None), []);

@@ -27506,11 +27506,18 @@ fn unsaved_text_is_back_after_the_app_is_killed() {
     let text: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
     std::fs::write(&file, &text).unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
-    let kept = || std::fs::read_dir(home.join("unsaved")).map_or(0, |all| all.count());
+    // Whole ones: a write on its way is `.<name>.tmp`.
+    let kept = || -> Vec<String> {
+        let all = std::fs::read_dir(home.join("unsaved")).into_iter().flatten().flatten().map(|entry| entry.path());
+        let whole = all.filter(|path| path.extension().is_some_and(|end| end == "json"));
+        whole.filter_map(|path| std::fs::read_to_string(path).ok()).collect()
+    };
     let (otto, [x, y, ..]) = editor_viewer_with("unsaved-back-1", &file, 60, &env);
     otto.user_click([x + 2., y + 9.]);
     otto.user_key("a b c");
-    otto.wait_for("its text and the layout kept", |_| (kept() == 1 && home.join("layout.json").exists()).then_some(()));
+    otto.wait_for("its text and the layout kept", |_| {
+        (kept().iter().any(|text| text.contains("abc")) && home.join("layout.json").exists()).then_some(())
+    });
     // Dropped: killed.
     drop(otto);
     let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
@@ -27534,11 +27541,11 @@ fn unsaved_text_is_back_after_the_app_is_killed() {
     std::fs::write(&file, &text).unwrap();
     let mut otto = Otto::launch_with("unsaved-back-4", &env);
     otto.wait_for("the text back", |o| (view(&o.call(json!({"cmd": "state"})), pane)["dirty"] == true).then_some(()));
-    assert_eq!(kept(), 1);
+    assert_eq!(kept().len(), 1);
     otto.user_key("cmd-q");
     otto.user_key("cmd-q");
     exits(&mut otto);
-    assert_eq!((kept(), std::fs::read_to_string(&file).unwrap()), (0, text));
+    assert_eq!((kept().len(), std::fs::read_to_string(&file).unwrap()), (0, text));
 }
 
 /// A comment sent to a task's agent goes with its number; the agent's `comment_reply`, by its pass

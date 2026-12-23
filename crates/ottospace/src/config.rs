@@ -443,7 +443,7 @@ pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// As `write_private`; `mode`: the file's, else the one there keeps its own.
-fn write_mode(dir: &Path, name: &str, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+pub fn write_mode(dir: &Path, name: &str, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     if !dir.is_dir() {

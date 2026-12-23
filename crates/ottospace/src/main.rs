@@ -1869,7 +1869,7 @@ impl Workspace {
                 event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
                 // The layout first, while its panes and terminals are all there.
                 this.store_layout(true);
-                this.keep_unsaved(true);
+                this.unsaved_quit();
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
@@ -1981,7 +1981,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
-                    this.keep_unsaved(false);
+                    this.sync_unsaved(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2767,9 +2767,12 @@ impl Workspace {
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
+        let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let effects = self.model.update(action.sent_by(origin));
-        // The user's quit asked over what is unsaved: it may go. A client's or a signal's did not.
-        self.unsaved_texts.dropped |= origin == Origin::User && effects.contains(&Effect::Quit);
+        // A yes to the quit question lets go of the unsaved text it named, no other.
+        if effects.contains(&Effect::Quit) {
+            self.unsaved_texts.agreed = loses;
+        }
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {

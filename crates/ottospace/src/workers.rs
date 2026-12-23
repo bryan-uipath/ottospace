@@ -31,7 +31,7 @@ use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
-pub(crate) mod hosts;
+mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
 
