@@ -2416,6 +2416,7 @@ const MAKERS: &[Make] = &[
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
         motion: Vec::new(),
+        at: g.m.now,
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
@@ -10285,6 +10286,7 @@ const MODES: &[(Mode, Setup)] = &[
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
         ],
     ),

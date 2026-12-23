@@ -378,13 +378,13 @@ pub struct Facts {
     pub notices: Vec<String>,
 }
 
-/// The log's last notices as a report keeps them, by how long before `now` each came: `-6s refused: No
-/// repository in /tmp`. Never a meeting's: its title is other people's.
-pub(crate) fn notices(log: &crate::notice::Log, now: u64) -> Vec<String> {
-    let past = log.past().filter(|past| past.notice.kind != crate::notice::Kind::Meeting);
+/// The log's last notices as a report keeps them, by how long before its key (`key`) each came: `-6s refused: No
+/// repository in /tmp`. None that came after it. Never a meeting's: its title is other people's.
+pub(crate) fn notices(log: &crate::notice::Log, key: u64) -> Vec<String> {
+    let past = log.past().filter(|past| past.at <= key && past.notice.kind != crate::notice::Kind::Meeting);
     let line = |past: &crate::notice::Past| {
-        let ago = now.saturating_sub(past.at) / 1_000;
-        format!("-{ago}s {}: {}", past.notice.kind.name(), plain(&past.notice.text, MAX_NOTICE))
+        let ago = key.saturating_sub(past.at) / 1_000;
+        format!("-{ago}s {}: {}", crate::motion::word(past.notice.kind), plain(&past.notice.text, MAX_NOTICE))
     };
     past.take(MAX_NOTICES).map(line).collect()
 }
@@ -709,6 +709,7 @@ mod tests {
         log.add(Notice { kind: Kind::Meeting, text: "Meeting: Sync with Bob · just started".into() }, 14_000);
         log.add(Notice { kind: Kind::Refused, text: "No repository in\n## /tmp".into() }, 14_000);
         let mut r = report();
+        log.add(Notice { kind: Kind::Failed, text: "while the picture was taken".into() }, 20_500);
         r.notices = notices(&log, 20_000);
         assert_eq!((r.notices.len(), r.notices[1].as_str()), (MAX_NOTICES, "-9s told: step 11"));
         r.whole();

@@ -2235,6 +2235,8 @@ pub enum Action {
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
         motion: Vec<crate::motion::Moment>,
+        /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
+        at: u64,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -11875,8 +11877,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion } => {
-                self.bug_start(word, size, (controls, panes), picture, motion, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
+                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -18906,6 +18908,7 @@ mod tests {
                 panes: Vec::new(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
