@@ -35,6 +35,6 @@
 {"settle":1400}
 {"click":{"rect":"city.bounds"},"at":[0.43,0.72]}
 {"settle":300}
-{"click":"city-read"}
+{"click":"city:read:tab"}
 {"settle":1000}
 {"shot":"read"}

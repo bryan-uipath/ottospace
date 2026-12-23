@@ -94,7 +94,6 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
             }
         }
     }
-    drop(cursor);
     Some(parts)
 }
 
@@ -492,6 +491,15 @@ pub(super) fn paint(
 }
 
 impl Workspace {
+    /// Read →: its file at the lines chosen, as a double-click there opens it.
+    pub(crate) fn read_roof(&mut self, floor: Floor, window: &Window, cx: &mut Context<Self>) {
+        let drawn = self.city_drawn.borrow();
+        let Some(roof) = drawn.places.get(&floor).and_then(|p| p.roof.as_ref()) else { return };
+        let (id, lines) = (roof.path.clone(), roof.selected);
+        drop(drawn);
+        self.dispatch(Action::CityOpen { at: self.at_of(floor), id, folder: false, lines }, self.input, window, cx);
+    }
+
     pub(super) fn roof_controls(&self, floor: Floor, at: At, cx: &mut Context<Self>) -> Option<AnyElement> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
@@ -567,15 +575,16 @@ impl Workspace {
         if let Some(lines) = selected {
             bar = bar.child(SharedString::from(format!("  L{}–{}", lines.first, lines.last)));
         }
-        // As a double-click there: the file in a pane beside, at the lines chosen.
-        let id = path.to_owned();
-        let read = div().relative().child(button("Read →".into())).child(self.controls.mark("city-read"));
+        let id = match floor {
+            Floor::Main => "tab".to_string(),
+            Floor::Pane(id) => id.to_string(),
+        };
+        let read = button("Read →".into()).relative().child(self.controls.mark(format!("city:read:{id}")));
         bar = bar.child(read.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                let open = Action::CityOpen { at, id: id.clone(), folder: false, lines: selected };
-                this.dispatch(open, this.input, window, cx);
+                this.read_roof(floor, window, cx);
             }),
         ));
         let bar = div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(bar);
