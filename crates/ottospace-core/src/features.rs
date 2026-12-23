@@ -41,10 +41,11 @@ pub enum Feature {
     SessionSend,
     PrThreads,
     PrPost,
+    UsageLimits,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 12] = [
+pub const ALL: [Feature; 13] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -57,6 +58,7 @@ pub const ALL: [Feature; 12] = [
     Feature::SessionSend,
     Feature::PrThreads,
     Feature::PrPost,
+    Feature::UsageLimits,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -133,6 +135,7 @@ impl Feature {
             Feature::SessionSend => "session_send",
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
+            Feature::UsageLimits => "usage_limits",
         }
     }
 
@@ -149,7 +152,8 @@ impl Feature {
             | Feature::WarmTarget
             | Feature::SessionSend
             | Feature::PrThreads
-            | Feature::PrPost => Stage::Experimental,
+            | Feature::PrPost
+            | Feature::UsageLimits => Stage::Experimental,
         }
     }
 
@@ -173,6 +177,7 @@ impl Feature {
             Feature::SessionSend => "Messages between agents",
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
+            Feature::UsageLimits => "Usage limits in the status bar",
         }
     }
 
@@ -220,6 +225,9 @@ impl Feature {
             Feature::PrPost => {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
+            Feature::UsageLimits => {
+                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
+            }
         }
     }
 
@@ -242,6 +250,7 @@ impl Feature {
             Feature::SessionSend => "feature off: session_send",
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
+            Feature::UsageLimits => "feature off: usage_limits",
         }
     }
 }
@@ -374,6 +383,7 @@ mod tests {
             Feature::SessionSend,
             Feature::PrThreads,
             Feature::PrPost,
+            Feature::UsageLimits,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -398,7 +408,8 @@ mod tests {
                 Feature::WarmTarget,
                 Feature::SessionSend,
                 Feature::PrThreads,
-                Feature::PrPost
+                Feature::PrPost,
+                Feature::UsageLimits
             ])
         );
         assert_eq!(
@@ -414,10 +425,11 @@ mod tests {
                 .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
                 .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true),
+                .with(Feature::PrPost, true)
+                .with(Feature::UsageLimits, true),
             Features::all()
         );
-        let list = " pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " usage_limits,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -466,7 +478,8 @@ mod tests {
                     ("warm_target", false),
                     ("session_send", false),
                     ("pr_threads", false),
-                    ("pr_post", false)
+                    ("pr_post", false),
+                    ("usage_limits", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -491,7 +504,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, usage_limits"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

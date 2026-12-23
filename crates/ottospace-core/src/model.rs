@@ -1612,6 +1612,11 @@ pub enum Action {
         power: crate::awake::Power,
         battery: Option<u8>,
     },
+    /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
+    /// window is in front (`usage_limits` flag): the shell's alone.
+    LimitsAsk {
+        now: u64,
+    },
     /// The user paired a worker (`workers` flag): it joins the list, its link up.
     WorkerPaired {
         worker: crate::workers::Worker,
@@ -4437,6 +4442,7 @@ impl Action {
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
             | Action::SetPower { .. }
+            | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4756,6 +4762,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
@@ -6317,6 +6324,10 @@ pub enum Effect {
     AgentSetModel {
         task: Subject,
         model: String,
+    },
+    /// Ask its agent for its account's usage limits, with no turn: answered by `Event::Windows`.
+    AgentReadLimits {
+        task: Subject,
     },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
@@ -8035,6 +8046,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
             }
@@ -9405,7 +9417,12 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_inspector_pane(&mut effects);
+        // Its pane closed over a slot's, now on show: once more (seed 1510).
+        if self.layout.as_ref().map(Node::leaves) != shown {
+            self.settle_slots(&mut effects);
+        }
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -12008,6 +12025,10 @@ impl Model {
                 self.awake.battery = battery;
             }
             Action::SetPower { .. } => {}
+            Action::LimitsAsk { now } if !self.by_user => {
+                effects.extend(self.limits_ask(now).map(|task| Effect::AgentReadLimits { task }));
+            }
+            Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -17707,6 +17728,7 @@ mod tests {
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
         Action::SetPower { .. },
+        Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
         Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
@@ -18423,6 +18445,7 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
@@ -19398,6 +19421,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }
@@ -29993,6 +30017,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }

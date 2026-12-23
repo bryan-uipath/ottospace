@@ -748,6 +748,9 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Windows {
+                windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
+            },
             11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -2030,6 +2033,7 @@ const MAKERS: &[Make] = &[
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
+    |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
@@ -8648,6 +8652,11 @@ impl Run {
                         "{origin:?}'s {action:?} switched {task:?} to {model}: no pick waited"
                     );
                 }
+                // The limits are read by the clock alone, of an agent that runs.
+                Effect::AgentReadLimits { task } => {
+                    let clock = origin == Origin::System && matches!(action, Action::LimitsAsk { .. });
+                    ensure!(clock && m.agent_runs(task), "{origin:?}'s {action:?} read {task:?}'s limits");
+                }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
                 | Effect::AgentSendWith { task, .. }
@@ -10396,6 +10405,12 @@ fn event_code(event: &Said) -> String {
         ),
         Said::Compaction => "Said::Compaction".into(),
         Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
+        Said::Windows { windows } => {
+            let of = |w: &crate::limits::Window| {
+                format!("crate::limits::Window {{ mins: {}, used: {}, resets: {:?} }}", w.mins, w.used, w.resets)
+            };
+            format!("Said::Windows {{ windows: vec![{}] }}", windows.iter().map(of).collect::<Vec<_>>().join(", "))
+        }
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -15410,6 +15425,24 @@ fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
 }
 
 /// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.
+/// A slot's pane behind the inspector's, which then closes: the slot offers its window at once.
+#[test]
+fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "Fixture".into() }.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":false,\"windows\":[{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 18446744073709551615, was: Some(crate::slot::Seen { pid: 2, window: 12, title: "SLOTSEEN general".into(), identifier: None, subrole: "AXStandardWindow".into(), frame: Frame { x: 2000.0, y: 0.0, w: 400.0, h: 300.0 }, sheet: false }) }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":1,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 2, zone: Zone::Center }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":11,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN שלום'مرحبا\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":11}").sent_by(Origin::System),
+        Action::InspectorClose.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 #[test]
 fn seed_1159_cmd_j_goes_to_a_folded_run_that_asks() {
     let run = |id| {

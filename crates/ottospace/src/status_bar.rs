@@ -7,10 +7,12 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
+use ottospace_core::activity::Level;
 use ottospace_core::awake::{Hold, Mode};
+use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part, Place, Usage, Widths};
+use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Usage, Widths};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -179,6 +181,7 @@ pub(crate) fn width_at(window: &Window, text: &str, size: Rems) -> f32 {
 
 /// The segments to draw, shortened to fit.
 pub struct Segments {
+    pub limits: Option<Stateful<Div>>,
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
@@ -303,6 +306,16 @@ impl Workspace {
         // ☕, and a timed On's time left beside it, which may be left out.
         let left = self.awake_left();
         let awake_left = left.as_ref().map_or(0., |text| width(window, text) + 6.);
+        let limits = self.model.limits_shown(now_ms());
+        // As `limits_segment` draws them, and their gap.
+        let limits_width = |form: LimitsForm| {
+            limits.as_ref().map_or(0., |shown| {
+                let bars = limit_bars(shown, form);
+                let track = if form == LimitsForm::Bars { LIMIT_TRACK + 6. } else { 0. };
+                let each = |bar: &&Bar| width(window, &bar.name) + 6. + track + width(window, &limit_figure(bar));
+                bars.iter().map(each).sum::<f32>() + bars.len() as f32 * GAP
+            })
+        };
         let widths = Widths {
             awake_left,
             usage: usage_width,
@@ -312,6 +325,9 @@ impl Workspace {
             meeting_short: meeting_width(true),
             agents: width(window, &agents.text(false)),
             agents_short: width(window, &agents.text(true)),
+            limits: limits_width(LimitsForm::Bars),
+            limits_figures: limits_width(LimitsForm::Figures),
+            limits_fuller: limits_width(LimitsForm::Fuller),
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
         let shown = 4 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
@@ -323,6 +339,7 @@ impl Workspace {
         let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 24.;
         let fit = status_bar::fit(room, widths);
         Segments {
+            limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
@@ -368,6 +385,39 @@ impl Workspace {
     }
 
     /// `CPU 23% · GPU 8% · Mem 61% · 412 GB free`, muted; a figure running high in amber, full in red.
+    /// The shown conversation's usage limits: `5h ▓▓░│░ 38%`, the tick at the time gone.
+    fn limits_segment(&self, shown: &Shown, form: LimitsForm) -> Stateful<Div> {
+        let bars = limit_bars(shown, form).into_iter().map(|bar| {
+            let color = rgb(theme::level(bar.level()));
+            let track = (form == LimitsForm::Bars).then(|| {
+                let fill = LIMIT_TRACK * f32::from(bar.used.unwrap_or(0)) / 100.;
+                let tick = bar.passed.map(|passed| {
+                    let left = (LIMIT_TRACK * passed - 1.).clamp(0., LIMIT_TRACK - 2.);
+                    div().absolute().left(px(left)).top(px(-3.)).w(px(2.)).h(px(12.)).bg(rgb(theme::TEXT))
+                });
+                let track = div().relative().flex_none().w(px(LIMIT_TRACK)).h(px(6.)).rounded(px(3.));
+                track
+                    .bg(rgb(theme::BORDER_STRONG))
+                    .child(div().h_full().w(px(fill)).rounded(px(3.)).bg(color))
+                    .children(tick)
+            });
+            let line = div().flex_none().flex().items_center().gap(px(6.)).text_color(color);
+            line.child(bar.name.clone()).children(track).child(limit_figure(bar))
+        });
+        let tip = limits_tip(shown);
+        div()
+            .id("status-limits")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(GAP))
+            .when(shown.stale, |segment| segment.opacity(0.5))
+            .children(bars)
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .child(mark(&self.marks, Mark::StatusLimits))
+    }
+
     fn usage_segment(&self) -> Stateful<Div> {
         let parts = self.status_usage.parts().into_iter().enumerate().flat_map(|(n, (text, load))| {
             let color = theme::level(load);
@@ -628,6 +678,12 @@ impl Workspace {
                 "panes": pages.iter().map(|(pane, _)| pane).collect::<Vec<_>>(),
                 "rect": self.controls.bounds("status:pages").map(crate::rect),
             })),
+            "limits": self.model.limits_shown(now_ms()).map(|shown| serde_json::json!({
+                "text": limit_bars(&shown, fit.limits).iter().map(|b| format!("{} {}", b.name, limit_figure(b))).collect::<Vec<_>>().join(" · "),
+                "bars": fit.limits == LimitsForm::Bars,
+                "stale": shown.stale,
+                "rect": drawn(Mark::StatusLimits),
+            })),
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
                 "text": self.status_usage.text(),
                 "rect": rect,
@@ -648,6 +704,46 @@ impl Workspace {
             "shrink": fit.steps(),
         })
     }
+}
+
+/// A limit's bar, in points.
+const LIMIT_TRACK: f32 = 56.;
+
+fn limit_bars(shown: &Shown, form: LimitsForm) -> Vec<&Bar> {
+    match form {
+        LimitsForm::Fuller => shown.fuller().into_iter().collect(),
+        _ => shown.bars.iter().collect(),
+    }
+}
+
+/// `38%`; from amber on, when it starts again too: `92% · 1:30 PM`.
+fn limit_figure(bar: &Bar) -> String {
+    match bar.resets.filter(|_| bar.level() != Level::Calm) {
+        Some(at) => format!("{} · {}", bar.figure(), crate::finish::resume_time(at)),
+        None => bar.figure(),
+    }
+}
+
+/// The limits' hover: whose, each window's pace and reset, and how old the reading is.
+fn limits_tip(shown: &Shown) -> String {
+    let line = |bar: &Bar| {
+        let pace = match bar.passed {
+            Some(_) if bar.ahead() => ", ahead of pace",
+            Some(_) => ", on pace",
+            None => "",
+        };
+        let resets = bar.resets.map_or(String::new(), |at| format!(" · resets {}", crate::finish::resume_time(at)));
+        match bar.used {
+            Some(used) => format!("{}: {used}% used{pace}{resets}", bar.name),
+            None => format!("{}: not read yet", bar.name),
+        }
+    };
+    let read = shown.at.map(|at| match now_ms().saturating_sub(at) / 60_000 {
+        0 => "Read just now".to_string(),
+        mins => format!("Read {mins} min ago"),
+    });
+    let head = format!("{}'s usage limits", shown.runner);
+    [head].into_iter().chain(shown.bars.iter().map(line)).chain(read).collect::<Vec<_>>().join("\n")
 }
 
 /// The load's hover: each figure named in full, the heaviest tasks under Memory, the disk's size

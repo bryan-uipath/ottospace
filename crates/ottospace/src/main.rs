@@ -932,6 +932,7 @@ enum Mark {
     StatusMeeting,
     StatusAgents,
     StatusUsage,
+    StatusLimits,
     /// The toast's stack, and each card, its × and what it offers, by place from the top.
     Toast,
     ToastCard(usize),
@@ -1569,6 +1570,8 @@ struct Workspace {
     typing_program: Option<typing::Program>,
     /// A test run's city under a terminal pane (`city_under`), and that pane's background opacity.
     city_under: Option<(PaneId, f32)>,
+    /// The usage limits as last drawn.
+    limits_said: Option<ottospace_core::limits::Shown>,
     status_fit: Cell<ottospace_core::status_bar::Fit>,
     status_said: Option<(u64, Option<u64>, bool)>,
     /// A timed On's time left as last drawn (`3h 12m`), to draw again when it changes.
@@ -2089,6 +2092,17 @@ impl Workspace {
                                 this.status_said = said;
                                 cx.notify();
                             }
+                            // The shown conversation's usage limits, while the window is in front (a test
+                            // run's never is). Drawn again as their minute, or what they say, changes.
+                            let front = window.is_window_active() || std::env::var_os("OTTOSPACE_E2E").is_some();
+                            if front && this.model.limits_wanted(now) {
+                                this.dispatch(Action::LimitsAsk { now }, Origin::System, window, cx);
+                            }
+                            let limits = this.model.limits_shown(now / 60_000 * 60_000);
+                            if limits != this.limits_said {
+                                this.limits_said = limits;
+                                cx.notify();
+                            }
                             // A timed On's minute gone: the bar, and the open menu's rows, say it.
                             let left = this.awake_left();
                             if left != this.awake_said {
@@ -2479,6 +2493,7 @@ impl Workspace {
             typing_timed: None,
             typing_program: None,
             city_under: None,
+            limits_said: None,
             status_fit: Cell::default(),
             status_said: None,
             awake_said: None,
@@ -2917,6 +2932,7 @@ impl Workspace {
                         terminal.write_remote(text.clone().into_bytes());
                     }
                 }
+                Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
@@ -11636,6 +11652,7 @@ Open the conversation (⌘⇧R)"
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
             // The Mac's load, what's next, and who's working.
+            .children(segments.limits)
             .children(segments.usage)
             .children(segments.meeting)
             .children(segments.pages)
@@ -12729,6 +12746,7 @@ impl Render for Workspace {
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
+                    | Mark::StatusLimits
                     | Mark::Overlay(_)
                     | Mark::OfferWords(_)
                     | Mark::OfferTip

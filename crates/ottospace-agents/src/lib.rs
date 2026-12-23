@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
+use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
 use ottospace_core::workers::WorkerId;
@@ -273,6 +274,8 @@ pub enum Input {
     SetModel {
         model: String,
     },
+    /// Ask for the account's usage windows, with no turn: answered by `Event::Windows`.
+    ReadLimits,
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -394,6 +397,11 @@ pub enum Event {
     /// since 1970); `None`: none refuses. Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`.
     Limit {
         resets: Option<u64>,
+    },
+    /// The account's usage windows as last read, those it says. Empty: asked (`Input::ReadLimits`),
+    /// it cannot say.
+    Windows {
+        windows: Vec<Window>,
     },
     TurnFinished {
         outcome: Outcome,

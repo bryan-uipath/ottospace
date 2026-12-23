@@ -11,6 +11,7 @@ use ottospace_core::paths::inside;
 
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
+use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::{Outcome, Text};
 use ottospace_sessions::station;
@@ -134,6 +135,7 @@ enum Asked {
     Initialize,
     Thread,
     Turn,
+    Limits,
     Other,
 }
 
@@ -244,6 +246,11 @@ impl Codex {
             }
             return;
         }
+        // A usage read refused (an API key's account): no window to say, and no failure to show.
+        if asked == Some(Asked::Limits) {
+            out.events.push(Event::Windows { windows: windows(&message["result"]["rateLimits"]) });
+            return;
+        }
         if message.get("error").is_some() {
             out.events.push(Event::Error { kind: "request_failed".into(), retrying: false });
             // No thread or no turn: the messages waiting for one end here, as a failed turn.
@@ -279,7 +286,7 @@ impl Codex {
                     self.interrupt_if_pending(out);
                 }
             }
-            Some(Asked::Other) | None => {}
+            Some(Asked::Limits | Asked::Other) | None => {}
         }
     }
 
@@ -368,6 +375,12 @@ impl Codex {
                 let first = refused.next().copied();
                 let resets = first.filter(|at| refused.all(|other| other == at));
                 emit.push(Event::Limit { resets });
+                // The plan's own quota: a model's (another `limitId`) is not the bar's.
+                let plan = limits["limitId"].as_str().is_none_or(|id| id == "codex");
+                let windows = if plan { windows(limits) } else { Vec::new() };
+                if !windows.is_empty() {
+                    emit.push(Event::Windows { windows });
+                }
             }
             "error" if ours => emit.push(Event::Error {
                 kind: code(&params["error"]["codexErrorInfo"], "error"),
@@ -684,6 +697,15 @@ fn limit_resets(limits: &Value) -> Option<u64> {
     windows.iter().filter(full).filter_map(|w| w["resetsAt"].as_u64()).max()?.checked_mul(1000)
 }
 
+/// A quota's windows, by their length: `primary` may be the week (seen in 0.179), not the 5 hours.
+fn windows(limits: &Value) -> Vec<Window> {
+    let window = |w: &Value| {
+        let resets = w["resetsAt"].as_u64().and_then(|at| at.checked_mul(1000));
+        Window::new(w["windowDurationMins"].as_u64()?, w["usedPercent"].as_f64()?, resets)
+    };
+    [&limits["primary"], &limits["secondary"]].into_iter().filter_map(window).collect()
+}
+
 fn method_kind(method: &str) -> String {
     kind_of(Some(&method.replace('/', ".")))
 }
@@ -823,6 +845,9 @@ impl Wire for Codex {
             }
             // `RunnerSpec::structured.side_question` is false: none is offered.
             Input::SideQuestion { .. } => Err(Refused("Codex takes no side questions yet")),
+            // Not ready yet: nothing is asked, and the next read asks.
+            Input::ReadLimits if self.thread.is_none() => Ok(Vec::new()),
+            Input::ReadLimits => Ok(vec![self.request("account/rateLimits/read", Value::Null, Asked::Limits)]),
             Input::SetModel { .. } => Err(Refused("Codex takes no model change yet")),
         }
     }
@@ -1048,6 +1073,33 @@ mod tests {
             r#"{{"method":"turn/completed","params":{{"threadId":"{UUID}","turn":{{"id":"t1","status":"interrupted"}}}}}}"#
         ));
         assert_eq!(out.events, [Event::TurnFinished { outcome: Outcome::Interrupted }]);
+    }
+
+    /// A weekly window alone, sent as `primary`; another quota's is not the plan's; a refused read
+    /// says none, and is no error.
+    #[test]
+    fn the_plans_windows_go_by_their_length() {
+        let mut codex = codex();
+        codex.thread = Some(UUID.into());
+        let week = json!({"primary": {"usedPercent": 55, "windowDurationMins": 10_080, "resetsAt": 100}, "secondary": null, "limitId": "codex"});
+        let windows = vec![Window { mins: 10_080, used: 55, resets: Some(100_000) }];
+        let update = |codex: &mut Codex, limits: &Value| {
+            codex
+                .read(&json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}).to_string())
+                .events
+        };
+        assert_eq!(update(&mut codex, &week)[1..], [Event::Windows { windows: windows.clone() }]);
+        let mut other = week.clone();
+        other["limitId"] = "a-model".into();
+        assert_eq!(update(&mut codex, &other).len(), 1);
+
+        let line: Value = serde_json::from_str(&codex.write(Input::ReadLimits).unwrap()[0]).unwrap();
+        assert_eq!(line["method"], "account/rateLimits/read");
+        let answer = json!({"id": line["id"], "result": {"rateLimits": week}});
+        assert_eq!(codex.read(&answer.to_string()).events, [Event::Windows { windows }]);
+        let line: Value = serde_json::from_str(&codex.write(Input::ReadLimits).unwrap()[0]).unwrap();
+        let refused = json!({"id": line["id"], "error": {"code": 1, "message": "made up"}});
+        assert_eq!(codex.read(&refused.to_string()).events, [Event::Windows { windows: Vec::new() }]);
     }
 
     /// `account/rateLimits/updated`: the used-up window's reset; none used up, none.
