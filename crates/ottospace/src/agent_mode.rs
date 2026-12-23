@@ -1306,12 +1306,19 @@ impl Workspace {
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
             let Some(at) = at else { return };
+            // A task in Terminal view has no conversation to show it: no copy.
+            let subject = ottospace_core::talk::Subject::Task(task);
+            if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
+                return;
+            }
             let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
             let Some(image) = kept else { return };
             let (id, kind) = (image.id().to_string(), image.kind().to_string());
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
             });
+            // Not taken (refused, its row gone, the window closed): its file goes.
+            let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
         })
         .detach();
     }

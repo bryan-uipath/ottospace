@@ -1465,7 +1465,7 @@ impl Transcript {
     }
 
     /// `image` is the picture of the look at `pane` served at `at`: on its row, the oldest past
-    /// `MAX_LOOKS` let go. False: no such look here (its row was dropped).
+    /// `MAX_LOOKS` let go. False: not kept (no such look here, its row dropped, or itself the oldest).
     pub(crate) fn pictured(&mut self, pane: crate::model::PaneId, at: u64, image: Pasted) -> bool {
         use crate::agent_mode::AppUse::Look;
         let rev = self.revision + 1;
@@ -1492,7 +1492,7 @@ impl Transcript {
             (*picture, *was) = (None, rev);
         }
         self.revision = rev;
-        true
+        self.images().any(|kept| *kept == image)
     }
 
     /// Opens the first card's whole payload: Allow is possible from now on.
@@ -2266,6 +2266,9 @@ mod tests {
         }
         assert_eq!(t.images().count(), MAX_LOOKS);
         assert_eq!(t.images().next(), Some(&image(10)), "the two oldest went");
+        // A late one, older than the most kept: let go at once, and said so (its file goes).
+        assert!(!t.pictured(3, 1, image(1)));
+        assert_eq!(t.images().count(), MAX_LOOKS);
     }
 
     #[test]
