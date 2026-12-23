@@ -186,8 +186,9 @@ impl World {
             let _ = fakes;
             let root = std::env::var("SystemRoot").unwrap();
             let paths = std::env::var_os("PATH").unwrap_or_default();
-            let git = std::env::split_paths(&paths).find(|d| d.join("git.exe").is_file()).expect("git on PATH");
-            let path = format!(r"{};{};{root}\System32", self.dir.0.join("bin").display(), git.display());
+            let git = std::env::split_paths(&paths).find(|d| d.join("git.exe").is_file());
+            let git = git.map(|d| format!("{};", d.display())).unwrap_or_default();
+            let path = format!(r"{};{git}{root}\System32", self.dir.0.join("bin").display());
             c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
             c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
         }
@@ -1216,6 +1217,8 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
 fn a_moved_tasks_work_lands_in_its_own_worktree() {
     let mut w = World::new("move");
     git(&w.work, &["init", "-q", "-b", "main"]);
+    // The worker's git reads no user config: Windows' system one would check out CRLF, which ours sees changed.
+    git(&w.work, &["config", "core.autocrlf", "false"]);
     std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
     git(&w.work, &["add", "a.txt"]);
     git(&w.work, &["commit", "-q", "-m", "base"]);
