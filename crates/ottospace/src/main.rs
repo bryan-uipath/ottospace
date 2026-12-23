@@ -3177,6 +3177,8 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // Attach a file, from the box's + menu: only the user's choice asks.
+                Effect::ComposeFiles => self.pick_files(window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3281,6 +3283,9 @@ impl Workspace {
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
+                Effect::WorkSend { task, worker, alias, dir, name } => {
+                    self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -6500,6 +6505,12 @@ impl Workspace {
                     "picker:@",
                     "picker:!",
                     "picker:~",
+                    "picker:&",
+                    "picker:…",
+                    "compose-comment",
+                    "attached-off:0",
+                    "attached-off:1",
+                    "attached-off:2",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();

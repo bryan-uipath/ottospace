@@ -109,6 +109,8 @@ pub enum Item {
     /// The conversation's model menu: the task is handed, at the user's next message, to the one
     /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
+    /// The task goes on on the machine at this place of `Model::movers`, its work with it.
+    MoveTo(u8),
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -211,6 +213,7 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
+            Item::MoveTo(_) => "move_to",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -274,6 +277,7 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
+            Item::MoveTo(_) => "Move to a machine",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -434,7 +438,8 @@ impl Model {
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
-                return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
+                let levels = PRIORITIES.chain(own).map(Item::Priority);
+                return std::iter::once(Item::Rename).chain(levels).chain(self.move_items(*id)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
@@ -483,6 +488,7 @@ impl Model {
                     .map(Item::Persona)
                     .chain((0..count as u8).map(Item::Model))
                     .chain((agents..all).map(Item::Persona))
+                    .chain(subject.task().filter(|_| shown).into_iter().flat_map(|id| self.move_items(id)))
                     .collect();
             }
             MenuOf::Front(pane, field) => {
@@ -668,6 +674,10 @@ impl Model {
                     _ => to.name,
                 }
             }
+            Item::MoveTo(at) => {
+                let to = Self::menu_task(&menu.row).and_then(|id| self.movers(id).into_iter().nth(usize::from(at)));
+                to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
+            }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) => {
                 let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
@@ -779,17 +789,30 @@ impl Model {
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
-    pub fn row_menu_why(&self, index: usize) -> Option<&'static str> {
+    pub fn row_menu_why(&self, index: usize) -> Option<String> {
         if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Crumb(..))) {
             return None;
         }
         match self.row_menu_action(Some(index))? {
-            Action::WorktreeDelete { path } => self.worktree_busy(&path),
+            Action::TaskMove { task, to } => self.move_fits(task, to).err(),
+            Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
-                Some("Its commit is unknown: Repos reads it with the pull requests")
+                Some("Its commit is unknown: Repos reads it with the pull requests".into())
             }
             _ => None,
         }
+    }
+
+    /// The task a menu is of: its row's, or its conversation's.
+    fn menu_task(row: &MenuOf) -> Option<crate::tasks::TaskId> {
+        match row {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {
+        (0..self.movers(id).len().min(u8::MAX.into()) as u8).map(Item::MoveTo)
     }
 
     /// When a Snooze of `how` ends, from now: none for Until it needs you.
@@ -817,6 +840,11 @@ impl Model {
             (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
+            }
+            (row, Item::MoveTo(at)) => {
+                let task = Self::menu_task(row)?;
+                let to = self.movers(task).get(usize::from(*at))?.id;
+                return Some(Action::TaskMove { task, to });
             }
             (MenuOf::Effort(subject), Item::Effort(at)) => {
                 let effort = match usize::from(*at).checked_sub(1) {
@@ -1038,6 +1066,7 @@ impl Model {
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }

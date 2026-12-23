@@ -50,6 +50,13 @@ pub struct Handover {
     pub colour: Option<u8>,
 }
 
+impl Handover {
+    /// `%atlas`, not `@bob`.
+    pub(super) fn is_machine(&self) -> bool {
+        self.key.starts_with('%')
+    }
+}
+
 /// A handover the user picked, waiting for their next message.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Handing {
@@ -63,6 +70,13 @@ pub(crate) struct Handing {
     pub asked: Option<Option<u64>>,
     /// A turn ended with none saved: the user's next ↵ asks again (a later handoff still counts).
     pub again: bool,
+}
+
+impl Handing {
+    /// To a machine, not another agent here.
+    pub(super) fn moves(&self) -> bool {
+        self.to.is_machine()
+    }
 }
 
 /// One conversation drawn natively.
@@ -219,7 +233,7 @@ fn first_message(task: &crate::tasks::Task) -> (String, Vec<Pasted>, Vec<crate::
 }
 
 /// A message that waited on a start back in the composer, unless the user wrote another since.
-fn unqueue(chat: &mut Chat) {
+pub(super) fn unqueue(chat: &mut Chat) {
     if let Some(text) = chat.queued.take().filter(|_| chat.draft.text().is_empty()) {
         chat.draft = Field::lines(MAX_DRAFT);
         chat.draft.apply(crate::edit::Edit::Paste(text));
@@ -502,7 +516,7 @@ impl Model {
 
     /// The row's key of the agent tag `who` starts, as `personas` files it: a saved agent's
     /// (`@bob`), a built-in's file its row (`briefer`), else the worker.
-    fn agent_key(&self, who: Option<&str>) -> String {
+    pub(super) fn agent_key(&self, who: Option<&str>) -> String {
         let Some(name) = who.filter(|name| self.is_saved(name)) else { return WORKER.to_string() };
         let name = name.to_lowercase();
         if crate::agents::BUILTIN.contains(&name.as_str()) { name } else { format!("@{name}") }
@@ -527,6 +541,7 @@ impl Model {
         self.handing(id).is_some_and(|handing| handing.armed)
             || self.switching.contains(subject)
             || self.continuing.contains(&id)
+            || self.move_holds(id)
     }
 
     /// The user's message, a handover picked: it waits for it from now on.
@@ -541,7 +556,7 @@ impl Model {
 
     /// True if task `id`'s session is at work or held outside ottospace's drawer: a terminal of
     /// the user's, one of our panes, a process holding it. One writer at a time.
-    fn session_away(&self, id: crate::tasks::TaskId) -> bool {
+    pub(super) fn session_away(&self, id: crate::tasks::TaskId) -> bool {
         let Some(link) = self.tasks.get(id).and_then(|task| task.session.as_ref()) else { return false };
         let ours = self.agent_runs(&Subject::Task(id));
         let found = self.facts(&link.runner, &link.id).flatten();
@@ -563,7 +578,11 @@ impl Model {
             Some(key) => return self.handover_pick(id, &key, effects),
         };
         let Some(tag) = tag else { return };
-        // The card's Continue takes over from a handover picked.
+        // The card's Continue takes over from a handover picked, not from work on its way to a machine.
+        if self.move_holds(id) {
+            return effects.push(Effect::Notice { text: "It is moving to a machine: stop that first".into() });
+        }
+        self.move_drop(id);
         self.handing.retain(|handing| handing.task != id);
         self.continue_with(id, tag, effects);
     }
@@ -571,8 +590,9 @@ impl Model {
     /// The model menu's pick of a handover: it waits for the user's next message (`handing`); its
     /// own agent takes the pick back, the messages held going to it. An ask already sent stays sent.
     fn handover_pick(&mut self, id: crate::tasks::TaskId, key: &str, effects: &mut Vec<Effect>) {
-        let was = self.handing(id).cloned();
         let Some(to) = self.talk_agents(&Subject::Task(id)).into_iter().find(|to| to.key == key) else { return };
+        self.move_drop(id);
+        let was = self.handing(id).cloned();
         self.handing.retain(|handing| handing.task != id);
         if self.handover_own(id, key) {
             return self.send_queued(&Subject::Task(id), effects);
@@ -620,6 +640,9 @@ impl Model {
         let busy = self.chat(&subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Only a handoff newer than the ask.
         if saved.is_none() || saved <= before {
+            if ended && to.is_machine() {
+                return self.move_failed(id, &to.name, "its agent saved no handoff".into(), effects);
+            }
             if ended {
                 // Asked again at the user's next ↵; the messages wait for it.
                 if let Some(handing) = self.handing.iter_mut().find(|handing| handing.task == id) {
@@ -638,6 +661,9 @@ impl Model {
             return;
         }
         self.handing.retain(|handing| handing.task != id);
+        if let Some(worker) = self.mover(&to.key) {
+            return self.move_go(id, worker, effects);
+        }
         // Gone since the pick (its file deleted): nothing stops; the messages wait for the user's ↵.
         let Some(to) = self.talk_agents(&subject).into_iter().find(|now| now.key == to.key) else {
             if let Some(chat) = self.chat_mut(&subject) {
@@ -683,7 +709,7 @@ impl Model {
     }
 
     /// A continued task's new session: the last runner's is followed no more.
-    fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
+    pub(super) fn continue_start(&mut self, id: crate::tasks::TaskId, effects: &mut Vec<Effect>) {
         self.tasks.unlink(id);
         let subject = Subject::Task(id);
         // The outgoing agent's, until the new one says its own.
@@ -1067,8 +1093,10 @@ impl Model {
     /// and not held by the user's stop. Each is a turn of its own; the next waits for its end.
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
+        // A move needs no message to go on.
+        let moving = subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.moves());
         let Some(chat) = self.chat_mut(subject) else { return };
-        if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !waiting {
+        if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving) {
             return;
         }
         // A handover waiting: its agent saves a handoff first; the messages wait for the next one.
@@ -1395,6 +1423,9 @@ impl Model {
     /// process is gone. Never two processes on one session.
     pub(super) fn chat_restart(&mut self, subject: Subject, effects: &mut Vec<Effect>) {
         if self.agent_runs(&subject) {
+            return;
+        }
+        if subject.task().is_some_and(|id| self.move_send(id, effects)) {
             return;
         }
         if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
@@ -2087,6 +2118,9 @@ impl Model {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
                     chat.held = true;
                     let subject = chat.subject.clone();
+                    if let Some(id) = subject.task() {
+                        self.move_drop(id);
+                    }
                     // A handover picked ends with it: the messages wait for the user's ↵.
                     self.handing.retain(|handing| Some(handing.task) != subject.task());
                     effects.push(Effect::AgentInterrupt { task: subject });
@@ -2099,6 +2133,7 @@ impl Model {
                 let turn = chat.transcript.turn.is_some();
                 // It takes back a handover picked: the messages held go to the agent it runs.
                 if let Some(id) = subject.task().filter(|id| self.handing(*id).is_some()) {
+                    self.move_drop(id);
                     self.handing.retain(|handing| handing.task != id);
                     self.send_queued(&subject, effects);
                 }
@@ -4852,6 +4887,7 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
+            moves: false,
             os: atlas.os,
             arch: atlas.arch,
             runners: atlas.runners,

@@ -1570,14 +1570,14 @@ pub struct TaskBox {
     pub native_height: Option<u16>,
     /// Its words over the field: "NEW TASK", a routine's line.
     pub lines: Vec<String>,
-    /// Its dropdowns, in order: where, who, and a project once some task has one.
+    /// Its dropdowns, in order (`Model::compose_shown`); those with no room go in the page's "…".
     pub picks: Vec<BoxPick>,
-    /// Where the task goes, where there is a choice (`Model::compose_where`): "new worktree".
-    pub place: Option<&'static str>,
-    /// What it points at, each with × (the native ×'s id): files, pills, snapshots.
+    /// What it points at, each with × (the native ×'s id): the folder, pills, snapshots.
     pub chips: Vec<BoxChip>,
-    /// The field's tools, left of its row: `compose-attach`, `compose-pen`, `compose-editor`.
-    pub tools: Vec<Tool>,
+    /// The tags a line may hold, mark and word, while "?" shows them: a click types the mark.
+    pub caps: Vec<(&'static str, &'static str)>,
+    /// The box goes to another workspace than the one on show: where, and its Switch's words.
+    pub goes: Option<(String, String)>,
     /// What it could not do (a name with no room), in the error colour.
     pub note: Option<String>,
     /// The tags the line understands, UTF-16 `[from, to)` and their mark: drawn in its colour.
@@ -1589,22 +1589,22 @@ pub struct TaskBox {
 pub struct BoxPick {
     pub mark: char,
     pub label: String,
+    /// The user's choice, not the default: drawn brighter.
+    pub set: bool,
+    /// The agent's dot, `#rrggbb`.
+    pub colour: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BoxChip {
     pub id: String,
     pub text: String,
+    /// A picture's: its thumbnail's id (`thumbs`), and the part of it marked, `[x, y, w, h]`, 0..1.
+    pub crop: Option<(String, [f64; 4])>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Tool {
-    pub id: &'static str,
-    pub tip: &'static str,
-}
-
-/// The box's tools a page may draw, by the native button's id.
-pub const BOX_TOOLS: [&str; 4] = ["compose-attach", "compose-pen", "compose-editor", "compose-sheet"];
+/// How many of the things it points at the box's row shows; more are behind "+2".
+pub const BOX_CHIPS: usize = 2;
 
 /// The offer line (`restart_line`): which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -2357,10 +2357,14 @@ pub enum Ask {
     Open,
     /// Dropdown `mark`'s click: its picker's list.
     More(char),
-    /// This checkout or a new worktree, the other.
-    Worktree,
-    /// A tool's click, by its id (`BOX_TOOLS`).
-    Tool(&'static str),
+    /// "…"'s click: the dropdowns its row had no room for.
+    Over(Vec<char>),
+    /// "?"'s click: the tags' caps show, or go.
+    Sheet,
+    /// A tag's cap: its mark typed.
+    Tag(char),
+    /// The Switch of a box that goes to another workspace.
+    Switch,
     /// A chip's ×, by its id.
     Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
@@ -2509,8 +2513,10 @@ impl Ask {
             | Ask::Mention(_)
             | Ask::Open
             | Ask::More(_)
-            | Ask::Worktree
-            | Ask::Tool(_)
+            | Ask::Over(_)
+            | Ask::Sheet
+            | Ask::Tag(_)
+            | Ask::Switch
             | Ask::Chip(_) => Reach::Act,
         }
     }
@@ -2694,9 +2700,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
             if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
-        Some(kind @ ("open" | "more" | "worktree" | "tool" | "chip")) => {
-            let task = view.foot.as_ref().and_then(|foot| foot.task.as_ref()).ok_or("no new-task box")?;
-            box_ask(kind, &value, task)
+        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "chip")) => {
+            let foot = view.foot.as_ref().ok_or("no new-task box")?;
+            box_ask(kind, &value, foot, foot.task.as_ref().ok_or("no new-task box")?)
         }
         Some("menu") => {
             let menu = view.menu.as_ref().ok_or("no menu")?;
@@ -2999,20 +3005,35 @@ fn card_control(card: &CardView, name: &str) -> bool {
 }
 
 /// An ask of the new-task box's (`kind`), about what `task` shows.
-fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
+fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask, String> {
     match kind {
         "open" if task.idle => Ok(Ask::Open),
         "more" => {
             let mark = value["mark"].as_str().and_then(|m| m.chars().next()).ok_or("no mark")?;
-            let on = task.picks.iter().any(|pick| pick.mark == mark);
+            // + is always there; "+2" while it points at more than the row shows.
+            let on = match mark {
+                '+' => !task.idle,
+                '&' => foot.images.len() + task.chips.len() > BOX_CHIPS,
+                mark => task.picks.iter().any(|pick| pick.mark == mark),
+            };
             on.then_some(Ask::More(mark)).ok_or_else(|| "no such dropdown".into())
         }
-        "worktree" if task.place.is_some() => Ok(Ask::Worktree),
-        "tool" => {
-            let id = value["id"].as_str().ok_or("no tool")?;
-            let tool = task.tools.iter().find(|tool| tool.id == id).ok_or("no such tool")?;
-            Ok(Ask::Tool(tool.id))
+        "over" => {
+            let marks = value["marks"].as_array().ok_or("no dropdowns")?;
+            let known = |m: &Value| {
+                let mark = m.as_str()?.chars().next()?;
+                task.picks.iter().any(|pick| pick.mark == mark).then_some(mark)
+            };
+            let marks: Option<Vec<char>> = marks.iter().take(task.picks.len()).map(known).collect();
+            marks.filter(|marks| !marks.is_empty()).map(Ask::Over).ok_or_else(|| "no such dropdown".into())
         }
+        "sheet" if !task.idle => Ok(Ask::Sheet),
+        "tag" => {
+            let key = value["mark"].as_str().ok_or("no mark")?;
+            let on = task.caps.iter().any(|(cap, _)| *cap == key && cap.chars().count() == 1);
+            key.chars().next().filter(|_| on).map(Ask::Tag).ok_or_else(|| "no such tag".into())
+        }
+        "switch" if task.goes.is_some() => Ok(Ask::Switch),
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -3026,14 +3047,24 @@ fn box_ask(kind: &str, value: &Value, task: &TaskBox) -> Result<Ask, String> {
 /// its tools, its dropdowns (`picker:<mark>`), the chips' ×.
 fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
     if let Some(mark) = name.strip_prefix("picker:") {
-        return mark.chars().count() == 1 && task.picks.iter().any(|pick| mark.starts_with(pick.mark));
+        let more = foot.images.len() + task.chips.len() > BOX_CHIPS;
+        return match mark {
+            "&" => more,
+            "…" => !task.picks.is_empty(),
+            _ => mark.chars().count() == 1 && task.picks.iter().any(|pick| mark.starts_with(pick.mark)),
+        };
+    }
+    if let Some(key) = name.strip_prefix("compose:tag:") {
+        return task.caps.iter().any(|(cap, _)| *cap == key);
     }
     match name {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
-        "pick:worktree" => task.place.is_some(),
-        _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
+        "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
+        "compose-comment" => foot.comment,
+        "compose-switch" => task.goes.is_some(),
+        _ => task.chips.iter().any(|chip| chip.id == name),
     }
 }
 
@@ -3700,12 +3731,12 @@ mod tests {
     /// The new-task box's asks: only a dropdown, tool or chip it drew; none in a conversation.
     #[test]
     fn the_new_task_boxs_asks_are_about_what_it_shows() {
+        let pick = |mark| BoxPick { mark, label: "app".into(), set: false, colour: None };
         let task = TaskBox {
             native_height: Some(20),
-            picks: vec![BoxPick { mark: '>', label: "app".into() }, BoxPick { mark: '@', label: "claude".into() }],
-            place: Some("this checkout"),
-            chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into() }],
-            tools: vec![Tool { id: "compose-attach", tip: "Attach" }],
+            picks: vec![pick('>'), pick('@')],
+            chips: vec![BoxChip { id: "compose-folder-clear".into(), text: "runs in ~/x".into(), crop: None }],
+            caps: vec![("#", "project"), ("p1", "priority")],
             ..Default::default()
         };
         let mut view = View::default();
@@ -3721,9 +3752,15 @@ mod tests {
         assert_eq!(asked(json!({"t": "more", "mark": "@"})), Ok(Ask::More('@')));
         assert!(asked(json!({"t": "more", "mark": "#"})).is_err(), "no project dropdown");
         assert!(asked(json!({"t": "pick", "mark": ">", "name": "app"})).is_err(), "no inline options");
-        assert_eq!(asked(json!({"t": "worktree"})), Ok(Ask::Worktree));
-        assert_eq!(asked(json!({"t": "tool", "id": "compose-attach"})), Ok(Ask::Tool("compose-attach")));
-        assert!(asked(json!({"t": "tool", "id": "compose-pen"})).is_err(), "not drawn");
+        assert_eq!(asked(json!({"t": "more", "mark": "+"})), Ok(Ask::More('+')));
+        assert!(asked(json!({"t": "more", "mark": "&"})).is_err(), "all it points at is in its row");
+        assert_eq!(asked(json!({"t": "over", "marks": ["@"]})), Ok(Ask::Over(vec!['@'])));
+        assert!(asked(json!({"t": "over", "marks": ["@", "#"]})).is_err(), "no project dropdown");
+        assert!(asked(json!({"t": "over", "marks": []})).is_err());
+        assert_eq!(asked(json!({"t": "sheet"})), Ok(Ask::Sheet));
+        assert_eq!(asked(json!({"t": "tag", "mark": "#"})), Ok(Ask::Tag('#')));
+        assert!(asked(json!({"t": "tag", "mark": "p1"})).is_err(), "typed, not a mark");
+        assert!(asked(json!({"t": "switch"})).is_err(), "it goes to the workspace on show");
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
         assert!(asked(json!({"t": "open"})).is_err(), "open already");
@@ -3739,11 +3776,19 @@ mod tests {
         let both =
             asked(json!({"t": "controls", "rects": [["talk-image:0", 0, 0, 5, 5], ["compose-start", 0, 9, 5, 5]]}));
         assert!(both.is_ok(), "{both:?}");
-        for name in ["picker:>", "picker:@", "pick:worktree", "compose-attach", "compose-start", "compose-folder-clear"]
-        {
+        for name in ["picker:>", "picker:@", "picker:…", "compose-attach", "compose-start", "compose-folder-clear"] {
             assert!(rects(name).is_ok(), "{name}");
         }
-        for name in ["read:>:0", "picker:#", "compose-tags", "compose-pen", "place-box", "talk-done", "talk-image:1"] {
+        for name in [
+            "read:>:0",
+            "picker:#",
+            "picker:&",
+            "compose-pen",
+            "compose-switch",
+            "place-box",
+            "talk-done",
+            "talk-image:1",
+        ] {
             assert!(rects(name).is_err(), "{name}");
         }
         // A conversation's composer has none of them.
