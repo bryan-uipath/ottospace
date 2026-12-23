@@ -1218,6 +1218,8 @@ struct Workspace {
     web: web::Pages,
     /// `quit_work` ran.
     quit_done: bool,
+    /// The quit asked for is a Relaunch (`opens_again`).
+    relaunch: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -2275,6 +2277,7 @@ impl Workspace {
             saves: Vec::new(),
             web: web::Pages::default(),
             quit_done: false,
+            relaunch: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
@@ -2709,6 +2712,7 @@ impl Workspace {
         if !event_log::drain() {
             eprintln!("event log did not drain on quit");
         }
+        self.opens_again();
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
@@ -2716,6 +2720,10 @@ impl Workspace {
         // is not one that stopped.
         if self.quit_done {
             return Vec::new();
+        }
+        // A quit not asked for by Relaunch, or not gone through with: the app stays closed.
+        if matches!(action, Action::Quit | Action::QuitAsked { .. } | Action::QuitCancel | Action::QuitGo { .. }) {
+            self.relaunch = false;
         }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);

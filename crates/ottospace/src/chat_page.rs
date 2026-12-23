@@ -476,6 +476,39 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// In a conversation's place while Chromium, which draws it, does not run: `why`, and Relaunch if
+    /// starting ottospace `again` may help.
+    pub(crate) fn chromium_off_body(&self, why: &str, again: bool, cx: &mut Context<Self>) -> AnyElement {
+        let line = |text: &str, color: u32| div().text_sm().text_color(rgb(color)).child(text.to_string());
+        let relaunch = again.then(|| {
+            ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
+                .child(self.controls.mark("chromium-relaunch"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
+        });
+        div()
+            .size_full()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .bg(rgb(theme::BACKGROUND))
+            .child(line("Chromium is not running", theme::TEXT).font_weight(FontWeight::SEMIBOLD))
+            .child(line(
+                "It draws conversations and web pages. The agent goes on: answer and write to it below.",
+                theme::MUTED,
+            ))
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(crate::terminal::font_family())
+                    .text_color(rgb(theme::MUTED))
+                    .child(why.to_string()),
+            )
+            .children(relaunch.map(|relaunch| div().pt_1().flex().child(relaunch)))
+            .into_any_element()
+    }
+
     /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {

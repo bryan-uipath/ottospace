@@ -24,6 +24,32 @@ impl Workspace {
         }
     }
 
+    /// Relaunch: a quit, asked about as any, after which the app opens again (`opens_again`).
+    pub(crate) fn relaunch(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            return;
+        }
+        self.ask_quit(window, cx);
+        // After: the question itself forgets an earlier one's.
+        self.relaunch = true;
+    }
+
+    /// At the end of a Relaunch's quit: a shell that waits for this process to end, then opens the
+    /// app's bundle. A test run opens nothing.
+    pub(crate) fn opens_again(&self) {
+        let bundle = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Into::into));
+        let bundle = bundle.filter(|path: &std::path::PathBuf| path.extension().is_some_and(|ext| ext == "app"));
+        let Some(bundle) = bundle.filter(|_| self.relaunch && std::env::var_os("OTTOSPACE_E2E").is_none()) else {
+            return;
+        };
+        let wait = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2""#;
+        let pid = std::process::id().to_string();
+        let opened = std::process::Command::new("/bin/sh").args(["-c", wait, "sh", &pid]).arg(bundle).spawn();
+        if let Err(err) = opened {
+            eprintln!("could not relaunch: {err}");
+        }
+    }
+
     /// The terminals with a program in front of their shell, or a job of it, now.
     pub(crate) fn running(&self) -> Vec<Running> {
         let running = |pane: &ottospace_core::Pane| {

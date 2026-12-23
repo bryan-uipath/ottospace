@@ -1512,6 +1512,11 @@ impl Workspace {
                 .children(self.chat_cover(subject, cx))
                 .into_any_element();
         }
+        // No Chromium to draw it: why, in the transcript's place. Its cards and composer stay native.
+        if let Some((why, again)) = self.web.off() {
+            let rows = self.chromium_off_body(why, again, cx);
+            return self.chat_frame(subject, chat, rows, Vec::new(), cx);
+        }
         self.chat_body_native(subject, chat, cx)
     }
 
