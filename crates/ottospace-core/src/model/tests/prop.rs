@@ -3594,6 +3594,13 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::AppPictured {
+        task: g.task(),
+        pane: g.app_pane(),
+        at: g.time(),
+        id: g.rng.pick(&["0000000000000001", "0000000000000002", "../x"]).into(),
+        kind: g.rng.pick(&["png", "exe"]).into(),
+    },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),

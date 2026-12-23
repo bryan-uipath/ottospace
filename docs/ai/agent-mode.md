@@ -204,7 +204,8 @@ A small script printed the variable and tried to connect.
   (`theme::focus_line`'s) in the level's colour at See and at Act. A click, ⌘⌃V, the palette (Agent Mode…, Agent Mode: Off / See / See and Act) or a label
   (`agent:<pane>`, `agent-item:<n>`). See and act's item says what it adds: "A task may also press its
   controls and set its text fields" (stage (c)). Every use and refusal is a row in the task's conversation (`Notice::AppUsed`) and a
-  use of the dial's twelfth station, Apps. Not yet: the pulse while a read runs, the tip's "read 4 s
+  use of the dial's twelfth station, Apps. A look's row shows its picture small (`Action::AppPictured`; a click shows it
+  big): a copy for the user in `~/.ottospace/images`, never in the state. Not yet: the pulse while a read runs, the tip's "read 4 s
   ago", a row for a terminal-view conversation (it has no transcript).
 - **Flag.** `agent_mode` (Experimental, off): off, no robot, no key, and every read of an app pane by
   a client is refused, `ax_tree` too. The grants are kept, and kept true, while it is off: a
@@ -217,7 +218,8 @@ A small script printed the variable and tried to connect.
 - **Limits, honest.** A look's picture is 0600 in a 0700 folder: another same-user process (another
   task's agent included) can still list and read it while it is there, as it could read the
   agent's environment; the folder goes below See, at most 10 are kept, and a start sweeps a gone
-  run's. A refused read is a row too, not limited: an agent floods only its own conversation. Not
+  run's. The conversation's copy outlives the grant: it stays, below See too, while the conversation shows it (its
+  newest 20), and goes at the next start at the latest. A refused read is a row too, not limited: an agent floods only its own conversation. Not
   verified: whether macOS counts an agent ottospace started as ottospace's (its responsible
   process), so that its own AX or ScreenCaptureKit calls would use ottospace's grants and pass by
   agent mode altogether. A probe before stage (c): a program in a pane calls

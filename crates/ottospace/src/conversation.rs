@@ -142,8 +142,9 @@ struct Rows {
     drilled: Option<String>,
 }
 
-/// An item's look, whether it is open, and how many uses its row stands for (`transcript::uses`).
-type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool, usize);
+/// An item's look, whether it is open, and the newest revision of the uses its row stands for
+/// (`transcript::uses`).
+type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool, u64);
 
 /// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
 const LAST_ROWS: usize = 2;
@@ -502,6 +503,20 @@ fn kept_images(images: &[ottospace_sessions::Image]) -> Vec<Pasted> {
         Some(pasted)
     };
     images.iter().filter_map(keep).collect()
+}
+
+/// `bytes`, an image ottospace made, kept under a new name in the private images folder: a real one
+/// (or none yet: the write makes it), never a link. `None`: not kept.
+pub(crate) fn keep_image(bytes: &[u8]) -> Option<Pasted> {
+    let dir = crate::config::images_dir()?;
+    if std::fs::symlink_metadata(&dir).is_ok_and(|meta| !meta.file_type().is_dir()) {
+        return None;
+    }
+    let kind = fitting(bytes, MAX_THUMB)?.mime().trim_start_matches("image/");
+    let id = crate::talk::new_uuid()?.replace('-', "")[..16].to_string();
+    let image = Pasted::new(&id, kind)?;
+    crate::config::write_private(&dir, &image.file(), bytes).ok()?;
+    Some(image)
 }
 
 impl Workspace {
@@ -970,8 +985,8 @@ impl Workspace {
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
             for item in chat.transcript.items() {
-                if let (Entry::User { images, .. }, Some(dir)) = (&item.entry, &images_dir) {
-                    pasted.extend(images.iter().map(|image| (message_image(dir, image), image.clone())));
+                if let Some(dir) = &images_dir {
+                    pasted.extend(item.entry.images().iter().map(|image| (message_image(dir, image), image.clone())));
                 }
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
@@ -1490,7 +1505,8 @@ impl Workspace {
         // A run of uses of an app pane is one row, at its first.
         let uses = ottospace_core::transcript::uses(&all);
         let used = |n: usize| uses.iter().find(|run| run.items.contains(&n));
-        let joined = |n: usize| used(n).map_or(0, |run| run.items.len());
+        let joined =
+            |n: usize| used(n).and_then(|run| all[run.items.clone()].iter().map(|item| item.rev).max()).unwrap_or(0);
         let (at, items): (Vec<usize>, Vec<&Item>) = all
             .iter()
             .enumerate()
@@ -1562,7 +1578,7 @@ impl Workspace {
                 None => {
                     children.push(self.drawer.texts.row(subject, item.id));
                     children.push(match used(*n) {
-                        Some(run) => self.uses_row(subject, item.id, run),
+                        Some(run) => self.uses_row(subject, &key, item.id, run, cx),
                         None => self.chat_item(subject, &key, item, cx),
                     });
                 }
@@ -2083,8 +2099,8 @@ impl Workspace {
     }
 
     /// A run of the task's uses of an app pane: the robot, the app, what it did there in order
-    /// (what only read is dimmer), the pane; refused, why, in red.
-    fn uses_row(&self, subject: &Subject, id: u64, run: &Uses) -> AnyElement {
+    /// (what only read is dimmer), the pane; refused, why, in red; its looks' pictures under it.
+    fn uses_row(&self, subject: &Subject, key: &str, id: u64, run: &Uses, cx: &mut Context<Self>) -> AnyElement {
         let text = |part: &str, words: &str| self.picked_text(Some(subject), &format!("{part}:{id}"), words);
         let refused = run.refused.is_some();
         let steps = run.steps.iter().enumerate().map(|(n, step)| {
@@ -2113,7 +2129,13 @@ impl Workspace {
             .as_ref()
             .map(|why| text("use-why", &format!("Refused: {why}")).pl(px(22.)).text_color(rgb(theme::ERROR)));
         let row = div().flex().flex_col().gap_1().min_w_0().px_3().text_xs().text_color(rgb(theme::MUTED));
-        row.child(head).children(why).into_any_element()
+        let looks: Vec<AnyElement> = run
+            .looks
+            .iter()
+            .map(|look| self.message_images(key, look.id, std::slice::from_ref(&look.image), cx))
+            .collect();
+        let looks = (!looks.is_empty()).then(|| div().flex().flex_wrap().gap_1p5().pl(px(22.)).children(looks));
+        row.child(head).children(why).children(looks).into_any_element()
     }
 
     /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
@@ -4312,11 +4334,10 @@ impl Workspace {
                     if let Some((_, row)) = proofs.iter().find(|(at, _)| *at == item.id) {
                         entry["proof"] = serde_json::json!({ "n": row.n, "place": row.place, "row": item.id });
                     }
-                    // A test run's: how many images a message carries, and of them how many are read
+                    // A test run's: how many images a message (or a look's row) carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    if let Entry::User { images, .. } = &item.entry
-                        && test_run
-                    {
+                    let images = item.entry.images();
+                    if test_run && (matches!(item.entry, Entry::User { .. }) || !images.is_empty()) {
                         entry["images"] = images.len().into();
                         entry["images_read"] = self.message_shown(images, 0).0.len().into();
                     }

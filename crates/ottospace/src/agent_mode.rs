@@ -436,9 +436,9 @@ impl Workspace {
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, false) => self.serve_look(pane, (task, pass), at, reply, window, cx),
             (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), at, reply, window, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
         }
@@ -1097,7 +1097,9 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         // Live: the stream is stopped, and the frame held is from before.
@@ -1109,7 +1111,7 @@ impl Workspace {
         };
         let frame = crate::Frame(frame);
         let make = move || crate::collect::frame_png(&frame, Some(LOOK_MOST)).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
@@ -1142,7 +1144,7 @@ impl Workspace {
         let screen = terminal.screen_hiding();
         let (size, cell, scale) = self.grid_sizes(terminal.grid_size(), LOOK_MOST as f64, window);
         let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), None, make, reply, window, cx);
     }
 
     /// A terminal's picture's sizes: its grid and a cell in points, and pixels a point, its longer
@@ -1206,7 +1208,9 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         // A page not on show paints nothing: its picture would never come.
@@ -1240,17 +1244,21 @@ impl Workspace {
             small.write_to(&mut out, image::ImageFormat::Png).map_err(|_| "the picture could not be made")?;
             Ok(out.into_inner())
         };
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// A look's picture, made by `make` off the UI thread, written 0600 in the look folder of this
-    /// pane and task. The reply gives its path.
+    /// pane and task. The reply gives its path. `at`: the look recorded then (`AppUsed`) shows a
+    /// copy in the task's conversation, for the user; none, no row is there to show it.
+    #[allow(clippy::too_many_arguments)]
     fn keep_look(
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: Option<u64>,
         make: impl FnOnce() -> Result<Vec<u8>, &'static str> + Send + 'static,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some((dir, count)) = self.look_dir(pane, task) else {
@@ -1261,10 +1269,13 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
             crate::config::write_private(&dir, &name, &png).map_err(|_| "the picture could not be kept")?;
-            Ok::<PathBuf, &str>(dir.join(name))
+            Ok::<_, &str>((dir.join(name), png))
         });
-        cx.spawn(async move |this, cx| {
-            let written = work.await;
+        cx.spawn_in(window, async move |this, cx| {
+            let (written, png) = match work.await {
+                Ok((path, png)) => (Ok(path), png),
+                Err(why) => (Err(why), Vec::new()),
+            };
             // The folder still this pane's for `task`: one swept while it was written (an Off and
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
@@ -1279,6 +1290,7 @@ impl Workspace {
                     tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
+            let at = at.filter(|_| seeing && written.is_ok());
             let answer = match written {
                 Ok(path) if seeing => {
                     let path = path.to_string_lossy().into_owned();
@@ -1292,6 +1304,14 @@ impl Workspace {
                 Err(why) => control::error(why),
             };
             let _ = reply.send(answer);
+            // After the reply: the agent does not wait for the user's copy.
+            let Some(at) = at else { return };
+            let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
+            let Some(image) = kept else { return };
+            let (id, kind) = (image.id().to_string(), image.kind().to_string());
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
+            });
         })
         .detach();
     }

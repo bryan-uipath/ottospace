@@ -23353,6 +23353,15 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         // The click and the typing joined the last read's row (`transcript::uses`).
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(use_rows(&otto), read, "one row for a run of uses");
+        // A look's picture is on that row too, read and drawn.
+        let looked = otto.raw(&json!({"cmd": "app_look", "pane": page, "pass": pass}).to_string());
+        assert_eq!(looked["ok"], true, "{looked}");
+        otto.wait_for("the look's picture", |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array()?.clone();
+            entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
+        });
+        assert_eq!(use_rows(&otto), read, "the look joined it");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }

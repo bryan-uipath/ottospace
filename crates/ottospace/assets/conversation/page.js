@@ -305,10 +305,12 @@
     d.appendChild(steps);
     d.appendChild(el("span", "pane", "pane " + r.pane));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
+    // Its looks' pictures, each by its own entry's id.
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots(l)); d.appendChild(looks); }
     return d;
   }
 
-  // A message's images under its words, by place: a thumbnail once read, else its number.
+  // A message's images under its words (or a look's picture), by place: a thumbnail once read, else its number.
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
     r.pics.forEach((p, n) => {

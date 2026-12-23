@@ -345,13 +345,10 @@ fn row_id(row: &Row) -> u64 {
 }
 
 impl Workspace {
-    /// The images of `subject`'s message `id`, if it is the user's and carried some.
+    /// The images of `subject`'s message `id` (or its look's picture), if it has some.
     fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
         let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
-        match &item.entry {
-            ottospace_core::transcript::Entry::User { images, .. } if !images.is_empty() => Some(images.clone()),
-            _ => None,
-        }
+        Some(item.entry.images().to_vec()).filter(|images| !images.is_empty())
     }
 }
 
@@ -1217,6 +1214,16 @@ impl Workspace {
         self.web.chat_frame(host);
     }
 
+    /// A kept image as the page draws it, made small; null until it is read.
+    fn pic_json(&self, image: &ottospace_core::tasks::Pasted, pictures: &mut HashMap<String, Option<Value>>) -> Value {
+        let Some(dir) = crate::config::images_dir() else { return Value::Null };
+        let path = crate::conversation::message_image(&dir, image);
+        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
+            return Value::Null;
+        };
+        pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
+    }
+
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
     /// notice's fixed words.
     fn row_json(
@@ -1250,18 +1257,13 @@ impl Workspace {
             }
             // Each image under its words, by its place: null until it is read (the page draws its number).
             Row::You { images, .. } if !images.is_empty() => {
-                let Some(dir) = crate::config::images_dir() else { return value };
-                let pics: Vec<Value> = images
-                    .iter()
-                    .map(|image| {
-                        let path = crate::conversation::message_image(&dir, image);
-                        let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
-                            return Value::Null;
-                        };
-                        pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
-                    })
-                    .collect();
-                value["pics"] = json!(pics);
+                value["pics"] = images.iter().map(|image| self.pic_json(image, pictures)).collect();
+            }
+            // A look's picture, as a message's one image.
+            Row::Uses { looks, .. } => {
+                for (n, look) in looks.iter().enumerate() {
+                    value["looks"][n]["pics"] = json!([self.pic_json(&look.image, pictures)]);
+                }
             }
             // A divider says one word on a rule; another notice, its sentence.
             Row::Notice { notice, .. } => {

@@ -475,7 +475,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
    `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
-   task is done), then removed; copies from session files go at the next start too. Stop sits in the header, in
+   task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`)
+   shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
+   the pane is Off. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
