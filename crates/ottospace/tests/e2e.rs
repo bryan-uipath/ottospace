@@ -30351,41 +30351,33 @@ fn city_shown(name: &str) -> (Otto, PathBuf, PathBuf) {
     (otto, root, home)
 }
 
-/// A building's Read → grows its source over the city once, by the clock's log; under Reduce Motion
-/// it is there at once.
+/// A building faced (⌥-click), its Read → opens the file in a pane beside the city, as the user's
+/// double-click does; nothing is drawn over the city.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_citys_roof_reader_opens_once_and_at_once_under_reduce_motion() {
+fn a_citys_read_opens_the_file_in_a_pane_beside() {
+    let root = support::temp(&format!("ottospace-e2e-city-read-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
     let source = "struct Route {\n    name: String,\n}\n\nfn go() {\n    run();\n}\n".repeat(6);
-    for calm in [false, true] {
-        let name = if calm { "roof-reader-calm" } else { "roof-reader" };
-        let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
-        let app = root.join("repos/app");
-        std::fs::create_dir_all(app.join("src")).unwrap();
-        git(&app, &["init", "-q"]);
-        for file in ["src/east.rs", "src/west.rs"] {
-            std::fs::write(app.join(file), &source).unwrap();
-        }
-        let app = app.canonicalize().unwrap();
-        let home = user_folder(name, &json!({"repos": [app], "restore_layout": false}).to_string());
-        let mut env = vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
-        env.extend(calm.then_some(("OTTOSPACE_REDUCE_MOTION", "1")));
-        let otto = Otto::launch_with(name, &env);
-        otto.call(json!({"cmd": "open_repo", "path": app}));
-        otto.call(json!({"cmd": "close"}));
-        let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
-        let spot = otto.wait_for("a building", |o| Some(city(o)["spots"]["file"].clone()).filter(|s| !s.is_null()));
-        // ⌥-click: its roof fills the view, its crumbs along the top once its source is read.
-        let point = |v: &Value| [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()];
-        click_with(&otto, point(&spot), &["alt"], true);
-        let read = otto.wait_for("Read →", |o| Some(city(o)["read"].clone()).filter(|r| !r.is_null()));
-        otto.user_click(at(rect(&read), 0.5, 0.5));
-        let ended = if calm { "gave_up" } else { "end" };
-        let opened =
-            otto.wait_for("it at rest", |o| Some(o.motions("roof_reader")).filter(|m| m.contains(&ended.into())));
-        let once: &[&str] = if calm { &["gave_up"] } else { &["start", "end"] };
-        assert_eq!(opened, once);
+    for file in ["src/east.rs", "src/west.rs"] {
+        std::fs::write(app.join(file), &source).unwrap();
     }
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-read", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("city-read", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let spot =
+        otto.wait_for("a building", |o| Some(state(o)["city"]["spots"]["file"].clone()).filter(|s| !s.is_null()));
+    click_with(&otto, [spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap()], &["alt"], true);
+    let read = otto.wait_for("Read →", |o| o.control_opt("city-read"));
+    otto.user_click(at(read, 0.5, 0.5));
+    let viewers = otto.wait_for("its file", |o| state(o)["viewers"].as_object().filter(|v| !v.is_empty()).cloned());
+    assert_eq!(viewers.len(), 1, "{viewers:?}");
 }
 
 /// A spin's frames each showed a new picture of its place or repeated the one before: what it

@@ -68,7 +68,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-sessions/src/search\.rs$                                   session_search
 
 # By area. Paths are the shell's (crates/ottospace/src) and the core's (crates/ottospace-core/src).
-/src/motion\.rs$      bug_the_brief|a_city_rises_once|city_glides_into|each_slide_plays_once|overlay|sidebar|drawer|zoom|seal|toast|roof_reader
+/src/motion\.rs$      bug_the_brief|a_city_rises_once|city_glides_into|each_slide_plays_once|overlay|sidebar|drawer|zoom|seal|toast
 /src/(.*/)?(layout|layout_file|restore|workbook|motion|divider|reorder)(\.rs|/)      split|layout|resize|divider|swap|drop|dragged|drag_|header|workbook|restart|quitting|restored|tabs_keep|kept_between|dragged_along|row_dragged
 /src/(.*/)?(stacks|pane_tabs|talk_panes)(\.rs|/)                                               tab_keys|tab_strip|split|drop|focus_and_close|tabs_keep|tabs_in_panes
 /src/(.*/)?(terminal|term_links|selection|vim|clip|clipboard|cell_art|copy_ask|words|typing)(\.rs|/)   terminal|scrolls_back|select|copy|paste|visual_mode|cmd_click|capture_and_wait|held_key|typed_command|tick_sleeps|typing_is_timed
