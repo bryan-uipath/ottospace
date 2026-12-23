@@ -323,7 +323,9 @@ impl Model {
             return None;
         }
         let draft = self.compose_draft()?;
-        let starts = self.compose_plan().is_some_and(|plan| plan.starts);
+        // The quick note's too: its ⌘↵ starts it.
+        let starts =
+            self.compose_plan().is_some_and(|plan| plan.starts || self.quick.is_some() && self.launches(&plan.agent));
         let named = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         let place = match named {
             Some(path) => path,
@@ -435,12 +437,13 @@ impl Model {
 
     /// Asks git for task `id`'s new worktree, in a workspace of its own (made if it has none); its agent starts there
     /// once made (`worktree_made`).
-    fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+    pub(crate) fn make_worktree_for(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
         // Its repository's checkout until git makes the worktree, the new workspace's default.
         self.share_place(id);
-        // Its conversation opened before: it has its workspace, never a second.
-        let of = self.task_space(id);
-        if self.workbooks.bound_to(id).is_some() || self.spaces.iter().any(|space| space.of == of) {
+        // It has its workspace, or is in another's: never a second. Its conversation opened alone has a
+        // space with no workspace, so no folder for its terminals: made, in the same space.
+        let own = Owner::Task { id };
+        if self.workbooks.bound_to(id).is_some() || self.task_space(id) != own {
             return self.ask_worktree(id, new, effects);
         }
         // Named for the task, not its branch (`brisk-otter`).
@@ -450,7 +453,9 @@ impl Model {
             self.workbooks.set_worktree(book, checkout.map(String::from));
             self.workbooks.bind(book, Some(id));
             // Its place on the row is its workspace's in the list (`settle_space_order`).
-            self.spaces.push(Space::new(Owner::Task { id }));
+            if !self.spaces.iter().any(|space| space.of == own) {
+                self.spaces.push(Space::new(own));
+            }
         }
         self.ask_worktree(id, new, effects);
     }

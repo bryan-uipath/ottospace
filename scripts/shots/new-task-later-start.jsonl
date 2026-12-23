@@ -1,0 +1,23 @@
+# A task filed for later (⌘⇧↵) from a repository's workspace, "new worktree" chosen, then started from
+# its row: it runs in a new worktree (before: in the home folder, the choice dropped).
+{"commit": "repos/app"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"click": "repo:{ROOT}/repos/app"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-d", "as": "user"}
+{"settle": 500}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "f i x space t h e space z o o m", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-enter", "as": "user"}
+{"section": "tasks"}
+{"settle": 500}
+{"settle": 500}
+{"shot": "filed"}
+{"click": "task:1"}
+{"settle": 800}
+{"settle": 500}
+{"shot": "opened"}
+{"click": "talk:talk-start"}
+{"settle": 2000}
+{"shot": "started"}
