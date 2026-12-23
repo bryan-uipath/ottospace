@@ -190,7 +190,7 @@ impl Model {
             && !self.editor_shown()
     }
 
-    /// Task `task` has a message or a setting the user can answer now. One that can only be
+    /// Task `task` has a message, a setting or a move the user can answer now. One that can only be
     /// declined waits for its recipient, not for the user.
     pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
         self.setting_asks.of(task).is_some()

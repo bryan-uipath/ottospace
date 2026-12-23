@@ -5190,10 +5190,12 @@ impl Workspace {
                         continue;
                     };
                     let now = now_ms();
-                    let said = match self.model.move_proposable(task, &machine, now) {
+                    let asked = self.model.move_proposable(task, &machine, &why, now);
+                    // Refused too: it counts in the hour's.
+                    drop(self.dispatch(Action::MovePropose { task, machine, why, now }, Origin::Socket, window, cx));
+                    let said = match asked {
                         Err(why) => control::error(&why),
-                        Ok(to) => {
-                            drop(self.dispatch(Action::MovePropose { task, to, why, now }, Origin::Socket, window, cx));
+                        Ok(_) => {
                             let asked = self.model.move_ask(task).map(|(ask, ..)| ask.revision);
                             serde_json::json!({ "ok": true, "status": "pending", "revision": asked }).to_string()
                         }

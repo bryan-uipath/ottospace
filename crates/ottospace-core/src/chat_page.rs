@@ -1159,7 +1159,7 @@ pub struct FootRow {
     pub asks: RowAsks,
 }
 
-/// A waiting draft's or setting's question: why, what its button does, and its buttons.
+/// A waiting draft's, setting's or move's question: why, what its button does, and its buttons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct RowAsks {
     /// Its controls' kind: `draft`, `setting`, `move` (`chat-setting:<key>:<id>:<act>`).
@@ -1255,7 +1255,7 @@ fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> S
     format!("#{:06x}", crate::theme::identity(colour))
 }
 
-/// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
+/// What `subject`'s agent waits on the user for, each message, setting and move, docked over the composer
 /// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
 /// (`Model::foot_drawn`).
 pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
@@ -2345,7 +2345,7 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
-    /// A button of a waiting draft's or setting's row, as drawn (`MessageRow::asks`).
+    /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
     RowAsk {
         id: u64,
         act: RowAct,

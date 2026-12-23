@@ -1751,8 +1751,8 @@ pub enum Action {
     },
     /// A task's agent proposes to go on on a machine (`task_move`): a card in its conversation; nothing moves.
     MovePropose {
-        task: crate::tasks::TaskId,
-        to: crate::workers::WorkerId,
+        task: TaskId,
+        machine: String,
         why: String,
         now: u64,
     },
@@ -9098,8 +9098,9 @@ impl Model {
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        self.settle_asks();
+        // First: a move that ended frees its machine for another task's card.
         self.settle_moves(&mut effects);
+        self.settle_asks();
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
@@ -11824,7 +11825,7 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
-            Action::MovePropose { task, to, why, now } => self.move_propose(task, to, &why, now),
+            Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
                 self.drafts_act(action, effects)
@@ -18912,7 +18913,7 @@ mod tests {
             },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
-            Action::MovePropose { task: 1, to: crate::workers::WorkerId(1), why: text(), now: 0 },
+            Action::MovePropose { task: 1, machine: text(), why: text(), now: 0 },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,

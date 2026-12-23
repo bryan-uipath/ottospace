@@ -1970,8 +1970,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 ⌘J (Tasks ▸ Next Task, the palette) opens the conversation of the next task that needs you, and again
 moves on to the one after. Those whose agent asks you something come first: a question card
 (`AskUserQuestion`, `task_decision`), a message to send (`session_send`), a setting to set
-(`settings_propose`). You answer there, in the conversation, with its context above: a card with 1–9
-and ↵, a message or a setting with its buttons at the conversation's foot. Then this week's focus
+(`settings_propose`), a move to a machine (`task_move`). You answer there, in the conversation, with its context above: a card with 1–9
+and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
 
@@ -2656,7 +2656,7 @@ changed since), and your click opens one beside the conversation.
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
 `filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it

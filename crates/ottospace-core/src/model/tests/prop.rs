@@ -3000,7 +3000,11 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
-    |g| Action::MovePropose { task: g.task(), to: g.worker_id(), why: g.text(), now: g.time() },
+    |g| {
+        let to = g.worker_id();
+        let named = g.m.workers.iter().find(|w| w.id == to).map(|w| w.name.clone());
+        Action::MovePropose { task: g.task(), machine: named.unwrap_or_default(), why: g.text(), now: g.time() }
+    },
     |g| {
         let waiting = g.m.move_asks.pending.first().map(|ask| ask.revision).filter(|_| !g.rng.one_in(4));
         Action::MoveAnswer { revision: waiting.unwrap_or(1), go: g.rng.coin() }
