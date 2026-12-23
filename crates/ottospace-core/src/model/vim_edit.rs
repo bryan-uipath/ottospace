@@ -432,9 +432,10 @@ mod tests {
         let line = |m: &Model| m.viewer_buffer(id).unwrap().line_of(at(m, id).1);
         let effects = keys(&mut m, &["5", "0", "G"]);
         assert_eq!(line(&m), 49);
-        assert!(effects.contains(&Effect::ViewerScroll { pane: id, top: 38 }), "{effects:?}");
+        // A row clear of the edge (`viewer_clear`).
+        assert!(effects.contains(&Effect::ViewerScroll { pane: id, top: 39 }), "{effects:?}");
         keys(&mut m, &["G"]);
-        assert_eq!((line(&m), m.viewer(id).map(|v| v.top)), (199, Some(188)));
+        assert_eq!((line(&m), m.viewer(id).map(|v| v.top)), (199, Some(189)));
         keys(&mut m, &["1", "2", "g", "g"]);
         assert_eq!(line(&m), 11);
         keys(&mut m, &["3", "k"]);
