@@ -27449,21 +27449,21 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     // The first thread resolved by its button, then reopened by `R`: read back so each time.
     std::fs::remove_file(root.join("posted")).unwrap();
     otto.user_key("escape g g ] n");
-    let resolve = otto.wait_for("Resolve", |o| {
+    let button = |o: &Otto| {
         let drawn = look(o);
         let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
         view["threads"]["resolve"].is_array().then(|| centre(&view["threads"]["resolve"]))
-    });
+    };
+    let resolve = otto.wait_for("Resolve", button);
     otto.user_click(resolve);
     otto.wait_for("it resolved", |_| root.join("posted.resolved").exists().then_some(()));
-    // A client's `R` does nothing; the user's, once GitHub has answered, takes it back.
+    // Drawn again once GitHub has answered. A client's `R` does nothing; the user's takes it back.
+    otto.wait_for("Reopen", button);
     otto.raw(&json!({"cmd": "key", "keys": "R"}).to_string());
     std::thread::sleep(Duration::from_millis(500));
     assert!(root.join("posted.resolved").exists());
-    otto.wait_for("it reopened", |o| {
-        o.user_key("R");
-        (!root.join("posted.resolved").exists()).then_some(())
-    });
+    otto.user_key("R");
+    otto.wait_for("it reopened", |_| (!root.join("posted.resolved").exists()).then_some(()));
     let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
 }
