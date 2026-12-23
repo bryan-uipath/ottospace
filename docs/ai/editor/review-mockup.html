@@ -5,7 +5,7 @@
 <title>ottospace · Editor: review mode (mockup)</title>
 <style>
   :root { --bg:#111114; --floor:#1b1b20; --raised:#18181b; --sel:#27272a; --border:#27272a; --border2:#3f3f46; --text:#fafafa; --muted:#9f9fa9;
-    --dim:#5c5c66; --primary:#00b8db; --pr:#a78bfa; --add:#3fb950; --del:#f0616d; --row:20px;
+    --dim:#5c5c66; --primary:#00b8db; --pr:#a78bfa; --note:#e3b341; --add:#3fb950; --del:#f0616d; --row:20px;
     --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
   * { box-sizing:border-box; }
   body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
@@ -39,9 +39,9 @@
   .inset::before, .inset::after { content:""; position:absolute; left:0; right:0; pointer-events:none; }
   .inset::before { top:0; height:9px; background:linear-gradient(#0009,transparent); } .inset::after { bottom:0; height:6px; background:linear-gradient(transparent,#0006); }
   .who { display:flex; gap:8px; font-size:11px; color:var(--muted); margin-bottom:2px; } .who b { color:var(--text); } .who .sp { flex:1; } .msg + .msg { margin-top:10px; }
-  .agent { color:var(--primary) !important; } .pr { color:var(--pr) !important; }
+  .agent { color:var(--primary) !important; } .pr { color:var(--pr) !important; } .note { color:var(--note) !important; }
   .inset textarea { width:100%; height:44px; resize:none; background:var(--bg); color:var(--text); border:1px solid var(--border2); border-radius:6px; padding:3px 8px; font:13px/19px var(--ui); outline:none; }
-  .inset textarea:focus { border-color:var(--primary); } .inset.to-pr textarea:focus { border-color:var(--pr); }
+  .inset textarea:focus { border-color:var(--primary); } .inset.to-pr textarea:focus { border-color:var(--pr); } .inset.to-note textarea:focus { border-color:var(--note); }
   .tour { border-left:2px solid var(--primary); padding-left:56px; } .tour h3 { font-size:13px; margin:0 0 2px; }
   .end { margin:18px 16px; padding:14px 16px; border:1px solid var(--border2); border-radius:8px; background:var(--raised); } .end p { margin:0 0 8px; }
   .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
@@ -77,8 +77,8 @@
       <h2>3 · Ask, then maybe post</h2>
       <table>
         <tr><td><kbd>c</kbd></td><td>comment on the line. It asks the agent: nothing is posted</td></tr>
-        <tr><td><kbd>⇥</kbd></td><td>while typing: for the agent, or for the pull request</td></tr>
-        <tr><td><kbd>gp</kbd></td><td>on an answered question: write it up as a pull request comment</td></tr>
+        <tr><td><kbd>⇥</kbd></td><td>while typing: for the agent, a note only you see, or for the pull request</td></tr>
+        <tr><td><kbd>gp</kbd></td><td>on an answer or a note: write it up as a pull request comment</td></tr>
         <tr><td><kbd>S</kbd></td><td>submit what is for the pull request, in one review</td></tr>
       </table>
     </div>
@@ -132,6 +132,12 @@ const TOUR = [
   { f:2, at:8, title:'A landed call is forgotten', say:'Without this the counts only grew, and a key used again started near its limit.' },
 ];
 const ANSWERS = ['Two callers pass a limit: `sync.rs` passes 4 and meant 3, so it now tries 4 times. `upload.rs` is right as it is.', 'Yes. It is covered by the new test; nothing else reads it.'];
+// Who a comment is for; ⇥ goes round.
+const TO = {
+  agent:{ next:'note', name:'For the agent', said:'to the agent', hint:'Ask the agent; nothing is posted', send:'ask' },
+  note:{ next:'pr', name:'Note, only you see it', said:'note, only you see it', hint:'A note to yourself; no agent reads it, nothing is posted', send:'keep' },
+  pr:{ next:'agent', name:'For the pull request', said:'for the pull request, not posted', hint:'For the pull request; posted when you submit', send:'keep' },
+};
 const N = FILES.length + 1;   // 0 is the brief
 const $ = id => document.getElementById(id), esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 const code = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
@@ -147,10 +153,10 @@ function inset(i, r) {
   if (tour >= 0 && TOUR[tour].f === i && TOUR[tour].at - 1 === r)
     h += `<div class="inset tour"><div class="who"><b class="agent">Tour</b>${tour+1} of ${TOUR.length}<span class="sp"></span><kbd>c</kbd> ask <a data-t="1"><kbd>]t</kbd> ${tour+1 < TOUR.length ? 'next' : 'end'}</a></div><h3>${TOUR[tour].title}</h3>${code(TOUR[tour].say)}</div>`;
   const t = threads[i+':'+r];
-  if (t) h += `<div class="inset">` + t.map(m => `<div class="msg"><div class="who"><b class="${m.who === 'Agent' ? 'agent' : ''}">${m.who}</b>${m.to === 'pr' ? `<span class="pr">${posted ? 'posted on the pull request' : 'for the pull request, not posted'}</span>` : m.who === 'You' ? 'to the agent' : ''}</div>${code(m.text)}</div>`).join('') +
-    (t.wait ? '<div class="msg"><div class="who"><b class="agent">Agent</b>reading…</div></div>' : t.some(m => m.who === 'Agent') && !t.some(m => m.to === 'pr') ? '<div class="who" style="margin:8px 0 0"><a data-p="1"><kbd>gp</kbd> write it up for the pull request</a></div>' : '') + '</div>';
+  if (t) h += `<div class="inset">` + t.map(m => `<div class="msg"><div class="who"><b class="${m.who === 'Agent' ? 'agent' : ''}">${m.who}</b>${m.who === 'You' ? `<span class="${m.to === 'agent' ? '' : m.to}">${m.to === 'pr' && posted ? 'posted on the pull request' : TO[m.to].said}</span>` : ''}</div>${code(m.text)}</div>`).join('') +
+    (t.wait ? '<div class="msg"><div class="who"><b class="agent">Agent</b>reading…</div></div>' : t.some(m => m.who === 'Agent' || m.to === 'note') && !t.some(m => m.to === 'pr') ? '<div class="who" style="margin:8px 0 0"><a data-p="1"><kbd>gp</kbd> write it up for the pull request</a></div>' : '') + '</div>';
   if (typing && typing.i === i && typing.r === r)
-    h += `<div class="inset ${typing.to === 'pr' ? 'to-pr' : ''}"><textarea id="ta" placeholder="${typing.to === 'pr' ? 'For the pull request; posted when you submit' : 'Ask the agent; nothing is posted'}">${esc(typing.text)}</textarea><div class="who" style="margin:4px 0 0"><b class="${typing.to === 'pr' ? 'pr' : 'agent'}">${typing.to === 'pr' ? 'For the pull request' : 'For the agent'}</b><a data-to="1"><kbd>⇥</kbd> change</a><span class="sp"></span><kbd>↵</kbd> ${typing.to === 'pr' ? 'keep' : 'ask'} <kbd>esc</kbd></div></div>`;
+    h += `<div class="inset to-${typing.to}"><textarea id="ta" placeholder="${TO[typing.to].hint}">${esc(typing.text)}</textarea><div class="who" style="margin:4px 0 0"><b class="${typing.to}">${TO[typing.to].name}</b><a data-to="1"><kbd>⇥</kbd> ${TO[TO[typing.to].next].name.replace(', only you see it','').toLowerCase()}</a><span class="sp"></span><kbd>↵</kbd> ${TO[typing.to].send} <kbd>esc</kbd></div></div>`;
   return h;
 }
 function draw() {
@@ -170,8 +176,9 @@ function draw() {
   $('prog').innerHTML = [...Array(N).keys()].map(i => `<i class="${done.has(i) ? 'done' : ''}${at.i === i ? ' at' : ''}" style="flex:${size(i)}" data-go="${i}" title="${i ? FILES[i-1].name : 'The brief'}"></i>`).join('');
   const lines = left().reduce((s, i) => s + (i ? FILES[i-1].add + FILES[i-1].del : 0), 0);
   $('sum').innerHTML = n ? `<b>${N-n} of ${N}</b> read · ${lines} changed lines left` : `<b>All read</b>`;
-  const all = Object.values(threads).flat(), pr = all.filter(m => m.to === 'pr').length, ask = all.filter(m => m.who === 'You' && m.to !== 'pr').length;
-  $('drafts').innerHTML = (ask ? `${ask} asked` : '') + (ask && pr ? ' · ' : '') + (pr ? posted ? `<span class="pr">${pr} posted</span>` : `<a class="pr" data-s="1"><kbd>S</kbd> Submit ${pr} to the pull request</a>` : '');
+  const all = Object.values(threads).flat(), pr = all.filter(m => m.to === 'pr').length, ask = all.filter(m => m.to === 'agent').length, notes = all.filter(m => m.to === 'note').length;
+  $('drafts').innerHTML = [ask && `${ask} asked`, notes && `<span class="note">${notes} note${notes > 1 ? 's' : ''}</span>`,
+    pr && (posted ? `<span class="pr">${pr} posted</span>` : `<a class="pr" data-s="1"><kbd>S</kbd> Submit ${pr} to the pull request</a>`)].filter(Boolean).join(' · ');
   $('foot').innerHTML = typing ? '' : tour >= 0 ? `Tour · stop ${tour+1} of ${TOUR.length} · <kbd>]t</kbd> next · <kbd>c</kbd> ask · <kbd>esc</kbd> end` : !n ? '<kbd>gt</kbd> take the tour · <kbd>za</kbd> look at this one again' : at.r < 0 && shut(at.i) ? '<kbd>space</kbd> not read after all · <kbd>za</kbd> look again' : '<kbd>space</kbd> read, on to the next · <kbd>c</kbd> ask about this line';
   if (typing) { const ta = $('ta'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
@@ -206,13 +213,13 @@ function ask(to, text) { if (at.r < 0) return; typing = { i:at.i, r:at.r, to:to 
 function send() {
   const text = $('ta').value.trim(), k = typing.i+':'+typing.r, to = typing.to; typing = null;
   if (text) { const t = threads[k] = threads[k] || []; t.push({ who:'You', to, text });
-    if (to === 'agent') { t.wait = true; setTimeout(() => { t.wait = false; t.push({ who:'Agent', text:ANSWERS[asked++ % ANSWERS.length] }); if (typing) typing.text = $('ta').value; draw(); }, 900); } else posted = false; }
+    if (to === 'agent') { t.wait = true; setTimeout(() => { t.wait = false; t.push({ who:'Agent', text:ANSWERS[asked++ % ANSWERS.length] }); if (typing) typing.text = $('ta').value; draw(); }, 900); } if (to === 'pr') posted = false; }
   draw(); $('win').focus();
 }
-function writeUp() { const t = threads[at.i+':'+at.r]; const a = t && t.find(m => m.who === 'Agent'); if (a) ask('pr', 'This changes how often a call is tried. ' + a.text); }
+function writeUp() { const t = threads[at.i+':'+at.r]; const a = t && (t.find(m => m.who === 'Agent') || t.find(m => m.to === 'note')); if (a) ask('pr', a.text); }
 $('win').addEventListener('keydown', e => {
   if (typing) {
-    if (e.key === 'Escape') { typing = null; draw(); $('win').focus(); } else if (e.key === 'Tab') { typing.text = $('ta').value; typing.to = typing.to === 'pr' ? 'agent' : 'pr'; draw(); }
+    if (e.key === 'Escape') { typing = null; draw(); $('win').focus(); } else if (e.key === 'Tab') { typing.text = $('ta').value; typing.to = TO[typing.to].next; draw(); }
     else if (e.key === 'Enter' && !e.shiftKey) send(); else return;
     e.preventDefault(); return;
   }
@@ -228,7 +235,7 @@ $('win').addEventListener('click', e => {
   const x = e.target.closest('[data-box],[data-go],[data-tour],[data-t],[data-p],[data-to],[data-s],[data-r],.head'); if (!x) return;
   const d = x.dataset;
   if (d.box) toggle(+d.box); else if (d.go) { at = { i:+d.go, r:-1 }; draw(); see(true); } else if (d.tour) stop(0); else if (d.t) stop(tour+1); else if (d.p) { at = { i:+x.closest('section').dataset.i, r:at.r }; writeUp(); }
-  else if (d.to) { typing.text = $('ta').value; typing.to = typing.to === 'pr' ? 'agent' : 'pr'; draw(); } else if (d.s) { posted = true; draw(); }
+  else if (d.to) { typing.text = $('ta').value; typing.to = TO[typing.to].next; draw(); } else if (d.s) { posted = true; draw(); }
   else if (d.r) { at = { i:+d.i, r:+d.r }; draw(); } else { const i = +d.i; if (done.has(i)) peek.has(i) ? peek.delete(i) : peek.add(i); at = { i, r:-1 }; draw(); }
   if (!typing) $('win').focus({ preventScroll:true });
 });
