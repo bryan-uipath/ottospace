@@ -23,7 +23,7 @@ use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
-use ottospace_core::chat_page::{Picture, pictures};
+use ottospace_core::chat_page::{Picture, captured, pictures};
 use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
@@ -1054,6 +1054,16 @@ impl Workspace {
         let mut pictured: Vec<(String, Picture)> = Vec::new();
         let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
+        // The pictures of `t`'s messages, to read.
+        let mut picture = |subject: &Subject, t: &ottospace_core::transcript::Transcript| {
+            let captured = captured(&self.model, subject, t);
+            let shown = t.items().flat_map(|item| pictures(item, captured.as_ref()));
+            pictured.extend(shown.filter_map(|picture| Some((message_image(&picture)?, picture))));
+        };
+        // A kept Terminal-view conversation's page draws its session's file, not its chat.
+        for (subject, ..) in self.model.talks_kept_read() {
+            self.model.kept_transcript(&subject).into_iter().for_each(|t| picture(&subject, t));
+        }
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
         for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
             let Some(chat) = self.model.chat(subject) else { continue };
@@ -1061,9 +1071,8 @@ impl Workspace {
             let look = self.drawer.looks.entry(subject.clone()).or_default();
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
+            picture(subject, &chat.transcript);
             for item in chat.transcript.items() {
-                let shown = pictures(&self.model, subject, item).into_iter();
-                pictured.extend(shown.filter_map(|picture| Some((message_image(&picture)?, picture))));
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
@@ -1963,7 +1972,9 @@ impl Workspace {
         }
         match &item.entry {
             Entry::User { text, .. } => {
-                let images = pictures(&self.model, subject, item);
+                let captured =
+                    self.model.chat(subject).and_then(|chat| captured(&self.model, subject, &chat.transcript));
+                let images = pictures(item, captured.as_ref());
                 let copy = text.text().to_string();
                 // The task's first message: the user's line, its tags as pills in place.
                 let asked = self.model.chat(subject).and_then(|chat| chat.asked.as_ref()).filter(|(at, _)| *at == id);
@@ -4402,6 +4413,7 @@ impl Workspace {
                 .filter(|_| test_run)
                 .map(|task| ottospace_core::chat_page::proof_rows(&self.model, task, &chat.transcript))
                 .unwrap_or_default();
+            let captured = captured(&self.model, &subject, &chat.transcript);
             if let Some(entries) = transcript["entries"].as_array_mut() {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
@@ -4421,7 +4433,7 @@ impl Workspace {
                     }
                     // A test run's: how many images a message (or a look's row) carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    let images = pictures(&self.model, &subject, item);
+                    let images = pictures(item, captured.as_ref());
                     if test_run && (matches!(item.entry, Entry::User { .. }) || !images.is_empty()) {
                         entry["images"] = images.len().into();
                         entry["images_read"] = self.message_shown(&images, 0).0.len().into();
@@ -4644,11 +4656,16 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
 /// symlink (never followed, to read or to remove). `None`: none such.
 pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> Option<std::path::PathBuf> {
     let image = ottospace_core::tasks::Pasted::new(image.id(), image.kind())?;
+    plain_file(dir, &image.file())
+}
+
+/// `name` in `dir`: a regular file in a folder, neither a symlink.
+fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;
     }
-    let path = dir.join(image.file());
+    let path = dir.join(name);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     (path.parent() == Some(dir) && meta.file_type().is_file()).then_some(path)
 }
@@ -4723,25 +4740,28 @@ fn message_file(picture: &Picture) -> Option<std::path::PathBuf> {
         Picture::Pasted(image) => image_file(&crate::config::images_dir()?, image),
         Picture::Captured { dir, n } => {
             let dir = crate::config::materials_dir()?.join(dir);
-            let plain = |path: &Path| std::fs::symlink_metadata(path).ok().map(|meta| meta.file_type());
-            plain(&dir).filter(|kind| kind.is_dir())?;
-            let names = [format!("{n}.annotated.png"), "report.annotated.png".into()];
-            names.iter().map(|name| dir.join(name)).find(|path| plain(path).is_some_and(|kind| kind.is_file()))
+            plain_file(&dir, &format!("{n}.annotated.png")).or_else(|| plain_file(&dir, "report.annotated.png"))
         }
     }
+}
+
+/// `picture` read whole. A capture is not cut to a paste's size: a detailed window's is larger.
+fn message_picture(of: &Picture) -> Option<Arc<gpui::Image>> {
+    let most = if matches!(of, Picture::Captured { .. }) { ottospace_agents::MAX_IMAGE } else { MAX_THUMB };
+    picture_within(&message_file(of)?, most)
 }
 
 /// Reads a message's image, off the main thread: its file checked (`message_file`), then as
 /// `read_thumb` reads one.
 pub(crate) fn read_message_image(image: Picture) -> Thumb {
-    reading(move || picture(&message_file(&image)?))
+    reading(move || message_picture(&image))
 }
 
 /// A message's image made small for the page, which re-sends a row whole (at most `PAGE_THUMB`, a PNG):
 /// as it is if already that small.
 pub(crate) fn read_page_thumb(image: Picture) -> Thumb {
     reading(move || {
-        let full = picture(&message_file(&image)?)?;
+        let full = message_picture(&image)?;
         let read = image::load_from_memory(&full.bytes).ok()?;
         let (w, h) = PAGE_THUMB;
         if read.width() <= w && read.height() <= h {
@@ -4769,7 +4789,12 @@ fn reading(read: impl FnOnce() -> Option<Arc<gpui::Image>> + Send + 'static) -> 
 /// The picture at `path`: a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes.
 fn picture(path: &Path) -> Option<Arc<gpui::Image>> {
-    if std::fs::metadata(path).ok()?.len() > MAX_THUMB {
+    picture_within(path, MAX_THUMB)
+}
+
+/// The same, of at most `most` bytes.
+fn picture_within(path: &Path, most: u64) -> Option<Arc<gpui::Image>> {
+    if std::fs::metadata(path).ok()?.len() > most {
         return None;
     }
     let image = ottospace_agents::Image::load(path).ok()?;
@@ -4857,7 +4882,10 @@ impl Workspace {
                 }));
             Some(shown.into_any_element())
         };
-        let row = images.iter().enumerate().filter_map(|(n, image)| thumb(n, image));
+        let row: Vec<AnyElement> = images.iter().enumerate().filter_map(|(n, image)| thumb(n, image)).collect();
+        if row.is_empty() {
+            return div().into_any_element();
+        }
         div().flex().flex_wrap().gap_1p5().pt_1().children(row).into_any_element()
     }
 

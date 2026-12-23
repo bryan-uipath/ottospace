@@ -1302,24 +1302,29 @@ fn pasted(images: &[crate::tasks::Pasted]) -> Vec<Picture> {
     images.iter().cloned().map(Picture::Pasted).collect()
 }
 
-/// The pictures `item`'s row shows: its own, then, on the task's first message, the task's captures.
-/// That message is the one its start sent, or (read back from its session file) the one naming its brief.
-pub fn pictures(m: &crate::model::Model, subject: &crate::talk::Subject, item: &Item) -> Vec<Picture> {
-    let mut shown = pasted(item.entry.images());
-    let Entry::User { text, .. } = &item.entry else { return shown };
-    let Some(task) = subject.task().and_then(|id| m.tasks.get(id)).filter(|task| !task.materials.is_empty()) else {
-        return shown;
-    };
-    let asked = m.chat(subject).and_then(|chat| chat.asked.as_ref()).is_some_and(|(at, _)| *at == item.id);
-    let briefed = || {
-        let names = |dir| text.text().contains(&format!("/{dir}/brief.md"));
-        task.materials_dir().is_some_and(names) && !crate::drafts::from_agent(text.text())
-    };
-    if asked || briefed() {
-        let files = task.materials.iter().filter_map(|file| crate::tasks::material_file(task.id, file));
-        shown.extend(files.map(|(dir, n)| Picture::Captured { dir: dir.into(), n }));
-    }
-    shown
+/// The captures task `subject` was filed with, and the item of `t` they are drawn under: its first
+/// message, as its start sent it (the user's line) or as its session file has it (`agents::prompt`,
+/// naming the brief). Never a later one: a task handed over is sent its line again.
+pub fn captured(
+    m: &crate::model::Model,
+    subject: &crate::talk::Subject,
+    t: &Transcript,
+) -> Option<(u64, Vec<Picture>)> {
+    let task = m.tasks.get(subject.task()?).filter(|task| !task.materials.is_empty())?;
+    let line = crate::transcript::Text::new(task.line.as_deref().unwrap_or(&task.title));
+    let brief = format!("/{}/brief.md", task.materials_dir()?);
+    let first = t.items().find(|item| {
+        let Entry::User { text, .. } = &item.entry else { return false };
+        text.text() == line.text() || (text.text().starts_with("Task: ") && text.text().contains(&brief))
+    })?;
+    let files = task.materials.iter().filter_map(|file| crate::tasks::material_file(task.id, file));
+    Some((first.id, files.map(|(dir, n)| Picture::Captured { dir: dir.into(), n }).collect()))
+}
+
+/// The pictures `item`'s row shows: its own, then the task's captures if they are its (`captured`).
+pub fn pictures(item: &Item, captured: Option<&(u64, Vec<Picture>)>) -> Vec<Picture> {
+    let captures = captured.filter(|(at, _)| *at == item.id).into_iter().flat_map(|(_, captures)| captures.clone());
+    pasted(item.entry.images()).into_iter().chain(captures).collect()
 }
 
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
@@ -3146,7 +3151,8 @@ mod tests {
     }
 
     /// A task filed from a capture shows it under its first message alone: as sent, and as read back
-    /// from its session file, where the message names its brief.
+    /// from its session file, where the message names its brief. A later message that names the
+    /// brief, or the line sent again at a handover, has none.
     #[test]
     fn a_tasks_captures_are_under_its_first_message() {
         let mut m = crate::model::Model::default();
@@ -3160,14 +3166,20 @@ mod tests {
         let id = m.tasks.all().next().expect("filed").id;
         let subject = crate::talk::Subject::Task(id);
         let dir = format!("{id}-k3f9a2c41b7d");
-        let mut t = Transcript::default();
-        t.send_with("simplify it", vec![], 1);
-        t.send_with(&format!("Task: simplify it\n\nThe brief for this task is the file /m/{dir}/brief.md"), vec![], 2);
-        let shown = |m: &crate::model::Model| t.items().map(|item| pictures(m, &subject, item)).collect::<Vec<_>>();
-        assert_eq!(shown(&m), [vec![], vec![]], "nothing was captured");
+        let brief = format!("/m/{dir}/brief.md");
+        let asked = crate::agents::prompt("simplify it", None, Some(&brief), &[]);
+        let again = format!("read {brief} again");
+        let shown = |m: &crate::model::Model, said: &[&str]| {
+            let mut t = Transcript::default();
+            said.iter().for_each(|said| t.send_with(said, vec![], 1));
+            let captured = captured(m, &subject, &t);
+            t.items().map(|item| pictures(item, captured.as_ref()).len()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&m, &["simplify it"]), [0], "nothing was captured");
         m.tasks.attach(id, vec![format!("{dir}/1.json"), format!("{dir}/2.json")]);
-        let captures = vec![Picture::Captured { dir: dir.clone(), n: 1 }, Picture::Captured { dir, n: 2 }];
-        assert_eq!(shown(&m), [vec![], captures]);
+        assert_eq!(shown(&m, &["simplify it", &again, "simplify it"]), [2, 0, 0]);
+        assert_eq!(shown(&m, &[&asked, &again]), [2, 0]);
+        assert_eq!(shown(&m, &[&again]), [0]);
     }
 
     /// A task's uses of a pane in a row are one row of the page, by its first one's id.

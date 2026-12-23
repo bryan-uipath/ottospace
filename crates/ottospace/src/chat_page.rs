@@ -376,8 +376,10 @@ fn row_id(row: &Row) -> u64 {
 impl Workspace {
     /// The images of `subject`'s message `id` (or its look's picture), if it has some.
     fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<chat_page::Picture>> {
-        let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
-        Some(chat_page::pictures(&self.model, subject, item)).filter(|images| !images.is_empty())
+        let t = self.page_transcript(subject)?.0;
+        let item = t.items().find(|item| item.id == id)?;
+        Some(chat_page::pictures(item, chat_page::captured(&self.model, subject, t).as_ref()))
+            .filter(|images| !images.is_empty())
     }
 }
 
@@ -1125,13 +1127,14 @@ impl Workspace {
                     Some((item.id, self.model.call_link(subject, item, repo.as_deref())?))
                 };
                 let links: Vec<_> = transcript.items().filter_map(row).collect();
+                let captured = chat_page::captured(&self.model, subject, transcript);
                 for row in &mut rows {
                     let id = row_id(row);
                     // The task's first message: its captures under it too.
                     if let Row::You { images, .. } = row
-                        && let Some(item) = transcript.items().find(|item| item.id == id)
+                        && let Some((_, captures)) = captured.as_ref().filter(|(at, _)| *at == id)
                     {
-                        *images = chat_page::pictures(&self.model, subject, item);
+                        images.extend(captures.iter().cloned());
                     }
                     // An agent's message, sent or received: its row is the message.
                     if let Some(at) = messages.iter().position(|message| message.id == id) {
@@ -1368,6 +1371,11 @@ impl Workspace {
                         let unread =
                             if matches!(image, chat_page::Picture::Pasted(_)) { Value::Null } else { json!(false) };
                         let Some(path) = crate::conversation::message_image(image) else { return unread };
+                        // A capture once its click can show it: its big picture is read apart.
+                        let big = matches!(self.drawer.thumbs.get(&path), Some(crate::conversation::Thumb::Ready(_)));
+                        if !big && !unread.is_null() {
+                            return unread;
+                        }
                         let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
                             return unread;
                         };
