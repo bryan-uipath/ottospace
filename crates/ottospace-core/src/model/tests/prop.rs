@@ -8020,7 +8020,19 @@ impl Run {
                 // So does one started in its own workspace from there.
                 let own = task.repo.is_some() && task.repo == box_shared;
                 let shares = repo.is_none() && (joined || own) && !box_no_repo;
-                let repo = if shares { task.repo.clone() } else { repo };
+                // Saved with a new worktree to make: in the repository that has the box's place, itself perhaps
+                // a worktree of it (seed 245).
+                let place = repo.clone().or(box_shared.clone());
+                let holds = |r: &&Repo| place.iter().any(|p| r.path == *p || r.worktrees.iter().any(|w| w.path == *p));
+                let fresh = task
+                    .fresh
+                    .as_ref()
+                    .filter(|fresh| m.repos.iter().find(holds).is_some_and(|r| r.path == fresh.repo));
+                let repo = match fresh {
+                    Some(fresh) => Some(fresh.repo.clone()),
+                    None if shares => task.repo.clone(),
+                    None => repo,
+                };
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
                 ensure!(
@@ -15776,4 +15788,38 @@ fn seed_457_a_clients_go_to_a_closed_tabs_mark_opens_no_page() {
     ];
     replay(&[&steps[..], &[go(Origin::Socket)]].concat()).unwrap();
     replay(&[&steps[..], &[go(Origin::User)]].concat()).unwrap();
+}
+
+/// Seed 245: a task saved from a box in a worktree keeps the repository its new worktree is made of,
+/// not that worktree.
+#[test]
+fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
+    let host = r#"[{"id":1,"title":"host","state":"triaged","priority":2,"dismissed":false,"repo":"/code/app"}]"#;
+    let worktree =
+        Worktree { name: "2048".into(), path: "/code/app".into(), branch: Some("fix/zoom".into()), locked: false };
+    let repo = Repo { name: "Ottospace".into(), path: "/tmp".into(), branch: None, worktrees: vec![worktree] };
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let steps: Vec<Envelope> = vec![
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        restore_tasks(host, 0).into(),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom".into() }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/w/a".into(),
+            path: "/w/b".into(),
+            asked: "/w/b".into(),
+            fresh: false,
+            repos: vec![repo],
+        }
+        .sent_by(Origin::System),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ];
+    replay(&steps).unwrap();
+    let mut m = Model::default();
+    steps.into_iter().for_each(|step| drop(m.update(step)));
+    let task = m.tasks.list.last().expect("saved");
+    assert_eq!(
+        (task.repo.as_deref(), task.fresh.as_ref().map(|fresh| fresh.repo.as_str())),
+        (Some("/tmp"), Some("/tmp"))
+    );
 }
