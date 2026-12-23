@@ -2853,7 +2853,7 @@ impl Workspace {
     /// The turn over, a background task running: what it waits on, still.
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
         let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.transcript.waiting()) {
+        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
             (Some(turn), _) => (
                 working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()),
                 working::clock(turn.since, now, turn.tokens),
@@ -2889,7 +2889,9 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
+        // Waiting on a background task, `chat_working` has this row's place.
+        let taken = t.turn.is_some() || chat.waiting().is_some();
+        if !self.model.briefing().briefs || taken || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.

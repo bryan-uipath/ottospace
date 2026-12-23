@@ -3320,7 +3320,7 @@ mod tests {
         t.fold(subtask("b", "Smoke run"), 21_000);
         assert!(shown(&t).0.is_some_and(|(_, _, waits)| !waits), "its turn's line");
         t.fold(Event::TurnFinished { outcome: transcript::Outcome::Completed }, 31_000);
-        assert_eq!(shown(&t), (Some(("Waiting · Smoke run · 1 more".into(), 40_000, true)), false));
+        assert_eq!(shown(&t), (Some(("Waiting on 2 tasks · Smoke run".into(), 40_000, true)), false));
         t.fold(ended("b"), 41_000);
         assert_eq!(shown(&t), (Some(("Waiting · Review the branch".into(), 50_000, true)), false));
         let mut drilled = look(&never, &never);

@@ -51,12 +51,12 @@ pub fn line(tool: Option<&str>, since: u64, now: u64, calm: bool) -> String {
 }
 
 /// The line of an agent whose turn is over while its background tasks run: the newest's words, and
-/// how many more: `Waiting · Smoke run · 1 more`.
+/// how many run, before words that may be cut: `Waiting on 2 tasks · Smoke run`.
 pub fn waiting(label: &str, more: usize) -> String {
     let label = if label.is_empty() { "a background task" } else { label };
     match more {
         0 => format!("Waiting · {label}"),
-        more => format!("Waiting · {label} · {more} more"),
+        more => format!("Waiting on {} tasks · {label}", more + 1),
     }
 }
 
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn a_wait_names_its_newest_task_and_counts_the_rest() {
         assert_eq!(waiting("Smoke run", 0), "Waiting · Smoke run");
-        assert_eq!(waiting("Smoke run", 2), "Waiting · Smoke run · 2 more");
+        assert_eq!(waiting("Smoke run", 2), "Waiting on 3 tasks · Smoke run");
         assert_eq!(waiting("", 0), "Waiting · a background task");
     }
 

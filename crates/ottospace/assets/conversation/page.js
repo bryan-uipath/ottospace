@@ -838,7 +838,7 @@
   function think(w) {
     // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
-    const g = el("span", "glyph", w.waits ? "●" : spun("think"));
+    const g = el("span", "glyph", spun("think", w.waits || reduced()));
     if (!w.waits) g.dataset.spin = "think";
     d.appendChild(g);
     d.appendChild(el("span", w.waits ? "what" : "shimmer", w.label));
@@ -1799,7 +1799,7 @@
       if (workingEl) stream.appendChild(workingEl);
     } else {
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
-      const g = workingEl.querySelector(".glyph"), now = working.waits ? "●" : spun("think");
+      const g = workingEl.querySelector(".glyph"), now = spun("think", working.waits || reduced());
       if (g.textContent !== now) g.textContent = now;
       const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
       if (n.textContent !== count) n.textContent = count;
