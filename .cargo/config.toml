@@ -1,12 +1,12 @@
 [alias]
 # Both run the app scripts/web-bundle makes: run it first, and after each change.
 # Outer loop: launches the real app (no window hosting) and drives it over the control socket.
-e2e = "test -p ottospace --features web --test e2e -- --ignored --test-threads=1"
+e2e = "test -p ottospace --test e2e -- --ignored --test-threads=1"
 # App-window loop: hosts real windows of the canary app only. Needs Accessibility and Screen Recording.
-e2e-apps = "test -p ottospace --features web --test e2e_apps -- --ignored --test-threads=1"
+e2e-apps = "test -p ottospace --test e2e_apps -- --ignored --test-threads=1"
 
 [env]
-# CEF's binaries, for `--features web`: the link scripts/web-bundle makes. One path for every build:
+# CEF's binaries: the link scripts/web-bundle makes. One path for every build:
 # another would build CEF's wrapper again. `force`: the script reads yours, cargo never does.
 CEF_PATH = { value = "target/cef", relative = true, force = true }
 
