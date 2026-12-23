@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Usage limits in the status bar</title>
+<style>
+:root{--bg:#09090b;--raised:#18181b;--sel:#27272a;--line:#27272a;--strong:#3f3f46;--text:#fafafa;--muted:#9f9fa9;--cyan:#00b8db;--amber:#ffb900;--red:#ff8484}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:32px 24px 64px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:44px 0 4px}p{color:var(--muted);margin:0 0 14px;max-width:75ch}
+.win{border:1px solid var(--strong);border-radius:8px;overflow:hidden;background:var(--bg);max-width:100%}
+.talk{height:190px;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;padding:16px;position:relative}
+.me{align-self:flex-start;background:var(--sel);border-radius:6px;padding:6px 10px;font-size:13px}.it{font-size:13px;color:#d4d4d8}
+.bar{height:24px;border-top:1px solid var(--line);padding:0 8px;display:flex;align-items:center;gap:12px;font-size:12px;line-height:1;color:var(--muted);white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+.bar .mid{flex:1}.seg{display:flex;align-items:center;gap:6px;flex:none}.sep{color:var(--strong)}
+.lim{gap:12px;cursor:default}.stale{opacity:.5}
+.track{position:relative;width:56px;height:6px;border-radius:3px;background:var(--strong);flex:none}
+.fill{position:absolute;inset:0 auto 0 0;border-radius:3px;background:currentColor}
+.tick{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text);box-shadow:0 0 0 1px var(--bg)}
+.amber{color:var(--amber)}.red{color:var(--red)}
+.stack{display:grid;gap:4px}.stack .track{height:4px;display:block}.stack .tick{top:-1px;height:6px}
+.card{position:absolute;right:16px;bottom:10px;width:310px;background:var(--raised);border:1px solid var(--strong);border-radius:6px;padding:10px 12px;font-size:12px;color:var(--muted);box-shadow:0 8px 24px #000a}
+.card b{color:var(--text);font-weight:600}.card div{display:flex;justify-content:space-between;gap:12px}.card div+div{margin-top:4px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px 24px;margin-top:16px;font-size:13px;color:var(--muted)}
+.ctl label{display:block}.ctl input,.ctl select{width:100%;accent-color:var(--cyan)}select{background:var(--raised);color:var(--text);border:1px solid var(--strong);border-radius:4px;padding:4px}
+.row{display:grid;grid-template-columns:230px minmax(0,1fr);gap:20px;align-items:center;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.row small{display:block;color:var(--muted);font-size:12px}.row .bar{border:1px solid var(--line);border-radius:4px;justify-content:flex-end}
+@media(max-width:720px){.row{grid-template-columns:1fr;gap:8px}}
+</style>
+<main>
+<h1>Usage limits in the status bar</h1>
+<p>The focused conversation's account: how much of each window is used. The white tick is how much of the window's time has passed. Fill beyond the tick means it runs out before the reset at this pace. All figures are made up.</p>
+<div class="win" id="win"><div class="talk"><div class="me">Fix the login loop</div><div class="it">The refresh token is read before it is written. Fixing the order, then the test.</div><div class="card" id="card"></div></div><div class="bar" id="live"></div></div>
+<div class="ctl" id="ctl">
+<label>5h used <output></output><input type="range" id="u5" value="38"></label>
+<label>5h time passed <output></output><input type="range" id="t5" value="55"></label>
+<label>Weekly used <output></output><input type="range" id="uw" value="71"></label>
+<label>Weekly time passed <output></output><input type="range" id="tw" value="60"></label>
+<label>Window width <output></output><input type="range" id="w" min="560" max="1130" value="1130"></label>
+<label>Style<select id="style"><option value="a">A · Side by side (recommended)</option><option value="b">B · Stacked</option><option value="c">C · Numbers only</option></select></label>
+</div>
+<h2>Styles</h2><p>A reads without hovering. B is about half as wide, but its numbers need the hover. C is quietest, but loses the pace.</p><div id="styles"></div>
+<h2>By where the agent runs</h2><p>Only windows the runner reports are drawn, named by their length.</p><div id="runs"></div>
+<h2>States</h2><p>Amber from 85%, red from 95%, as the Mac's load. The reset time shows from amber. No notification. Always visible while a conversation is focused; gone when none is.</p><div id="states"></div>
+<h2>Updates</h2><p>On focus, then every 2 minutes while the conversation stays focused, and at once when a turn reports a new figure. Not while ottospace is hidden. The tick moves with the clock, with no reading.</p>
+<h2>Narrow window</h2><p>The Mac's load goes first, then the bars, then the emptier window. The folder shortens after that.</p><div id="narrow"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id), lvl=u=>u>=95?'red':u>=85?'amber':'';
+const track=(u,t)=>`<span class="track"><span class="fill" style="width:${u}%"></span>${t==null?'':`<span class="tick" style="left:${t}%"></span>`}</span>`;
+// w: [name, used %, time passed %, reset]
+const win=([n,u,t,r],bars=true)=>u==null?`<span class="seg"><span>${n}</span>${bars?track(0,null):''}<span>–</span></span>`:`<span class="seg ${lvl(u)}"><span>${n}</span>${bars?track(u,t):''}<span>${u}%${u>=85&&r?' · '+r:''}</span></span>`;
+const limits=(ws,style='a',o={})=>{
+  const body=style=='b'?`<span class="stack">${ws.map(w=>`<span class="${lvl(w[1])}" style="display:block">${track(w[1],w[2])}</span>`).join('')}</span>`
+    :ws.map(w=>win(w,style=='a')).join(style=='c'?'<span class="sep">·</span>':'');
+  return `<span class="seg lim ${o.stale?'stale':''}" ${style=='c'?'style="gap:6px"':''}>${o.where?`<span>${o.where}</span>`:''}${body}</span>`};
+const load='<span class="seg">CPU 23% <span class="sep">·</span> GPU 8% <span class="sep">·</span> Mem 61% <span class="sep">·</span> 412 GB free</span>';
+const agents='<span class="seg"><span style="color:var(--cyan)">● 2 working</span><span class="sep">·</span><span class="amber">● 1 needs you</span></span><span>☕</span>';
+const bar=(lim,o={})=>`<span style="padding:0 8px">NORMAL</span><span class="seg">~/code/app <span>⎇ main</span></span><span class="mid"></span>${lim}${o.load===false?'':load}${agents}`;
+const row=(name,note,html)=>`<div class="row"><div>${name}<small>${note}</small></div><div class="bar">${html}</div></div>`;
+const five=(u,t=55)=>['5h',u,t,'1:30 PM'], week=(u,t=60)=>['wk',u,t,'Fri 9 AM'];
+const both=[five(38),week(71)];
+$('styles').innerHTML=row('A · Side by side','Recommended',limits(both)+load+agents)+row('B · Stacked','5h over weekly',limits(both,'b')+load+agents)+row('C · Numbers only','',limits(both,'c')+load+agents);
+$('runs').innerHTML=row('Claude','Both windows',limits(both)+agents)+row('Codex','An account with a weekly window only',limits([week(55,40)])+agents)
+ +row('Remote worker','Names the machine: its login may differ',limits(both,'a',{where:'studio-mac'})+agents)+row('API key, Bedrock, Vertex','None said: empty bars',limits([['5h',null],['wk',null]])+agents);
+$('states').innerHTML=row('On pace','Fill short of the tick',limits([five(30),week(42)])+agents)+row('Ahead of pace','Fill past the tick, still muted',limits([five(72,40),week(71)])+agents)
+ +row('Nearly out','From 85%',limits([five(88,70),week(71)])+agents)+row('Out','From 95%',limits([five(100,80),week(78)])+agents)
+ +row('Old reading','Reads failing for 10 minutes: dimmed',limits(both,'a',{stale:true})+agents)+row('5h has reset','Empty until the next reading',limits([['5h',null],week(71)])+agents)+row('No reading yet','Empty bars hold the place',limits([['5h',null],['wk',null]])+agents);
+$('narrow').innerHTML=row('1 · Whole','',limits(both)+load+agents)+row('2 · No Mac load','',limits(both)+agents)+row('3 · No bars','',limits(both,'c')+agents)+row('4 · The fuller window','',limits([week(71)],'c')+agents);
+const left=(t,h)=>{const x=(100-t)/100*h;return x>=24?`${Math.floor(x/24)}d ${Math.round(x%24)}h`:`${Math.floor(x)}h ${Math.round(x%1*60)}m`};
+function draw(){
+  const v=id=>+$(id).value, s=$('style').value, ws=[five(v('u5'),v('t5')),week(v('uw'),v('tw'))];
+  document.querySelectorAll('#ctl input').forEach(i=>i.previousElementSibling.value=i.value+(i.id=='w'?' px':'%'));
+  $('win').style.width=v('w')+'px';
+  const full=ws[1][1]>=ws[0][1]?ws[1]:ws[0];
+  const tries=[[limits(ws,s)],[limits(ws,s),0],[limits(ws,s=='b'?'b':'c'),0],[limits([full],s=='b'?'b':'c'),0]];
+  for(const [l,m] of tries){$('live').innerHTML=bar(l,{load:m!==0});if($('live').scrollWidth<=$('live').clientWidth)break}
+  const pace=(u,t)=>u>t?'ahead of pace':'on pace';
+  $('card').innerHTML=`<div><b>Claude · R2</b><span>Team</span></div>`+[['5 hours',v('u5'),v('t5'),5],['Week',v('uw'),v('tw'),168]].map(([n,u,t,h])=>`<div class="${lvl(u)}"><span>${n}: ${u}% used, ${pace(u,t)}</span><span>resets in ${left(t,h)}</span></div>`).join('')+`<div><span>Read 1 min ago · every 2 min</span></div>`;
+}
+$('ctl').addEventListener('input',draw);draw();
+</script></html>

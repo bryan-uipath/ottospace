@@ -141,6 +141,18 @@ impl Model {
         }
     }
 
+    /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
+    /// took it up again, so it is under Running, not Later.
+    pub(super) fn end_snooze(&mut self, subject: &Subject) {
+        // A member's is the snooze of the task it shows as.
+        let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
+        if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
+            self.bring_back(id);
+            // One held too is back as its agent is: at work, not needing them.
+            self.chat_state(&Subject::Task(id));
+        }
+    }
+
     /// A native turn runs, or a background task it started does: it goes on when that ends.
     fn native_turn(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| {
@@ -920,6 +932,54 @@ mod tests {
         assert_eq!((m.put_away(1), m.needs_you()), (true, 0), "its news waits for its time");
         m.update(Action::Tick { now: 20_000 }.sent_by(Origin::System));
         assert_eq!((m.put_away(1), rail(&m), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
+    }
+
+    /// Task 587: the user's message to a task snoozed for a time takes it up again: Running, not
+    /// Later. Opening it, or its agent's own turn, does not.
+    #[test]
+    fn the_users_message_ends_a_snooze() {
+        use crate::tasks::Heading;
+        let heading = |m: &Model| m.task_places().first().map(|p| p.heading);
+        let until = 9_000_000;
+        for (header, working) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut m = idle();
+            m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+            if working {
+                events(&mut m, vec![Event::TurnStarted]);
+            }
+            m.update(match header {
+                true => Action::TaskAwait { id: 1, until: Some(until) },
+                false => Action::RowSnooze { id: 1, until },
+            });
+            m.update(Action::TaskTalk { id: 1 });
+            assert_eq!(heading(&m), Some(Heading::Later), "a preview: header {header}, working {working}");
+            let edit = crate::edit::Edit::Replace { range: None, text: "carry on".into() };
+            m.update(Action::FieldEdit { edit });
+            m.update(Action::TalkSend);
+            assert_eq!(heading(&m), Some(Heading::Running), "header {header}, working {working}");
+            assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
+        }
+        // Held, then snoozed, mid-turn: at work once written to, not needing the user.
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskHold { id: 1 });
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TaskTalk { id: 1 });
+        let edit = crate::edit::Edit::Replace { range: None, text: "carry on".into() };
+        m.update(Action::FieldEdit { edit });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Running), "held");
+        // Snoozed again, its message still queued: an empty ↵ sends nothing, so it stays snoozed.
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Later), "nothing sent");
+        // Its agent's own turn (a background task's news) leaves it snoozed.
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskAwait { id: 1, until: Some(until) });
+        events(&mut m, vec![Event::TurnStarted]);
+        assert_eq!(heading(&m), Some(Heading::Later));
     }
 
     /// A row's snooze and a header's both: the task is back at the later, and says so.

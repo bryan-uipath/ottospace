@@ -15,7 +15,8 @@ the `later` flag (retired 2026-12-20: stable):
 - 1c: a row's timed snooze is a Later too: `When::At` and `Then::Back` (back in view; nothing
   starts, no arm). A file's old `snoozed_until` loads as one (`Tasks::restore`). A snooze of a
   task filed to start replaces its start; Undo puts it back, its arm untouched. The header's
-  snooze keeps `Finishing::snoozed` until `When::NeedsYou`.
+  snooze keeps `Finishing::snoozed` until `When::NeedsYou`. The person's message or answer ends
+  either (`end_snooze`): a task they took up again is Running, not Later.
 
 Source (Bryan, 2026-12-11):
 
@@ -327,7 +328,7 @@ Per runner, a field of its `RunnerSpec` (never a `match` on its name):
 | Runner | Reading | Short window | Long window |
 |---|---|---|---|
 | Claude Code | `rate_limit_event.rate_limit_info.unifiedWindows` (`utilization`, `resetsAt`) | `five_hour` | `seven_day` |
-| Codex | `account.rateLimits.updated` | its primary | its secondary |
+| Codex | `account.rateLimits.updated` | by `windowDurationMins`, never by place: a plan may send its week alone, as `primary` | `10080` |
 
 Both are dropped as `QUIET` today (`ottospace-agents/src/lib.rs`); the agents crate reads them into
 a `UsageReading { runner, account, at, short: Window, long: Window }`, dispatched as

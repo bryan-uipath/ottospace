@@ -60,7 +60,7 @@ impl Workspace {
         self.icon_button(control, tip, icon, click, cx)
     }
 
-    fn icon_button(
+    pub(crate) fn icon_button(
         &self,
         control: String,
         tip: &'static str,

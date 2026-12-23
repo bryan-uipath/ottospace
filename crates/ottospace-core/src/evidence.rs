@@ -314,6 +314,19 @@ pub fn replaces(old: &[Proof], new: &Proof) -> Vec<u32> {
     old.iter().filter(|p| key(p) == key(new)).map(|p| p.n).collect()
 }
 
+/// The newest of each subject that no longer speak for the checkout, newest first: named on the
+/// brief, each still opening its kept copy.
+pub(crate) fn stale<'a>(pieces: &[(&'a Proof, Status)]) -> Vec<&'a Proof> {
+    let mut stale: Vec<_> = newest(pieces).into_iter().filter(|(_, s)| *s == Status::Stale).map(|(p, _)| p).collect();
+    stale.sort_by_key(|p| std::cmp::Reverse(p.n));
+    stale
+}
+
+/// The brief draws piece `n`: on its shelf, or named as older code. The user's click there opens it.
+pub(crate) fn on_brief(pieces: &[(&Proof, Status)], n: u32) -> bool {
+    shelf(pieces).shows(n) || stale(pieces).iter().any(|p| p.n == n)
+}
+
 /// The shelf of one task's `pieces`, each with its status now.
 pub fn shelf(pieces: &[(&Proof, Status)]) -> Shelf {
     let live = newest(pieces);

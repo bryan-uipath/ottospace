@@ -463,7 +463,8 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
-            9 => MenuOf::Effort(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
+            9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
@@ -581,12 +582,15 @@ impl Gen<'_> {
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit }
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits: self.rng.coin() }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
             let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
-            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let ram = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let cores = vec![cpu; self.rng.pick(&[0, 1, 300])];
+            let jobs = self.rng.pick(&[0, 1, u32::MAX]);
+            WorkerSays::Vitals(Vitals { cpu, cores, memory, ram, disk, on_battery, jobs, at })
         }
     }
 
@@ -654,11 +658,13 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: self.rng.coin().then(|| self.host_id()),
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
+            worker.limits = limits;
         }
         worker
     }
@@ -748,6 +754,10 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Windows {
+                windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
+                whole: self.rng.coin(),
+            },
             11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
         }
@@ -1140,6 +1150,7 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -1778,6 +1789,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
@@ -1985,8 +1997,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '!', '~']);
-        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
+        let names =
+            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -2030,6 +2043,7 @@ const MAKERS: &[Make] = &[
         power: g.rng.pick(&[crate::awake::Power::Adapter, crate::awake::Power::Battery]),
         battery: g.rng.pick(&[None, Some(5), Some(19), Some(20), Some(80)]),
     },
+    |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
     |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
@@ -2330,8 +2344,14 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(11) {
+        let step = match g.rng.below(13) {
             9 => CameraStep::Tour,
+            10 => CameraStep::Ask {
+                caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
+                path: g.name(&["src", ""]),
+                trail: String::new(),
+            },
+            11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
             1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
@@ -2774,7 +2794,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
-                r#"{"editor": {"vim": true, "relative_numbers": true}}"#,
+                r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -3113,6 +3133,18 @@ const MAKERS: &[Make] = &[
     |_| Action::FillDisplay,
     |_| Action::FillEnded,
     |g| g.displays(),
+    |g| {
+        use crate::model::side_rail::Act;
+        let (x, y) =
+            (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
+        let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
+        Action::SideRail(match g.rng.below(6) {
+            0 => Act::Pin,
+            1 => Act::Drop { x, y, window },
+            2 => Act::Box { beside: g.rng.coin() },
+            _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
+        })
+    },
     |g| g.desktop_windows(),
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
@@ -3566,6 +3598,8 @@ const MAKERS: &[Make] = &[
             Act::Copy,
             Act::Open { n: 0, browser: true },
             Act::Open { n: 3, browser: false },
+            Act::Proof(1),
+            Act::Proof(2),
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
@@ -4353,8 +4387,16 @@ fn check_workers(m: &Model) -> Result<(), String> {
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
         // A disk said has a size and no more free than it.
-        let disk = w.vitals.and_then(|v| v.disk);
+        let disk = w.vitals.as_ref().and_then(|v| v.disk);
         ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
+        let ram = w.vitals.as_ref().and_then(|v| v.ram);
+        ensure!(ram.is_none_or(|(used, total)| total > 0 && used <= total), "worker {:?}'s memory {ram:?}", w.id);
+        let cores = w.vitals.as_ref().map_or(&[][..], |v| &v.cores);
+        ensure!(
+            cores.len() <= crate::load::MAX_CORES && cores.iter().all(|c| *c <= 100),
+            "worker {:?}'s cores {cores:?}",
+            w.id
+        );
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -4436,6 +4478,11 @@ fn check(m: &Model) -> Result<(), String> {
         "the Curtain is up but {:?} is held",
         m.awake.held
     );
+    // The side rail is never on ottospace's display, and pinned it is out.
+    if let Some(rail) = m.side_rail() {
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+    }
     check_run_folds(m)?;
     check_recordings(m)?;
     let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
@@ -5523,6 +5570,10 @@ fn check(m: &Model) -> Result<(), String> {
             // The shown task's agent takes effort levels.
             MenuOf::Effort(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_efforts(subject).is_empty()
+            }
+            // A task not started, its conversation shown.
+            MenuOf::Start(id, _) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
@@ -8322,6 +8373,9 @@ impl Run {
                     let same = m.buffers.get(file).is_some_and(|doc| doc.buffer.text() == &**text);
                     ensure!(user && asked && shows && same, "{origin:?}'s {action:?} wrote {file:?}");
                 }
+                Effect::DiffAgain { pane } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
                     ensure!(file && m.viewer(*pane).is_some(), "{action:?} reads a file into pane {pane}, no viewer");
@@ -8412,6 +8466,12 @@ impl Run {
                     ensure!(into.is_none_or(empty), "a window is hosted into {into:?}, no empty pane");
                 }
                 Effect::FillDisplay { on } => self.shell.filled = *on,
+                // ottospace moves only at the user's drop of the side rail.
+                Effect::MoveMain { .. } => ensure!(
+                    origin == Origin::User
+                        && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
+                    "{origin:?}'s {action:?} moved ottospace"
+                ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
@@ -8647,6 +8707,11 @@ impl Run {
                         waited && matches!(action, Action::AgentEvents { .. }) && m.agent_runs(task),
                         "{origin:?}'s {action:?} switched {task:?} to {model}: no pick waited"
                     );
+                }
+                // The limits are read by the clock alone, of an agent that runs.
+                Effect::AgentReadLimits { task } => {
+                    let clock = origin == Origin::System && matches!(action, Action::LimitsAsk { .. });
+                    ensure!(clock && m.agent_runs(task), "{origin:?}'s {action:?} read {task:?}'s limits");
                 }
                 // A message, an answer or an interrupt is the user's, to the conversation shown.
                 Effect::AgentSend { task, .. }
@@ -8892,14 +8957,14 @@ impl Run {
                     let held: Vec<_> = m.evidence.of(*task).cloned().collect();
                     ensure!(*kept == held, "{action:?} wrote {kept:?}, not what is held");
                 }
-                // A task with evidence is checked; a piece opens on the user's click: on its shelf, or its row's.
+                // A task with evidence is checked; a piece opens on the user's click: on its brief, or its row's.
                 Effect::CheckEvidence { task, .. } => {
                     ensure!(m.evidence.of(*task).next().is_some(), "{action:?} checked {task}, which has no evidence");
                 }
                 Effect::OpenEvidence { task, n } => {
-                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::shelf(&p).shows(*n));
+                    let shown = m.evidence.statuses(*task).is_some_and(|p| crate::evidence::on_brief(&p, *n));
                     let row = matches!(action, Action::EvidenceOpen { .. }) && m.evidence.of(*task).any(|p| p.n == *n);
-                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its shelf");
+                    ensure!(user && (shown || row), "{origin:?}'s {action:?} opened {task}'s {n}, not on its brief");
                 }
                 // Only the user's ↵ in the focus editor writes the week's focus; and it is what is held.
                 Effect::SaveFocus { kept } => {
@@ -8976,7 +9041,16 @@ impl Run {
                     let saved = *fresh
                         && !bugs
                         && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
-                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or a start of a task a new worktree was chosen for: the user's, a device's or its time's.
+                    let chosen = *fresh
+                        && origin != Origin::Socket
+                        && m.making.iter().any(|w| {
+                            w.asked == *path && !w.bug && m.tasks.get(w.task).is_some_and(|task| task.fresh.is_some())
+                        });
+                    ensure!(
+                        (user && (field || boxed || saved)) || chosen || undone,
+                        "{origin:?}'s {action:?} made a worktree"
+                    );
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
                     ensure!(
                         bugs || saved || m.repos.iter().any(|r| r.path == *repo),
@@ -10021,6 +10095,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
@@ -10396,6 +10471,15 @@ fn event_code(event: &Said) -> String {
         ),
         Said::Compaction => "Said::Compaction".into(),
         Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
+        Said::Windows { windows, whole } => {
+            let of = |w: &crate::limits::Window| {
+                format!("crate::limits::Window {{ mins: {}, used: {}, resets: {:?} }}", w.mins, w.used, w.resets)
+            };
+            format!(
+                "Said::Windows {{ windows: vec![{}], whole: {whole} }}",
+                windows.iter().map(of).collect::<Vec<_>>().join(", ")
+            )
+        }
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
                 Outcome::Completed => "Outcome::Completed".into(),
@@ -15407,6 +15491,24 @@ fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
     steps.push(Action::FieldEdit { edit: crate::edit::Edit::Insert("h".into()) }.into());
     steps.into_iter().for_each(|step| drop(m.update(step)));
     assert!(m.talk.as_ref().is_some_and(|talk| talk.keys) && m.inspector.as_ref().is_some_and(|i| !i.filtering));
+}
+
+/// A slot's pane behind the inspector's, which then closes: the slot offers its window at once.
+#[test]
+fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User),
+        Action::Open { kind: Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() }, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 3, app: "Fixture".into() }.sent_by(Origin::User),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":false,\"windows\":[{\"pid\":2,\"window\":1,\"title\":\"SLOTSEEN w1\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":1,\"window\":10,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false},{\"pid\":0,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":null}").sent_by(Origin::System),
+        Action::WindowGone { pane: 2, app_running: true, at: 18446744073709551615, was: Some(crate::slot::Seen { pid: 2, window: 12, title: "SLOTSEEN general".into(), identifier: None, subrole: "AXStandardWindow".into(), frame: Frame { x: 2000.0, y: 0.0, w: 400.0, h: 300.0 }, sheet: false }) }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":1,\"window\":12,\"title\":\"SLOTSEEN general\",\"identifier\":\"slotseen.main\",\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":60.0,\"h\":40.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":12}").sent_by(Origin::System),
+        Action::DropPane { source: 4, target: 2, zone: Zone::Center }.sent_by(Origin::System),
+        slot_windows("{\"bundle\":null,\"name\":\"app\",\"running\":true,\"windows\":[{\"pid\":2,\"window\":11,\"title\":\"SLOTSEEN general\",\"identifier\":null,\"subrole\":\"AXStandardWindow\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false},{\"pid\":0,\"window\":10,\"title\":\"SLOTSEEN שלום'مرحبا\",\"identifier\":null,\"subrole\":\"AXDialog\",\"frame\":{\"x\":0.0,\"y\":0.0,\"w\":800.0,\"h\":600.0},\"sheet\":false}],\"displays\":[{\"x\":0.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0},{\"x\":1920.0,\"y\":0.0,\"w\":1920.0,\"h\":1080.0}],\"frontmost\":11}").sent_by(Origin::System),
+        Action::InspectorClose.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
 
 /// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.

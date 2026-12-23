@@ -70,9 +70,52 @@ pub struct Place {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Atlas {
     pub places: Vec<Place>,
+    names: Names,
+}
+
+/// `Atlas::places` by the last part of each id, then in their order: a file is found without
+/// reading every id (each agent on a city asks, each frame). Worked out from them: two plans of
+/// the same places are the same.
+#[derive(Clone, Debug, Default)]
+struct Names(Vec<u32>);
+
+impl PartialEq for Names {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// `src/ui/mod.rs` → `mod.rs`; a file that shares a folder's name ends in `/` (`Folder::node`).
+fn last_part(id: &str) -> &str {
+    let id = id.strip_suffix('/').unwrap_or(id);
+    id.rsplit('/').next().unwrap_or(id)
 }
 
 impl Atlas {
+    /// Once every place is placed (`layout`).
+    fn named(mut self) -> Atlas {
+        let mut names: Vec<u32> = (0..self.places.len() as u32).collect();
+        names.sort_by(|a, b| {
+            let name = |i: &u32| last_part(&self.places[*i as usize].id);
+            name(a).cmp(name(b))
+        });
+        self.names = Names(names);
+        self
+    }
+
+    /// The places whose id ends in the part `name`, in order.
+    fn with_name(&self, name: &str) -> impl Iterator<Item = usize> {
+        let of = |i: &u32| last_part(&self.places[*i as usize].id);
+        let from = self.names.0.partition_point(|i| of(i) < name);
+        let len = self.names.0[from..].partition_point(|i| of(i) == name);
+        self.names.0[from..from + len].iter().map(|i| *i as usize)
+    }
+
+    /// Where the place `id` is in `places`.
+    pub fn index(&self, id: &str) -> Option<usize> {
+        self.with_name(last_part(id)).find(|i| self.places[*i].id == id)
+    }
+
     /// The leaves of a `repo` plan that a file's label names (`station::path_label`: the last
     /// two parts of its path, or its name): each whose id is the label or ends with it after
     /// a `/`. `folder` is the repository's own folder's name: a file in the root is labelled
@@ -82,7 +125,8 @@ impl Atlas {
         let ends =
             move |id: &str| id.strip_suffix(label).is_some_and(|before| before.is_empty() || before.ends_with('/'));
         let named = move |id: &str| ends(id) || Some(id) == root;
-        self.places.iter().filter(move |place| !place.group && named(&place.id))
+        let places = self.with_name(last_part(label)).map(|i| &self.places[i]);
+        places.filter(move |place| !place.group && named(&place.id))
     }
 }
 
@@ -222,7 +266,7 @@ impl Layout {
 fn layout(root: &Node, round: bool) -> Atlas {
     let mut layout = Layout { round, atlas: Atlas::default() };
     layout.group(root, Edges { x0: 0., y0: 0., x1: 1., y1: 1. }, 1);
-    layout.atlas
+    layout.atlas.named()
 }
 
 /// The plan of `root`'s tree: the root is the whole plan.
@@ -504,6 +548,60 @@ mod tests {
             (none.clone(), none.clone(), none.clone())
         );
         assert_eq!((named(&city, "app/mod.rs"), named(&city, "other/top.rs")), (none.clone(), none));
+    }
+
+    /// The index finds what reading every id would, in the same order, and nothing else.
+    #[test]
+    fn a_place_is_found_by_its_id_and_its_label_as_by_a_scan() {
+        let mut of: Vec<(String, u64)> =
+            (0..900).map(|i| (format!("d{}/e{}/f{}.rs", i % 7, i % 11, i % 13), 1 + i)).collect();
+        // A file and a folder of one name: the file's id ends in `/`.
+        of.extend([("d1/e1".to_string(), 3), ("top.rs".to_string(), 3)]);
+        let city = atlas(&repo(&of));
+        for (i, place) in city.places.iter().enumerate() {
+            assert_eq!(city.index(&place.id), Some(i), "{}", place.id);
+        }
+        for gone in ["", "/", "d1/e1/none.rs", "f1.rs", "zz"] {
+            assert_eq!(city.index(gone), None, "{gone}");
+        }
+        for label in ["e1/f1.rs", "f12.rs", "e1", "app/top.rs", "d6/e10/f12.rs"] {
+            let ends =
+                |id: &str| id == label || id.ends_with(&format!("/{label}")) || Some(id) == label.strip_prefix("app/");
+            let scan: Vec<&str> =
+                city.places.iter().filter(|p| !p.group && ends(&p.id)).map(|p| p.id.as_str()).collect();
+            assert_eq!(city.labelled(label, "app").map(|p| p.id.as_str()).collect::<Vec<_>>(), scan, "{label}");
+        }
+    }
+
+    /// How long a lit file's lookup takes, against a scan of every id: both each frame's, on the
+    /// UI thread. `cargo test -p ottospace-core --release -- --ignored a_lookup_is_timed --nocapture`.
+    #[test]
+    #[ignore = "prints timings"]
+    fn a_lookup_is_timed() {
+        for n in [2_000u64, 10_000, 100_000] {
+            let of: Vec<(String, u64)> = (0..n).map(|i| (format!("d{}/e{}/f{i}.rs", i % 40, i % 30), 100)).collect();
+            let node = repo(&of);
+            let t = std::time::Instant::now();
+            let city = atlas(&node);
+            let laid = t.elapsed();
+            let plain = city.clone();
+            let t = std::time::Instant::now();
+            let plain = plain.named();
+            let sorted = t.elapsed();
+            drop(plain);
+            let label = format!("e{}/f{}.rs", (n / 2) % 30, n / 2);
+            let us = |f: &dyn Fn() -> usize| {
+                let t = std::time::Instant::now();
+                assert_eq!((0..200).map(|_| f()).sum::<usize>(), 200);
+                t.elapsed().as_secs_f64() * 1e6 / 200.
+            };
+            let end = format!("/{label}");
+            let scan = us(&|| city.places.iter().filter(|p| !p.group && p.id.ends_with(&end)).count());
+            let index = us(&|| city.labelled(&label, "app").count());
+            println!(
+                "{n} files: scan {scan:.1} us, index {index:.2} us a lookup; laid out in {laid:.1?}, of it {sorted:.1?} the index"
+            );
+        }
     }
 
     /// A file is as tall as the commits git says touched it, a level each, the newest first in the

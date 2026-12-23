@@ -22,7 +22,7 @@
 {"shot": "answer"}
 {"cmd": "key", "keys": "enter", "as": "user"}
 {"cmd": "key", "keys": "escape", "as": "user"}
-{"cmd": "key", "keys": "V 1 4 j o 1 4 j c", "as": "user"}
+{"cmd": "key", "keys": "g g V 1 3 j o 1 3 j c", "as": "user"}
 {"keys_typed": "checked_add here, so it panics instead of wrapping."}
 {"settle": 500}
 {"shot": "comment"}

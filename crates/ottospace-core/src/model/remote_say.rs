@@ -237,6 +237,7 @@ fn said(why: Refused) -> &'static str {
         Refused::Empty => "no text",
         Refused::Terminal => "its conversation runs in a terminal",
         Refused::NoAgent => "its agent cannot start here",
+        Refused::NoWorktree => "its new worktree cannot be made",
         Refused::Stopping => "its agent is stopping",
         Refused::Full => "its queue is full",
         Refused::Done => "the task is done",

@@ -59,8 +59,6 @@ fn write(ev: &str, us: f64, fields: Value) {
 }
 
 /// A line the page traced (`ottospace-trace:<json>`), with when the app heard it.
-// Heard by Chromium's side alone (`--features web`).
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn page(json: &str) {
     let Ok(Value::Object(mut fields)) = serde_json::from_str::<Value>(json) else { return };
     let ev = fields.remove("ev").and_then(|ev| ev.as_str().map(str::to_string)).unwrap_or_default();
