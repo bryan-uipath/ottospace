@@ -26857,11 +26857,11 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
 }
 
-/// A comment under a line since deleted (no edit moves one yet) opens no inset, and the view still
-/// tells where it is; the line back, so is the inset.
+/// A comment on the last line goes up with it as lines above are deleted; that line deleted too, it
+/// is outdated on the last there is. The view still tells how far it goes.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
+fn a_viewers_comment_at_the_end_goes_with_its_line() {
     let dir = support::temp(&format!("ottospace-e2e-insets-end-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("lib.rs");
@@ -26879,14 +26879,21 @@ fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
     editor_rest(&otto);
     let most = |o: &Otto| view(&o.drawn(), 2)["most"].as_u64().unwrap_or(0);
     let before = most(&otto);
-    // It is under the 60th line: two over it gone, 58 are left.
+    let on = |o: &Otto, row: u32, outdated: bool, most_is: u64| {
+        o.wait_for(&format!("the comment on row {row}"), |o| {
+            let drawn = o.drawn();
+            let c = &drawn["state"]["diff_comments"][0];
+            let there = c["rows"] == json!([row, row]) && c["outdated"] == outdated && inset(o);
+            (there && most(o) == most_is).then_some(())
+        });
+    };
+    // Two lines over the 60th gone, then it.
     otto.user_key("up up up shift-down shift-down backspace");
-    otto.wait_for("no inset past the end", |o| (!inset(o)).then_some(()));
-    // The view tells how far it goes only once it agrees with the model.
-    otto.wait_for("two lines and its two rows fewer", |o| (most(o) + 4 == before).then_some(()));
-    otto.user_key("cmd-up down enter enter enter");
-    otto.wait_for("the inset back", |o| inset(o).then_some(()));
-    otto.wait_for("a line more to scroll", |o| (most(o) == before + 1).then_some(()));
+    on(&otto, 57, false, before - 2);
+    otto.user_key("cmd-down shift-up backspace");
+    on(&otto, 56, true, before - 3);
+    otto.user_key("cmd-z cmd-z");
+    on(&otto, 59, false, before);
 }
 
 /// An inset opens and closes on a spring: frames while it moves, none at rest, the caret under it
@@ -27001,6 +27008,22 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
     otto.user_click(centre(&look(&otto)["viewers"]["2"]["tray"]["undo"]));
     assert_eq!(thread(&look(&otto), "said"), 6);
+    // A line put in above it: it goes down with its own, saved or not; undone, back up.
+    let at_rows = |o: &Otto, row: u32| {
+        let state = o.wait_for("the comment on its line, its inset with it", |o| {
+            let s = look(o);
+            (thread(&s, "rows") == json!([row, row]) && view(&s, 2)["insets"][0]["after"] == row).then_some(s)
+        });
+        assert_eq!(thread(&state, "outdated"), false);
+    };
+    otto.user_key("escape g g shift-o n e w escape");
+    at_rows(&otto, 4);
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |o| (view(&look(o), 2)["dirty"].is_null()).then_some(()));
+    at_rows(&otto, 4);
+    // `O` and its words are a step each.
+    otto.user_key("cmd-z cmd-z");
+    at_rows(&otto, 3);
     // The terminal beside has the keys: a click on the thread takes them.
     otto.call(json!({"cmd": "focus", "pane": 1}));
     let inset = view(&look(&otto), 2)["insets"][0]["after"].as_f64().unwrap();

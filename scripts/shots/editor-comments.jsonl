@@ -1,5 +1,5 @@
 # Comment threads in an editable file (`editor`, `editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field;
-# one of the user's alone; one sent and answered, in focus; then one folded to its chip. Made-up code.
+# one of the user's alone; one sent and answered, in focus; then one folded to its chip; then lines typed above them all. Made-up code.
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
 {"until":"state.viewers.2.most","exists":true}
@@ -27,3 +27,10 @@
 {"cmd":"key","keys":"] n z a","as":"user"}
 {"settle":600}
 {"shot":"folded"}
+{"cmd":"key","keys":"z a escape g g shift-o","as":"user"}
+{"keys_typed":"//! Two lines more above the comments:"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"keys_typed":"//! each goes down with its own."}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":600}
+{"shot":"moved"}

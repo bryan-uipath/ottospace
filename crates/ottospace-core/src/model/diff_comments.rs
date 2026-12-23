@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::spaces::Owner;
 use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
+use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::marks::MarkInput;
 use crate::talk::Subject;
@@ -109,6 +110,11 @@ pub fn anchor(quote: &[String], rows: &[String], was: [u32; 2]) -> Option<[u32; 
     }
     let found = (0..=rows.len().saturating_sub(n)).filter(|i| at(*i)).min_by_key(|i| i.abs_diff(start));
     found.map(|i| [i as u32, (i + n - 1) as u32])
+}
+
+/// A row as a comment quotes it: at most a comment's length.
+fn quoted(row: &str) -> String {
+    row.chars().take(MAX_COMMENT).collect()
 }
 
 /// What a diff is from, as the agent reads it.
@@ -330,7 +336,7 @@ impl Model {
         // At most a row each, of at most a comment's length: never more of the file than it shows.
         let fits = quote.len() as u64 == u64::from(rows[1] - rows[0]) + 1;
         if writing && picked && fits {
-            let quote = quote.into_iter().map(|row| row.chars().take(MAX_COMMENT).collect()).collect();
+            let quote = quote.iter().map(|row| quoted(row)).collect();
             self.comment_quote = Some(Quote { pane, rows, quote, lines });
         }
     }
@@ -347,6 +353,63 @@ impl Model {
                 None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
             }
+        }
+    }
+
+    /// `file` edited: its comments go with their lines, quoting them as they are now. One whose lines
+    /// were all taken out is outdated; undo puts each back as it was.
+    pub(super) fn comments_moved(&mut self, file: &str, splices: &[Splice]) {
+        let panes = self.viewers.iter().filter(|(_, view)| view.file.as_deref() == Some(file) && !view.diff);
+        let ids: Vec<u32> = panes.flat_map(|(pane, _)| self.viewer_comments(*pane)).map(|c| c.id).collect();
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        let (buffer, before, step) = (&doc.buffer, doc.step, doc.buffer.top());
+        doc.step = step;
+        let lines = super::editing::counted(buffer);
+        let quoted = |[a, b]: [u32; 2]| -> Vec<String> { (a..=b).map(|n| quoted(buffer.line(n as usize))).collect() };
+        for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
+            let was = (c.rows, c.outdated);
+            if let Some((rows, outdated)) = doc.marks.get(&(step, c.id)).copied().filter(|_| step != before) {
+                (c.rows, c.outdated) = (rows, outdated);
+                if !outdated && !c.quote.is_empty() {
+                    c.quote = quoted(rows);
+                }
+            } else {
+                let (moved, touched) = moved_rows(splices, c.rows);
+                if touched && step != before {
+                    doc.marks.insert((before, c.id), was);
+                }
+                // Given way with other lines (their text taken): where it is in what came.
+                let found = |[a, b]: [u32; 2]| {
+                    let rows: Vec<String> = quoted([a, b]);
+                    let at = anchor(&c.quote, &rows, c.rows.map(|row| row.saturating_sub(a)))?;
+                    Some(at.map(|row| row + a))
+                };
+                let moved = moved.or_else(|row| match splices {
+                    [one] if !c.outdated && !c.quote.is_empty() => found(one.lines()).ok_or(row),
+                    _ => Err(row),
+                });
+                match moved.map(|[a, b]| [a, b.min(lines.saturating_sub(1))]) {
+                    Ok([a, b]) if a <= b => {
+                        c.rows = [a, b];
+                        match splices {
+                            _ if !touched || c.outdated || c.quote.is_empty() => {}
+                            // Typing in it: that line alone, however many it is on.
+                            [one] if one.level() && c.quote.len() as u32 == b - a + 1 => {
+                                let [from, to] = one.lines();
+                                for n in from.max(a)..=to.min(b) {
+                                    c.quote[(n - a) as usize] = quoted([n, n]).remove(0);
+                                }
+                            }
+                            _ => c.quote = quoted([a, b]),
+                        }
+                    }
+                    Ok([row, _]) | Err(row) => {
+                        let row = row.min(lines.saturating_sub(1));
+                        (c.rows, c.outdated) = ([row, row], true);
+                    }
+                }
+            }
+            c.lines = Some(c.rows.map(|row| row + 1));
         }
     }
 

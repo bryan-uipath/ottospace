@@ -4,6 +4,7 @@
 //! the disk; an unsaved one never reloads or overwrites: its foot asks. Design:
 //! `docs/ai/editor/plan.md`.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -57,12 +58,18 @@ pub(crate) struct Doc {
     saving: Option<(u64, u64)>,
     /// Why every pane on it asks: the file and its unsaved text disagree.
     pub(super) conflict: Option<Conflict>,
+    /// The undo step its text is at, and where each comment an edit changed was at the step before
+    /// (its rows, `outdated`), by step and comment: undo and redo put it back there.
+    pub(super) step: u64,
+    pub(super) marks: BTreeMap<(u64, u32), ([u32; 2], bool)>,
 }
 
 impl Doc {
     pub(crate) fn new(text: &str, stamp: Stamp) -> Self {
         let buffer = Buffer::new(text);
         Doc {
+            step: buffer.top(),
+            marks: BTreeMap::new(),
             buffer,
             run: Run::Alone,
             after: None,
@@ -82,7 +89,7 @@ impl Doc {
 
 /// Lines as the viewer counts them (`Read::Shown`): a last one with no break counts, an empty
 /// text has none.
-fn counted(buffer: &Buffer) -> u32 {
+pub(super) fn counted(buffer: &Buffer) -> u32 {
     let text = buffer.text();
     let lines = buffer.lines() - usize::from(text.is_empty() || text.ends_with('\n'));
     lines.min(u32::MAX as usize) as u32
@@ -318,6 +325,8 @@ impl Model {
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         let splices = doc.buffer.take_splices();
+        self.comments_moved(&file, &splices);
+        let Some(doc) = self.buffers.get(&file) else { return };
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
             recounted(view, buffer);
@@ -554,9 +563,9 @@ mod tests {
         (m, id)
     }
 
-    fn read_text(m: &mut Model, id: PaneId, text: &str, stamp: Stamp) {
+    fn read_text(m: &mut Model, id: PaneId, text: &str, stamp: Stamp) -> Vec<Effect> {
         let read = Action::ViewerText { pane: id, path: PATH.into(), file: PATH.into(), text: Arc::from(text), stamp };
-        m.update(read.sent_by(Origin::System));
+        m.update(read.sent_by(Origin::System))
     }
 
     fn text(m: &Model, id: PaneId) -> String {
@@ -960,6 +969,67 @@ mod tests {
         assert_ne!(first, second);
         saved(&mut m, b, first, Saved::Written { stamp: Some([3, 0, 0]) });
         assert!(m.viewer(b).is_some_and(|v| v.dirty), "cleaned by an older save");
+    }
+
+    #[test]
+    fn a_comment_goes_with_its_lines_and_comes_back_with_undo() {
+        let (mut m, a) = opened("one\ntwo\nthree\nfour\n");
+        let edit = |m: &mut Model, over, text: &str| m.viewer_replace(a, over, text, &mut Vec::new());
+        m.update(Action::ViewerComment { pane: a, line: 2 });
+        let quote = |rows, quote: &[&str]| Action::DiffCommentQuote {
+            pane: a,
+            rows,
+            quote: quote.iter().map(|row| row.to_string()).collect(),
+            lines: Some(rows.map(|row| row + 1)),
+        };
+        m.update(quote([2, 2], &["three"]).sent_by(Origin::System));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        let on = |m: &Model| {
+            let c = &m.diff_comments[0];
+            (c.rows, c.lines, c.quote.join("|"), c.outdated)
+        };
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        edit(&mut m, 0..0, "zero\n");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "three".into(), false));
+        // Changed, it is quoted as it is now.
+        edit(&mut m, 13..18, "THREE");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), false));
+        // Taken out: outdated where it was, said with its words; undone, it is back.
+        edit(&mut m, 13..19, "");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), true));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), false));
+        keys(&mut m, &["cmd-z", "cmd-z"]);
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        // Taken out with the line above, or by its text and then its break: undone, it is back.
+        edit(&mut m, 4..14, "");
+        assert_eq!(on(&m), ([1, 1], Some([2, 2]), "three".into(), true));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        keys(&mut m, &["cmd-shift-z"]);
+        assert!(on(&m).3, "redone, gone again");
+        keys(&mut m, &["cmd-z"]);
+        edit(&mut m, 8..13, "");
+        edit(&mut m, 7..8, "");
+        assert!(on(&m).3);
+        keys(&mut m, &["cmd-z", "cmd-z"]);
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        // The last lines gone, it is on the last there is, where it still shows.
+        edit(&mut m, 8..19, "");
+        assert_eq!((on(&m).0, on(&m).3, m.drawn_comments(a).len()), ([1, 1], true, 1));
+        keys(&mut m, &["cmd-z"]);
+        // The whole text another's (Take theirs): on its line there, never on all of it.
+        edit(&mut m, 0..19, "zero\none\ntwo\nthree\n");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "three".into(), false));
+        keys(&mut m, &["cmd-z"]);
+        edit(&mut m, 0..19, "other\n");
+        assert_eq!(on(&m), ([0, 0], Some([1, 1]), "three".into(), true));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        // Changed on disk, its text read after its rows: looked for once that is in.
+        let effects = read_text(&mut m, a, "new\none\ntwo\nthree\nfour\n", Some([2, 0, 0]));
+        assert_eq!(effects.last(), Some(&Effect::CommentsAnchor { pane: a }));
     }
 
     #[test]

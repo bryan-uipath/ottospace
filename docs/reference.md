@@ -1432,7 +1432,8 @@ says so.
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
-  box, sent once its task is added) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
+  box, sent once its task is added) and **×** (discards them; **Undo** brings them back for a few seconds). Each moves with its
+  lines as you edit (its lines all deleted: `outdated`, until undone). A reload finds each
   again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones are
   a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
   box they are its draft, and in `compose` as any box text is.
