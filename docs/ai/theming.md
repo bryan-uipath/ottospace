@@ -1,7 +1,7 @@
 # Theming: colour themes, from VS Code's
 
-Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Dark comes first,
-decided; five decisions wait for Bryan (last section).
+Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Its six
+decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
 supported later. This note is colour themes alone: no extension code runs, no icon themes, no fonts.
@@ -371,19 +371,17 @@ side after 2. `docs/ai/ui.md` gains the token table with slice 2, and the rule "
 for its role"; its "filled cyan" and "cyan is the primary's alone" become the accent. The weekly audit's UX pass then has a rule to check against, and the literal count does
 part of its work.
 
-## Decisions for Bryan
+## Decided by Bryan, 2026-12-23
 
-1. **May a theme change what colours mean?** Needs you, running, done, errors, task identity,
-   modes. *Recommended: no.* A theme sets grounds, text, lines, accent, code and terminal. Amber stays
-   "needs you" in every theme.
-2. **Dark first, or light with it?** Decided by Bryan, 2026-12-23: *dark first* (slices 1 to 7), light after.
-3. **Which themes to bundle?** *Recommended: few.* Ours as the default, Dark Modern and Dracula; GitHub
-   Light Default with slice 9. The rest come from installed VS Code.
-4. **Contrast or the author's colours?** *Recommended: contrast*, for UI words, at 4.5:1; code and the 16
-   terminal colours as the author chose, but for the least contrast in light terminals. Solarized's UI
-   text then differs from VS Code's.
-5. **Read installed VS Code extensions' folders?** *Recommended: yes*, read-only, `package.json`,
-   `package.nls.json` and theme files alone, only when you open the list or have chosen one.
-6. **The theme of your VS Code, followed by itself?** (`workbench.colorTheme` in its settings.)
-   *Recommended: no.* It reads another app's settings and changes ottospace when you did not ask.
-   Color Theme… can mark the one you use there, later.
+1. **A theme may not change what colours mean**: needs you, running, done, errors, task identity, modes.
+   It sets grounds, text, lines, accent, code and terminal. Amber stays "needs you" in every theme.
+2. **Dark first** (slices 1 to 7), light after.
+3. **Few bundled**: ours as the default, Dark Modern and Dracula; GitHub Light Default with slice 9. The
+   rest come from installed VS Code.
+4. **Contrast over the author's colours** for UI words, at 4.5:1. Code and the 16 terminal colours stay as
+   the author chose, but for the least contrast in light terminals. Solarized's UI text then differs from
+   VS Code's.
+5. **Installed VS Code extensions' folders are read**, read-only: `package.json`, `package.nls.json` and
+   theme files alone, only when the list is opened or one of theirs is chosen.
+6. **The theme of the person's VS Code is not followed by itself**: that reads another app's settings and
+   changes ottospace unasked. Color Theme… can mark the one used there, later.
