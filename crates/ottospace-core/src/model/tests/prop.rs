@@ -9175,6 +9175,7 @@ impl Run {
                                 Action::RepoRemove { .. }
                                     | Action::QuitConfirm
                                     | Action::TaskAwait { .. }
+                                    | Action::LocalForget { .. }
                                     | Action::RowMenuChoose { .. }
                             ))
                             || answered
