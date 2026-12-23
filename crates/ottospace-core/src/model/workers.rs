@@ -17,7 +17,7 @@ impl Model {
     }
 
     /// A worker's, or the user's, action on the list or a task's machine.
-    pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::WorkerPaired { worker } => self.add_worker(worker),
             Action::WorkersRestore { workers, jobs } => {

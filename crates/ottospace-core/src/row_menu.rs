@@ -955,6 +955,7 @@ impl Model {
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
+            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }
     }
