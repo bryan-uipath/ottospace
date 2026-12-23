@@ -706,7 +706,9 @@ impl Gen<'_> {
                     summary: text,
                 },
                 2 => Said::Note { text },
-                3 if self.rng.coin() => Said::Peer { name: crate::transcript::Text::new("s-1"), text },
+                3 if self.rng.coin() => {
+                    Said::Peer { name: crate::transcript::Text::new("s-1"), text, msg: Some("m-1".into()) }
+                }
                 3 => Said::DeniedBy { tool, by: crate::transcript::By::Settings },
                 4 => Said::ModelFallback { from: None, to: "m-2".into() },
                 // Its mode as Claude reports it: one asks nothing.
@@ -1859,6 +1861,11 @@ const MAKERS: &[Make] = &[
         use crate::model::call_rows::{Go, Opened};
         if g.rng.one_in(3) {
             return Action::CallGo { go: Go::Task(g.rng.below(6) as _) };
+        }
+        if g.rng.one_in(3) {
+            let (runner, id) = g.session();
+            let found = g.rng.coin().then(|| Found { runner: runner.clone(), id: id.clone(), ..g.found() });
+            return Action::CallGo { go: Go::Session { runner, id, found: found.map(Box::new) } };
         }
         if g.rng.one_in(3) {
             return Action::CallGo { go: Go::Setting { key: "opacity".into(), value: "0.8".into() } };
@@ -10750,7 +10757,9 @@ fn event_code(event: &Said) -> String {
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
-        Said::Peer { name, text: t } => format!("Said::Peer {{ name: {}, text: {} }}", text(name), text(t)),
+        Said::Peer { name, text: t, msg } => {
+            format!("Said::Peer {{ name: {}, text: {}, msg: {msg:?}.map(Into::into) }}", text(name), text(t))
+        }
         Said::UserText { text: t, images } => {
             let images: Vec<String> = images
                 .iter()
@@ -15939,4 +15948,20 @@ fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
             "{case}"
         );
     }
+}
+
+/// Seed 283: a snooze's Undo was still offered once its call's last member exited, which reports on the task.
+#[test]
+fn a_calls_end_takes_back_the_offer_to_undo() {
+    let mut run = Run::default();
+    let (_, setup) = CALLS.iter().find(|(name, _)| *name == "apart").unwrap();
+    for make in setup.iter() {
+        let action = make(&run.m);
+        run.step(action.sent_by(Origin::User)).unwrap();
+    }
+    run.step(Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System)).unwrap();
+    run.step(Action::RowSnooze { id: 1, until: 1 }.sent_by(Origin::User)).unwrap();
+    assert!(run.m.undo_offer.is_some());
+    run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
+    assert_eq!(run.m.undo_offer, None);
 }

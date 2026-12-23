@@ -356,7 +356,13 @@
     const d = el("div", "amsg"), ic = icon("robot", "ic"), b = el("div", "amsg-b"), h = el("div", "amsg-h");
     ic.style.color = r.colour;
     d.appendChild(ic);
-    h.appendChild(el("span", "amsg-w", r.who));
+    const who = h.appendChild(el("span", "amsg-w"));
+    // Who it is from or to: a click opens that conversation.
+    if (r.goes) {
+      const to = ctl(el("span", "amsg-to", r.who + " →"), "chat-row:" + key + ":" + r.id);
+      to.dataset.row = r.id; to.title = "Open this conversation";
+      who.appendChild(to);
+    } else who.textContent = r.who;
     if (r.status) h.appendChild(el("span", "amsg-s", r.status));
     b.appendChild(h);
     if (r.reply) b.appendChild(el("div", "amsg-h", r.reply));
@@ -2043,7 +2049,7 @@
       post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
-    const r = e.target.closest(".call[data-row]");
+    const r = e.target.closest(".call[data-row], .amsg-to[data-row]");
     if (r && !getSelection().toString()) {
       if (e.target.closest(".file")) { post({ t: "call_file", id: +r.dataset.row }); return; }
       const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;

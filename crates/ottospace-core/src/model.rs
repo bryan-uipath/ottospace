@@ -1451,7 +1451,7 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
-    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    /// The user's click on a call's row or a message's heading that leads somewhere (`call_rows::Go`).
     CallGo {
         go: call_rows::Go,
     },
@@ -9149,6 +9149,9 @@ impl Model {
         self.settle_asleep();
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
+        // A call that ended reports on its task: no move of it is left to offer back (seed 283).
+        let undo = self.tasks.can_undo();
+        self.undo_offer = self.undo_offer.filter(|offer| undo || offer.moved == Moved::MarkRemoved);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -26064,7 +26067,7 @@ mod tests {
         assert_eq!(m.list_rows()[1], ListRow::Session("claude".into(), "busy".into()));
     }
 
-    fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
+    pub(crate) fn session(runner: &str, id: &str, cwd: &str, active: bool, at: u64) -> Found {
         let (runner, id, cwd, repo) = (runner.to_string(), id.to_string(), cwd.to_string(), cwd.to_string());
         let (station, label, title, model, held) = (None, None, None, None, false);
         let (started, last_activity) = (None, Some(at));
