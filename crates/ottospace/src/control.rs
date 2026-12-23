@@ -340,6 +340,13 @@ pub enum Request {
         #[serde(default)]
         scope: Option<String>,
     },
+    /// An answer in the thread of a comment the user sent the live task named by the caller's pass:
+    /// `comment` its number in the message (`[comment 12]`). The reply is `{"ok":true}`; its words
+    /// are never in the state. Only the user closes a comment.
+    CommentReply {
+        comment: u32,
+        text: String,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.

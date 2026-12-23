@@ -27468,6 +27468,59 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
 }
 
+/// A comment sent to a task's agent goes with its number; the agent's `comment_reply`, by its pass
+/// alone, is an answer in its thread, its words never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_answers_a_comment_in_its_thread() {
+    // Its first turn ended: a message is given at once.
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("comment-reply", &fixtures, &[("FAKE_SAY_PASS", "1")]);
+    let settings = root.join("home/settings.json");
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["editor"] = json!({"vim": true});
+    std::fs::write(&settings, set.to_string()).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "editor".into()));
+    env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
+    let otto = launch_env("comment-reply", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
+    let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
+    let file = root.join("repos/app/lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let state = otto.call(json!({"cmd": "open_file", "path": file}));
+    let panes = state["state"]["panes"].as_array().unwrap();
+    let pane = panes.iter().find(|pane| pane["kind"]["type"] == "file").unwrap()["id"].as_u64().unwrap();
+    viewer_read(&otto, pane, 60);
+    otto.user_click(at(otto.bounds(&[pane])[0], 0.05, 0.9));
+    otto.user_key("g g 3 j g m w h y enter");
+    let reply = |comment: u32, pass: &str| {
+        let line = json!({"cmd": "comment_reply", "comment": comment, "text": "it fits - SECRET", "pass": pass});
+        otto.raw(&line.to_string())
+    };
+    assert!(reply(1, &pass)["error"].as_str().is_some_and(|why| why.contains("no open comment")), "not sent yet");
+    otto.user_key("cmd-enter");
+    otto.wait_for("the agent told", |_| read("stdin").filter(|said| said.contains("[comment 1]")));
+    let dead = "0".repeat(32);
+    for (comment, pass) in [(1, dead.as_str()), (9, pass.as_str())] {
+        assert_ne!(reply(comment, pass)["ok"], true);
+    }
+    assert_eq!(reply(1, &pass), json!({"ok": true}));
+    let drawn = otto.user_key("g g ] n");
+    let thread = &drawn["state"]["diff_comments"][0];
+    assert_eq!((&thread["said"], &thread["sent"], &thread["agents"]), (&json!(2), &json!(2), &json!([1])), "{thread}");
+    assert!(!drawn["state"]["diff_comments"].to_string().contains("SECRET"));
+    // Closed by the user, it takes no more.
+    otto.user_key("x");
+    assert!(reply(1, &pass)["error"].is_string());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]

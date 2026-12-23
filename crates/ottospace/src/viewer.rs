@@ -27,7 +27,6 @@ use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
-use ottospace_core::model::pr_comments::Remote;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::review;
@@ -2702,9 +2701,14 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     };
     let focus = model.focused_thread(id).map(|c| c.id);
     let writes = |id: u32| model.diff_comments.iter().find(|c| c.id == id).is_none_or(|c| model.writes(c));
-    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, by: Option<&Remote>| {
-        // Who wrote each: the user, or a pull request's by their logins.
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, on: Option<&DiffComment>| {
+        let by = on.and_then(|c| c.github.as_ref());
+        let agents = on.map_or(&[][..], |c| &c.agents);
+        // Who wrote each: the user, their agent, or a pull request's by their logins.
         let who = |n: usize| -> SharedString {
+            if agents.contains(&n) {
+                return AGENT.into();
+            }
             let Some(by) = by else { return "You".into() };
             match by.by.get(n) {
                 Some(by) => by.clone().unwrap_or("ghost".into()).into(),
@@ -2713,7 +2717,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
             }
         };
         let widest = (0..said.len())
-            .filter(|_| by.is_some())
+            .filter(|n| by.is_some() || agents.contains(n))
             .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
         let names = widest.fold(WHO, f32::max).min(NAMES);
         // After who wrote them; in a narrow pane, from the bracket on.
@@ -2732,7 +2736,11 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         };
         for (n, words) in said.iter().enumerate() {
             // With no room for names, another's are before their words.
-            let words = &if by.is_some() && !named { format!("{}: {words}", who(n)) } else { words.clone() };
+            let words = &if (by.is_some() || !agents.is_empty()) && !named {
+                format!("{}: {words}", who(n))
+            } else {
+                words.clone()
+            };
             let said_by = named.then(|| who(n));
             // The first words' first line leaves who sees it its room; the lines under it are whole.
             let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
@@ -2777,7 +2785,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c)), colour(to), c.github.as_ref())
+        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c)), colour(to), Some(c))
     });
     threads.chain(new).collect()
 }
@@ -2826,6 +2834,7 @@ impl Label {
                 _ => "",
             },
             Audience::Agent if c.waits() => "draft",
+            Audience::Agent if c.answered_by_agent() => "answered",
             Audience::Agent => "sent",
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
@@ -2849,10 +2858,13 @@ impl Label {
     }
 }
 
+/// The agent, as a thread names it.
+const AGENT: &str = "Agent";
+
 /// Who `to` is, `pr` the pull request it would be.
 fn named(to: Audience, pr: Option<u32>) -> SharedString {
     match to {
-        Audience::Agent => "Agent".into(),
+        Audience::Agent => AGENT.into(),
         Audience::Me => "Only me".into(),
         Audience::Pr => pr.map_or("GitHub".into(), |n| format!("PR #{n}").into()),
     }
@@ -2976,7 +2988,10 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
         let words = placed(said.at[0], part.y).w(px(said.at[1])).text_color(rgb(theme::TEXT));
         [
-            part.who.clone().map(|by| who.w(px(said.at[0] - SIDE - text - 6.)).truncate().child(by)),
+            part.who.clone().map(|by| {
+                let who = if by == AGENT { who.text_color(rgb(colour(Audience::Agent))) } else { who };
+                who.w(px(said.at[0] - SIDE - text - 6.)).truncate().child(by)
+            }),
             Some(words.child(part.words.clone())),
         ]
     });

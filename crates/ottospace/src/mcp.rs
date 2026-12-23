@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 46] = [
+const TOOLS: [Tool; 47] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -347,6 +347,12 @@ const TOOLS: [Tool; 46] = [
         ],
     },
     Tool {
+        name: "comment_reply",
+        about: "Answer a review comment the user sent you, in its thread: what you did, or your question.",
+        cmd: Some("comment_reply"),
+        args: &[("comment", "integer", "N of [comment N]", true), ("text", "string", "max 4000 chars", true)],
+    },
+    Tool {
         name: "task_evidence",
         about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
@@ -509,7 +515,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
