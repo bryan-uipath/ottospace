@@ -411,9 +411,11 @@ fn the_forward_button_goes_forward_again() {
     let (made, pane) = (selected(&made), made["focus"].clone());
     assert!(made.is_some());
     // Nothing forward: it stays, and the sidebar keeps the keyboard.
+    // Its place read first: `control` goes through sneak mode, which takes the sidebar's keyboard.
+    let forward = at(otto.control("top:forward"), 0.5, 0.5);
     let side = otto.user_key("cmd-alt-left")["focus"].clone();
     assert_ne!(side, pane);
-    let dead = click("top:forward");
+    let dead = otto.user_click(forward);
     assert_eq!((selected(&dead), &dead["focus"]), (made, &side));
     assert_eq!(selected(&click("top:back")), None, "back to Home");
     assert_eq!(selected(&click("top:forward")), made, "forward again");
