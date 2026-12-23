@@ -301,6 +301,12 @@ impl Policy {
         }
     }
 
+    /// Whether this is `was` with folders added and nothing else changed.
+    pub fn only_adds(&self, was: &Policy) -> bool {
+        let rest = Policy { folders: was.folders.clone(), rev: was.rev, ..self.clone() };
+        rest == *was && was.folders.iter().all(|f| self.folders.contains(f))
+    }
+
     /// Whether this policy may be in force on `host`, the worker's own files in `data`.
     fn check(&self, host: Host, data: &str) -> Result<(), Why> {
         // Unknown, the worker's folder can't be kept out: nothing is granted.
@@ -786,5 +792,17 @@ mod tests {
                 assert_eq!(p, before);
             }
         }
+    }
+
+    #[test]
+    fn folders_added_are_told_from_any_other_change() {
+        let folder =
+            |alias: &str| Folder { alias: alias.into(), path: format!("/w/{alias}"), write: true, bypass: false };
+        let was = Policy { folders: vec![folder("app")], rev: 3, ..Policy::default() };
+        let more = Policy { folders: vec![folder("app"), folder("new")], rev: 4, ..was.clone() };
+        assert!(more.only_adds(&was) && !was.only_adds(&more));
+        assert!(!Policy { shell: Shell::Off, ..more.clone() }.only_adds(&was));
+        let less = Folder { write: false, ..folder("app") };
+        assert!(!Policy { folders: vec![less, folder("new")], ..more }.only_adds(&was));
     }
 }

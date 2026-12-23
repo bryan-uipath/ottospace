@@ -303,6 +303,7 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         let splices = doc.buffer.take_splices();
@@ -316,7 +317,7 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
-            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
+            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }

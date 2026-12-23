@@ -998,6 +998,7 @@ impl Workspace {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
                 hosts::News::Signed(host, ask, signed) => Action::HostSigned { host, ask, signed },
+                hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
                     // Given up meanwhile (the flag off, its settings changed): no pin is kept.
@@ -1275,6 +1276,7 @@ impl Workspace {
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
+            "cloning": h.cloning.as_ref().and_then(|id| h.find(id)).map(|a| &a.name),
             "failed": h.failed.as_ref().map(|(_, why)| why),
         })
     }

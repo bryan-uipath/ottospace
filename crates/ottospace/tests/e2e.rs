@@ -18093,9 +18093,9 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     let got =
         |path: &str| seen.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, c)| c.clone()).collect::<Vec<_>>();
     otto.wait_for("the page's first load", |_| (!got("/x/").is_empty()).then_some(()));
-    // ⋯, then its one item.
+    // ⋯, then its last item, under the two of DevTools.
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let dialog = |o: &Otto| o.call(json!({"cmd": "state"}))["cookie_import"].clone();
     let listed = otto.wait_for("Chrome listed", |o| (dialog(o)["stage"] == "picking").then(|| dialog(o)));
     assert_eq!(
@@ -18154,7 +18154,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
     let otto = launch_env("cookie-import-lite", &env);
     let page = click_with(&otto, printed_link(&otto), &["cmd"], true)["state"]["focused"].as_u64().unwrap();
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let dialog = otto.wait_for("the refusal", |o| {
         let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
         (dialog["stage"] == "picking").then_some(dialog)
@@ -23376,6 +23376,8 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         });
         let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
         let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
+        let use_rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["uses"].as_u64();
+        let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
         let clicked = otto.raw(&json!({"cmd": "web_click", "pane": page, "ref": button, "pass": pass}).to_string());
         assert_eq!(clicked["ok"], true, "{clicked}");
@@ -23406,6 +23408,9 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         assert_eq!((&words["to"], &words["target"]), (&json!("header"), &Value::Null), "{words}");
         let header = rect(&otto.call(json!({"cmd": "state"}))["headers"][page.to_string()]);
         assert!((words["cursor"][1].as_f64().unwrap() - (header[1] + header[3] / 2.)).abs() < 1.5, "{words}");
+        // The click and the typing joined the last read's row (`transcript::uses`).
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(use_rows(&otto), read, "one row for a run of uses");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -26705,6 +26710,116 @@ fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]
     (otto, lines)
 }
 
+/// A comment opens an inset under its line (`Viewer::insets`): the lines under it show lower, a
+/// click there takes the line drawn there, one in the inset moves nothing; deleted, it closes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    // Each line 8 bytes, its break too.
+    let lines: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, lines).unwrap();
+    let (otto, [x, y, w, _]) = editor_viewer("insets", &file, 60, true);
+    let line = |reply: &Value| view(reply, 2)["cursor"].as_u64().map(|at| at / 8);
+    let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
+    let row = |n: f64| [x + w / 2., y + (n + 0.5) * 18.];
+    otto.user_click(row(1.));
+    assert_eq!(line(&otto.drawn()), Some(1));
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y - S E C R E T enter");
+    let reply = otto.wait_for("the inset", |o| {
+        let drawn = o.drawn();
+        view(&drawn, 2)["insets"].is_array().then_some(drawn)
+    });
+    assert_eq!(view(&reply, 2)["insets"], json!([{"id": 1, "after": 1, "rows": 2}]));
+    assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
+    // Rows 2 and 3 are the inset; row 5 is line 3.
+    otto.user_click(row(5.));
+    let reply = otto.drawn();
+    assert_eq!(line(&reply), Some(3));
+    let caret = rect(&reply["viewers"]["2"]["caret_rect"]);
+    assert!((caret[1] - (y + 5. * 18.)).abs() < 1., "the caret at {caret:?}, its row from {}", y + 90.);
+    otto.user_click(row(2.));
+    assert_eq!(line(&otto.drawn()), Some(3), "a click in the inset");
+    // Over it by a key: line 1 is row 1.
+    let reply = otto.user_key("up up");
+    assert_eq!(line(&reply), Some(1));
+    // Its words taken out, it closes.
+    otto.user_click(plus(&otto));
+    otto.user_key("cmd-a backspace enter");
+    otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+}
+
+/// A comment under a line since deleted (no edit moves one yet) opens no inset, and the view still
+/// tells where it is; the line back, so is the inset.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-end-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let (otto, _) = editor_viewer("insets-end", &file, 60, true);
+    otto.user_key("cmd-down up");
+    let plus = otto.wait_for("the last line's +", |o| {
+        let plus = o.drawn()["viewers"]["2"]["plus_rect"].clone();
+        plus.is_array().then_some(plus)
+    });
+    otto.user_click(centre(&plus));
+    otto.user_key("e n d enter");
+    let inset = |o: &Otto| view(&o.drawn(), 2)["insets"].is_array();
+    otto.wait_for("the inset", |o| inset(o).then_some(()));
+    editor_rest(&otto);
+    let most = |o: &Otto| view(&o.drawn(), 2)["most"].as_u64().unwrap_or(0);
+    let before = most(&otto);
+    // It is under the 60th line: two over it gone, 58 are left.
+    otto.user_key("up up up shift-down shift-down backspace");
+    otto.wait_for("no inset past the end", |o| (!inset(o)).then_some(()));
+    // The view tells how far it goes only once it agrees with the model.
+    otto.wait_for("two lines and its two rows fewer", |o| (most(o) + 4 == before).then_some(()));
+    otto.user_key("cmd-up down enter enter enter");
+    otto.wait_for("the inset back", |o| inset(o).then_some(()));
+    otto.wait_for("a line more to scroll", |o| (most(o) == before + 1).then_some(()));
+}
+
+/// An inset opens and closes on a spring: frames while it moves, none at rest, the caret under it
+/// landing on its line's row.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_inset_eases_open_and_shut_then_rests() {
+    let dir = support::temp(&format!("ottospace-e2e-insets-ease-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let (otto, [x, y, w, _]) = editor_viewer("insets-ease", &file, 60, false);
+    let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
+    let caret = |o: &Otto| rect(&caret_shows(o, "the caret")["viewers"]["2"]["caret_rect"])[1];
+    otto.user_click([x + w / 2., y + 1.5 * 18.]);
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y");
+    let start = editor_rest(&otto);
+    otto.user_key("enter");
+    otto.wait_for("the inset", |o| view(&o.drawn(), 2)["insets"].is_array().then_some(()));
+    let opened = editor_rest(&otto);
+    assert!(opened - start >= 5, "opened in {} frames", opened - start);
+    // Line 2 is under it, two rows lower.
+    otto.user_key("down");
+    let under = caret(&otto);
+    assert!((under - (y + 4. * 18.)).abs() < 1., "under the inset at {under}");
+    otto.user_key("up");
+    otto.user_click(plus(&otto));
+    let start = editor_rest(&otto);
+    otto.user_key("cmd-a backspace enter");
+    otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
+    let closed = editor_rest(&otto);
+    assert!(closed - start >= 5, "closed in {} frames", closed - start);
+    otto.user_key("down");
+    let back = caret(&otto);
+    assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
+}
+
 fn editor_frames(o: &Otto) -> u64 {
     o.call(json!({"cmd": "state"}))["counts"]["editor_frames"].as_u64().unwrap_or(0)
 }
@@ -26827,6 +26942,37 @@ fn same_goal_restores_follow() {
     assert!(!rect_inside(away, lines), "the wheel took the caret out of sight: {away:?}");
     assert_eq!(view(&otto.user_key("cmd-down"), 2)["cursor"], text.len());
     caret_shows(&otto, "cmd-down again");
+}
+
+/// Scrolled past its caret (`editor`), a glow at the edge says which way it is, over its column;
+/// the caret stays, and the next key brings it back with no glow.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_caret_scrolled_out_of_sight_glows_at_its_edge() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-glow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("glow.rs");
+    std::fs::write(&file, numbered(600, false)).unwrap();
+    let (otto, lines) = editor_viewer("editor-glow", &file, 600, false);
+    let middle = [lines[0] + lines[2] / 2., lines[1] + lines[3] / 2.];
+    let glow = |otto: &Otto| otto.drawn()["viewers"]["2"]["caret_glow_rect"].clone();
+    let wheel = |dy: i32| {
+        otto.call(json!({"cmd": "mouse", "action": "wheel", "x": middle[0], "y": middle[1], "dx": 0, "dy": dy, "precise": true, "as": "user"}));
+        editor_rest(&otto);
+    };
+    for (key, away, edge) in [("cmd-up", -600, lines[1]), ("cmd-down", 600, lines[1] + lines[3])] {
+        let cursor = view(&otto.user_key(key), 2)["cursor"].clone();
+        let shown = caret_shows(&otto, key);
+        assert_eq!(shown["viewers"]["2"]["caret_glow_rect"], Value::Null, "{key}: the caret shows");
+        wheel(away);
+        let at = rect(&glow(&otto));
+        assert!((at[1] - edge).abs() <= 2., "{key}: {at:?} at {edge}");
+        let caret = rect(&shown["viewers"]["2"]["caret_rect"]);
+        assert!((at[0] + at[2] / 2. - caret[0] - caret[2] / 2.).abs() <= 1., "{key}: {at:?} over {caret:?}");
+        assert_eq!(view(&otto.drawn(), 2)["cursor"], cursor, "{key}: the caret stays");
+        otto.user_key("left");
+        assert_eq!(caret_shows(&otto, "back")["viewers"]["2"]["caret_glow_rect"], Value::Null, "{key}");
+    }
 }
 
 /// ⌘↓ and ⌘↑ in quick turns (`editor`): each reply has the latest place, the motion never
@@ -27776,6 +27922,31 @@ fn cmd_alt_i_opens_a_pages_devtools_once() {
     assert_eq!(otto.user_key("cmd-alt-i")["state"]["focused"].as_u64(), Some(page));
     let reply = otto.user_key("cmd-alt-i");
     assert_eq!((reply["state"]["focused"].as_u64(), tools(&reply).len()), (Some(open), 1));
+}
+
+/// A web pane's ⋯ opens its page's DevTools: its first item right of it, its second below.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_web_panes_dots_open_its_devtools_right_or_below() {
+    let otto = Otto::launch("web-tools-dots");
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = otto.user_key("e x a m p l e . c o m enter")["state"]["focused"].as_u64().unwrap();
+    for (item, name) in [(0, "devtools_right"), (1, "devtools_below")] {
+        // The ⋯ of a page another pane has the focus from.
+        otto.call(json!({"cmd": "focus", "pane": 1}));
+        let reply = otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
+        assert_eq!(reply["row_menu"]["items"][item]["item"], name, "{reply}");
+        let reply = otto.user_click(at(otto.control(&format!("row-menu:{item}")), 0.5, 0.5));
+        let open = reply["state"]["focused"].as_u64().unwrap();
+        let panes = reply["state"]["panes"].as_array().unwrap();
+        let kind = &panes.iter().find(|p| p["id"] == open).unwrap()["kind"];
+        assert_eq!(kind, &json!({"type": "web_tools", "of": page}), "{name}");
+        let [at, tools] = otto.bounds(&[page, open])[..] else { panic!() };
+        let (right, below) = (tools[0] > at[0], tools[1] > at[1]);
+        assert_eq!((right, below), (item == 0, item == 1), "{name}: {at:?} {tools:?}");
+        otto.call(json!({"cmd": "close", "pane": open}));
+    }
 }
 
 /// A new window of a hosted app never splits its pane by itself: it floats, and the app pane's
@@ -32547,6 +32718,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // Signed in; `missing/…` is not on GitHub.
+    script(
+        "bin/gh",
+        r#"[ "$1" = auth ] && exit 0
+echo "$1 $2 $3" >> "$D/gh"
+case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
+exec mkdir "$4/.git"
+"#,
+    );
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
     script(
         "bin/systemctl",
@@ -32625,6 +32805,44 @@ echo $! > "$D/run"
     otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
     // The terminal had taken the keyboard, and the sidebar gone with it.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    // A repository cloned there: named by the user, shared at once.
+    let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
+    otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
+    let machines = || {
+        // Asked for as it shows, it closes.
+        if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "machines" {
+            otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+        }
+    };
+    let clone = |keys: &str| {
+        machines();
+        // Where it rests, the sidebar's slide over: the same twice running.
+        let button = otto.wait_for("Clone…", |o| {
+            let was = o.control_opt("host-clone:0")?;
+            std::thread::sleep(Duration::from_millis(100));
+            (o.control_opt("host-clone:0")? == was).then_some(was)
+        });
+        otto.user_click(at(button, 0.5, 0.5));
+        otto.user_key(keys);
+        assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
+        otto.user_key("enter");
+        assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
+    };
+    clone("m i s s i n g / x");
+    let why = otto.wait_for("why not", |o| hosts(o)["failed"].as_str().map(String::from));
+    assert_eq!(why, "Not cloned: Not found on GitHub, or not yours to read: missing/x");
+    clone("o c t o / h e l l o");
+    otto.wait_for("the repository shared", |o| {
+        let machines = o.call(json!({"cmd": "machines"}));
+        (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
+    });
+    otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["failed"], Value::Null);
+    let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
+    assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
+    assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
+    machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());

@@ -244,6 +244,15 @@ pub enum Row {
         id: u64,
         notice: Notice,
     },
+    /// A run of the task's uses of an app pane, as ottospace served them (`transcript::uses`).
+    Uses {
+        id: u64,
+        app: String,
+        pane: crate::model::PaneId,
+        /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
+        steps: Vec<(String, bool)>,
+        refused: Option<String>,
+    },
     /// A call denied without asking.
     Denied {
         id: u64,
@@ -443,12 +452,24 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
         _ => false,
     };
-    let all: Vec<&Item> = t.items().filter(mine).collect();
+    let all = transcript::drawn(t.items().filter(mine).collect());
     // A sub-agent's view: its calls as rows (its own `Agent` call is not here, so none groups).
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
+    let uses = transcript::uses(&all);
     let mut rows = Vec::new();
     let mut n = 0;
     while n < all.len() {
+        if let Some(run) = uses.iter().find(|run| run.items.start == n) {
+            rows.push(Row::Uses {
+                id: all[n].id,
+                app: run.app.clone(),
+                pane: run.pane,
+                steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
+                refused: run.refused.clone(),
+            });
+            n = run.items.end;
+            continue;
+        }
         if let Some(group) = groups.iter().find(|group| group.items.start == n) {
             let count = |state| group.calls.iter().filter(|call| **call == state).count();
             // As the native head: no time while a call runs and the glyphs are still.
@@ -2878,6 +2899,7 @@ mod tests {
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
                 Row::Notice { .. } => "notice",
+                Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
                 Row::Answer { .. } => "answer",
             })
@@ -2920,6 +2942,23 @@ mod tests {
         let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
         assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
         assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
+    }
+
+    /// A task's uses of a pane in a row are one row of the page, by its first one's id.
+    #[test]
+    fn a_run_of_uses_of_a_pane_is_one_row() {
+        use crate::agent_mode::AppUse;
+        let mut t = transcript();
+        for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
+            let used = Notice::AppUsed { what, app: crate::agent_mode::WEB_PAGE.into(), pane: 3, refused: None };
+            t.app_used(used, "used", false, 1);
+        }
+        let first = t.items().nth_back(2).map(|item| item.id);
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert_eq!(kinds(&view), ["say", "group", "say", "call", "uses"]);
+        let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
+        assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
+        assert_eq!(Some(*id), first);
     }
 
     #[test]
