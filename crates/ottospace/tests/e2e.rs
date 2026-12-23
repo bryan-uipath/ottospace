@@ -21259,10 +21259,10 @@ fn a_tasks_first_message_shows_what_it_was_filed_with() {
     otto.call(json!({"cmd": "capture_start"}));
     pictured(&otto);
     otto.user_key("enter");
-    otto.user_key("f i x space i t space > a p p space");
-    otto.user_key("cmd-shift-enter");
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.start_task(1);
+    otto.user_key("f i x space i t");
+    // ↵ files it and starts its agent, in the home folder.
+    let filed = otto.user_key("enter");
+    assert_eq!(filed["state"]["capture"], Value::Null, "filed: {filed}");
     let thumb = otto.wait_for("its capture under the first message", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
         let entries = chat["transcript"]["entries"].as_array()?;
@@ -21273,8 +21273,8 @@ fn a_tasks_first_message_shows_what_it_was_filed_with() {
     });
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("annotated.png"), "its file's name: {state}");
-    otto.user_click(at(thumb.1, 0.5, 0.5));
-    otto.wait_for("it is shown big", |o| o.control_opt("quick-look:picture"));
+    let shown = otto.user_click(at(thumb.1, 0.5, 0.5));
+    assert_eq!(shown["state"]["quick_look"], json!({"at": 0, "of": 1}));
 }
 
 /// ottospace's shared folder: made at start, private, a new file kept. A reply's
