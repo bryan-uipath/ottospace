@@ -119,7 +119,7 @@ the call began, so another's note does not reach it.
 3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done.
 4. The board and cross-talk. Before it ships: replay five finished tasks, apart alone against apart plus
    cross-talk, judged blind. No difference: stop at 3.
-5. The board drawn as itself, native and page.
+5. The board drawn as itself.
 6. Notes, Finish now, resume after a restart.
 7. A call in a running conversation.
 8. The board beside a wide pane.

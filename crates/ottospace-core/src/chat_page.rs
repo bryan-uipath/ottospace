@@ -199,14 +199,14 @@ fn row_act(view: &View, of: &str, id: u64, act: &str) -> Option<RowAct> {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Row {
-    /// The user's message, and the images it carried (the shell sends their pictures, never
-    /// their names).
+    /// The user's message, and the images it carried or its task was filed with (`pictures`; the
+    /// shell sends their pictures, never their names).
     You {
         id: u64,
         born: u64,
         text: String,
         #[serde(skip)]
-        images: Vec<crate::tasks::Pasted>,
+        images: Vec<Picture>,
     },
     /// The agent's prose, markdown: the shell parses it as the native drawer does.
     Say {
@@ -576,7 +576,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
     let id = item.id;
     Some(match &item.entry {
         Entry::User { text, images } => {
-            Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
+            Row::You { id, born: item.born, text: clean(text.text()), images: pasted(images) }
         }
         Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
@@ -1376,6 +1376,43 @@ fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> Messag
     let who = from_session(name.text());
     let colour = format!("#{:06x}", crate::theme::identity(None));
     MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None }
+}
+
+/// A picture under a message's words: one it carried, or a capture its task was filed with (💬, ✎,
+/// a bug report), a file in the task's materials folder. e.g. `7-k3f9a2c41b7d`, 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picture {
+    Pasted(crate::tasks::Pasted),
+    Captured { dir: String, n: u32 },
+}
+
+fn pasted(images: &[crate::tasks::Pasted]) -> Vec<Picture> {
+    images.iter().cloned().map(Picture::Pasted).collect()
+}
+
+/// The captures task `subject` was filed with, and the item of `t` they are drawn under: its first
+/// message, as its start sent it (the user's line) or as its session file has it (`agents::prompt`,
+/// naming the brief). Never a later one: a task handed over is sent its line again.
+pub fn captured(
+    m: &crate::model::Model,
+    subject: &crate::talk::Subject,
+    t: &Transcript,
+) -> Option<(u64, Vec<Picture>)> {
+    let task = m.tasks.get(subject.task()?).filter(|task| !task.materials.is_empty())?;
+    let line = crate::transcript::Text::new(task.line.as_deref().unwrap_or(&task.title));
+    let brief = format!("/{}/brief.md", task.materials_dir()?);
+    let first = t.items().find(|item| {
+        let Entry::User { text, .. } = &item.entry else { return false };
+        text.text() == line.text() || (text.text().starts_with("Task: ") && text.text().contains(&brief))
+    })?;
+    let files = task.materials.iter().filter_map(|file| crate::tasks::material_file(task.id, file));
+    Some((first.id, files.map(|(dir, n)| Picture::Captured { dir: dir.into(), n }).collect()))
+}
+
+/// The pictures `item`'s row shows: its own, then the task's captures if they are its (`captured`).
+pub fn pictures(item: &Item, captured: Option<&(u64, Vec<Picture>)>) -> Vec<Picture> {
+    let captures = captured.filter(|(at, _)| *at == item.id).into_iter().flat_map(|(_, captures)| captures.clone());
+    pasted(item.entry.images()).into_iter().chain(captures).collect()
 }
 
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
@@ -2923,12 +2960,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
+                // picture alike, `chat-picture:…`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
                 let place = |rest: &str| -> Option<(u64, String)> {
                     let (id, last) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     Some((id.parse().ok()?, last.to_string()))
                 };
-                if let Some(rest) = name.strip_prefix("chat-code-copy:") {
+                if let Some(rest) = name.strip_prefix("chat-code-copy:").or_else(|| name.strip_prefix("chat-picture:"))
+                {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
                 }
@@ -3225,7 +3264,7 @@ mod tests {
         let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
         t.send_with("look", vec![image.clone()], 1);
         let view = view(&t, &look(&|_| false, &|_| false));
-        assert!(matches!(&view.rows[..], [Row::You { images, .. }] if *images == [image.clone()]));
+        assert!(matches!(&view.rows[..], [Row::You { images, .. }] if *images == [Picture::Pasted(image.clone())]));
         assert!(!serde_json::to_string(&view.rows[0]).unwrap_or_default().contains(image.id()));
         // Its click names it by place: one past its images is none.
         let id = t.items().map(|item| item.id).next().unwrap_or_default();
@@ -3237,6 +3276,38 @@ mod tests {
         let rects = |name: String| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
         assert!(matches!(ask(&rects(format!("chat-image:1:{id}:0")), &view, "1"), Ok(Ask::Controls(_))));
         assert!(ask(&rects(format!("chat-image:1:{id}:1")), &view, "1").is_err());
+    }
+
+    /// A task filed from a capture shows it under its first message alone: as sent, and as read back
+    /// from its session file, where the message names its brief. A later message that names the
+    /// brief, or the line sent again at a handover, has none.
+    #[test]
+    fn a_tasks_captures_are_under_its_first_message() {
+        let mut m = crate::model::Model::default();
+        m.update(crate::model::Action::TaskAdd {
+            title: "simplify it".into(),
+            priority: 3,
+            state: crate::tasks::State::Running,
+            tab: None,
+            assign: Default::default(),
+        });
+        let id = m.tasks.all().next().expect("filed").id;
+        let subject = crate::talk::Subject::Task(id);
+        let dir = format!("{id}-k3f9a2c41b7d");
+        let brief = format!("/m/{dir}/brief.md");
+        let asked = crate::agents::prompt("simplify it", None, Some(&brief), &[]);
+        let again = format!("read {brief} again");
+        let shown = |m: &crate::model::Model, said: &[&str]| {
+            let mut t = Transcript::default();
+            said.iter().for_each(|said| t.send_with(said, vec![], 1));
+            let captured = captured(m, &subject, &t);
+            t.items().map(|item| pictures(item, captured.as_ref()).len()).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&m, &["simplify it"]), [0], "nothing was captured");
+        m.tasks.attach(id, vec![format!("{dir}/1.json"), format!("{dir}/2.json")]);
+        assert_eq!(shown(&m, &["simplify it", &again, "simplify it"]), [2, 0, 0]);
+        assert_eq!(shown(&m, &[&asked, &again]), [2, 0]);
+        assert_eq!(shown(&m, &[&again]), [0]);
     }
 
     /// A task's uses of a pane in a row are one row of the page, by its first one's id.
@@ -3630,17 +3701,25 @@ mod tests {
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
-        for name in [format!("chat-copy:1:{say}"), format!("chat-copy-md:1:{say}"), format!("chat-code-copy:1:{say}:0")]
-        {
+        for name in [
+            format!("chat-copy:1:{say}"),
+            format!("chat-copy-md:1:{say}"),
+            format!("chat-code-copy:1:{say}:0"),
+            format!("chat-picture:1:{say}:0"),
+        ] {
             assert!(matches!(rects(&closed, name.clone()), Ok(Ask::Controls(_))), "{name}");
         }
         assert!(matches!(rects(&open, format!("chat-io-copy:1:{lone}:in")), Ok(Ask::Controls(_))));
         // A call's part's only while drawn: open, and it has it.
         assert!(rects(&closed, format!("chat-io-copy:1:{lone}:in")).is_err());
         assert!(rects(&open, format!("chat-io-copy:1:{lone}:out")).is_err());
-        for name in
-            [format!("chat-copy:1:{lone}"), format!("chat-io-copy:1:{say}:in"), format!("chat-io-copy:1:{lone}:x")]
-        {
+        for name in [
+            format!("chat-copy:1:{lone}"),
+            format!("chat-picture:1:{lone}:0"),
+            format!("chat-picture:1:{say}:x"),
+            format!("chat-io-copy:1:{say}:in"),
+            format!("chat-io-copy:1:{lone}:x"),
+        ] {
             assert!(rects(&open, name.clone()).is_err(), "{name}");
         }
     }

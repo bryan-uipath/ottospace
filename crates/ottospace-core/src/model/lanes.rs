@@ -331,13 +331,13 @@ impl Model {
 
     /// The board on `subject`'s own tab, and whether it is open: by itself until the mediator has
     /// answered; `toggled`: the user's click on it.
-    pub fn board_on_show(&self, subject: &Subject, toggled: bool) -> Option<(bool, Board)> {
+    fn board_on_show(&self, subject: &Subject, toggled: bool) -> Option<(bool, Board)> {
         let (_, call) = self.call_of(subject)?;
         Some(((call.phase != Phase::Over) != toggled, self.call_board(subject.task()?)?))
     }
 
     /// Not started is not paused in a call: its members work, or this one never came up.
-    pub fn lane_unpaused(&self, subject: &Subject) -> bool {
+    fn lane_unpaused(&self, subject: &Subject) -> bool {
         self.call_of(subject).is_some_and(|(host, call)| subject.task() != Some(host) || call.phase.waits())
     }
 

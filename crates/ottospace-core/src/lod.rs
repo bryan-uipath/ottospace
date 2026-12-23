@@ -609,6 +609,7 @@ mod tests {
             added: 1,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let changes = vec![
@@ -646,6 +647,7 @@ mod tests {
             added: 1,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let changes = vec![
@@ -718,6 +720,7 @@ mod tests {
             added: 0,
             removed: 9,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs"), gone("solo/old.rs")];

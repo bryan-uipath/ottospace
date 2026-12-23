@@ -453,6 +453,8 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
+            1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
                 let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
                 keys.push("@made-up".into());
@@ -617,9 +619,10 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(3) {
+        match self.rng.below(4) {
             0 => Ask::Connect(self.host_id()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
         }
     }
@@ -2063,7 +2066,6 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
-    |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
     |_| Action::MachinesPair,
@@ -2501,9 +2503,11 @@ const MAKERS: &[Make] = &[
         let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
+    |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
-        let read = match g.rng.below(9) {
+        let read = match g.rng.below(11) {
             0 => Read::Missing,
             1 => Read::TooLarge { bytes: 6_000_000 },
             2 => Read::NotFile,
@@ -2511,6 +2515,10 @@ const MAKERS: &[Make] = &[
             4 => Read::Picture { width: 640, height: 480, frames: 1 + g.rng.below(3) as u32, bytes: 1000 },
             5 => Read::TooManyPixels { width: 9000, height: 9000, frames: 1 },
             6 => Read::Broken,
+            7 | 8 => {
+                let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
+                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
+            }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
         let path = g.file_path();
@@ -2687,6 +2695,7 @@ const MAKERS: &[Make] = &[
                 added: g.rng.below(50) as u32,
                 removed: g.rng.below(50) as u32,
                 commits: 0,
+                seen: String::new(),
                 binary: g.rng.one_in(6),
             })
             .collect();
@@ -2697,6 +2706,8 @@ const MAKERS: &[Make] = &[
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ReviewDone { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ChangesDone { row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
     |g| {
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
@@ -2795,6 +2806,7 @@ const MAKERS: &[Make] = &[
                 status: statuses[g.rng.below(statuses.len())],
                 from: g.rng.coin().then(|| paths[g.rng.below(paths.len())].to_string()),
                 conflict: g.rng.coin(),
+                seen: if g.rng.coin() { "1".into() } else { String::new() },
             })
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
@@ -5611,6 +5623,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
@@ -6708,6 +6721,15 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // The conversations with a pane in the tab on show, also behind another in its stack; and what is drawn.
+        let paned = |m: &Model, subject: &Subject| m.talk_pane(subject).is_some();
+        let talks_paned: Vec<Subject> = (m.panes.iter())
+            .filter_map(|pane| match &pane.kind {
+                Kind::Conversation { subject } if paned(m, subject) => Some(subject.clone()),
+                _ => None,
+            })
+            .collect();
+        let laid_before = (m.layout.clone(), m.focused);
         // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
         let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
         let moved_proposals: Vec<(TaskId, Routed)> =
@@ -7588,8 +7610,12 @@ impl Run {
                     | Action::RemoteRoutines
             )
         {
+            // A put-away task keeps its pane: brought back, its conversation is the space's again, nothing drawn anew.
+            let back = talk_before.is_none()
+                && (m.layout.clone(), m.focused) == laid_before
+                && m.talk.as_ref().is_some_and(|talk| !talk.keys && (!talk.open || talks_paned.contains(&talk.task)));
             ensure!(
-                m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
+                (m.talk == talk_before || back) && tab_now == tab_before && tabs_now == tabs_before,
                 "{origin:?}'s {action:?} changed the view"
             );
         }
@@ -8157,7 +8183,8 @@ impl Run {
                     )
                 }
                 Effect::WorkerForget(worker) => {
-                    let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
+                    let removed =
+                        matches!(action, Action::HostDo { ask: crate::hosts::Ask::Remove(w) } if w == *worker);
                     // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
                     let ended = matches!(
                         action,
@@ -8469,6 +8496,9 @@ impl Run {
                 }
                 Effect::DiffAgain { pane } => {
                     ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} reads {pane} again, no diff");
+                }
+                Effect::DiffFolded { pane, .. } => {
+                    ensure!(m.viewer(*pane).is_some_and(|v| v.diff), "{action:?} folds {pane}, no diff");
                 }
                 Effect::ViewFile { pane } => {
                     let file = m.pane(*pane).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
@@ -8832,11 +8862,17 @@ impl Run {
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or Ask's message to it: the user's own words, or ↵ on the dispatcher's proposal.
                     let device = device || asks(task);
-                    // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or its queue's next, a device's that waited for the start, now it has started, or
+                    // for the turn, now it is over.
                     // Or the user's message that waited on the start (`Chat::queued`).
-                    let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && (task.task().is_some_and(|id| queued_before.contains(&id))
-                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
+                    let queued = task.task().is_some_and(|id| queued_before.contains(&id));
+                    let held = match &action {
+                        Action::AgentStarted { task: t, .. } if t == task => {
+                            queued || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some())
+                        }
+                        Action::AgentEvents { task: t, .. } if t == task => queued,
+                        _ => false,
+                    };
                     // Or `continue`, the user's Resume after a limit, come due on ottospace's own clock.
                     let resumed = origin == Origin::System
                         && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
@@ -9302,6 +9338,7 @@ impl Run {
                                     | Action::QuitConfirm
                                     | Action::TaskAwait { .. }
                                     | Action::RowMenuChoose { .. }
+                                    | Action::LocalForget { .. }
                             ))
                             || answered
                             || cloned
@@ -10955,6 +10992,29 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
+#[test]
+fn seed_123_a_remote_message_to_a_held_task_leaves_the_view_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::RemoteMessage { task: 1, text: "rebase it".into() }.sent_by(Origin::Remote(
+            crate::model::remote::Grants { read: true, answer: true, start: true, control: false },
+        )),
+    ])
+    .unwrap();
+}
 
 /// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
 /// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).
@@ -14842,6 +14902,45 @@ fn a_devices_message_may_wait_on_the_read_its_tasks_resume_needs() {
         )
         .sent_by(Origin::System),
         Action::RemoteMessage { task: 55, text: "rebase it".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Seed 209: a device's message queued while a turn runs goes once it is over.
+#[test]
+fn seed_209_a_devices_queued_message_goes_at_the_turns_end() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 2, text: "go on".into() }.sent_by(Origin::Remote(crate::model::remote::Grants {
+            read: true,
+            answer: true,
+            start: true,
+            control: true,
+        })),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![Said::TurnFinished { outcome: Outcome::Interrupted }],
+            at: 1,
+        }
+        .sent_by(Origin::System),
     ])
     .unwrap();
 }
