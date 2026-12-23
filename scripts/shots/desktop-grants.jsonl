@@ -7,7 +7,7 @@
 {"until":"row_menu.items","len":2}
 {"shot":"apps"}
 {"click":"row-menu:1"}
-{"settle":500}
+{"until":"row_menu.items","len":3}
 {"shot":"levels"}
 {"click":"row-menu:1"}
 {"until":"status_bar.apps.granted","is":1}
