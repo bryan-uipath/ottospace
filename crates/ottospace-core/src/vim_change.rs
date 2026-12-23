@@ -29,19 +29,6 @@ impl Changes {
     pub fn sizes(&self) -> (usize, usize) {
         self.edits.iter().fold((0, 0), |(new, old), (over, text)| (new + text.len(), old + over.len()))
     }
-
-    /// As one edit: many small ones would each move the text after them.
-    pub fn merged(self, buffer: &Buffer) -> Self {
-        let (Some((first, _)), Some((last, _))) = (self.edits.first(), self.edits.last()) else { return self };
-        let (over, mut at) = (first.start..last.end, first.start);
-        let mut text = String::new();
-        for (range, new) in &self.edits {
-            text.push_str(&buffer.text()[at..range.start]);
-            text.push_str(new);
-            at = range.end;
-        }
-        Changes { edits: vec![(over, text)], caret: self.caret }
-    }
 }
 
 /// `small` with the caret at `at`, `count` times, or over Visual's `selected`. `None`: not here.
@@ -111,7 +98,7 @@ fn toggled(c: char) -> char {
 /// before a `)` or an empty line, or after a blank.
 fn join(buffer: &Buffer, line: usize, count: usize) -> Option<Changes> {
     let last = last_line(buffer);
-    if line >= last || (count == 2 && line + 1 > last) {
+    if line >= last {
         return None;
     }
     let to = (line + count - 1).min(last);
@@ -133,23 +120,29 @@ fn join(buffer: &Buffer, line: usize, count: usize) -> Option<Changes> {
     Some(changes)
 }
 
-/// Lines `from` to `to` an indent further right, or left, `times` times; an empty one is left.
-pub fn shift(buffer: &Buffer, from: usize, to: usize, right: bool, times: usize) -> Changes {
+/// Lines `from` to `to` an indent further right, or left, `times` times; an empty one is left. No
+/// edits if the text would be over `most` bytes.
+pub fn shift(buffer: &Buffer, from: usize, to: usize, right: bool, times: usize, most: usize) -> Changes {
     let unit = caret::indent(buffer);
     // A tab counts as one indent; spaces, as many as the file's.
     let width = if unit == "\t" { 4 } else { unit.len() };
-    let mut edits = Vec::new();
+    let first = buffer.line_start(from) + blanks(buffer.line(from));
+    let grown = (from..=to).filter(|line| right && !buffer.line(*line).is_empty()).count() * unit.len() * times;
+    if grown > most.saturating_sub(buffer.text().len()) {
+        return Changes { edits: Vec::new(), caret: first };
+    }
+    let (mut edits, indent) = (Vec::new(), if right { unit.repeat(times) } else { String::new() });
     for line in from..=to {
         let (start, text) = (buffer.line_start(line), buffer.line(line));
         if right && !text.is_empty() {
-            edits.push((start..start, unit.repeat(times)));
+            edits.push((start..start, indent.clone()));
         }
-        let mut gone = 0;
+        let (mut gone, all) = (0, blanks(text));
         for _ in 0..if right { 0 } else { times } {
             let rest = &text[gone..];
             let spaces = rest.bytes().take(width).take_while(|c| *c == b' ').count();
             gone += if rest.starts_with('\t') { 1 } else { spaces };
-            if gone == blanks(text) {
+            if gone == all {
                 break;
             }
         }
@@ -159,6 +152,5 @@ pub fn shift(buffer: &Buffer, from: usize, to: usize, right: bool, times: usize)
     }
     let grown = edits.first().filter(|(over, _)| over.start == buffer.line_start(from));
     let grown = grown.map_or((0, 0), |(over, text)| (text.len(), over.len()));
-    let caret = buffer.line_start(from) + blanks(buffer.line(from)) + grown.0 - grown.1;
-    Changes { edits, caret }
+    Changes { edits, caret: first + grown.0 - grown.1 }
 }

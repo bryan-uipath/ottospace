@@ -97,6 +97,15 @@ impl Model {
         doc.after = None;
     }
 
+    /// Visual is over in viewer `id`, though an operator found nothing to do: at its start.
+    pub(super) fn vim_visual_ends(&mut self, id: PaneId) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if let (Some(caret), Some(vim)) = (view.caret.as_mut(), view.vim.as_mut().filter(|vim| vim.mode.visual())) {
+            vim.mode = Mode::Normal;
+            *caret = Caret::at(caret.anchor.min(caret.head));
+        }
+    }
+
     /// What vim's `command` does in viewer `id`.
     pub(super) fn vim_do(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
         let Some((view, doc)) = self.view_doc(id) else { return };
@@ -255,7 +264,11 @@ impl Model {
         if matches!(op, Op::Right | Op::Left) {
             let [from, to] = Caret::span(region.range.start, region.range.end, None).lines(buffer);
             let times = count.filter(|_| matches!(over, Over::Selection { .. })).unwrap_or(1) as usize;
-            let changes = vim_change::shift(buffer, from as usize, to as usize, op == Op::Right, times);
+            let most = crate::viewer::MAX_BYTES as usize;
+            let changes = vim_change::shift(buffer, from as usize, to as usize, op == Op::Right, times, most);
+            if changes.edits.is_empty() {
+                return self.vim_put(id, Caret::at(changes.caret), effects);
+            }
             return self.viewer_changes(id, changes, effects);
         }
         let register = vim_op::taken(buffer, &region);
@@ -825,6 +838,17 @@ mod tests {
             ("|abc\n", "x p .", "ba|ac\n"),
             ("|a\n    b\n", "> > j .", "    a\n        |b\n"),
             ("|a\nb\nc\nd\n    e\n", "V j > j j .", "    a\n    b\n    |c\n    d\n    e\n"),
+            // `3.` over an insert: three times, and so from then on.
+            ("|a\n", "i x y escape 3 .", "xxyxyx|yya\n"),
+            // Nothing to do still ends Visual, at its start.
+            ("a\n|b\nc\n", "V j < x", "a\n|\nc\n"),
+            ("a\n|bc\n", "V J x", "a\n|c\n"),
+            ("|a\n\nb\n", "j v r x j x", "a\n\n|\n"),
+            // `$` in Visual: to the end, however long.
+            ("a|b\nabcdef\n", "v $ d j 0 .", "a\n|\n"),
+            // A count that did nothing is not kept.
+            ("|a b c d e\n", "d w 9 d f z .", "|c d e\n"),
+            ("|abc abc abc\nabc\n", "2 r x j 9 . k w .", "xxc x|xc abc\nabc\n"),
             // A `y` or a motion is no change.
             ("|a b c\n", "d w y y .", "|c\n"),
         ] {
@@ -885,6 +909,83 @@ mod tests {
         keys(&mut m, &[">", "G", "V", "G", "~", "g", "g", "V", "G", "J"]);
         assert!(start.elapsed().as_secs() < 20);
         assert_eq!(m.viewer_buffer(id).map(|b| b.lines()), Some(2));
+    }
+
+    #[test]
+    fn many_lines_at_once_keep_their_comment_and_the_other_panes_caret() {
+        let (mut m, id) = opened(&"a\n".repeat(300), true);
+        keys(&mut m, &["1", "5", "0", "G", "g", "m"]);
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        let on = |m: &Model| m.viewer_comments(id).iter().map(|c| (c.rows, c.outdated)).collect::<Vec<_>>();
+        keys(&mut m, &["escape", "j", ">", "G"]);
+        keys(&mut m, &["g", "g", ">", "G"]);
+        assert_eq!(on(&m), [([149, 149], false)]);
+        // `u`: on the first line it changed; the comment there and back.
+        keys(&mut m, &["G", "u"]);
+        assert_eq!((on(&m), at(&m, id)), (vec![([149, 149], false)], (0, 0)));
+        keys(&mut m, &["G", "ctrl-r"]);
+        assert_eq!((on(&m), at(&m, id).1), (vec![([149, 149], false)], 0));
+    }
+
+    #[test]
+    fn an_indent_or_dot_past_what_a_file_may_be_does_nothing() {
+        let (mut m, id) = opened(&"x\n".repeat(200_000), true);
+        let start = std::time::Instant::now();
+        keys(&mut m, &["V", "G", "9", "9", "9", "9", "9", ">"]);
+        assert_eq!((m.viewer_dirty(id), m.viewer_mode(id), at(&m, id)), (false, Some(Mode::Normal), (0, 0)));
+        keys(&mut m, &["o"]);
+        typed(&mut m, &"y".repeat(1000));
+        keys(&mut m, &["escape", "j"]);
+        let (was, caret) = (text(&m, id), at(&m, id));
+        keys(&mut m, &["9", "9", "9", "9", "9", "."]);
+        assert!(text(&m, id) == was && at(&m, id) == caret);
+        // That count is not kept.
+        keys(&mut m, &["."]);
+        assert_eq!(text(&m, id).len(), was.len() + 1001);
+        keys(&mut m, &["u"]);
+        assert!(text(&m, id) == was);
+        assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn what_dot_types_starts_again_where_the_caret_moved() {
+        let input = |text: &str, over, mark, at| Action::ViewerInput {
+            input: crate::caret::Input::Type { text: text.into(), over, mark },
+            at,
+        };
+        let unmark = Action::ViewerInput { input: crate::caret::Input::Unmark, at: 0 };
+        // An input method's first word after a move; a pause: one step still.
+        let (mut m, id) = opened("abc\n", true);
+        keys(&mut m, &["i"]);
+        m.update(input("one", None, false, 0));
+        keys(&mut m, &["right"]);
+        m.update(input("n", None, true, 0));
+        m.update(input("\u{4f60}", None, true, 0));
+        m.update(unmark.clone());
+        m.update(input("z", None, false, 9000));
+        keys(&mut m, &["escape", "$", "."]);
+        assert_eq!(text(&m, id), "onea\u{4f60}zb\u{4f60}zc\n");
+        keys(&mut m, &["u", "u"]);
+        assert_eq!(text(&m, id), "oneabc\n");
+        // An accent composed over its letter.
+        let (mut m, id) = opened("a b\n", true);
+        keys(&mut m, &["i"]);
+        m.update(input("e", None, false, 0));
+        m.update(input("\u{e9}", Some([0, 1]), true, 0));
+        m.update(unmark);
+        keys(&mut m, &["escape", "$", "."]);
+        assert_eq!(text(&m, id), "\u{e9}a \u{e9}b\n");
+        // A selection cut or deleted while typing is not typed again.
+        for gone in ["cmd-x", "backspace"] {
+            let (mut m, id) = opened("abc d\n", true);
+            keys(&mut m, &["i"]);
+            m.update(input("one", None, false, 0));
+            keys(&mut m, &["shift-right", gone]);
+            m.update(input("2", None, false, 0));
+            keys(&mut m, &["escape", "$", "."]);
+            assert_eq!(text(&m, id), "one2bc 2d\n", "{gone}");
+        }
     }
 
     #[test]

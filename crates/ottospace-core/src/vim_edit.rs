@@ -174,6 +174,11 @@ impl Command {
         }
     }
 
+    /// It takes Visual's selection, and ends it.
+    pub fn takes_visual(&self) -> bool {
+        matches!(self, Command::Operate { .. } | Command::Put { .. } | Command::Small { .. })
+    }
+
     /// `3.`: three in place of the count it had.
     pub fn recount(&mut self, to: Option<u32>) {
         if let (Command::Operate { count, .. } | Command::Put { count, .. } | Command::Small { count, .. }, Some(_)) =

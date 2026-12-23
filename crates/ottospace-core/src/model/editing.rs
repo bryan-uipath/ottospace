@@ -238,9 +238,7 @@ impl Model {
                     Some([a, b]) => a.min(len)..b.min(len),
                     None => caret.marked.clone().unwrap_or_else(|| caret.selection()),
                 };
-                if !mark {
-                    self.vim_typed_over(id, &over, &text);
-                }
+                self.vim_typed_over(id, &over, if mark { "" } else { &text });
                 // A line break typed is a step of its own, as ↵ is.
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 self.change(id, over, &text, run, mark, effects);
@@ -265,8 +263,12 @@ impl Model {
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
     pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
         let selection = self.viewer_selection(id).unwrap_or_default();
-        if matches!(key, EditKey::Delete { .. } | EditKey::Newline | EditKey::Tab) {
-            self.vim_typed(id, Typed::Key(key));
+        match key {
+            // A selection's: not what the key does again.
+            EditKey::Delete { .. } if !selection.is_empty() => self.vim_typing(id),
+            EditKey::Delete { .. } | EditKey::Newline | EditKey::Tab => self.vim_typed(id, Typed::Key(key)),
+            EditKey::Cut => self.vim_typed_ends(),
+            EditKey::Undo | EditKey::Redo | EditKey::Save => {}
         }
         let Some((view, doc)) = self.view_doc(id) else { return };
         let Some(caret) = view.caret.clone() else { return };
@@ -312,6 +314,7 @@ impl Model {
 
     /// Replace `over` in viewer `id`'s text with `text`, one undo step of its own.
     pub(super) fn viewer_replace(&mut self, id: PaneId, over: Range<usize>, text: &str, effects: &mut Vec<Effect>) {
+        self.vim_typed_ends();
         self.change(id, over, text, Run::Alone, false, effects);
     }
 
@@ -322,12 +325,8 @@ impl Model {
         if changes.edits.is_empty() || doc.buffer.text().len() - old + new > crate::viewer::MAX_BYTES as usize {
             return;
         }
-        // Few: each apart, so a comment on their lines stays.
-        let changes = if changes.edits.len() > 100 { changes.merged(&doc.buffer) } else { changes };
         doc.buffer.seal();
-        for (over, text) in changes.edits.into_iter().rev() {
-            doc.buffer.replace(over, &text);
-        }
+        doc.buffer.replace_all(changes.edits);
         doc.buffer.seal();
         (doc.run, doc.after) = (Run::Alone, None);
         self.caret_after(id, Caret::at(changes.caret), effects);
