@@ -5,7 +5,7 @@ The owner, 2026-11-29: a hotkey to dictate "in a terminal, in the new task box, 
 about when it is listening", and for a terminal, a step "to dictate instructions that are then
 translated via an agent to commands". Decided in the same conversation: Right Option as the key;
 an agent CLI translates, its model a setting ("sonnet/haiku", "or gpt luna"); a shell prompt is
-always translated; a spoken "send" is held off. Not built.
+always translated; a spoken "send" is held off. Built: see "As built" below.
 
 ## Rules
 

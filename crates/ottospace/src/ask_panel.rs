@@ -1,4 +1,4 @@
-//! Ask's panel (`ask` flag): what say anything (⌘⌘) hears, the wait for the dispatcher, its line
+//! Ask's panel: what say anything (⌘⌘) hears, the wait for the dispatcher, its line
 //! or proposal. A float panel over any app, on the display with the pointer: it never takes the
 //! brings ottospace forward. Its Esc and ↵ are the window's; from another app it takes the
 //! keyboard while it listens (`AskKeys::hold`), as Spotlight's, and gives it back after; a
@@ -62,7 +62,7 @@ impl AskPanel {
     }
 }
 
-fn test_run() -> bool {
+pub(crate) fn test_run() -> bool {
     std::env::var_os("OTTOSPACE_E2E").is_some()
 }
 

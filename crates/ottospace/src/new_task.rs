@@ -10,7 +10,7 @@ use gpui::{
     Pixels, Point, Window, div, prelude::*, px, rgb,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
-use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
+use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::{Workspace, dialog, new_task_key, ui};
@@ -27,6 +27,7 @@ pub fn tag_color(mark: char) -> u32 {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
         '@' => theme::VISUAL,
+        '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
         _ => theme::TEXT,
@@ -243,7 +244,7 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             // A tag's row says what it is; a picker's needs not (its picker says it).
             .when(self.model.picker_menu().is_none(), |d| {
-                d.child(div().w(px(46.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
+                d.child(div().w(px(54.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
             })
             .child(
                 div().flex().flex_none().max_w(px(180.)).overflow_hidden().text_color(rgb(theme::MUTED)).children(name),
@@ -270,7 +271,7 @@ impl Workspace {
     /// The tags a line may hold, under it: each mark in a small cap, then its word, e.g. [>] repo.
     /// A click types the mark at the cursor, as the user's key would, and its dropdown opens.
     fn tag_caps(&self, cx: &mut Context<Self>) -> Div {
-        let tags = TAG_KEYS.iter().map(|&(key, word)| {
+        let tags = self.model.tag_keys().map(|(key, word)| {
             let mark = key.chars().next().filter(|_| key.chars().count() == 1);
             let id = format!("compose:tag:{key}");
             div()
@@ -309,7 +310,9 @@ impl Workspace {
         // The line's left edge is the content's: the dropdown is pushed right to sit under its tag.
         let indent = place.map_or(px(0.), |(x, field, _)| (x - field.left()).min(field.size.width - px(MENU_WIDTH)));
         let above = place.is_some_and(|(_, field, viewport)| field.bottom() + height + px(90.) > viewport);
-        let list = self.menu_list(menu, cx).left(indent.max(px(0.)));
+        // Never wider than the field; in points: under a percentage max the kept bounds were 5 pt short at first.
+        let width = place.map_or(px(MENU_WIDTH), |(_, field, _)| field.size.width.min(px(MENU_WIDTH)));
+        let list = self.menu_list(menu, cx).w(width).left(indent.max(px(0.)));
         let list = if above { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(list)
     }
@@ -331,7 +334,6 @@ impl Workspace {
         div()
             .absolute()
             .w(px(MENU_WIDTH))
-            .max_w_full()
             .py_1()
             .flex()
             .flex_col()
@@ -449,12 +451,14 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '~'), cx));
+        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '!' | '~'), cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
             '>' => "Repository · type >",
+            '%' => "Machine · type %",
             '~' => "When it starts",
+            '!' => "Effort · type @agent@high",
             _ => "Agent · type @",
         };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
@@ -476,7 +480,7 @@ impl Workspace {
     /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
     /// opens upward: below there may be no room.
     pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
-        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH)).max_w(px(PICKER_WIDTH));
+        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
@@ -520,7 +524,7 @@ impl Workspace {
             )
     }
 
-    /// The project and repository pickers, and where there is a choice, this checkout or a new
+    /// The project and repository pickers, the machine's once a worker is paired, and where there is a choice, this checkout or a new
     /// worktree (⌥⌘N).
     fn pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         // The quick note: its project's alone, × leaves it untagged.
@@ -539,8 +543,7 @@ impl Workspace {
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
         let place = choices.place.unwrap_or_else(|| "no repository".into());
-        let worktree = self.model.compose_worktree().map(|choice| {
-            let label = if choice.new { "new worktree" } else { "this checkout" };
+        let worktree = self.model.compose_where().map(|label| {
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
                 .child(self.controls.mark("pick:worktree"))
                 .on_mouse_down(
@@ -552,7 +555,9 @@ impl Workspace {
                 )
                 .into_any_element()
         });
-        [self.picker('#', project, cx), self.picker('>', place, cx)].into_iter().chain(worktree).collect()
+        let machine = choices.machine.map(|machine| self.picker('%', machine, cx));
+        let place = [self.picker('#', project, cx), self.picker('>', place, cx)];
+        place.into_iter().chain(worktree).chain(machine).collect()
     }
 
     /// The agent's picker, at the edge's right: the default shows from the start; then the clock's
@@ -560,8 +565,9 @@ impl Workspace {
     fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let choices = self.model.compose_choices()?;
         let agent = self.picker('@', choices.agent.to_string(), cx);
+        let effort = choices.effort.map(|effort| self.picker('!', effort, cx));
         let when = choices.when.map(|when| self.picker('~', when, cx));
-        Some(div().flex().items_center().gap_1().child(agent).children(when).into_any_element())
+        Some(div().flex().items_center().gap_1().child(agent).children(effort).children(when).into_any_element())
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
@@ -848,7 +854,7 @@ impl Workspace {
     }
 
     /// The native box: its body lifted off what is under it.
-    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(crate) fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         ui::lifted(div())
             .id("new-task-centred")
             .relative()
@@ -885,7 +891,7 @@ impl Workspace {
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
                 );
-            // From Home or a session's space, or with a new worktree, ↵ makes a workspace: no name to give it yet.
+            // From Home or a session's space, or with a new worktree or workspace, ↵ makes a workspace: no name to give it yet.
             let name = if self.model.compose_joined().is_some() {
                 self.model.space_title(&of)
             } else {

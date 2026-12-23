@@ -175,7 +175,7 @@ fn line(now: i64, offset: i64, event: &str, fields: Value) -> String {
 fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
-        "quit" => &["hosted"],
+        "quit" => &["hosted", "relaunch"],
         // An app's accessibility mode written on: its main window's nodes before and at the watch's end.
         "ax_mode_fill" => &["filled", "before", "after", "ms"],
         // Comment mode's read of the window under the pointer: how many nodes, how long.
@@ -199,6 +199,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "main_stalled" | "main_resumed" => &["ms", "n"],
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
+        // What writing the tasks cost the main thread (`task_times`): each hour, and a slow one.
+        "tasks_stored" => &["calls", "tasks", "ms", "max_ms", "over_100", "saves", "save_ms", "save_max_ms"],
+        "tasks_store_slow" => &["ms", "tasks", "saves", "save_ms", "save_max_ms"],
         "host_failed" | "give_back_failed" => &["window"],
         // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
         "window_move_failed" => &["window", "why"],
@@ -208,6 +211,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // By id alone: never the names or the words.
+        "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
         // An ask's dispatcher: how long, which router, whether it answered; never the words.
@@ -566,7 +571,7 @@ mod tests {
             ("app_open_failed", json!({ "by": "-a" })),
             ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false, "missing": 0 })),
             ("remote_failed", json!({ "error": "AddrInUse" })),
-            ("quit", json!({ "hosted": 1 })),
+            ("quit", json!({ "hosted": 1, "relaunch": false })),
             ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
             (
                 "key",

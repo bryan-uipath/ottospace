@@ -1,0 +1,7 @@
+#!/bin/sh
+# The agents crate's stand-in, its limits made up with resets from now: 5 h on pace, the week per start.
+five=$(date -u -v+135M +%Y-%m-%dT%H:%M:%S+00:00)
+week=$(date -u -v+67H +%Y-%m-%dT%H:%M:%S+00:00)
+[ -s "$FAKE_DIR/starts" ] && used=88 || used=71
+printf '{"type":"control_response","response":{"subtype":"success","request_id":"{%s}","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":38,"resets_at":"%s"},"seven_day":{"utilization":%s,"resets_at":"%s"}}}}}\n' ID "$five" "$used" "$week" >"$FAKE_FIXTURES/usage.jsonl"
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

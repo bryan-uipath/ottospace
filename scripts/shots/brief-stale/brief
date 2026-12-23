@@ -1,0 +1,4 @@
+#!/bin/sh
+# The brief's stand-in.
+cat > /dev/null
+echo '{"status":"Made-up chart legend is fixed; the theme step is not built","next":"If you approve, build the theme step","needs_you":"Approve building the theme step","artifacts":[]}'

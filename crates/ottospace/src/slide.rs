@@ -2,17 +2,16 @@
 //! tooltip only (the owner: shortcuts of small buttons in tooltips).
 
 use gpui::{AnyView, Context, Div, ElementId, MouseButton, Stateful, Window, prelude::*};
-use ottospace_core::Action;
+use ottospace_core::{Action, talk::Subject};
 
 use crate::{Tooltip, Workspace, ui};
 
-/// The arrows: `|←` slides toward the left edge, `→|` toward the right.
-pub(crate) const LEFT: &str = "icons/slide-left.svg";
+/// The arrow `→|`: slides toward the right edge.
 pub(crate) const RIGHT: &str = "icons/slide-right.svg";
 /// The drawer's key, as its tooltip says.
 pub(crate) const DRAWER_KEY: &str = "⌘⇧R";
 /// The drawer pulled out over the panes, `|←`, and back, `|→`; its key.
-const PULL: &str = "icons/slide-left.svg";
+pub(crate) const PULL: &str = "icons/slide-left.svg";
 const PULL_BACK: &str = "icons/pull-back.svg";
 const PULL_KEY: &str = "⌘⌥R";
 
@@ -25,7 +24,7 @@ impl Workspace {
         (icon, key): (&'static str, &'static str),
         tip: &'static str,
     ) -> Stateful<Div> {
-        let tip: gpui::SharedString = if key.is_empty() { tip.into() } else { format!("{tip} · {key}").into() };
+        let tip: gpui::SharedString = format!("{tip} · {key}").into();
         ui::button(ElementId::Name(control.into()), ui::Button::Icon(icon), ui::State::Rest)
             .child(self.controls.mark(control))
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
@@ -34,20 +33,29 @@ impl Workspace {
     }
 
     /// The drawer's →, at the end of its header: collapsed into its rail, as ⌘⇧R does.
-    pub(crate) fn drawer_collapse(&self, control: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn drawer_collapse(&self, control: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
         self.slide_button(control, (RIGHT, DRAWER_KEY), "Collapse into the rail")
             .on_click(cx.listener(|this, _, window, cx| this.drawer_toggle(window, cx)))
     }
 
     /// The drawer's |←, beside its →|: pulled out over the panes, an edge of them left showing; or
     /// back.
-    pub(crate) fn drawer_pull_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn drawer_pull_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (icon, tip) = match self.model.talk_pulled() {
             true => (PULL_BACK, "Back to its width"),
             false => (PULL, "Pull out over the panes"),
         };
         let button = self.slide_button("talk:talk-wide", (icon, PULL_KEY), tip);
         button.on_click(cx.listener(|this, _, window, cx| this.drawer_pull(window, cx)))
+    }
+
+    /// A native header's |← and →|: the drawer's alone, none in a pane, as the page's header
+    /// (`HeadView::drawer`).
+    pub(crate) fn drawer_arrows(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        match self.model.talk_pane(subject) {
+            Some(_) => Vec::new(),
+            None => vec![self.drawer_pull_button(cx), self.drawer_collapse("talk:talk-close", cx)],
+        }
     }
 
     /// ⌘⌥R or the drawer's |←, as whoever acts: a client's is refused.

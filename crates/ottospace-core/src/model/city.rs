@@ -192,24 +192,34 @@ pub enum CameraStep {
         view: View,
         trail: Vec<(String, usize)>,
     },
+    /// An agent's request to frame `path` in a city not yet the agents' to guide: an offer on it,
+    /// which the user's `Tour` grants (the shell then plays it) and `Decline` ends.
+    Ask {
+        caller: Caller,
+        path: String,
+        trail: String,
+    },
+    Decline,
     Follow,
     Tracked {
         stamp: u64,
         view: Option<View>,
     },
-    /// Turned round the point looked at, in degrees.
+    /// Turned, in degrees (`View::orbited`).
     Orbit {
         yaw: f32,
         pitch: f32,
     },
     /// The point looked at moved over the plan, in plan units, and the picture slid up by `up`,
-    /// a share of its height.
+    /// a share of its height, as far as the place's picture, framed at `lower` (`Fit::lower`), goes.
     Pan {
         dx: f32,
         dz: f32,
         up: f32,
+        lower: f32,
     },
-    /// Nearer by `factor` (under 1: in), keeping `about` (plan units from the city's middle).
+    /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
+    /// 1: out, back to that middle).
     Zoom {
         factor: f32,
         about: [f32; 2],
@@ -247,9 +257,38 @@ pub(crate) struct Cameras {
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
     grab: Option<Grab>,
-    follow: Option<(At, Option<u64>)>,
+    follow: Option<Follow>,
     tour: Option<Tour>,
+    /// The offer on each city: the first asked for, until the user answers it.
+    asked: BTreeMap<At, Asked>,
+    /// Where the user said not now, and when.
+    declined: BTreeMap<At, u64>,
 }
+
+/// The city that follows a terminal, the terminal last followed (kept while a chat or a viewer has
+/// the keyboard), and where it was when last framed (the shell's stamp).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Follow {
+    at: At,
+    terminal: Option<PaneId>,
+    stamp: Option<u64>,
+}
+
+/// What an agent asked to show (`CameraStep::Ask`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub caller: Caller,
+    pub path: String,
+    pub trail: String,
+}
+
+/// The longest path and trail an agent may ask for, in bytes, and the most files of a trail.
+pub const TOUR_PATH: usize = 1024;
+pub const TOUR_TRAIL: usize = 4096;
+pub const TOUR_STOPS: usize = 8;
+
+/// How long a city makes no new offer once the user said not now, ms.
+const DECLINED: u64 = 10 * 60_000;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Tour {
@@ -454,8 +493,9 @@ impl Model {
         };
         let chats = self.chats.iter().filter_map(|chat| {
             let task = chat.subject.task()?;
+            // Never a call's member: it is on no city, as on no list.
             let works = works(task);
-            works.then(|| Some((task, self.tasks.get(task)?.colour, &chat.transcript)))?
+            works.then(|| Some((task, self.tasks.live(task)?.colour, &chat.transcript)))?
         });
         let chats: Vec<_> = chats.collect();
         let now = self.now;
@@ -511,7 +551,7 @@ impl Model {
         // them shows by it, not twice.
         let mut drawn: Vec<&crate::sessions::Found> = Vec::new();
         let in_terminal = (self.at_work.iter()).filter_map(|s| {
-            let task = self.tasks.adopter(&s.runner, &s.id)?;
+            let task = self.tasks.adopter(&s.runner, &s.id).filter(|task| task.member_of.is_none())?;
             let works = works(task.id);
             let chatted = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live);
             let agent = self.session_agent(s, Who::Task(task.id), task.colour, dir);
@@ -562,7 +602,13 @@ impl Model {
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
             // A session that waits is drawn by its task or itself.
-            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            Some(at) => {
+                // Nor a call's member's.
+                let member = |t: &crate::tasks::Task| t.session.as_ref().is_some_and(|link| link.id == at.id);
+                drawn.iter().chain(&waits).any(|s| s.id == at.id)
+                    || cards.iter().any(|(_, id)| *id == at.id)
+                    || self.tasks.members.iter().any(member)
+            }
             None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
@@ -747,9 +793,17 @@ impl Model {
     /// you has. Each runner and id.
     fn sessions_waiting(&self) -> Vec<(String, String)> {
         let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
-        let tasks = (self.found.iter())
-            .filter(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| self.task_waits(t.id)))
-            .map(|s| (s.runner.clone(), s.id.clone()));
+        // From the few tasks that wait, not every session found: each would search every task, on
+        // each frame a city draws.
+        let tasks = self.tasks.list.iter().filter_map(|t| {
+            if t.group() != Some(crate::tasks::Group::NeedsYou) || self.snoozed(t.id) {
+                return None;
+            }
+            let s = self.task_session(t)?;
+            // Two tasks may name one session: it is the first's.
+            let owner = self.tasks.adopter(&s.runner, &s.id)?;
+            (owner.id == t.id).then(|| (s.runner.clone(), s.id.clone()))
+        });
         cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
@@ -856,20 +910,35 @@ impl Model {
     }
 
     pub fn can_visit(&self, at: At, caller: Caller) -> bool {
-        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.tour(at).is_some() && self.empty_places().contains(&at)
+        self.tour(at).is_some() && self.may_guide(at, caller)
+    }
+
+    /// `caller` may ask to guide the city at `at`: one on show that it reaches.
+    pub fn may_guide(&self, at: At, caller: Caller) -> bool {
+        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.empty_places().contains(&at)
             && self.pane_access(pane, caller).is_ok() && self.dedicated_city(at))
     }
 
-    pub fn following_city(&self) -> Option<At> {
-        self.cameras.follow.map(|(at, _)| at)
+    /// The offer on the city at `at`, while its agent may still guide it.
+    pub fn tour_asked(&self, at: At) -> Option<&Asked> {
+        self.cameras.asked.get(&at).filter(|asked| self.may_guide(at, asked.caller))
     }
 
-    /// Observe only the focused terminal beside a visible, opted-in city.
-    pub fn city_terminal(&self) -> Option<(At, crate::PaneId, Option<u64>)> {
-        let (at, last) = self.cameras.follow?;
-        let terminal = self.focused?;
-        (self.pane(terminal)?.kind == crate::Kind::Terminal && self.empty_places().contains(&at))
-            .then_some((at, terminal, last))
+    /// The user said not now to an offer here, a moment ago.
+    pub fn tour_declined(&self, at: At) -> bool {
+        self.cameras.declined.get(&at).is_some_and(|when| self.now.saturating_sub(*when) < DECLINED)
+    }
+
+    pub fn following_city(&self) -> Option<At> {
+        self.cameras.follow.map(|follow| follow.at)
+    }
+
+    /// The terminal a visible, opted-in city follows: the focused one, else the last it followed.
+    pub fn city_terminal(&self) -> Option<(At, PaneId, Option<u64>)> {
+        let Follow { at, terminal, stamp } = self.cameras.follow?;
+        let is = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == crate::Kind::Terminal);
+        let terminal = self.focused.filter(is).or(terminal.filter(is))?;
+        self.empty_places().contains(&at).then_some((at, terminal, stamp))
     }
 
     /// The checkout whose last camera a place starts from: its folder's.
@@ -919,7 +988,7 @@ impl Model {
         }
         let Some(key) = self.camera_of(at).filter(|_| self.city_at(at).is_some()) else { return };
         if let CameraStep::Visit { caller, view, trail } = step {
-            if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
+            if self.can_visit(at, caller) && view.sound() && trail.len() <= TOUR_STOPS {
                 if let Some(tour) = &mut self.cameras.tour {
                     tour.trail = trail;
                 }
@@ -927,7 +996,27 @@ impl Model {
             }
             return;
         }
+        if let CameraStep::Ask { caller, path, trail } = step {
+            // One waiting stays: what the user reads is what their Show plays.
+            let open = self.tour(at).is_none() && self.tour_asked(at).is_none() && !self.tour_declined(at);
+            if open && self.may_guide(at, caller) && path.len() <= TOUR_PATH && trail.len() <= TOUR_TRAIL {
+                let panes: Vec<PaneId> = self.panes.iter().map(|pane| pane.id).collect();
+                self.cameras.asked.retain(|at, _| matches!(at, At::Pane(pane) if panes.contains(pane)));
+                self.cameras.asked.insert(at, Asked { caller, path, trail });
+            }
+            return;
+        }
+        if matches!(step, CameraStep::Tour | CameraStep::Decline) {
+            self.cameras.asked.remove(&at);
+        }
+        if step == CameraStep::Decline {
+            let now = self.now;
+            self.cameras.declined.retain(|_, when| now.saturating_sub(*when) < DECLINED);
+            self.cameras.declined.insert(at, now);
+            return;
+        }
         if step == CameraStep::Tour {
+            self.cameras.declined.remove(&at);
             if self.tour(at).is_some() {
                 if let Some(Tour { from, .. }) = self.cameras.tour.take() {
                     self.cameras.places.insert((at, key), from);
@@ -945,19 +1034,22 @@ impl Model {
         match step {
             CameraStep::Follow => {
                 if self.dedicated_city(at) {
-                    self.cameras.follow = (self.following_city() != Some(at)).then_some((at, None));
+                    self.cameras.follow =
+                        (self.following_city() != Some(at)).then_some(Follow { at, terminal: None, stamp: None });
                 }
                 return;
             }
             CameraStep::Tracked { stamp, view } => {
-                if self.city_terminal().is_some_and(|(place, ..)| place == at) {
-                    self.cameras.follow = Some((at, Some(stamp)));
+                if let Some((_, terminal, _)) = self.city_terminal().filter(|(place, ..)| *place == at) {
+                    self.cameras.follow = Some(Follow { at, terminal: Some(terminal), stamp: Some(stamp) });
                     if let Some(view) = view.filter(|v| v.sound()) {
                         self.cameras.places.insert((at, key), view);
                     }
                 }
                 return;
             }
+            // A press moves nothing yet: what it drags does.
+            CameraStep::Grab => {}
             _ if self.following_city() == Some(at) => self.cameras.follow = None,
             _ => {}
         }
@@ -966,7 +1058,7 @@ impl Model {
             CameraStep::Frame(view) => view.clamped(),
             CameraStep::Orbit { yaw, pitch } => now.orbited(yaw, pitch),
             CameraStep::Spin => now.orbited(SPIN_DEGREES, 0.),
-            CameraStep::Pan { dx, dz, up } => now.panned(dx, dz, up),
+            CameraStep::Pan { dx, dz, up, lower } => now.held(lower).panned(dx, dz, up).held(lower),
             CameraStep::Zoom { factor, about } => now.zoomed(factor, about),
             CameraStep::Grab => {
                 let folder_was = self.cameras.views.get(&key).copied();
@@ -975,6 +1067,8 @@ impl Model {
             }
             // Taken above.
             CameraStep::Tour
+            | CameraStep::Ask { .. }
+            | CameraStep::Decline
             | CameraStep::Visit { .. }
             | CameraStep::Let
             | CameraStep::Cancel
@@ -1203,6 +1297,7 @@ mod tests {
     fn a_task_that_joined_a_space_floats_on_its_city() {
         let mut m = task_in_app();
         m.update(Action::OpenCompose { text: "second".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert_eq!(m.space_tasks(&Owner::Task { id: 1 }), [1, 2], "task 2 joined task 1's space");
         m.update(Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System));
@@ -1218,6 +1313,7 @@ mod tests {
         let app = Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![app, web] });
         m.update(Action::OpenCompose { text: "third >web".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
         m.update(Action::ComposeEnter);
         assert!(m.space_tasks(&Owner::Task { id: 1 }).contains(&3), "task 3 joined task 1's space");
         assert_eq!(m.task_worktree(3), Some("/code/web"));
@@ -1774,6 +1870,41 @@ mod tests {
         assert_eq!(who(&m).map(|w| w.len()), Some(0), "its pane closed");
     }
 
+    /// A task's session waits when it is listed and its task, the first that has it, waits.
+    #[test]
+    fn a_listed_session_of_a_waiting_task_waits() {
+        let mut m = task_in_app();
+        events(&mut m, vec![Event::TurnStarted, Event::TurnFinished { outcome: Outcome::Completed }]);
+        assert!(m.task_waits(1));
+        let link = crate::sessions::Link { runner: "claude".into(), id: "s1".into(), state: None };
+        m.tasks.list[0].session = Some(link);
+        assert!(m.sessions_waiting().is_empty(), "its session is not listed");
+        let found = |id: &str| crate::sessions::Found {
+            runner: "claude".into(),
+            id: id.into(),
+            cwd: "/code/app".into(),
+            repo: "/code/app".into(),
+            started: Some(1),
+            len: None,
+            last_activity: Some(2),
+            active: false,
+            station: None,
+            label: None,
+            title: None,
+            model: None,
+            held: false,
+            subagents: 0,
+            sub_files: Vec::new(),
+        };
+        m.found = vec![found("s0"), found("s1")];
+        assert_eq!(m.sessions_waiting(), [("claude".to_string(), "s1".to_string())]);
+        // An earlier task that has it and does not wait: the session is that one's.
+        let mut first = m.tasks.list[0].clone();
+        (first.id, first.dismissed) = (99, true);
+        m.tasks.list.insert(0, first);
+        assert!(m.sessions_waiting().is_empty());
+    }
+
     /// A task under Needs you whose session runs in one of our panes: drawn by its task, once,
     /// not by its pane's process too.
     #[test]
@@ -2240,13 +2371,19 @@ src/main.rs:9:loop
         assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
         let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0., 0.] }, Origin::User).unwrap();
         assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
-        let moved = step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY }, Origin::User).unwrap();
+        let moved =
+            step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
+                .unwrap();
         assert!(moved.sound() && moved.pan[0] > 0., "{moved:?}");
         // Another tab and back: the same view. A new file list keeps it too (it is the tab's).
         m.update(Action::SpaceOpen { space: Owner::Home });
         m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
         assert_eq!(m.city_at(at).map(|city| city.view), Some(moved));
         assert_eq!(step(&mut m, CameraStep::Reset, Origin::User), Some(View::default()));
+        // Down past a tall pane's limit: the lift stops there, so a drag back moves it at once.
+        let pan = |up: f32| CameraStep::Pan { dx: 0., dz: 0., up, lower: 0.28 };
+        assert!((step(&mut m, pan(-9.), Origin::User).unwrap().lift + 0.18).abs() < 1e-6);
+        assert!((step(&mut m, pan(0.05), Origin::User).unwrap().lift + 0.13).abs() < 1e-6);
     }
 
     /// Two places of one checkout turn apart: each keeps its own camera. A new place starts from
@@ -2423,6 +2560,77 @@ src/main.rs:9:loop
         m.update(stop(Caller::Anyone));
         assert!(m.tour(at).is_none());
         assert_eq!(m.city_view(at), View::default());
+    }
+
+    /// An agent's request puts one offer on its city; Show grants the tour, × keeps the city quiet
+    /// a while. Only an agent that reaches the city asks, and only the user answers.
+    #[test]
+    fn a_tour_is_offered_only_when_an_agent_asks() {
+        let mut m = task_in_app();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let at = At::Pane(m.focused.unwrap());
+        let step = |step| Action::CityCamera { at, step };
+        let ask =
+            |caller| step(CameraStep::Ask { caller, path: "src".into(), trail: String::new() }).sent_by(Origin::Socket);
+        assert_eq!(m.tour_asked(at), None);
+        m.update(ask(Caller::Unknown));
+        assert_eq!(m.tour_asked(at), None, "a pass no agent holds");
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at).map(|asked| asked.path.as_str()), Some("src"));
+        assert!(m.tour(at).is_none() && !m.can_visit(at, Caller::Anyone), "asked is not granted");
+        m.update(step(CameraStep::Decline).sent_by(Origin::Socket));
+        assert!(m.tour_asked(at).is_some(), "a client answers none");
+        m.update(step(CameraStep::Decline).sent_by(Origin::User));
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "quiet once declined");
+        m.now += DECLINED;
+        m.update(ask(Caller::Anyone));
+        m.update(step(CameraStep::Tour).sent_by(Origin::User));
+        assert!(m.can_visit(at, Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "answered");
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "none while one runs");
+        // Two cities, an offer each; a second for one waits for its first to be answered.
+        m.update(step(CameraStep::Tour).sent_by(Origin::User));
+        m.update(Action::CityPane { axis: Axis::Down });
+        let other = At::Pane(m.focused.unwrap());
+        let ask = |at, path: &str| {
+            let step = CameraStep::Ask { caller: Caller::Anyone, path: path.into(), trail: String::new() };
+            Action::CityCamera { at, step }.sent_by(Origin::Socket)
+        };
+        [(at, "a"), (other, "b"), (at, "c")].into_iter().for_each(|(at, path)| drop(m.update(ask(at, path))));
+        let paths = [at, other].map(|at| m.tour_asked(at).map(|asked| asked.path.clone()));
+        assert_eq!(paths, [Some("a".into()), Some("b".into())]);
+    }
+
+    /// A follow goes on with its last terminal while a pane of another kind has the keyboard, and a
+    /// press that moves nothing keeps it.
+    #[test]
+    fn a_follow_outlives_a_focus_elsewhere_and_a_still_press() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        let at = At::Pane(city);
+        let user = |step| Action::CityCamera { at, step }.sent_by(Origin::User);
+        m.update(user(CameraStep::Follow));
+        assert_eq!(m.city_terminal(), None, "none focused yet");
+        m.update(Action::Focus { pane: terminal }.sent_by(Origin::User));
+        let tracked = CameraStep::Tracked { stamp: 1, view: None };
+        m.update(Action::CityCamera { at, step: tracked }.sent_by(Origin::System));
+        m.update(Action::Focus { pane: city }.sent_by(Origin::User));
+        assert_eq!(m.city_terminal(), Some((at, terminal, Some(1))));
+        m.update(user(CameraStep::Grab));
+        m.update(user(CameraStep::Let));
+        assert_eq!(m.following_city(), Some(at), "a still press");
+        m.update(user(CameraStep::Grab));
+        m.update(user(CameraStep::Orbit { yaw: 9., pitch: 0. }));
+        assert_eq!(m.following_city(), None, "a drag");
+        m.update(user(CameraStep::Let));
+        m.update(user(CameraStep::Follow));
+        m.update(Action::Close { pane: Some(terminal) }.sent_by(Origin::User));
+        assert_eq!(m.city_terminal(), None, "its terminal closed");
     }
 
     #[test]
@@ -2679,7 +2887,7 @@ src/main.rs:9:loop
         let go = |m: &mut Model, step| drop(m.update(Action::CityCamera { at, step }));
         go(&mut m, CameraStep::Grab);
         go(&mut m, CameraStep::Orbit { yaw: 40., pitch: -5. });
-        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1 });
+        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::scene::LOWER });
         assert!(m.camera_grabbed());
         go(&mut m, CameraStep::Cancel);
         assert_eq!((m.city_view(at), m.camera_grabbed()), (View::default(), false));

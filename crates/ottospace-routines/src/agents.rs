@@ -1,9 +1,10 @@
 //! Reads saved agents: each `<name>.md` in a folder (`~/.ottospace/agents`), its frontmatter's
-//! `runner:` and `model:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
+//! `runner:`, `model:` and `effort:`, and its body, the agent's instructions (`docs/ai/routines.md` §2).
 
 use std::path::{Path, PathBuf};
 
 use ottospace_core::agents::{BUILTIN, Saved};
+use ottospace_core::memory;
 use ottospace_core::projects::md_stem;
 use serde::Deserialize;
 
@@ -14,6 +15,7 @@ const MAX_AGENTS: usize = 200;
 struct Front {
     runner: Option<String>,
     model: Option<crate::Model>,
+    effort: Option<String>,
 }
 
 /// Each `<name>.md` in `dir`, by name, past hidden names; a link read as the file it points to. A
@@ -24,7 +26,7 @@ pub fn read(dir: &Path) -> Vec<Saved> {
     let mut files: Vec<(String, PathBuf, String)> = entries
         .flatten()
         .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
+            let name = entry.file_name().into_string().ok().filter(|name| !memory::is_memory_file(name))?;
             let stem = md_stem(&name).filter(|stem| !stem.is_empty() && !stem.starts_with('.'))?;
             // A link (to a dotfiles repo): the file it points to, which `plain` opens.
             let path = std::fs::canonicalize(entry.path()).ok().filter(|path| path.is_file())?;
@@ -45,11 +47,33 @@ pub fn read(dir: &Path) -> Vec<Saved> {
     files.into_iter().map(read).collect()
 }
 
+/// Each agent's memory in `dir` (`<name>.memory.md`, `ottospace_core::memory`): its name and text, by
+/// name. A file that does not read is left out.
+pub fn memories(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.file_name().into_string().ok().filter(|name| memory::is_memory_file(name))?;
+            let name = file[..file.len() - ".memory.md".len()].to_string();
+            (!name.starts_with('.')).then(|| (name, entry.path()))
+        })
+        .collect();
+    // Sorted before the cap, as `read`: the same files each time.
+    files.sort();
+    files.truncate(MAX_AGENTS);
+    let read = |(name, path): (String, PathBuf)| Some((name, crate::plain(&std::fs::canonicalize(path).ok()?).ok()?));
+    files.into_iter().filter_map(read).collect()
+}
+
 fn saved(name: String, text: &str) -> Saved {
     let (front, body) = crate::frontmatter(text).unwrap_or(("", text));
     let front: Front = serde_norway::from_str(front).unwrap_or_default();
     let model = front.model.map(crate::Model::text);
-    Saved::new(name, front.runner.as_deref(), model.as_deref(), body)
+    let saved = Saved::new(name, front.runner.as_deref(), model.as_deref(), body);
+    // `effort:` over the model's `@effort`; a word no level is, none.
+    let effort = front.effort.map(|level| level.trim().to_string());
+    Saved { effort: effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort), ..saved }
 }
 
 #[cfg(test)]
@@ -77,12 +101,24 @@ mod tests {
     }
 
     #[test]
+    fn a_memory_is_no_agent_and_reads_by_its_agents_name() {
+        let temp = crate::tests::temp("agents-memory");
+        let dir = &temp.0;
+        std::fs::write(dir.join("bob.md"), "---\nrunner: claude\n---\nBe Bob.").unwrap();
+        std::fs::write(dir.join("bob.memory.md"), "## General\n- terse\n").unwrap();
+        std::fs::write(dir.join(".x.memory.md"), "hidden").unwrap();
+        let names: Vec<String> = read(dir).into_iter().map(|agent| agent.name).collect();
+        assert_eq!(names, ["bob"]);
+        assert_eq!(memories(dir), [("bob".to_string(), "## General\n- terse\n".to_string())]);
+    }
+
+    #[test]
     fn a_saved_agent_is_its_files_runner_model_and_body() {
         let temp = crate::tests::temp("agents");
         let dir = &temp.0;
         std::fs::create_dir_all(dir.join("folder.md")).unwrap();
         let files = [
-            ("bob.md", "---\nrunner: codex\nmodel: gpt-6-astra\n---\n\nBe Bob.\n"),
+            ("bob.md", "---\nrunner: codex\nmodel: gpt-6-astra\neffort: high\n---\n\nBe Bob.\n"),
             ("ana.md", "---\nmodel: [claude/claude-opus-5-5@high, codex/gpt-6-astra]\n---\nBe Ana."),
             ("plain.md", "No frontmatter."),
             ("odd.md", "---\nrunner: [\n---\nBody."),
@@ -96,6 +132,12 @@ mod tests {
             std::fs::write(dir.join(file), text).unwrap();
         }
         crate::tests::link(dir.join("real.txt"), dir.join("eve.md"));
+        // `effort:`, else the model's `@effort`; a word no level is, none.
+        let efforts: Vec<_> = read(dir).into_iter().map(|agent| (agent.name, agent.effort)).collect();
+        let level = |name: &str, level: Option<&str>| (name.to_string(), level.map(str::to_string));
+        let want =
+            [level("Cy", None), level("ana", Some("high")), level("bob", Some("high")), level("dee", Some("high"))];
+        assert_eq!(efforts[..4], want);
         let read: Vec<_> =
             read(dir).into_iter().map(|agent| (agent.name, agent.runner, agent.model, agent.instructions)).collect();
         let some = |text: &str| Some(text.to_string());

@@ -442,9 +442,17 @@ pub struct Task {
     /// a model pick rewrites `agent`. `None`: the worker's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// Its agent's effort level, the user's pick (`@claude@high`, the pickers). `None`: its saved
+    /// agent's, else the worker's (`Model::task_effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
+    /// The worker an agent suggested when it filed it (`task_new`'s `machine`): a chip the user
+    /// picks before ↵, never a move by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<crate::workers::WorkerId>,
     /// The folder it runs in on its worker, by the alias the worker grants, when this Mac lists no
     /// repository of that name (`>name`). Else `repo`'s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -468,6 +476,10 @@ pub struct Task {
     /// the user's, and its own agent is told so (`agents::filed_by`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filed_by: Option<TaskId>,
+    /// The task whose call this one's agent is in (`docs/ai/agents-call.md`). One with it is in
+    /// `Tasks::members`, never in the list. `None`: a task as any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_of: Option<TaskId>,
     /// The line it was filed from, as typed: the first message shows it, its tags as pills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
@@ -479,14 +491,30 @@ pub struct Task {
     /// the state, the inbox); only its file has them (`file_json`).
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "texts")]
     pub queued: Vec<Queued>,
-    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
-    /// gone, then removed (`Model::settle_images`). The state has their count.
+    /// Messages its agent drafted for others' agents (`session_send`), oldest first: kept over a
+    /// restart. The state has each one's id, ends, status and time; its words are in its file alone.
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",
-        serialize_with = "count",
-        deserialize_with = "valid_images"
+        serialize_with = "crate::drafts::seen",
+        deserialize_with = "valid_each"
     )]
+    pub drafts: Vec<crate::drafts::Draft>,
+    /// Tasks whose message was the last delivered between them and this one: its next to one of them
+    /// is a reply.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub to_answer: std::collections::BTreeSet<TaskId>,
+    /// Its conversation's foot asks the user something (a message to send, a setting to set), as of
+    /// the last step (`Model::settle_asks`): it needs the user whatever its agent does.
+    #[serde(skip)]
+    pub asks: bool,
+    /// What its members ask or do, as of the last step (`Model::settle_calls`): shown over its own
+    /// agent's `state`. `None`: none does.
+    #[serde(skip)]
+    pub call: Option<State>,
+    /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
+    /// gone, then removed (`Model::settle_images`). The state has their count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// When it was filed (milliseconds since 1970). `None`: filed before this was kept.
     #[serde(default)]
@@ -643,6 +671,9 @@ impl Task {
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
         }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.drafts.is_empty()) {
+            fields.insert("drafts".into(), serde_json::to_value(&self.drafts).unwrap_or_default());
+        }
         if let Some(fields) = value.as_object_mut().filter(|_| !self.images.is_empty()) {
             fields.insert("images".into(), serde_json::to_value(&self.images).unwrap_or_default());
         }
@@ -657,7 +688,7 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), job: None, ..self.clone() }
+        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, call: None, ..self.clone() }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -709,6 +740,7 @@ pub struct Ref {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Assign {
     pub agent: Option<String>,
+    pub effort: Option<String>,
     pub paths: Vec<String>,
     /// Where each path was found, in the same order; or empty.
     pub resolved: Vec<String>,
@@ -780,6 +812,12 @@ impl Task {
         !self.dismissed && !matches!(self.state, State::Done | State::Cleaned)
     }
 
+    /// Its state as shown: its call's (`call`) while open, not on hold or snoozed for a time, else its own.
+    pub fn shown(&self) -> State {
+        let open = self.undone() && self.state != State::Parked && self.snoozed_until().is_none();
+        self.call.filter(|_| open).unwrap_or(self.state)
+    }
+
     /// The folder its captures are in, inside the materials folder. `None`: it has none.
     pub fn materials_dir(&self) -> Option<&str> {
         let note = || self.note.as_deref().filter(|dir| own_dir(self.id, dir));
@@ -788,7 +826,8 @@ impl Task {
 
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
-        self.state.group().filter(|_| !self.dismissed && self.snoozed_until().is_none())
+        let group = self.shown().group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
+        Some(if self.asks && self.undone() { Group::NeedsYou } else { group })
     }
 
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
@@ -820,12 +859,16 @@ pub struct Queued {
     pub id: u64,
     pub text: String,
     /// The images pasted with it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_images")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_each")]
     pub images: Vec<Pasted>,
     /// Queued by a remote device without `control`: never sent by itself to an agent that asks
     /// nothing (`Model::remote_unasked`); the queue waits for the user's ↵ instead.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub device: bool,
+    /// The draft it is (`drafts::Draft::id`), an agent's message the user approved: its words are
+    /// not the user's, so it goes alone and is never edited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<u64>,
 }
 
 /// An image the user pasted, as the shell saved it: `<id>.<kind>` in ottospace's private images
@@ -899,9 +942,13 @@ impl Pasted {
     }
 }
 
-/// Pasted images read back from a file: each one that is not a name ottospace makes is left out,
-/// never the task or the message it is in.
-fn valid_images<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Pasted>, D::Error> {
+/// Pasted images, drafts or comments read back from a file: each one that is not as ottospace writes it (an
+/// image's name, the state's copy of a draft) is left out, never the task or the message it is in.
+pub(crate) fn valid_each<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Kept {
@@ -915,8 +962,8 @@ fn valid_images<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec
 }
 
 /// A list as its count: queued messages never by their words (`Task::queued`), pasted images
-/// never by their names (`Task::images`).
-fn count<S: serde::Serializer, T>(items: &[T], serializer: S) -> Result<S::Ok, S::Error> {
+/// never by their names (`Task::images`), a comment's answers never by theirs (`DiffComment::said`).
+pub(crate) fn count<S: serde::Serializer, T>(items: &[T], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u64(items.len() as u64)
 }
 
@@ -937,7 +984,11 @@ fn texts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Queued
 /// The task list, and the one step that `undo` takes back.
 #[derive(Debug, Default, Serialize)]
 pub struct Tasks {
+    /// The tasks there are, as every list, count and space takes them: no member of a call.
     pub list: Vec<Task>,
+    /// The agents of calls (`Task::member_of`): tasks by id alone, on no list. One id space with `list`.
+    #[serde(skip)]
+    pub members: Vec<Task>,
     /// The last snooze, hold or dismiss, until it is taken back or the task's state changes.
     #[serde(skip)]
     undo: Option<Undo>,
@@ -946,13 +997,44 @@ pub struct Tasks {
 }
 
 impl Tasks {
+    /// Task `id`, a member of a call too.
     pub fn get(&self, id: TaskId) -> Option<&Task> {
-        self.list.iter().find(|t| t.id == id)
+        self.all().find(|t| t.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: TaskId) -> Option<&mut Task> {
+        self.all_mut().find(|t| t.id == id)
+    }
+
+    /// The list, then the members of calls: only for what would lose a member's work without
+    /// them (its session, worktree, queue, drafts, images, job). What the user is shown takes `list`.
+    pub fn all(&self) -> impl Iterator<Item = &Task> {
+        self.list.iter().chain(&self.members)
+    }
+
+    pub fn all_mut(&mut self) -> impl Iterator<Item = &mut Task> {
+        self.list.iter_mut().chain(&mut self.members)
     }
 
     /// A task there is and that is not dismissed: one a tab, a badge or the rail may stand for.
+    /// Never a member.
     pub fn live(&self, id: TaskId) -> Option<&Task> {
-        self.get(id).filter(|task| !task.dismissed)
+        self.list.iter().find(|task| task.id == id && !task.dismissed)
+    }
+
+    /// As `live`, a member of a live task too: its agent may run, its conversation be kept.
+    pub fn there(&self, id: TaskId) -> Option<&Task> {
+        self.live(self.host(id)).and_then(|_| self.get(id)).filter(|task| !task.dismissed)
+    }
+
+    /// Open, and so is the task it shows as.
+    pub fn open(&self, id: TaskId) -> bool {
+        [id, self.host(id)].into_iter().all(|id| self.there(id).is_some_and(Task::undone))
+    }
+
+    /// The task `id` shows as: the one whose call it is in, else itself.
+    pub fn host(&self, id: TaskId) -> TaskId {
+        self.get(id).and_then(|task| task.member_of).unwrap_or(id)
     }
 
     /// The inbox: listed tasks by group, then most urgent first, then oldest first.
@@ -978,8 +1060,12 @@ impl Tasks {
         tasks.retain(|task| (1..=MAX_ID).contains(&task.id));
         tasks.sort_by_key(|task| task.id);
         tasks.dedup_by_key(|task| task.id);
+        // A draft's id is one of all tasks': of two files' drafts with one id the first is kept.
+        let mut drafts = std::collections::BTreeSet::new();
         for task in &mut tasks {
             task.priority = task.priority.clamp(1, 9);
+            crate::drafts::restored(task.id, &mut task.drafts);
+            task.drafts.retain(|draft| drafts.insert(draft.id));
             // A file from before snoozes were a Later: its `snoozed_until` comes back as one. Beside
             // a time to start (the build before kept both), the start stays, as it did there.
             if let Some(until) = task.old_snooze.take() {
@@ -1005,12 +1091,18 @@ impl Tasks {
                 tasks[at].colour = Some(colour_for(&tasks[..at]));
             }
         }
-        (self.list, self.undo) = (tasks, None);
+        // A member whose task is not here, or is one itself, is a task as any: never lost.
+        let hosts: Vec<TaskId> = tasks.iter().filter(|task| task.member_of.is_none()).map(|task| task.id).collect();
+        for task in &mut tasks {
+            task.member_of = task.member_of.filter(|id| *id < task.id && hosts.contains(id));
+        }
+        (self.members, self.list) = tasks.into_iter().partition(|task| task.member_of.is_some());
+        self.undo = None;
     }
 
     /// Task `id`'s priority, kept in 1 to 9.
     pub fn set_priority(&mut self, id: TaskId, priority: u8) {
-        if let Some(task) = self.list.iter_mut().find(|task| task.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.priority = priority.clamp(1, 9);
         }
     }
@@ -1019,7 +1111,7 @@ impl Tasks {
         self.next_id += 1;
         let priority = priority.clamp(1, 9);
         let (id, dismissed, project, repo) = (self.next_id, false, None, None);
-        let Assign { agent, paths, resolved, skills } = Assign::default();
+        let Assign { agent, effort, paths, resolved, skills } = Assign::default();
         self.list.push(Task {
             id,
             title,
@@ -1034,16 +1126,23 @@ impl Tasks {
             worktree: None,
             agent,
             persona: None,
+            effort,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths,
             resolved,
             skills,
             filed_by: None,
+            member_of: None,
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
+            asks: false,
+            call: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1074,7 +1173,7 @@ impl Tasks {
 
     /// Filed from the box's routine line: its agent writes a routine's file.
     pub fn set_routine_draft(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.routine_draft = true;
         }
     }
@@ -1082,27 +1181,27 @@ impl Tasks {
     /// Filed from the box's agent line: its agent writes the agent `name`'s file.
     /// A dispatcher job, done at `now`: cleared with the rest of Done in time.
     pub fn set_dispatched(&mut self, id: TaskId, now: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             (task.dispatched, task.finished_at) = (true, Some(now).filter(|now| *now > 0));
         }
     }
 
     /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
         }
     }
 
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.agent_draft = Some(name);
         }
     }
 
     /// Makes it a run of the routine `name`.
     pub fn set_routine(&mut self, id: TaskId, name: &str) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.routine = Some(name.to_string());
         }
     }
@@ -1110,7 +1209,7 @@ impl Tasks {
     /// Its run's verdict: `critical` raises it to P2, `immediate` to P1. Never lowers it: a
     /// priority the user set stays over a later turn's verdict.
     pub fn set_verdict(&mut self, id: TaskId, verdict: crate::routines::Verdict) {
-        let Some(task) = self.list.iter_mut().find(|t| t.id == id) else { return };
+        let Some(task) = self.get_mut(id) else { return };
         match verdict.level {
             crate::routines::Level::Critical => task.priority = task.priority.min(2),
             crate::routines::Level::Immediate => task.priority = 1,
@@ -1121,70 +1220,70 @@ impl Tasks {
 
     /// The report its run wrote (none: none found).
     pub fn set_report(&mut self, id: TaskId, report: Option<crate::routines::Report>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.report = report;
         }
     }
 
     /// The messages queued in its conversation, kept with it.
     pub fn set_queued(&mut self, id: TaskId, queued: Vec<Queued>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.queued = queued;
         }
     }
 
     /// What its agent is asked after the title: the box's lines after the title's.
     pub fn set_body(&mut self, id: TaskId, body: Option<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.body = body;
         }
     }
 
     /// The task whose agent filed it.
     pub fn filed_by(&mut self, id: TaskId, by: Option<TaskId>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.filed_by = by;
         }
     }
 
     /// The line the task was filed from, as typed (its tags in place).
     pub fn set_line(&mut self, id: TaskId, line: &str) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.line = Some(line.to_string());
         }
     }
 
     /// Notes that nobody typed a task's title.
     pub fn untitled(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.title_generated = true;
         }
     }
 
     /// Notes what was captured for a task just filed.
     pub fn attach(&mut self, id: TaskId, materials: Vec<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.materials = materials;
         }
     }
 
     /// Names the folder a quick note's brief is in, of a task just filed.
     pub fn note(&mut self, id: TaskId, dir: String) -> Option<&Task> {
-        let task = self.list.iter_mut().find(|t| t.id == id)?;
+        let task = self.get_mut(id)?;
         task.note = Some(dir);
         Some(task)
     }
 
     /// Names the project and repository of a task just filed from the new-task box.
     pub fn tag(&mut self, id: TaskId, project: Option<String>, repo: Option<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             (task.project, task.repo) = (project, repo);
         }
     }
 
     /// Sets the folder a task's agent runs in: an absolute path, kept only if it is one.
     pub fn set_folder(&mut self, id: TaskId, folder: Option<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.folder = folder.filter(|path| folder_fits(path));
         }
     }
@@ -1197,7 +1296,7 @@ impl Tasks {
                 kept.push(reference);
             }
         }
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.refs = kept;
         }
     }
@@ -1206,7 +1305,7 @@ impl Tasks {
     /// keep, and those past the twentieth, are dropped. Where the paths were found is kept only
     /// if it is known for every one of them.
     pub fn assign(&mut self, id: TaskId, assign: Assign) {
-        let Assign { agent, paths, resolved, skills } = assign;
+        let Assign { agent, effort, paths, resolved, skills } = assign;
         let fits = |name: &String| !name.is_empty() && name.chars().count() <= MAX_TAG;
         let kept = |names: Vec<String>| names.into_iter().filter(fits).take(MAX_TAGS).collect();
         let found = |path: &String| path.starts_with('/') && path.chars().count() <= MAX_RESOLVED;
@@ -1217,22 +1316,30 @@ impl Tasks {
         };
         let pairs = paths.into_iter().zip(places).filter(|(path, _)| fits(path)).take(MAX_TAGS);
         let (paths, places): (Vec<String>, Vec<Option<String>>) = pairs.unzip();
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             (task.agent, task.paths, task.skills) = (agent.filter(fits), paths, kept(skills));
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
             task.resolved = places.into_iter().flatten().collect();
         }
     }
 
     /// Its `@agent` tag: the model the user picked for it (`claude-haiku-5-5`).
     pub fn set_agent(&mut self, id: TaskId, agent: String) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.agent = Some(agent).filter(|agent| !agent.is_empty() && agent.chars().count() <= MAX_TAG);
+        }
+    }
+
+    /// Its agent's effort level, the user's pick: `None`, its agent's own.
+    pub fn set_effort(&mut self, id: TaskId, effort: Option<String>) {
+        if let Some(task) = self.get_mut(id) {
+            task.effort = effort.filter(|level| crate::agents::is_effort(level));
         }
     }
 
     /// The worker it runs on: `None`, this Mac.
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.machine = machine;
             // A job is its worker's: none here or on another.
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
@@ -1242,41 +1349,48 @@ impl Tasks {
     }
 
     pub fn set_job(&mut self, id: TaskId, job: Option<crate::workers::Job>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.job = job;
         }
     }
 
+    /// The worker an agent suggested for it.
+    pub fn set_suggested(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
+        if let Some(task) = self.get_mut(id) {
+            task.suggested = machine;
+        }
+    }
+
     pub fn set_alias(&mut self, id: TaskId, alias: Option<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.alias = alias;
         }
     }
 
     /// The saved agent it was filed for: `None`, the worker's.
     pub fn set_persona(&mut self, id: TaskId, persona: Option<String>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.persona = persona;
         }
     }
 
     /// Notes the session a task just filed was adopted from.
     pub fn link(&mut self, id: TaskId, session: crate::sessions::Link) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.session = Some(session);
         }
     }
 
     /// The task follows no session any more.
     pub fn unlink(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.session = None;
         }
     }
 
     /// Notes the state a task just took from the session it was adopted from.
     pub fn followed(&mut self, id: TaskId, state: State) {
-        if let Some(link) = self.list.iter_mut().find(|t| t.id == id).and_then(|task| task.session.as_mut()) {
+        if let Some(link) = self.get_mut(id).and_then(|task| task.session.as_mut()) {
             link.state = Some(state);
         }
     }
@@ -1289,19 +1403,19 @@ impl Tasks {
     /// The task whose session this is, if one's is.
     pub(crate) fn adopter(&self, runner: &str, id: &str) -> Option<&Task> {
         let is = |link: &crate::sessions::Link| link.runner == runner && link.id == id;
-        self.list.iter().find(|task| task.session.as_ref().is_some_and(is))
+        self.all().find(|task| task.session.as_ref().is_some_and(is))
     }
 
     /// Notes when a task's agent first started. Kept from the first time on.
     pub fn started(&mut self, id: TaskId, at: Option<u64>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id && t.started_at.is_none()) {
+        if let Some(task) = self.get_mut(id).filter(|t| t.started_at.is_none()) {
             task.started_at = at;
         }
     }
 
     /// Task `id`'s agent ended at `at` (0: no clock yet, not known).
     pub fn ended(&mut self, id: TaskId, at: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.ended_at = Some(at).filter(|at| *at > 0);
         }
     }
@@ -1309,7 +1423,7 @@ impl Tasks {
     /// A task that became done since `before` (each task's state then) was finished at `now`;
     /// one that is no longer done is not finished. `now` 0 (no clock yet): not known.
     pub fn finished(&mut self, before: &[(TaskId, State)], now: u64) {
-        for task in &mut self.list {
+        for task in self.all_mut() {
             let Some((_, was)) = before.iter().find(|(id, _)| *id == task.id) else { continue };
             match (*was == State::Done, task.state == State::Done) {
                 (false, true) => task.finished_at = Some(now).filter(|now| *now > 0),
@@ -1321,7 +1435,7 @@ impl Tasks {
 
     /// Notes when a task just filed was filed.
     pub fn stamp(&mut self, id: TaskId, now: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.created = Some(now);
         }
     }
@@ -1337,7 +1451,7 @@ impl Tasks {
     /// A task that moves under Needs you comes back into the inbox, snoozed or dismissed or not.
     /// A report of the state it already has is not news: it stays hidden.
     pub fn set_state(&mut self, id: TaskId, state: State) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
                 task.unsnooze();
@@ -1357,7 +1471,7 @@ impl Tasks {
     /// Task `id` no longer snoozed or dismissed: a run's alert that came back higher. Not the
     /// user's move: their undo of it goes.
     pub fn show(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.unsnooze();
             task.dismissed = false;
         }
@@ -1372,7 +1486,7 @@ impl Tasks {
     /// A snooze, hold or dismiss that changes nothing is no move: `undo` still takes back the
     /// one before it. A time to start is replaced: snoozed, it starts nothing (Undo puts it back).
     pub fn snooze(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until() != Some(until)) {
+        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() != Some(until)) {
             self.undo = Some(Undo::Snooze { id, before: task.later.replace(Later::back_at(until)) });
         }
     }
@@ -1380,7 +1494,7 @@ impl Tasks {
     /// A device's snooze: no move of the user's, so their Undo stays theirs. Never of a task filed
     /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.later = Some(Later::back_at(until));
         }
     }
@@ -1388,7 +1502,7 @@ impl Tasks {
     /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
     /// ends at `until`. No move of the user's, so their Undo stays theirs.
     pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| t.snoozed_until() == Some(until)) {
+        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
             task.unsnooze();
         }
     }
@@ -1396,13 +1510,13 @@ impl Tasks {
     /// Pauses a task. Not one that is finished: there is nothing left to pause. Nor one on hold already.
     pub fn hold(&mut self, id: TaskId) {
         let open = |task: &&mut Task| !matches!(task.state, State::Done | State::Cleaned | State::Parked);
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(open) {
+        if let Some(task) = self.get_mut(id).filter(open) {
             self.undo = Some(Undo::Hold { id, before: std::mem::replace(&mut task.state, State::Parked) });
         }
     }
 
     pub fn dismiss(&mut self, id: TaskId) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id).filter(|t| !t.dismissed) {
+        if let Some(task) = self.get_mut(id).filter(|t| !t.dismissed) {
             task.dismissed = true;
             self.undo = Some(Undo::Dismiss { id });
         }
@@ -1417,7 +1531,7 @@ impl Tasks {
     pub fn undo(&mut self) -> Option<TaskId> {
         let undo = self.undo.take()?;
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
-        let task = self.list.iter_mut().find(|t| t.id == id)?;
+        let task = self.get_mut(id)?;
         match undo {
             Undo::Snooze { before, .. } => task.later = before,
             Undo::Hold { before, .. } => task.state = before,
@@ -1449,6 +1563,44 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_member_is_by_id_alone_and_one_with_no_task_is_a_task_as_any() {
+        let mut tasks = Tasks::default();
+        (0..5).for_each(|_| _ = tasks.add("a".into(), 3, State::Running));
+        let mut kept = tasks.list.clone();
+        // 2 of 1; 3 of 2, itself a member; 4 of none there; 5 of itself.
+        for (at, of) in [(1, 1), (2, 2), (3, 9), (4, 5)] {
+            kept[at].member_of = Some(of);
+        }
+        tasks.restore(kept, 0);
+        assert_eq!(
+            tasks.list.iter().map(|t| (t.id, t.member_of)).collect::<Vec<_>>(),
+            [1, 3, 4, 5].map(|id| (id, None))
+        );
+        assert_eq!(tasks.members.iter().map(|t| (t.id, t.member_of)).collect::<Vec<_>>(), [(2, Some(1))]);
+        assert_eq!((tasks.host(2), tasks.host(3)), (1, 3));
+        // Found and changed by id, never as one a tab may stand for; its file says whose it is.
+        tasks.set_state(2, State::NeedsYou);
+        assert_eq!((tasks.get(2).map(|t| t.state), tasks.live(2), tasks.needs_you()), (Some(State::NeedsYou), None, 0));
+        let file: Task = serde_json::from_value(tasks.members[0].file_json()).unwrap();
+        assert_eq!(file.member_of, Some(1));
+        // Its task dismissed, it is too.
+        assert!(tasks.there(2).is_some());
+        tasks.dismiss(1);
+        assert!(tasks.there(2).is_none() && tasks.get(2).is_some());
+        // Never of a later task: an id none has yet may be given to one that has no call.
+        let mut kept: Vec<Task> = tasks.all().cloned().collect();
+        kept.iter_mut().for_each(|t| t.member_of = Some(5).filter(|_| t.id == 3));
+        tasks.restore(kept, 0);
+        assert_eq!((tasks.members.len(), tasks.list.len()), (0, 5));
+        let mut kept: Vec<Task> = tasks.all().cloned().collect();
+        kept[1].member_of = Some(1);
+        tasks.restore(kept, 0);
+        // One id space: a new task takes no member's id.
+        tasks.restore(tasks.all().take(1).cloned().chain(tasks.members.clone()).collect(), 0);
+        assert_eq!(tasks.add("b".into(), 3, State::Running), 3);
+    }
 
     /// Each listed state's row words: a done task's Clear alone; an open one's Snooze and Dismiss.
     #[test]
@@ -1665,16 +1817,23 @@ mod tests {
             worktree: None,
             agent: None,
             persona: None,
+            effort: None,
             machine: None,
+            suggested: None,
             alias: None,
             job: None,
             paths: Vec::new(),
             resolved: Vec::new(),
             skills: Vec::new(),
             filed_by: None,
+            member_of: None,
             line: None,
             body: None,
             queued: Vec::new(),
+            drafts: Vec::new(),
+            to_answer: Default::default(),
+            asks: false,
+            call: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1789,9 +1948,11 @@ mod tests {
         let a = tasks.add("a".into(), 1, State::Captured);
         let many: Vec<String> = (0..30).map(|n| format!("/p{n}")).collect();
         let skills = vec!["deploy".into(), String::new(), "x".repeat(MAX_TAG + 1)];
-        let assign = Assign { agent: Some("claude".into()), paths: many, resolved: Vec::new(), skills };
+        let effort = Some("--max".into());
+        let assign = Assign { agent: Some("claude".into()), effort, paths: many, resolved: Vec::new(), skills };
         tasks.assign(a, assign);
         let task = tasks.get(a).unwrap();
+        assert_eq!(task.effort, None, "no effort level");
         assert_eq!(
             (task.agent.as_deref(), task.paths.len(), &task.skills, task.resolved.len()),
             (Some("claude"), MAX_TAGS, &vec!["deploy".to_string()], 0)

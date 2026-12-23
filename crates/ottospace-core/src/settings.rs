@@ -90,6 +90,12 @@ pub struct Settings {
     /// Terminal font, font_size in points (6 to 72) and cell_width (round_up or round_down).
     #[serde(default)]
     pub terminal: Terminal,
+    /// The file editor's keys: `{ "vim": true }` opens a file in vim's Normal mode
+    /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
+    /// `"relative_numbers": true`: lines numbered from the caret's. Default: off.
+    /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
+    #[serde(default)]
+    pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
     /// default). An entry is a path, or `{ "path": …, "pinned": true }`. One that is a folder of
     /// repositories (from when this named folders to look in) lists them as one group. `null`: none.
@@ -133,6 +139,10 @@ pub struct Settings {
     /// (`web_profiles`, `ax_web::agent_address`). Default: true. False: every profile `public`.
     #[serde(default)]
     pub web_go_loopback: Option<bool>,
+    /// Every web profile keeps its session cookies over a quit (an imported sign-in's often are).
+    /// Kept under Chromium's fixed key, not the Keychain. Default: false. Read at start.
+    #[serde(default)]
+    pub web_session_cookies: Option<bool>,
     /// List the agent sessions (Claude Code, Codex) of the listed repositories in the Tasks
     /// section. Default: true. False: no session file is ever read.
     #[serde(default)]
@@ -157,6 +167,10 @@ pub struct Settings {
     /// The agent a task with no `@agent` starts with: a name `@` takes. Default: `claude`.
     #[serde(default)]
     pub default_agent: Option<String>,
+    /// The default agent's effort level (`low`, `medium`, `high`, `xhigh`, `max`): passed where its
+    /// runner and model take it. Default: none, the CLI's own.
+    #[serde(default)]
+    pub default_effort: Option<String>,
     /// Each agent's colour in the Agents section, by its row's name (a saved agent's as tagged):
     /// `{"worker": "teal", "@bob": "pink"}`. Written when one is picked in its row's ⋯.
     #[serde(default)]
@@ -201,12 +215,16 @@ pub struct Settings {
     /// `false`, for every app. The user's own asks always may.
     #[serde(default)]
     pub desktop_arrange: Option<bool>,
+    /// What each app grants agents on the desktop, by bundle id, else name:
+    /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
+    #[serde(default)]
+    pub desktop_grants: Option<std::collections::BTreeMap<String, crate::agent_mode::Level>>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
     pub capture_key: Option<String>,
-    /// ⌘ tapped twice, alone, does what the return key does, from any app (`double_cmd`).
-    /// Default: true. False: no ⌘⌘, return or say (`ask`); for a tool of your own that uses ⌘⌘.
+    /// ⌘ tapped twice, alone, opens Ask (say anything), from any app (`double_cmd`). Default: true.
+    /// False: no ⌘⌘; for a tool of your own that uses ⌘⌘.
     #[serde(default)]
     pub return_double_cmd: Option<bool>,
     /// Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping
@@ -314,7 +332,9 @@ pub struct Settings {
     /// remove it.
     #[serde(default)]
     pub paste_confirm: Option<serde::de::IgnoredAny>,
-    /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`.
+    /// For working on ottospace itself: `{ "ottospace_repo": "~/code/ottospace" }`; the editor's
+    /// motion: `editor_spring` (50), `editor_trail_spring` (26), `editor_damping` (0.72),
+    /// `editor_trail_opacity` (0.38).
     #[serde(default)]
     pub developer: Developer,
 }
@@ -339,9 +359,30 @@ pub struct Developer {
     /// Sync the main window to display refresh. Disabling this can cause tearing.
     #[serde(default)]
     pub display_sync: Option<bool>,
+    /// The editor's motion (`glide::Springs`): the caret's and view's stiffness, and the
+    /// trail's (radians a second, 5 to 200), their damping (0.3 to 1, 1 no bounce), the trail's
+    /// opacity (0 to 1, 0 none). Out of range: kept in it. Applies from the next move.
+    #[serde(default)]
+    pub editor_spring: Option<f32>,
+    #[serde(default)]
+    pub editor_trail_spring: Option<f32>,
+    #[serde(default)]
+    pub editor_damping: Option<f32>,
+    #[serde(default)]
+    pub editor_trail_opacity: Option<f32>,
 }
 
 impl Developer {
+    /// The editor's springs as tuned here, each kept in its range.
+    pub fn springs(&self) -> crate::glide::Springs {
+        crate::glide::Springs::tuned([
+            self.editor_spring,
+            self.editor_trail_spring,
+            self.editor_damping,
+            self.editor_trail_opacity,
+        ])
+    }
+
     pub fn display_sync(&self) -> bool {
         self.display_sync.unwrap_or(true)
     }
@@ -435,6 +476,20 @@ fn not_a_model(id: &str) -> String {
     format!("{id} is not a model name: letters, digits, `.`, `-` and `_`, at most {}", crate::agents::MAX_MODEL)
 }
 
+/// `editor`: the file editor's keys and line numbers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Editor {
+    #[serde(default)]
+    pub vim: bool,
+    /// Lines numbered from the caret's, which keeps its own number.
+    #[serde(default)]
+    pub relative_numbers: bool,
+    /// Diffs start without changes of white space only; `gw` in one turns it.
+    #[serde(default)]
+    pub ignore_whitespace: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Terminal {
@@ -516,6 +571,9 @@ impl Settings {
                 ));
             }
         }
+        if let Some(level) = settings.default_effort.as_deref().filter(|level| !crate::agents::is_effort(level)) {
+            return Err(format!("default_effort: {level:?} is not an effort level, e.g. `high`"));
+        }
         // Only a runner whose tools can be turned off translates; its model, a name.
         if let Some(dictation) = &settings.dictation {
             if dictation.translate_runner.as_deref().is_some_and(|runner| runner != "claude") {
@@ -585,6 +643,10 @@ impl Settings {
                 return Err(format!("at most {} rules", crate::calendar::MAX_RULES));
             }
             rules.iter().try_for_each(|r| crate::calendar::ColorRule::new(&r.text, &r.color).map(drop))?;
+        }
+        let providers = settings.workers.iter().flat_map(|workers| &workers.providers);
+        if let Some(why) = providers.into_iter().find_map(|(key, provider)| provider.wrong(key)) {
+            return Err(format!("workers.providers: {why}"));
         }
         if let Some(exclude) = settings.city_exclude.as_ref() {
             crate::city_filter::check_setting(exclude)?;
@@ -660,6 +722,26 @@ impl Settings {
             {
                 keys.remove(key);
                 wrong.push(format!("{key}: each runner's command as text: {{ \"claude\": \"{example}\" }}"));
+            }
+        }
+        // A provider that is wrong goes by itself, its commands unsaid: the port and the others stay.
+        if let Some(workers) = keys.get_mut("workers").and_then(serde_json::Value::as_object_mut) {
+            match workers.get_mut("providers") {
+                Some(serde_json::Value::Object(providers)) => providers.retain(|key, value| {
+                    let why = match serde_json::from_value::<Provider>(value.clone()) {
+                        Ok(provider) => provider.wrong(key),
+                        Err(_) => Some(format!(
+                            "{key:?} needs `list` and `ssh`, each [\"program\", \"argument\"], and has only a provider's keys"
+                        )),
+                    };
+                    wrong.extend(why.as_ref().map(|why| format!("workers: providers: {why}")));
+                    why.is_none()
+                }),
+                Some(_) => {
+                    workers.remove("providers");
+                    wrong.push("workers: providers: each by a key of yours: { \"lab\": { \"list\": [..], .. } }".into());
+                }
+                None => {}
             }
         }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
@@ -920,6 +1002,111 @@ pub struct Workers {
     /// `["utun4"]` (a tailnet). None: loopback alone (the SSH carrier's).
     #[serde(default)]
     pub interfaces: Vec<String>,
+    /// What makes machines for the user, by a key of theirs (`hosts`): kept with each worker of it.
+    #[serde(default)]
+    pub providers: std::collections::BTreeMap<String, Provider>,
+}
+
+/// The user's commands for one provider's machines, each an argv, run by no shell. A first word with
+/// no `/` is looked for on `PATH`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provider {
+    /// Its heading in Machines. Default: its key.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Prints its machines as JSON: `["vms", "list", "--json"]`.
+    pub list: Vec<String>,
+    /// The key the array is under; none: the output is the array.
+    #[serde(default)]
+    pub items: Option<String>,
+    #[serde(default)]
+    pub fields: Fields,
+    /// The status of a machine SSH reaches, in any case.
+    #[serde(default = "running")]
+    pub ready: String,
+    /// Fails, asking nothing, when the user is signed out: run before each link this Mac starts itself.
+    #[serde(default)]
+    pub check: Option<Vec<String>>,
+    /// Runs `{command}` there. `{options}`: OpenSSH's options (`-o`, `-R`), each a word of its own.
+    /// `["ssh", "{options}", "me@{id}", "{command}"]`.
+    pub ssh: Vec<String>,
+    /// Makes one, and ends once it is made: `["vms", "create", "--wait"]`. Asks nothing.
+    #[serde(default)]
+    pub create: Option<Vec<String>>,
+    /// Deletes `{id}` for good, and ends once it is gone. Asks nothing: the user has confirmed.
+    #[serde(default)]
+    pub delete: Option<Vec<String>>,
+}
+
+fn running() -> String {
+    "running".into()
+}
+
+/// What each of a listed machine's fields is called.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Fields {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    /// `linux`, `windows` or `macos`.
+    pub os: String,
+}
+
+impl Default for Fields {
+    fn default() -> Self {
+        let [id, name, status, os] = ["id", "name", "status", "os"].map(String::from);
+        Self { id, name, status, os }
+    }
+}
+
+impl Provider {
+    pub fn title<'a>(&'a self, key: &'a str) -> &'a str {
+        self.name.as_deref().unwrap_or(key)
+    }
+
+    /// `ssh` for the machine `id`: `options` and `command` in their places.
+    pub fn ssh_argv(&self, id: &str, options: &[&str], command: &str) -> Vec<String> {
+        let word = |word: &String| match word.as_str() {
+            "{options}" => options.iter().map(|o| o.to_string()).collect(),
+            "{command}" => vec![command.to_string()],
+            word => vec![word.replace("{id}", id)],
+        };
+        self.ssh.iter().flat_map(word).collect()
+    }
+
+    /// `delete` for the machine `id`.
+    pub fn delete_argv(&self, id: &str) -> Option<Vec<String>> {
+        Some(self.delete.as_ref()?.iter().map(|word| word.replace("{id}", id)).collect())
+    }
+
+    /// Why it cannot be used, or `None`.
+    fn wrong(&self, key: &str) -> Option<String> {
+        let plain = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
+        if !plain(key) || key.len() > 64 || !plain(self.title(key)) {
+            return Some("a provider's key and name are plain words".into());
+        }
+        let argvs = [
+            ("list", Some(&self.list)),
+            ("check", self.check.as_ref()),
+            ("ssh", Some(&self.ssh)),
+            ("create", self.create.as_ref()),
+            ("delete", self.delete.as_ref()),
+        ];
+        for (name, argv) in argvs {
+            if argv.is_some_and(|argv| argv.first().is_none_or(|program| !plain(program) || program.contains('{'))) {
+                return Some(format!("{key}.{name} is a program and its arguments: [\"vms\", \"list\"]"));
+            }
+        }
+        if self.delete.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
+            return Some(format!("{key}.delete needs {{id}}: which one"));
+        }
+        let once = |mark: &str| self.ssh.iter().filter(|word| *word == mark).count() == 1;
+        let id = self.ssh.iter().any(|word| word.contains("{id}"));
+        (!id || !once("{options}") || !once("{command}"))
+            .then(|| format!("{key}.ssh needs {{id}}, and {{options}} and {{command}} each a word of its own"))
+    }
 }
 
 impl Workers {
@@ -1008,6 +1195,8 @@ impl Dictation {
 fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
     let Settings {
         terminal,
+        // Told to the core again on each good read.
+        editor: _,
         // Kept by the app (the Repos section writes it): `started` follows its own writes.
         repos,
         tasks,
@@ -1022,6 +1211,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         repos_prs: _,
         wheel_to_apps: _,
         web_go_loopback: _,
+        web_session_cookies,
         sessions,
         session_dirs,
         // Told to the core again on each good read.
@@ -1031,6 +1221,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         agent_commands: _,
         account_switch: _,
         default_agent: _,
+        default_effort: _,
         agent_colors: _,
         conversation_view: _,
         // Read each time a card translates.
@@ -1050,6 +1241,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         web_profiles: _,
         // Told to the core again on each good read.
         desktop_arrange: _,
+        // Told to the core again on each good read.
+        desktop_grants: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,
@@ -1096,6 +1289,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         ("terminal", *terminal != started.terminal),
         ("repos", *repos != started.repos),
         ("tasks", *tasks != started.tasks),
+        ("web_session_cookies", web_session_cookies.unwrap_or(false) != started.web_session_cookies.unwrap_or(false)),
         ("sessions", *sessions != started.sessions),
         ("session_dirs", *session_dirs != started.session_dirs),
         ("agent_models", *agent_models != started.agent_models),
@@ -1192,6 +1386,40 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
+/// `text` with `change` made to web profile `name`'s rule in `web_profiles`: its other keys (`about`),
+/// the other profiles and every other key as they were. Of keys that name it twice (`Work`, `work`)
+/// the stricter holds, so each gets the change.
+pub fn with_profile_rule(
+    text: &str,
+    name: &str,
+    (agents, devtools, reach): crate::profile_rules::Change,
+) -> Result<String, String> {
+    use crate::agent_mode::{ProfileRule, profile_key};
+    // Never what is there: a profile's name is not for a toast.
+    let wrong = || "`web_profiles` is not as it should be: { \"work\": { \"agents\": \"see\" } }".to_string();
+    let mut rules = match object(text)?.remove("web_profiles") {
+        None | Some(serde_json::Value::Null) => serde_json::Map::new(),
+        Some(serde_json::Value::Object(rules)) => rules,
+        Some(_) => return Err(wrong()),
+    };
+    if rules.values().any(|rule| serde_json::from_value::<ProfileRule>(rule.clone()).is_err()) {
+        return Err(wrong());
+    }
+    if !rules.keys().any(|key| profile_key(key).as_deref() == Some(name)) {
+        rules.insert(name.to_string(), serde_json::json!({}));
+    }
+    let named = rules.iter_mut().filter(|(key, _)| profile_key(key).as_deref() == Some(name));
+    for rule in named.filter_map(|(_, rule)| rule.as_object_mut()) {
+        let changed = [
+            ("agents", agents.map(|v| serde_json::json!(v))),
+            ("devtools", devtools.map(|v| serde_json::json!(v))),
+            ("reach", reach.map(|v| serde_json::json!(v))),
+        ];
+        rule.extend(changed.into_iter().filter_map(|(key, value)| Some((key.to_string(), value?))));
+    }
+    with_value(text, "web_profiles", &serde_json::Value::Object(rules))
+}
+
 /// `text` with `workers.interfaces` set to `interfaces`: its port, and every other key, as they were.
 pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<String, String> {
     let mut keys = match object(text)?.remove("workers") {
@@ -1201,6 +1429,21 @@ pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<Stri
     };
     keys.insert("interfaces".into(), interfaces.into());
     with_value(text, "workers", &serde_json::Value::Object(keys))
+}
+
+/// `text` with `desktop_grants.<app>` set to `level`, Off removing it: the other apps, and every
+/// other key, as they are now. e.g. `{"desktop_grants": {"a": "see"}}` and `b` See → both.
+pub fn with_desktop_grant(text: &str, app: &str, level: crate::agent_mode::Level) -> Result<String, String> {
+    let mut grants = match object(text)?.remove("desktop_grants") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(grants)) => grants,
+        Some(_) => return Err("`desktop_grants` is not an object: { \"com.example.notes\": \"see\" }".into()),
+    };
+    match level {
+        crate::agent_mode::Level::Off => drop(grants.remove(app)),
+        level => drop(grants.insert(app.to_string(), serde_json::json!(level))),
+    }
+    with_value(text, "desktop_grants", &serde_json::Value::Object(grants))
 }
 
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
@@ -1223,7 +1466,8 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
 /// command may name one, a profile at `off` is named (`workspace` lists the others).
-pub const WITHHELD: [&str; 5] = ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles"];
+pub const WITHHELD: [&str; 6] =
+    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1243,6 +1487,11 @@ pub fn for_clients(text: &str) -> serde_json::Value {
 }
 
 /// The settings file's keys: no file or an empty one is `{}`. `Err`: it is not a JSON object.
+/// Whether `text` reads as the file must: a JSON object, or empty.
+pub(crate) fn is_object(text: &str) -> bool {
+    object(text).is_ok()
+}
+
 fn object(text: &str) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let body = text.trim_start_matches('\u{feff}');
     match serde_json::from_str::<serde_json::Value>(if body.trim().is_empty() { "{}" } else { body }) {
@@ -1477,6 +1726,10 @@ mod tests {
         assert_eq!((settings.default_agent, settings.sessions, wrong.len()), (None, Some(false), 1));
         assert!(wrong[0].starts_with(r#"default_agent: "ana bob" is not `claude`"#), "{wrong:?}");
         // A saved agent's name: its file is read later.
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "high" }"#);
+        assert_eq!((settings.default_effort.as_deref(), wrong.len()), (Some("high"), 0));
+        let (settings, wrong) = Settings::read(r#"{ "default_effort": "--max" }"#);
+        assert_eq!((settings.default_effort, wrong.len()), (None, 1));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "ana" }"#);
         assert_eq!((settings.default_agent.as_deref(), wrong.len()), (Some("ana"), 0));
         let (settings, wrong) = Settings::read(r#"{ "default_agent": "codex-gpt-6-astra" }"#);
@@ -1822,6 +2075,48 @@ mod tests {
     }
 
     #[test]
+    fn a_provider_is_its_commands_each_word_an_argument() {
+        let read =
+            |provider: &str| Settings::parse(&format!(r#"{{"workers": {{"providers": {{"lab": {provider}}}}}}}"#));
+        let ssh = r#""ssh": ["vms", "ssh", "me@{id}", "{options}", "--", "{command}"]"#;
+        let lab = read(&format!(r#"{{"list": ["vms", "list"], {ssh}}}"#)).unwrap().workers.unwrap();
+        let lab = &lab.providers["lab"];
+        assert_eq!((lab.title("lab"), lab.ready.as_str(), lab.fields.os.as_str()), ("lab", "running", "os"));
+        // The script stays one word, whatever it holds.
+        let argv = lab.ssh_argv("a-1", &["-R", "1:2"], "echo {id} {options}");
+        assert_eq!(argv, ["vms", "ssh", "me@a-1", "-R", "1:2", "--", "echo {id} {options}"]);
+        let wrong = |provider: &str| read(provider).unwrap_err();
+        assert!(wrong(&format!(r#"{{"list": [], {ssh}}}"#)).contains("lab.list"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "check": [""], {ssh}}}"#)).contains("lab.check"));
+        assert!(wrong(r#"{"list": ["x"], "ssh": ["ssh", "{id}", "{command}"]}"#).contains("{options}"));
+        assert!(wrong(r#"{"list": ["x"], "ssh": ["{id}", "{options}", "{command}"]}"#).contains("lab.ssh"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "resize": ["x"], {ssh}}}"#)).contains("resize"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "create": [], {ssh}}}"#)).contains("lab.create"));
+        assert!(wrong(&format!(r#"{{"list": ["x"], "delete": ["vms", "delete"], {ssh}}}"#)).contains("{id}"));
+        // A command may name a secret: a client gets none, right or wrong.
+        for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);
+            let given = for_clients(&text);
+            assert!(!given.to_string().contains("s3cret") && given["withheld"][0] == "workers", "{given}");
+        }
+        // Nor does what is said of a wrong one; the port and the right one stay.
+        for bad in [r#"{"list": "s3cret"}"#, r#"{"list": ["x"], "ssh": ["s3cret"]}"#] {
+            let text = format!(
+                r#"{{"workers": {{"port": 9000, "providers": {{"bad": {bad}, "lab": {{"list": ["x"], {ssh}}}}}}}}}"#
+            );
+            let (read, wrong) = Settings::read(&text);
+            let workers = read.workers.unwrap();
+            assert!(workers.port == Some(9000) && workers.providers.keys().eq(["lab"]), "{workers:?}");
+            assert!(wrong.len() == 1 && wrong[0].contains("bad") && !wrong[0].contains("s3cret"), "{wrong:?}");
+        }
+        let (_, wrong) = Settings::read(r#"{"workers": {"providers": "s3cret"}}"#);
+        assert!(wrong.len() == 1 && !wrong[0].contains("s3cret"), "{wrong:?}");
+        // The interfaces' boxes write beside it.
+        let text = r#"{"workers": {"providers": {"lab": {"list": ["x"]}}}}"#;
+        assert!(with_workers_interfaces(text, &["en0".into()]).unwrap().contains("\"lab\""));
+    }
+
+    #[test]
     fn keys_and_flags_of_removed_features_are_ignored_unsaid() {
         let text =
             r#"{"apps": ["Slack"], "apps_hidden": 7, "suggest_dock_apps": false, "features": {"apps_section": true}}"#;
@@ -1866,6 +2161,8 @@ mod tests {
     fn the_wheel_setting_is_read() {
         assert_eq!(Settings::parse(r#"{"wheel_to_apps": false}"#).unwrap().wheel_to_apps, Some(false));
         assert_eq!(Settings::parse(r#"{"web_go_loopback": false}"#).unwrap().web_go_loopback, Some(false));
+        assert_eq!(Settings::default().web_session_cookies, None, "off unless named");
+        assert_eq!(Settings::parse(r#"{"web_session_cookies": true}"#).unwrap().web_session_cookies, Some(true));
     }
 
     #[test]
@@ -1882,7 +2179,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, cookie_import, ask, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
@@ -1904,6 +2201,12 @@ mod tests {
             "{\n  \"features\": {\n    \"whisper\": false\n  }\n}\n"
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
+        // A grant writes its app alone, into the file as it is: one removed by hand stays removed.
+        let set = with_desktop_grant(r#"{"desktop_grants": {"a": "act"}}"#, "b", crate::agent_mode::Level::See);
+        assert_eq!(value_of(&set.unwrap(), "desktop_grants").as_deref(), Some(r#"{"a":"act","b":"see"}"#));
+        let off = with_desktop_grant(r#"{"desktop_grants": {"a": "see"}}"#, "a", crate::agent_mode::Level::Off);
+        assert_eq!(value_of(&off.unwrap(), "desktop_grants").as_deref(), Some("{}"));
+        assert!(with_desktop_grant(r#"{"desktop_grants": 1}"#, "a", crate::agent_mode::Level::See).is_err());
         // Machines' networks write the interfaces alone: a port set by hand stays.
         let set = with_workers_interfaces(r#"{"workers": {"port": 9000, "interfaces": []}}"#, &["en0".into()]).unwrap();
         let workers = Settings::read(&set).0.workers.unwrap_or_default();
@@ -1915,6 +2218,21 @@ mod tests {
         // A removed feature's flag too.
         let removed = r#"{"features": {"multi_monitor": true}}"#;
         assert!(Settings::parse(removed).is_ok() && retired_flags(removed, crate::features::RETIRED).len() == 1);
+    }
+
+    #[test]
+    fn the_editors_springs_are_read_and_kept_in_range() {
+        let (settings, wrong) = Settings::read(r#"{"developer":{}}"#);
+        assert_eq!((settings.developer.springs(), wrong.len()), (crate::glide::Springs::default(), 0));
+        let text = r#"{"developer":{"editor_spring":500,"editor_trail_spring":20,"editor_damping":0.9,
+            "editor_trail_opacity":0}}"#;
+        let (settings, wrong) = Settings::read(text);
+        let springs = settings.developer.springs();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!([springs.spring, springs.tail, springs.zeta, springs.trail], [200., 20., 0.9, 0.]);
+        // Not a number: said, and the default kept.
+        let (settings, wrong) = Settings::read(r#"{"developer":{"editor_spring":"fast"}}"#);
+        assert_eq!((settings.developer.springs().spring, wrong.len()), (crate::glide::SPRING, 1));
     }
 
     #[test]

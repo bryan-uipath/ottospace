@@ -28,7 +28,7 @@ fn buttons() -> Div {
     let kinds = [
         ("primary", Button::Primary("Transcribe".into())),
         ("secondary", Button::Secondary("Decline".into())),
-        ("icon", Button::Icon(crate::slide::LEFT)),
+        ("icon", Button::Icon(crate::slide::PULL)),
         ("ghost", Button::Ghost(Face::Label("Stop".into()))),
         ("ghost icon", Button::Ghost(Face::Icon("icons/plus.svg"))),
         ("danger", Button::Danger("Clear slot".into())),

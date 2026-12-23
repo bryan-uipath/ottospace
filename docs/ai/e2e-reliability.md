@@ -84,6 +84,7 @@ frame goes.
   is lost"), and every later city test failed. Each uploads its folder; a `tally` job runs
   `scripts/e2e-report` over them all. A pass's limit is 100 min, its run step's 80, so a hang still
   uploads what ran; at most five passes run at once. `cargo e2e-apps`' five runs (~30 min) stay on one VM.
+  Every test runs the web bundle's app (#1062).
 
 ## CI's window, and which tests to run
 

@@ -1,0 +1,32 @@
+# The side rail (`side_rail` flag) on a second display: at rest its sliver, out as the pointer rests at
+# the edge, pinned, then across after ottospace moved to the rail's display. A test run opens no
+# panel: ottospace's window draws the rail at its own side.
+{"env":{"OTTOSPACE_FEATURES":"side_rail"}}
+{"cmd":"split"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"settle":300}
+{"shot":"rest"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"shot":"out"}
+{"click":"side-rail:pin"}
+{"until":"side_rail.pinned","is":true}
+{"settle":300}
+{"shot":"pinned"}
+{"hover":"side-rail:comment"}
+{"settle":300}
+{"shot":"tooltip"}
+{"click":"side-rail:new-task"}
+{"until":"side_rail.boxed","is":true}
+{"keys_typed":"fix the login redirect"}
+{"settle":500}
+{"shot":"new-task"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"until":"side_rail.boxed","is":false}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"right"}
+{"until":"side_rail.side","is":"left"}
+{"settle":500}
+{"shot":"swapped"}

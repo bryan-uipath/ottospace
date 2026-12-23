@@ -155,7 +155,7 @@ impl Live {
             mic.inspect_err(lost).ok()
         });
         let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
-        let recogniser = Recogniser::apart(ear, rate, heard, log)?;
+        let recogniser = Recogniser::new(ear, rate, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();

@@ -361,6 +361,9 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
         mode: None,
         prompt: "build the installer".into(),
         policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
     };
     let wire = main.seal(&start).unwrap();
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));
@@ -515,4 +518,12 @@ fn handshake_messages_never_exceed_the_pre_handshake_budget() {
     let msg3 = frames(&worker.read(&one(&msg2), 0).unwrap().send)[0].len() + 2;
     let limits = ottospace_link::limits::Limits::default();
     assert!(msg1.len() + msg3 <= limits.handshake_bytes);
+}
+
+/// An older worker's `Vitals` without `disk`, `ram` or `cores` reads as not read.
+#[test]
+fn an_older_workers_vitals_read_as_unknown() {
+    let old = r#"{"t":"vitals","cpu":5,"memory":40,"on_battery":false,"locked":false,"jobs":[]}"#;
+    let Ok(ToMain::Vitals(v)) = serde_json::from_str::<ToMain>(old) else { panic!("an older worker's vitals") };
+    assert_eq!((v.cpu, v.disk, v.ram, v.cores), (5, (0, 0), (0, 0), vec![]));
 }

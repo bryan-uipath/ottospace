@@ -36,7 +36,8 @@ pub struct Editing {
     pub given: String,
     /// The editor has the keyboard. False: the user clicked the card shown above it.
     pub keys: bool,
-    /// What it was given held a btw answer (`Chat::untrusted`): so does what it saves.
+    /// What it was given held a btw answer (`Chat::untrusted`) or a client's words
+    /// (`Model::compose_theirs`): so does what it saves.
     pub untrusted: bool,
 }
 
@@ -69,7 +70,7 @@ impl Model {
 
     /// The conversation still keeps a draft: its transcript is here, and its task is not dismissed.
     fn keeps_draft(&self, subject: &Subject) -> bool {
-        self.chat(subject).is_some() && subject.task().is_none_or(|id| self.tasks.live(id).is_some())
+        self.chat(subject).is_some() && subject.task().is_none_or(|id| self.tasks.there(id).is_some())
     }
 
     /// The drawer shows the editor in place of what it edits: the new-task box is open, or the
@@ -122,7 +123,7 @@ impl Model {
         let chat = matches!(target, Target::Chat(_));
         let untrusted = match &target {
             Target::Chat(subject) => self.chat(subject).is_some_and(|chat| chat.untrusted),
-            Target::Compose => false,
+            Target::Compose => self.compose_theirs,
         };
         self.editing = Some(Editing { target, given: given.clone(), keys: true, untrusted });
         self.editor_note = None;
@@ -161,6 +162,8 @@ impl Model {
             return;
         }
         let (field, limit) = match &target {
+            // A client's words never become a capture's title: the clipboard has them.
+            Target::Compose if untrusted && self.capture.is_some() => (None, 0),
             Target::Compose if self.bar_draft().is_none() => (self.compose.as_mut(), crate::tasks::MAX_PROMPT),
             Target::Chat(subject) if self.keeps_draft(subject) => {
                 (self.chat_mut(subject).map(|chat| &mut chat.draft), super::chat::MAX_DRAFT)
@@ -405,6 +408,42 @@ mod tests {
         m.update(Action::EditorOpen);
         m.update(Action::CloseCompose);
         assert_eq!(finished(&mut m, Some("kept"), false), [Effect::Clip { text: "kept".into() }]);
+    }
+
+    /// A client's words given to the editor stay the client's in a box opened since, and never
+    /// become a capture's title; the user's own stay theirs.
+    #[test]
+    fn a_clients_words_stay_theirs_through_the_editor() {
+        let edited = |text: &str, origin, then: Vec<crate::model::Envelope>| {
+            let mut m = Model::default();
+            m.update(Action::Open {
+                kind: crate::model::Kind::Terminal,
+                axis: crate::model::Axis::Right,
+                beside: None,
+            });
+            m.update(Action::OpenCompose { text: text.into() }.sent_by(origin));
+            m.update(Action::EditorOpen);
+            m.update(Action::CloseCompose);
+            then.into_iter().for_each(|step| drop(m.update(step)));
+            let effects = finished(&mut m, Some("edited"), false);
+            (m.compose_line().cloned(), m.compose_theirs, effects)
+        };
+        let fresh = || vec![Action::OpenCompose { text: String::new() }.sent_by(Origin::User)];
+        assert_eq!(edited("theirs", Origin::Socket, fresh()), (Some("edited".into()), true, vec![]));
+        assert_eq!(edited("mine", Origin::User, fresh()), (Some("edited".into()), false, vec![]));
+        let start = Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        };
+        // The drawing over: its title's box is open.
+        let titled = Action::AnnotateLeave { title: true }.sent_by(Origin::User);
+        let capture = vec![start.sent_by(Origin::User), titled];
+        let (line, theirs, effects) = edited("theirs", Origin::Socket, capture);
+        assert_eq!((line.as_deref(), theirs), (Some(""), false));
+        assert_eq!(effects, [Effect::Clip { text: "edited".into() }]);
     }
 
     /// ⌘Q while the editor runs asks first: its unsaved text would go with the app.

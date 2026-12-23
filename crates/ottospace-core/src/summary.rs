@@ -290,6 +290,12 @@ pub fn fence(tag: &str, text: &str) -> String {
     format!("<{tag}>{text}</{tag}>\n")
 }
 
+/// What `fence` wrote between `tag`'s ends, or `None`: `fenced` is no such block.
+pub(crate) fn unfence(tag: &str, fenced: &str) -> Option<String> {
+    let text = fenced.strip_prefix(&format!("<{tag}>"))?.strip_suffix(&format!("</{tag}>"))?;
+    Some(text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"))
+}
+
 /// Markdown's own characters escaped, so the text stays text.
 fn escape(text: &str) -> String {
     text.chars().fold(String::new(), |mut out, c| {

@@ -26,7 +26,7 @@ pub enum Kind {
     Editor,
     /// A workspace's review comments (`diff_comments`), not sent.
     Comments,
-    /// A file viewer's unsaved changes (`editor`).
+    /// A file viewer's unsaved changes.
     File,
 }
 
@@ -89,6 +89,7 @@ impl Confirm {
             && self.discard.is_none()
             && self.done.is_none()
             && self.routine.is_none()
+            && self.review.is_none()
     }
 }
 
@@ -115,9 +116,21 @@ impl Model {
         }
     }
 
-    /// The agents quitting stops, by their row's name: drawn in a terminal or natively.
+    /// The conversation a row stands for: a call's member shows as its task.
+    fn shown_as(&self, subject: &Subject) -> Subject {
+        subject.task().map_or_else(|| subject.clone(), |id| Subject::Task(self.tasks.host(id)))
+    }
+
+    /// The agents quitting stops, by their row's name: drawn in a terminal or natively. A call's
+    /// are one row, its task's.
     pub fn quit_agents(&self) -> Vec<String> {
-        self.agents.iter().map(|subject| self.row_named(subject)).collect()
+        let mut shown: Vec<Subject> = Vec::new();
+        for subject in self.agents.iter().map(|subject| self.shown_as(subject)) {
+            if !shown.contains(&subject) {
+                shown.push(subject);
+            }
+        }
+        shown.iter().map(|subject| self.row_named(subject)).collect()
     }
 
     /// The drafts quitting now loses, one row each, wherever they are: the conversation on show
@@ -128,7 +141,8 @@ impl Model {
         let mut row =
             |kind, place: String, of: Option<Subject>| rows.push(Unsent { kind, place, of, space: None, pane: None });
         for chat in &self.chats {
-            let (subject, place) = (&chat.subject, self.row_named(&chat.subject));
+            // Named as its task, a member's opens its own conversation: its words are there.
+            let (subject, place) = (&chat.subject, self.row_named(&self.shown_as(&chat.subject)));
             // The editor's row stands for the message it holds.
             // A message waiting on its agent's start is unsent too.
             let message = words(chat.draft.text()) || chat.queued.is_some();
@@ -168,13 +182,8 @@ impl Model {
                 row(Kind::Capture, place, None);
             }
         }
-        // A workspace's comments: one row, by its name.
-        let mut spaces: Vec<&super::spaces::Owner> = Vec::new();
-        for comment in &self.diff_comments {
-            if !spaces.contains(&&comment.space) {
-                spaces.push(&comment.space);
-            }
-        }
+        // A workspace's comments the layout's file does not keep: one row, by its name.
+        let spaces = self.comments_lost();
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.row_named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),

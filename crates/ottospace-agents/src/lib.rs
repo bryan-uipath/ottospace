@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
+use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
 use ottospace_core::workers::WorkerId;
@@ -273,6 +274,8 @@ pub enum Input {
     SetModel {
         model: String,
     },
+    /// Ask for the account's usage windows, with no turn: answered by `Event::Windows`.
+    ReadLimits,
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -337,6 +340,11 @@ pub enum Event {
     Note {
         text: Untrusted,
     },
+    /// Another session's message, by the CLI's own tool: the name that session goes by, its words.
+    Peer {
+        name: Untrusted,
+        text: Untrusted,
+    },
     /// A call the CLI denied without asking. `tool` a label, `by` from a fixed table.
     DeniedBy {
         tool: String,
@@ -389,6 +397,13 @@ pub enum Event {
     /// since 1970); `None`: none refuses. Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`.
     Limit {
         resets: Option<u64>,
+    },
+    /// The account's usage windows as last read. Whole and empty: asked (`Input::ReadLimits`), it
+    /// cannot say; a read that failed says nothing.
+    Windows {
+        windows: Vec<Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
     },
     TurnFinished {
         outcome: Outcome,
@@ -551,7 +566,7 @@ pub fn structured(
 pub struct ModelsAsk {
     pub argv: Argv,
     pub lines: Vec<String>,
-    pub read: fn(&str) -> Option<Vec<String>>,
+    pub read: fn(&str) -> Option<Vec<ottospace_core::agents::Found>>,
 }
 
 /// `ModelsAsk` for `runner`.

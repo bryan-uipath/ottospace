@@ -1,0 +1,13 @@
+# A chat whose agent filed a task (`task_new`) and proposed a setting (`settings_propose`): each call is a
+# row of its own that says how it stands, and the user's click opens it (before: raw calls in a group).
+# The page: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"mock up the insets >app"}
+{"cmd":"task_new","line":"fix the flicker on resize >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":2000}
+{"shot":"rows"}

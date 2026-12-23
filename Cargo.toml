@@ -21,9 +21,10 @@ unused = { level = "warn", priority = -1 }
 # a surface may be BGRA (premultiplied, made straight before the blend: a see-through page); and its
 # `displayLayer:` leaves the display link running (stopped and started on each page paint, it could
 # stay stopped); and
-# `Window::wants_frame`, for the stall watcher (`stall.rs`); and `Window::frame_facts`, for `resized`.
+# `Window::wants_frame`, for the stall watcher (`stall.rs`); and `Window::frame_facts`, for `resized`;
+# and its Metal atlas forgets an image once removed (a streamed GIF drops one a frame).
 [patch.crates-io]
-gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "097092d4c3095aaf6b9744165e06c11aa9ffbc14" }
+gpui = { git = "https://github.com/bryan-uipath/gpui", rev = "f99bf5d1e2d5a4d1792bf20ab77693d5469933e0" }
 
 # Smaller build folders: several worktrees build at once. Line numbers in backtraces stay for
 # our crates; dependencies carry no debug info.

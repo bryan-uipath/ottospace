@@ -72,6 +72,10 @@ mkdir -p "$repo/crates/ottospace/tests" "$repo/crates/ottospace/src" "$repo/docs
 cp "$root/crates/ottospace/tests/e2e.rs" "$repo/crates/ottospace/tests/e2e.rs"
 for f in calendar.rs terminal.rs; do echo "// $f" >"$repo/crates/ottospace/src/$f"; done
 echo "# docs" >"$repo/docs/zz-notes.md"
+# The app's build, a stand-in too: logged beside cargo's.
+mkdir -p "$repo/scripts"
+printf '#!/bin/sh\necho "bundle ${FAKE_NAME:-run}" >>"$FAKE_LOG"\n' >"$repo/scripts/web-bundle"
+chmod +x "$repo/scripts/web-bundle"
 git -C "$repo" init -q -b main
 git -C "$repo" -c user.name=t -c user.email=t@t add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -qm base
@@ -201,6 +205,12 @@ for f in window.rs zz_new.rs; do
   check "$f: the full suite" says "crates/ottospace-mac/src/$f reaches every test"
 done
 
+echo "# the app every test runs"
+git -C "$repo" checkout -q main
+change web-bundle sh -c "echo '# made up' >>'$repo/scripts/web-bundle'"
+run "$for_" main
+check "scripts/web-bundle reaches every test" says "scripts/web-bundle reaches every test"
+
 echo "# a file the table does not know"
 git -C "$repo" checkout -q main
 change unknown sh -c "echo '//' >'$repo/crates/ottospace/src/zz_new_thing.rs'"
@@ -265,6 +275,7 @@ git -C "$repo" checkout -q case-built-docs-reference.md
 fresh
 run "$for_" main --run --ci-size
 check "exits 0" [ "$status" = 0 ]
+check "builds the app before the tests" before "^bundle" "^build"
 check "builds, then runs the picked tests" before "^build" "^start run .*-E test(="
 check "the summary" says "5 tests picked against main"
 check "--wait needs --run" sh -c "cd '$repo' && ! '$for_' main --wait"

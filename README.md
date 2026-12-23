@@ -37,8 +37,9 @@ are one click away.
 ## Agents are always ready to help
 
 Your agents work in the workspace you see. An agent can open a pane, run a command and check its
-own result, and flag a task when it needs you. It can read what an app pane shows; it does not
-operate your apps.
+own result, and flag a task when it needs you. It can read an app or web pane, press an app's
+controls and set its text fields, or click and type in a web page, as far as that pane's level
+allows (Off, See, See and act; the robot in its header).
 
 Agents do this with the built-in `ottospace ctl` command:
 
@@ -83,8 +84,8 @@ once, in System Settings > Privacy & Security:
 
 A window opens on your repositories. Press ⌘D to split with a new terminal, and ⌘/ to see every key.
 
-Click an app pane and the app has the keyboard. Tap ⌘ twice to give it back to ottospace, from
-any app, or press F18: [the return key](docs/reference.md#the-return-key).
+Click an app pane and the app has the keyboard. Click ottospace itself, or press F18, to give it
+back: [the return key](docs/reference.md#the-return-key). Tap ⌘ twice to say anything (Ask).
 
 ## Learn more
 
@@ -93,9 +94,10 @@ any app, or press F18: [the return key](docs/reference.md#the-return-key).
 - [Reference](docs/reference.md): every key, terminals and app panes, settings, `ottospace ctl`,
   how app windows are hosted, the roadmap.
 - [Install and update](docs/install.md): `osi`, other builds, the app bundle.
-- [Development](docs/development.md): build from source, tests, crates, CI, releasing.
+- [Architecture](ARCHITECTURE.md): the functional core, the crates, the trust boundaries.
+- [Development](DEVELOPMENT.md): build from source, tests, screenshots, benchmarks, CI, releasing.
 - [Agent guide](crates/ottospace/skill/guide.md): what `ottospace skill` prints for coding
-  agents. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
+  agents. [Socket reference](crates/ottospace/skill/socket.md): every `ottospace ctl` request. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
 - [Design notes](docs/reference.md#design-docs): the plan and the research behind it.
 
 ## Status

@@ -69,15 +69,6 @@ impl Model {
         if *self.space() == Owner::Home {
             return;
         }
-        // Decisions: the card's conversation splits beside the card (⌘L), never behind it.
-        let card = self.decisions.as_ref().map(|run| run.pane).filter(|_| *self.space() == Owner::Decisions);
-        if *self.space() == Owner::Decisions && card.is_none() {
-            return;
-        }
-        // Before a gone task's pane empties: in Decisions it is the next card's (its task deleted).
-        if card.is_some() {
-            self.settle_card_talk(effects);
-        }
         // A task gone: its conversation's pane is an empty place.
         for pane in &mut self.panes {
             if matches!(&pane.kind, Kind::Conversation { subject: Subject::Task(id) } if self.tasks.get(*id).is_none())
@@ -116,7 +107,6 @@ impl Model {
         let empty = at.filter(empty).or_else(|| shown.iter().copied().find(empty));
         let id = match (at, empty) {
             // `add`, not `open`: `open` leaves the conversation, taking back the keys ⌘L gave it.
-            _ if let Some(card) = card => self.add(kind, Some(card), Axis::Right),
             // Its empty state gives way, as ⌘D's terminal fills it.
             (_, Some(at)) => {
                 if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == at) {
@@ -145,29 +135,16 @@ impl Model {
         let new_task = matches!(talk.task, Subject::Task(_)) && (making || effects.iter().any(started));
         // `city_beside_task`: its checkout's city on the right, at its first pane since it started or
         // its workspace was made.
-        // Beside a Decisions card that pane has none, and its chance is spent.
         if let Subject::Task(task) = talk.task
             && let Some(due) = self.city_due.iter_mut().find(|(id, given)| *id == task && !given)
         {
             due.1 = true;
-            if card.is_none() {
-                self.city_beside(id, effects);
-            }
+            self.city_beside(id, effects);
         }
-        // A live window keeps the focus (e.g. Back to app ending an annotation); in Decisions the card
-        // keeps it unless the conversation was asked for the keys.
-        match (self.live, card) {
-            (Some(live), _) => self.focused = Some(live),
-            // The card takes the focus back: visual mode off it ends, as for the conversation's (seed 224).
-            (None, Some(card)) if !talk.keys => {
-                // The card's place on show: a tab kept in front of it is focused, nothing moves.
-                let card = self.shown_of(card);
-                if self.visual != Some(card) {
-                    self.leave_visual(effects);
-                }
-                self.focused = Some(card);
-            }
-            (None, _) => self.focus_talk_pane(id, effects),
+        // A live window keeps the focus (e.g. Back to app ending an annotation); else the conversation has it.
+        match self.live {
+            Some(live) => self.focused = Some(live),
+            None => self.focus_talk_pane(id, effects),
         }
         // Visual mode is the focused terminal's: focus moved off it, it ends (seed 107).
         if self.visual.is_some_and(|pane| self.focused != Some(pane)) {
@@ -191,33 +168,6 @@ impl Model {
         effects.extend([Effect::Opened(city), Effect::CityGlide(city)]);
     }
 
-    /// Decisions: a conversation pane of a card no longer on show is the shown card's while its
-    /// conversation is open (nothing moves), else it closes. The shown card's own stays, collapsed or not.
-    fn settle_card_talk(&mut self, effects: &mut Vec<Effect>) {
-        let talk = self.talk.clone().filter(|talk| talk.open);
-        let card = self.decision_card().map(|(task, _)| Subject::Task(task));
-        let of = |m: &Model, id: &PaneId| match m.pane(*id).map(|p| &p.kind) {
-            Some(Kind::Conversation { subject }) => Some(subject.clone()),
-            _ => None,
-        };
-        let mut stale: Vec<PaneId> = self
-            .talk_panes_of(self.active)
-            .into_iter()
-            .filter(|id| of(self, id) != card)
-            .filter(|id| talk.as_ref().is_none_or(|talk| of(self, id).as_ref() != Some(&talk.task)))
-            .collect();
-        // One stale pane becomes the shown card's; any others close, so it never has two.
-        if let Some(talk) = talk.filter(|talk| self.talk_pane(&talk.task).is_none())
-            && !stale.is_empty()
-        {
-            let first = stale.remove(0);
-            if let Some(pane) = self.panes.iter_mut().find(|p| p.id == first) {
-                pane.kind = Kind::Conversation { subject: talk.task };
-            }
-        }
-        self.close_talk_panes(stale, effects);
-    }
-
     /// `city_beside_task`: a task this step started (its agent, or its worktree asked for) is due
     /// its city once, at its conversation's first pane after: now, or when the user first opens it.
     pub(crate) fn note_city_due(&mut self, effects: &[Effect]) {
@@ -238,21 +188,6 @@ impl Model {
         }
     }
 
-    /// The conversation panes of tab `at`, kept behind or not.
-    pub(crate) fn talk_panes_of(&self, at: usize) -> Vec<PaneId> {
-        let talk = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(Kind::Conversation { .. }));
-        self.with_stacked(self.leaves_of(at)).into_iter().filter(talk).collect()
-    }
-
-    /// Closes conversation panes as views only: the shown conversation stays as it was.
-    pub(crate) fn close_talk_panes(&mut self, ids: Vec<PaneId>, effects: &mut Vec<Effect>) {
-        let kept = self.talk.clone();
-        for id in ids {
-            self.close_pane(id, effects);
-        }
-        self.talk = kept;
-    }
-
     /// Its pane takes the focus: visual mode (a terminal's, behind or beside it) ends.
     fn focus_talk_pane(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         self.leave_visual(effects);
@@ -260,9 +195,12 @@ impl Model {
     }
 
     /// A conversation's pane closed: the conversation is collapsed, its agent goes on. Its row,
-    /// ⌘J or a needs-you click opens it again.
+    /// ⌘J or a needs-you click opens it again. Not while another pane on show holds it (seed 266).
     pub(crate) fn talk_pane_closed(&mut self, kind: &Kind) {
         let Kind::Conversation { subject } = kind else { return };
+        if self.talk_pane(subject).is_some() {
+            return;
+        }
         if let Some(talk) = self.talk.as_mut().filter(|talk| talk.task == *subject) {
             (talk.open, talk.keys) = (false, false);
         }

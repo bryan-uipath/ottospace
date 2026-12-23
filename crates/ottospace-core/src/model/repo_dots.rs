@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::Model;
+use super::worktrees::{Placed, paths};
 use crate::activity::Pulse;
 use crate::repos::Repo;
 use crate::talk::Subject;
@@ -35,6 +36,25 @@ pub struct Dot {
     pub pulse: Option<f32>,
 }
 
+/// What a checkout's row says (`Model::repo_looks`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// The task working there (`repo_task`).
+    pub task: Option<TaskId>,
+    pub dot: Dot,
+    /// Ready to delete (`worktree_done`).
+    pub done: bool,
+}
+
+/// What the Repos section says at one moment (`Model::repo_looks`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Looks {
+    /// Each listed checkout's, in the list's order, a folded one's too.
+    pub rows: Vec<Look>,
+    /// Each repository's name's dot (`repo_dot`).
+    pub names: Vec<Option<Dot>>,
+}
+
 /// A checkout's `HEAD` log as last read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Head {
@@ -57,27 +77,52 @@ impl Model {
     /// Tasks section's order); else the task at work there that started last; else a session no
     /// task has at work there.
     pub fn checkout_dot(&self, path: &str, now: u64) -> Dot {
+        self.dot(path, now, &self.placed())
+    }
+
+    /// What every row and name says at `now`, from one look at where the tasks work: for a frame.
+    pub fn repo_looks(&self, now: u64) -> Looks {
+        let placed = self.placed();
+        let look = |path: &str| Look {
+            task: self.task_in(path, &placed),
+            dot: self.dot(path, now, &placed),
+            done: self.done(path, &placed),
+        };
+        Looks {
+            rows: self.repos.iter().flat_map(paths).map(look).collect(),
+            names: self.repos.iter().map(|repo| self.name_dot(repo, &placed)).collect(),
+        }
+    }
+
+    /// `repo_task`, of the tasks `placed`.
+    pub(super) fn task_in(&self, path: &str, placed: &[Placed]) -> Option<TaskId> {
+        let there = placed.iter().filter(|(task, at)| *at == path && task.undone()).map(|(task, _)| task);
+        there.max_by_key(|task| (task.started_at, task.created, task.id)).map(|task| task.id)
+    }
+
+    fn dot(&self, path: &str, now: u64, placed: &[Placed]) -> Dot {
         let pulse = self.heads.get(path).and_then(|head| pulse(head.pulsed?, now));
-        let (activity, task) = self.activity(&[path]);
+        let (activity, task) = self.activity(&[path], placed);
         Dot { activity, task, pulse }
     }
 
     /// A folded repository's name: one dot for all its checkouts, by the rule of one (`activity`
     /// over them all); `None` while unfolded (its rows say it) or every checkout is idle. No pulse.
     pub fn repo_dot(&self, repo: &Repo) -> Option<Dot> {
+        self.name_dot(repo, &self.placed())
+    }
+
+    fn name_dot(&self, repo: &Repo, placed: &[Placed]) -> Option<Dot> {
         self.repo_folded(repo).then_some(())?;
-        let checkouts = repo.checkouts();
-        let paths: Vec<&str> = checkouts.iter().map(|c| c.path.as_str()).collect();
-        let (activity, task) = self.activity(&paths);
+        let (activity, task) = self.activity(&paths(repo).collect::<Vec<_>>(), placed);
         (activity != Activity::Idle).then_some(Dot { activity, task, pulse: None })
     }
 
     /// What happens in the checkouts at `paths`: a task there that needs the user, first by the
     /// Tasks section's order; else the task at work that started last; else a session no task has.
-    fn activity(&self, paths: &[&str]) -> (Activity, Option<TaskId>) {
-        let in_paths = |dir: Option<&str>| dir.is_some_and(|dir| paths.contains(&dir));
-        let there: Vec<&Task> =
-            self.tasks.list.iter().filter(|t| t.undone() && in_paths(self.task_worktree(t.id))).collect();
+    pub(super) fn activity(&self, paths: &[&str], placed: &[Placed]) -> (Activity, Option<TaskId>) {
+        let there = placed.iter().filter(|(task, at)| paths.contains(at) && task.undone());
+        let there: Vec<&Task> = there.map(|(task, _)| *task).collect();
         let of = |activity| there.iter().filter(move |t| self.task_activity(t) == activity);
         if let Some(task) = of(Activity::NeedsYou).min_by_key(|t| (t.priority, t.id)) {
             return (Activity::NeedsYou, Some(task.id));
@@ -113,8 +158,13 @@ impl Model {
         self.at_work.iter().any(|s| paths.contains(&s.repo.as_str()) && !self.tasks.adopted(&s.runner, &s.id))
     }
 
-    /// A task's agent works: its turn runs (the drawer's dial), or the session it follows is active.
+    /// A task's agent works, or a member's.
     fn task_works(&self, task: &Task) -> bool {
+        self.task_turns(task) || self.call(task.id).any(|member| self.task_turns(member))
+    }
+
+    /// A task's own agent works: its turn runs (the drawer's dial), or the session it follows is active.
+    fn task_turns(&self, task: &Task) -> bool {
         let turn = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.pulse() == Pulse::Running);
         let link = task.session.as_ref();
         turn || link.is_some_and(|l| self.at_work.iter().any(|s| (&s.runner, &s.id) == (&l.runner, &l.id)))
@@ -235,6 +285,24 @@ mod tests {
         sessions(&mut m, WT, &[("s1", true)]);
         m.tasks.list[0].session = Some(Link { runner: "claude".into(), id: "s1".into(), state: None });
         assert_eq!(dot(&m, WT), (Activity::Working, Some(1)));
+    }
+
+    /// A row draws from `repo_looks`: it says what the single questions do.
+    #[test]
+    fn a_frames_looks_are_each_rows_own() {
+        let mut m = listed();
+        task(&mut m, 1, WT, State::NeedsYou);
+        task(&mut m, 2, WT, State::Running);
+        task(&mut m, 3, APP, State::Done);
+        sessions(&mut m, APP, &[("s1", true)]);
+        let own = |path| Look { task: m.repo_task(path), dot: m.checkout_dot(path, 0), done: m.worktree_done(path) };
+        assert_eq!(m.repo_looks(0), Looks { rows: vec![own(APP), own(WT)], names: vec![None] });
+        assert_eq!(m.repos[0].checkouts().iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), [APP, WT]);
+        assert_eq!((m.repo_task(WT), dot(&m, WT)), (Some(2), (Activity::NeedsYou, Some(1))));
+        // Folded: its name's dot.
+        fold(&mut m, true);
+        assert_eq!(m.repo_looks(0).names, [m.repo_dot(&m.repos[0])]);
+        assert_eq!(head(&m), Some((Activity::NeedsYou, Some(1))));
     }
 
     #[test]

@@ -1,0 +1,57 @@
+{
+ "version": 1,
+ "selected": 0,
+ "section": null,
+ "drawer": {
+  "task": 1,
+  "open": true,
+  "width": 480.0,
+  "wide": false,
+  "running": [
+   1
+  ]
+ },
+ "sidebar_width": 260.0,
+ "tabs": [
+  {
+   "title": "app",
+   "task": 1,
+   "focused": 1,
+   "layout": {
+    "leaf": 1
+   },
+   "panes": [
+    {
+     "id": 1,
+     "kind": {
+      "type": "empty"
+     }
+    },
+    {
+     "id": 2,
+     "kind": {
+      "type": "empty"
+     }
+    }
+   ],
+   "stacks": [
+    [
+     2,
+     1
+    ]
+   ],
+   "space": 1
+  }
+ ],
+ "spaces": [
+  {
+   "kind": "workspace"
+  },
+  {
+   "kind": "task",
+   "task": 1,
+   "tab": 0,
+   "from_task": true
+  }
+ ]
+}

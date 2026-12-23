@@ -1,0 +1,28 @@
+{
+ "vms": [
+  {
+   "id": "a-1",
+   "name": "atlas",
+   "status": "Running",
+   "os": "linux"
+  },
+  {
+   "id": "a-2",
+   "name": "birch",
+   "status": "Running",
+   "os": "linux"
+  },
+  {
+   "id": "a-3",
+   "name": "cedar",
+   "status": "Terminated",
+   "os": "linux"
+  },
+  {
+   "id": "a-4",
+   "name": "delta",
+   "status": "Running",
+   "os": "windows"
+  }
+ ]
+}

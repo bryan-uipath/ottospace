@@ -14,6 +14,8 @@ pub struct Draft {
     pub repo: Option<String>,
     /// From `@claude`: who works the task. From `read`: as spelled where it was read.
     pub agent: Option<String>,
+    /// From `@claude@high`: its effort level. Set by `read`; `parse` keeps it in `agent`.
+    pub effort: Option<String>,
     /// From `%atlas`: the paired worker it runs on (`workers` flag), as typed.
     pub machine: Option<String>,
     /// From `/src/export`, `~/notes` or `./src`: paths the task is about, as typed, each once.
@@ -340,7 +342,7 @@ pub fn parts(line: &str, task: &crate::tasks::Task) -> Vec<Part> {
             task.repo.is_some()
                 && !task.title.split_whitespace().any(|word| word.strip_prefix('>').is_some_and(|w| same(w, name)))
         }
-        '@' => task.agent.as_deref().is_some_and(|agent| same(agent, name)),
+        '@' => task.agent.as_deref().is_some_and(|agent| same(agent, crate::agents::split(name).0)),
         '$' => task.skills.iter().any(|skill| same(skill, name)),
         '^' => !task.refs.is_empty(),
         _ => false,
@@ -365,10 +367,17 @@ pub fn spelled<'a>(names: &'a [String], typed: &str) -> Option<&'a String> {
 }
 
 /// The agent `typed` names: one that was read, as spelled there, else a runner's model typed
-/// outright (`claude-opus-9`), as typed: a new model needs no list.
+/// outright (`claude-opus-9`), as typed: a new model needs no list. An effort level after it
+/// stays: `claude@high`.
 pub fn agent(names: &Names, typed: &str) -> Option<String> {
-    let model = || crate::agents::typed(typed).map(|_| typed.to_string());
-    spelled(&names.agents, typed).cloned().or_else(model)
+    // A saved agent's own name first: `ana@high.md` is `@ana@high`.
+    if let Some(name) = spelled(&names.agents, typed) {
+        return Some(name.clone());
+    }
+    let (name, effort) = crate::agents::split(typed);
+    let model = || crate::agents::typed(name).map(|_| name.to_string());
+    let agent = spelled(&names.agents, name).cloned().or_else(model)?;
+    Some(effort.map_or_else(|| agent.clone(), |level| format!("{agent}@{level}")))
 }
 
 /// Whether a tag names something, given what is known: `listed(mark, name)` says if a repository
@@ -397,7 +406,16 @@ fn knows<'a>(
 pub fn read(line: &str, listed: impl Fn(char, &str) -> bool, pointed: impl Fn(&str) -> bool, known: &Known) -> Draft {
     let found = |typed: &str| known.paths.iter().find(|path| path.typed == typed);
     let mut draft = parse(line, knows(listed, pointed, known));
-    draft.agent = draft.agent.and_then(|typed| agent(&known.names, &typed));
+    let tagged = draft.agent.and_then(|typed| agent(&known.names, &typed));
+    // A saved agent's own `@` stays in its name (`ana@high.md`).
+    fn whole_or_split<'a>(names: &[String], tagged: &'a str) -> (&'a str, Option<&'a str>) {
+        match spelled(names, tagged) {
+            Some(_) => (tagged, None),
+            None => crate::agents::split(tagged),
+        }
+    }
+    let (agent, effort) = tagged.as_deref().map(|tagged| whole_or_split(&known.names.agents, tagged)).unzip();
+    (draft.agent, draft.effort) = (agent.map(str::to_string), effort.flatten().map(str::to_string));
     let mut skills: Vec<String> = Vec::new();
     for skill in draft.skills.iter().filter_map(|typed| known.names.skill(typed)) {
         if !skills.contains(skill) {
@@ -450,7 +468,7 @@ pub fn completing(line: &str) -> Option<(char, String)> {
     if let Some(typed) = word.strip_prefix('^') {
         return Some(('^', unescape(typed)));
     }
-    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '$'))?;
+    let mark = word.chars().next().filter(|c| matches!(c, '#' | '>' | '@' | '%' | '$'))?;
     let typed = &word[1..];
     typed.chars().next().is_none_or(char::is_alphabetic).then(|| (mark, typed.to_string()))
 }
@@ -902,6 +920,7 @@ mod tests {
                     '#' => draft.project.as_ref() == Some(name),
                     '>' => draft.repo.as_ref() == Some(name),
                     '@' => draft.agent.as_ref() == Some(name),
+                    '%' => draft.machine.as_ref() == Some(name),
                     '$' => draft.skills.contains(name),
                     _ => draft.paths.contains(name),
                 };
@@ -922,7 +941,8 @@ mod tests {
         let workers = |mark: char, name: &str| mark == '%' && ["atlas", "mini"].contains(&name);
         let draft = parse("build %atlas the .exe at 50% %mini, %5 %nope", workers);
         assert_eq!((draft.machine.as_deref(), draft.title.as_str()), (Some("mini"), "build the .exe at 50% %5 %nope"));
-        assert_eq!(completing("run on %at"), None, "no dropdown yet");
+        assert_eq!(completing("run on %at"), Some(('%', "at".into())));
+        assert_eq!(completing("at 50%"), None);
     }
 
     /// The line with every name known.
@@ -1048,6 +1068,7 @@ mod tests {
         tasks.tag(id, Some("web".into()), Some("/code/app".into()));
         let assign = crate::tasks::Assign {
             agent: Some("opus".into()),
+            effort: None,
             paths: vec!["/src".into()],
             resolved: vec![],
             skills: vec!["xreview".into()],

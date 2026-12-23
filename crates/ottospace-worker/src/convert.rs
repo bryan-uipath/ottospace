@@ -56,6 +56,10 @@ pub(crate) fn carry(event: Event) -> Carried {
             E::SubtaskEnded { id, status: name(&status), summary: summary.text().into() }
         }
         Event::Note { text } => E::Note { text: text.text().into() },
+        // The link has no such event: a note, which a main of any version draws.
+        Event::Peer { name, text } => {
+            E::Note { text: format!("{}: {}", ottospace_core::chat_page::from_session(name.text()), text.text()) }
+        }
         Event::DeniedBy { tool, by } => E::DeniedBy { tool, by: name(&by) },
         Event::ModelFallback { from, to } => E::ModelFallback { from, to },
         Event::Permission { ticket, tool, station, label, detail, len: _, cut: _, claim: _, questions } => {
@@ -81,6 +85,7 @@ pub(crate) fn carry(event: Event) -> Carried {
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }
         | Event::Limit { .. }
+        | Event::Windows { .. }
         | Event::Race(_) => {
             return Carried::Dropped;
         }

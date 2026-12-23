@@ -1,4 +1,4 @@
-//! The editor's caret and selection in a file's `Buffer` (`editor` flag): where a key, a click or
+//! The editor's caret and selection in a file's `Buffer`: where a key, a click or
 //! a drag puts them, and what an editing key takes away or puts in. Offsets are bytes on grapheme
 //! boundaries; a line's own moves reuse `edit`'s. Design: `docs/ai/editor/plan.md`.
 
@@ -34,7 +34,7 @@ pub enum Pointer {
     Up,
 }
 
-/// Text into the focused editable viewer (`editor`), the user's: typed or the input method's,
+/// Text into the focused editable viewer, the user's: typed or the input method's,
 /// its marked text ended, or a paste.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
@@ -117,12 +117,12 @@ pub enum By {
 }
 
 /// `key` as the shell names it (`alt-backspace`, `cmd-shift-z`): what it does in an editable
-/// viewer. macOS's keys: ⌥ a word, ⌘ the line.
+/// viewer. macOS's keys: ⌥ a word, ⌘ the line; ⌃W a word back.
 pub fn edit_key(key: &str) -> Option<EditKey> {
     let delete = |back, by| Some(EditKey::Delete { back, by });
     match key {
         "backspace" | "shift-backspace" => delete(true, By::Char),
-        "alt-backspace" => delete(true, By::Word),
+        "alt-backspace" | "ctrl-w" => delete(true, By::Word),
         "cmd-backspace" => delete(true, By::Line),
         "delete" => delete(false, By::Char),
         "alt-delete" => delete(false, By::Word),
@@ -143,7 +143,7 @@ pub struct Caret {
     pub anchor: usize,
     pub head: usize,
     /// The column (graphemes) ↑ and ↓ keep across a shorter line.
-    goal: Option<usize>,
+    pub(crate) goal: Option<usize>,
     /// What the last press selected and its clicks: a drag extends from it by that unit.
     pressed: Option<(Range<usize>, u8)>,
     /// The input method's text being composed, in the buffer already: drawn underlined.
@@ -199,6 +199,11 @@ impl Caret {
         Caret { anchor: byte, head: byte, ..Caret::default() }
     }
 
+    /// From `anchor` to `head`, the column ↑↓ keep (`goal`).
+    pub(crate) fn span(anchor: usize, head: usize, goal: Option<usize>) -> Self {
+        Caret { anchor, head, goal, ..Caret::default() }
+    }
+
     /// From its first byte to its last.
     pub fn selection(&self) -> Range<usize> {
         self.anchor.min(self.head)..self.anchor.max(self.head)
@@ -247,12 +252,7 @@ impl Caret {
                 match to {
                     Move::Up if line == 0 => 0,
                     Move::Down if line + 1 >= buffer.lines() => buffer.text().len(),
-                    _ => {
-                        let next = if to == Move::Up { line - 1 } else { line + 1 };
-                        let text = buffer.line(next);
-                        let within = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
-                        buffer.line_start(next) + within
-                    }
+                    _ => at_column(buffer, if to == Move::Up { line - 1 } else { line + 1 }, want),
                 }
             }
             Move::LineStart => buffer.line_start(line),
@@ -262,6 +262,15 @@ impl Caret {
         };
         let anchor = if extend { self.anchor } else { head };
         Caret { anchor, head, goal, ..Caret::default() }
+    }
+
+    /// Moved to `line` (a page's move: the view moved, the caret with it), its column kept as ↑↓
+    /// keep it, the selection gone.
+    pub fn paged(&self, buffer: &Buffer, line: usize) -> Caret {
+        let start = buffer.line_start(buffer.line_of(self.head));
+        let want = self.goal.unwrap_or_else(|| buffer.text()[start..self.head].graphemes(true).count());
+        let head = at_column(buffer, line.min(buffer.lines() - 1), want);
+        Caret { goal: Some(want), ..Caret::at(head) }
     }
 
     /// A press of `clicks` at byte `at`: 1 puts the caret there, 2 selects the word, 3 the line.
@@ -335,6 +344,12 @@ impl Caret {
     }
 }
 
+/// Line `line`'s byte at grapheme column `want`, or its end.
+fn at_column(buffer: &Buffer, line: usize, want: usize) -> usize {
+    let text = buffer.line(line);
+    buffer.line_start(line) + text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i)
+}
+
 /// The line break the file uses: `\r\n` if its first line ends so, else `\n`.
 pub fn line_ending(buffer: &Buffer) -> &'static str {
     if buffer.lines() > 1 && buffer.text()[..buffer.line_start(1)].ends_with("\r\n") { "\r\n" } else { "\n" }
@@ -377,7 +392,7 @@ pub fn pasted(buffer: &Buffer, text: &str) -> String {
     }
 }
 
-/// The bytes the input method sees of `buffer` (`editor`): the lines the selection and the
+/// The bytes the input method sees of `buffer`: the lines the selection and the
 /// marked text are on. Its offsets count UTF-16 from the first's start, so a long file costs
 /// no more than its line.
 pub fn ime_span(buffer: &Buffer, caret: &Caret) -> Range<usize> {

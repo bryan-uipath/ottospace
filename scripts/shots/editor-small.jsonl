@@ -1,0 +1,24 @@
+# Three lines: only the caret moves, no scroll; near moves land without
+# a bounce.
+{"write": "code/small.rs", "text": "", "tail": "let a = 1;\nlet made_up_colony = 22;\nok", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/small.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"settle": 400}
+{"record": "start"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-down", "as": "user"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 500}
+{"settle": 600}
+{"record": "stop"}
+{"shot": "end"}

@@ -1,5 +1,8 @@
 # Decisions from any source
 
+**Superseded (2026-12-22): built, then removed** with the Decisions pane ([decisions.md](decisions.md)):
+`decision_file`, triage and the proposed week's focus are gone; the focus set by hand stays. Kept as a record.
+
 Status: design note, nothing built. First version merged in #424; revised 2026-11-23 for the
 owner's answers to its three weakest points (triage is a decision; priority from the week's focus;
 socket first). Written against `main` 5dd1fc71. Extends [decisions.md](decisions.md) (the

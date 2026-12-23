@@ -1,0 +1,62 @@
+# The editor's motion, for `--record`: the caret glides on
+# arrows and word moves, a long line's end scrolls the view sideways to the caret, ⌘↓ and ⌘↑ ease
+# the whole way, page down eases, ⇧↓ selects with the caret. Made-up code.
+{"cmd": "open_file", "path": "{ROOT}/code/seabirds.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"record": "start"}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 180}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 180}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 180}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 180}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 220}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 220}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 220}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "cmd-right", "as": "user"}
+{"sleep_ms": 700}
+{"cmd": "key", "keys": "cmd-left", "as": "user"}
+{"sleep_ms": 700}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 160}
+{"cmd": "key", "keys": "cmd-down", "as": "user"}
+{"sleep_ms": 800}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 800}
+{"cmd": "key", "keys": "pagedown", "as": "user"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "pagedown", "as": "user"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 500}
+{"cmd": "key", "keys": "shift-down", "as": "user"}
+{"sleep_ms": 200}
+{"cmd": "key", "keys": "shift-down", "as": "user"}
+{"sleep_ms": 200}
+{"cmd": "key", "keys": "shift-down", "as": "user"}
+{"sleep_ms": 200}
+{"cmd": "key", "keys": "shift-alt-right", "as": "user"}
+{"sleep_ms": 220}
+{"cmd": "key", "keys": "shift-alt-right", "as": "user"}
+{"sleep_ms": 220}
+{"settle": 600}
+{"record": "stop"}
+{"shot": "glided"}

@@ -4,6 +4,8 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod controls;
+mod motions;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +31,8 @@ use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
-use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, Who};
+use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
 use ottospace_core::settings::expand_home;
 use ottospace_core::stats::rank;
@@ -40,6 +43,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
+use crate::motion::Clock;
 use crate::{Workspace, rect};
 
 /// A drag of a city's camera: the place, the button, where it began and was last, and whether
@@ -67,7 +71,7 @@ const EASE: Duration = Duration::from_millis(200);
 const GLIDE_IN: Duration = Duration::from_millis(450);
 /// A new task's city held at its glide's start this long after its first picture, before it eases.
 const GLIDE_HOLD: Duration = Duration::from_millis(100);
-/// A glide not started this long after its pane opened is given up: its city shows as it would.
+/// A glide not started this long after its worktree is made is given up: its city shows as it would.
 const GLIDE_WAIT: Duration = Duration::from_secs(5);
 
 /// How long `git ls-files` may take, how much it may say, and how many files a city has. Past
@@ -113,9 +117,6 @@ const KEPT_PICTURES: usize = 2;
 /// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
 /// moving to another file glides over this long.
 const ICON: f32 = 22.;
-/// A station's effect goes round once this long: a shell beam's dashes fall, a network call's
-/// waves rise.
-const STATION_CYCLE: Duration = Duration::from_millis(1200);
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
 /// The station's dot at an icon's corner, and the height of its call's line under it, in points.
@@ -129,8 +130,6 @@ const GLIDE: Duration = Duration::from_millis(280);
 const SUBS: usize = 8;
 const SUB_ICON: f32 = 14.;
 const SUB_GAP: f32 = 4.;
-/// A busy agent's pulse: once this long.
-const PULSE: Duration = Duration::from_millis(1600);
 /// Room kept between a name and the empty tab's hints, in points.
 const CLEAR: f32 = 12.;
 /// The hints' backing fades out over this many points, in this many layers: no edge to see.
@@ -310,7 +309,7 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
         let one = places.next()?.id.clone();
         places.next().is_none().then_some(one)
     });
-    at.or_else(|| near.iter().find_map(|path| plan.places.iter().find(|place| place.id == *path)).map(|p| p.id.clone()))
+    at.or_else(|| near.iter().find(|path| plan.index(path).is_some()).cloned())
 }
 
 /// The plan of the checkout at `dir` (canonical), as its city reads it, the settings'
@@ -759,6 +758,35 @@ enum Hold {
     At([u32; 7]),
 }
 
+/// The next frame of a place's first city's rise, in thousandths: forward only, so it plays once a
+/// folder. It waits at its start until a frame of it can show (`ready`): a slow layout or a glide's
+/// hold uses up none of it. Over at once with its city already `standing` (it would fall to rise), or `calm`.
+fn rise_next(rise: &mut Clock, ready: bool, standing: bool, calm: bool, now: Instant) -> u16 {
+    if !rise.playing() && !rise.done() {
+        if standing {
+            rise.stop(Why::Shown);
+        } else if ready {
+            rise.begin(now);
+        }
+    }
+    rise.step(now, calm).map_or(1000, |share| (share * 100.) as u16 * 10)
+}
+
+/// A city's camera on its way to the model's: whose, and the view it eases from.
+pub(crate) struct Ease {
+    at: At,
+    from: View,
+    clock: Clock,
+}
+
+/// The pane a floor is.
+fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
+    match floor {
+        Floor::Pane(pane) => Some(pane),
+        Floor::Main => None,
+    }
+}
+
 /// One empty place's city, as the last frame drew it.
 #[derive(Default)]
 struct Place {
@@ -809,10 +837,9 @@ struct Place {
     newest: Option<Key>,
     first_ms: Option<u64>,
     waited: bool,
-    fade: Option<Instant>,
-    /// Since when its first city rises; whether a frame of it was too slow (then it fades).
-    rise: Option<Instant>,
-    rise_off: bool,
+    fade: Option<Clock>,
+    /// Its first city's rise: none before its folder is read.
+    rise: Option<Clock>,
     /// The folder its first show (timed, faded, risen) is of: another starts it again.
     of: Option<String>,
     /// Its lattice shown for a failed picture: kept until a picture paints, never a blank place
@@ -830,6 +857,12 @@ struct Place {
 }
 
 impl Place {
+    /// A frame of its rise was too slow or failed: its city's standing picture fades in instead.
+    fn no_rise(&mut self, floor: Floor, why: Why) {
+        self.rise.get_or_insert_with(|| Clock::new(Anim::CityRise, pane_of(floor), RISE)).stop(why);
+        self.newest = None;
+    }
+
     /// `at` is on the picture and not over the new-task box's room.
     fn hit(&self, at: Point<Pixels>) -> bool {
         self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
@@ -946,16 +979,12 @@ struct FloatSub {
     station: Option<Station>,
 }
 
-/// An agent's icon as a paint drew it: its centre, where it glides to and since when (window
-/// points), its box, whether its cone shines on a building, its place in a fan (`k` of `n`).
+/// An agent's icon as a paint drew it: its centre and glide (window points), its box, whether its cone shines on a building, its place in a fan (`k` of `n`).
 #[derive(Clone)]
 struct Icon {
     task: Option<TaskId>,
     key: String,
-    shown: Point<Pixels>,
-    from: Point<Pixels>,
-    to: Point<Pixels>,
-    since: Instant,
+    glided: Glided,
     rect: Bounds<Pixels>,
     cone: bool,
     fan: (usize, usize),
@@ -970,24 +999,17 @@ struct Icon {
     effect: Option<Around>,
     context: Option<(f32, ottospace_core::activity::Level)>,
     mood: Option<Mood>,
-    /// The message its ring plays for (when it was sent) and when that ring was first drawn
-    /// (`MOOD_SENT`): a new message plays it again.
-    sent: Option<(u64, Instant)>,
     /// Its sub-agents' icons as drawn.
     subs: Vec<SubIcon>,
-    /// It needs the person: its radar pings (`radar`).
+    /// It needs the person: its radar pings (`motions::Marks::radar`).
     needs: bool,
 }
 
-/// A sub-agent's small icon as a paint drew it: where it is and glides to and since when, its
-/// rect, whether it is over a building, its station.
+/// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
 #[derive(Clone)]
 struct SubIcon {
     key: String,
-    shown: Point<Pixels>,
-    from: Point<Pixels>,
-    to: Point<Pixels>,
-    since: Instant,
+    glided: Glided,
     rect: Bounds<Pixels>,
     cone: bool,
     station: Option<Station>,
@@ -1034,17 +1056,10 @@ pub struct Drawn {
     fade_frames: u64,
     /// Frames a first city's rise painted: none at rest, none under Reduce Motion.
     rise_frames: u64,
-    /// Frames a needs-you radar's ping asked for: none while it rests, none under Reduce Motion.
-    radar_frames: u64,
-    /// When a resting radar's next ping wakes the window: one timer at a time.
-    radar_wake: Option<Instant>,
+    /// Rises started: one per folder a place shows, none under Reduce Motion.
+    rises: u64,
     /// Frames an agent's icon gliding to another file asked for: none at rest or under Reduce Motion.
     agent_frames: u64,
-    /// Frames a busy agent's pulse asked for: none once its calls end, none under Reduce Motion.
-    pulse_frames: u64,
-    pulse_wake: Option<Instant>,
-    /// Frames a running call's beam or antenna asked for: none once it ends, none under Reduce Motion.
-    station_frames: u64,
     /// Frames a read's flash, a search's sweep or its result's light asked for: none once they
     /// end, none under Reduce Motion.
     glimmer_frames: u64,
@@ -1457,7 +1472,7 @@ fn make(
     // The agents' places, by the box drawn for each (a closed one stands for its files): their
     // beams and glowing roofs, standing (none while the city rises).
     let block = |id: &str| {
-        let place = plan.places.iter().position(|place| place.id == id)?;
+        let place = plan.index(id)?;
         let mut i = scene.blocks.iter().position(|block| block.place == Some(place))?;
         while !scene.is_shown(i) {
             i = tree.parent(i)?;
@@ -1876,7 +1891,7 @@ impl Workspace {
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
                 // Not a frame of a rise turned off (too slow, or failed): its lattice waits instead.
-                if key.rise == 1000 || !place.rise_off {
+                if key.rise == 1000 || !place.rise.as_ref().is_some_and(Clock::done) {
                     place.newest = Some(key.clone());
                 }
             }
@@ -1913,7 +1928,7 @@ impl Workspace {
                 // A frame of a rise failed: no rise, its standing picture is tried instead.
                 Err(_) if key.rise < 1000 => {
                     if let Some(place) = drawn.places.get_mut(&floor) {
-                        (place.rise, place.rise_off, place.newest) = (None, true, None);
+                        place.no_rise(floor, Why::Failed);
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
@@ -1924,6 +1939,9 @@ impl Workspace {
         }
         // Places gone are forgotten; a picture or failure no place asks for or shows is dropped.
         drawn.places.retain(|floor, _| floors.contains(floor));
+        // So is its camera's ease, cut now: nothing steps it, and it would be said to end much later.
+        let places = self.city_places();
+        self.city_ease.borrow_mut().take_if(|on| !places.contains(&on.at));
         // A live layer of a place gone (its tab switched away, a pane over it) goes with it, and
         // the window is drawn again without its rectangle.
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
@@ -2002,7 +2020,7 @@ impl Workspace {
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
         let view = self.eased_view(at, city.view);
-        let easing = self.city_ease.get().is_some_and(|(of, ..)| of == at);
+        let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
         let wheeled = self.city_wheeled.get().is_some_and(|(of, when)| of == at && when.elapsed() < WHEELING);
@@ -2301,21 +2319,24 @@ impl Workspace {
                 // picture, timed, risen or faded, again.
                 // Once, at the switch: also after a grid alone (no first picture yet).
                 if let Some(key) = key.as_ref().filter(|key| place.of.as_ref() != Some(&key.dir)) {
-                    (place.first_ms, place.fade, place.rise, place.rise_off, place.waited) =
-                        (None, None, None, false, false);
+                    (place.first_ms, place.fade, place.rise, place.waited) = (None, None, None, false);
                     (place.since, place.of) = (Some(Instant::now()), Some(key.dir.clone()));
                 }
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
-                let first = place.waited && place.first_ms.is_none() && !place.rise_off;
-                if read && key.is_some() && first && place.rise.is_none() && !crate::dial::calm() {
-                    place.rise = Some(Instant::now());
+                let first = place.waited && place.first_ms.is_none() && place.rise.is_none();
+                if read && key.is_some() && first && !crate::dial::calm() {
+                    place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
-                let share = place.rise.map(|at| at.elapsed().as_secs_f32() / RISE.as_secs_f32());
-                match (share, key.as_mut()) {
-                    (Some(share), Some(key)) if share < 1. => key.rise = ((share * 100.) as u16) * 10,
-                    _ => place.rise = None,
+                let ready = (held.places.get(&floor).and_then(|place| held.picture(place)))
+                    .is_some_and(|made| made.key.rise < 1000);
+                let place = held.places.entry(floor).or_default();
+                if let (Some(rise), Some(key)) = (place.rise.as_mut(), key.as_mut()) {
+                    let (standing, played) = (place.first_ms.is_some(), rise.playing());
+                    key.rise = rise_next(rise, ready, standing, crate::dial::calm(), Instant::now());
+                    held.rises += u64::from(!played && rise.playing());
                 }
+                let place = held.places.entry(floor).or_default();
                 place.asked = key.clone();
                 // Each picture asked for once: not made, not on its way, not failed. A camera
                 // that moved on leaves the picture of where it was to be skipped (`latest_each`).
@@ -2377,73 +2398,9 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
-        let follow = self.model.dedicated_city(at).then(|| {
-            let label = if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-follow-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).left(px(8.)).child(
-                button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Follow, window, cx);
-                    }),
-                ),
-            )
-        });
-        let tour = follow.as_ref().map(|_| {
-            let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-tour-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div()
-                .absolute()
-                .top(px(8.))
-                .left(px(8.))
-                .flex()
-                .flex_col()
-                .items_start()
-                .child(button.child(self.controls.mark(format!("city:tour:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Tour, window, cx);
-                    }),
-                ))
-                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, (path, _))| {
-                    let first = trail.unwrap_or_default().iter().position(|(id, _)| id == path).unwrap_or(n);
-                    let name = path.rsplit('/').next().unwrap_or_default();
-                    div()
-                        .bg(rgb(0x111115))
-                        .px_1()
-                        .text_xs()
-                        .text_color(rgb(theme::identity(Some(first as u8))))
-                        .child(format!("{}  {}", n + 1, name))
-                }))
-        });
-        let reset = moved.then(|| {
-            let button = crate::ui::button(
-                SharedString::from(format!("city-reset-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label("Reset view".into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).right(px(8.)).child(
-                button.child(self.controls.mark(format!("city:reset:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let from = this.eased_view(at, this.model.city_view(at));
-                        this.city_ease.set(Some((at, from, Instant::now(), EASE)));
-                        this.city_step(at, CameraStep::Reset, window, cx);
-                    }),
-                ),
-            )
-        });
+        let own = self.model.dedicated_city(at);
+        let tools = (own || moved).then(|| self.city_tools(at, &id, own, moved, cx));
+        let tour = if own { self.city_tour(at, &id, trail, cx) } else { None };
         div()
             .id(SharedString::from(format!("city-{floor:?}")))
             .size_full()
@@ -2460,21 +2417,41 @@ impl Workspace {
             )
             .child(backdrop)
             .children(tour)
-            .children(follow)
-            .children(reset)
+            .children(tools)
             .children(self.roof_controls(floor, at, cx))
             .into_any_element()
+    }
+
+    /// The city panes waiting to glide in: each one's wait counts from its worktree made, its place
+    /// on show or not (`render`, so after every change of the model).
+    pub(crate) fn city_glide_waits(&self) {
+        let making = |pane| {
+            let tab = self.model.tab_of(pane).and_then(|tab| self.model.tabs.iter().find(|t| t.id == tab));
+            tab.and_then(|tab| tab.space.task()).is_some_and(|task| self.model.worktree_making(task))
+        };
+        self.city_glide.borrow_mut().retain_mut(|(pane, since)| {
+            if since.is_none() && !making(*pane) {
+                *since = Some(std::time::Instant::now());
+            }
+            let late = since.is_some_and(|since| since.elapsed() >= GLIDE_WAIT);
+            let why = match self.model.pane(*pane) {
+                Some(p) if p.kind == ottospace_core::Kind::City => late.then_some(Why::Late),
+                _ => Some(Why::Gone),
+            };
+            // Held at its start already, it plays all the same: not given up.
+            let held = self.city_easing(At::Pane(*pane)) && why == Some(Why::Late);
+            if let Some(why) = why.filter(|_| !held) {
+                crate::motion::gave_up(Anim::CityGlide, Some(*pane), why);
+            }
+            why.is_none()
+        });
     }
 
     /// A new task's city pane: its camera eases in from where the city stood across the workspace,
     /// nearer and over the conversation, to its own. Its own folder's city is held at that start
     /// (none at its end shows, to jump back from) until its first picture paints, then eased.
-    /// Given up after `GLIDE_WAIT`: the city shows as it would.
+    /// Given up `GLIDE_WAIT` after its worktree is made (`city_glide_waits`): the city shows as it would.
     fn city_glide_start(&self, floor: Floor, at: At) {
-        let city = ottospace_core::Kind::City;
-        (self.city_glide.borrow_mut()).retain(|(pane, since)| {
-            since.elapsed() < GLIDE_WAIT && self.model.pane(*pane).is_some_and(|p| p.kind == city)
-        });
         let hold = |glide| {
             if let Some(place) = self.city_drawn.borrow_mut().places.get_mut(&floor) {
                 place.glide = glide;
@@ -2498,7 +2475,7 @@ impl Workspace {
         hold(Some(Hold::At(bits(&from))));
         // Its clock not started (`eased_view` at `from` exactly: one picture, not one a frame).
         let soon = std::time::Instant::now() + GLIDE_HOLD;
-        self.city_ease.set(Some((at, from, soon, GLIDE_IN)));
+        self.city_ease_on(Anim::CityGlide, at, from, soon, GLIDE_IN);
         let painted = (self.city_drawn.borrow().places.get(&floor))
             .is_some_and(|place| place.first_ms.is_some() && place.of.is_some() && place.of == shows);
         if painted {
@@ -2510,18 +2487,20 @@ impl Workspace {
 
     /// Where a city pane's glide starts: the city as it would stand across its whole workspace.
     fn city_glide_from(&self, floor: Floor, at: At, pane: ottospace_core::PaneId) -> Option<View> {
-        let (_, b, _) = self.city_camera(floor, at)?;
+        let to = self.model.city_view(at);
+        // Its camera at rest, not where the glide holds it: from there the start changed each
+        // frame, and a picture made for one was never the next's.
+        let (camera, b, _) = self.city_camera_of(floor, &to)?;
         let tab = self.model.tab_of(pane);
         let cells = (self.model.panes.iter())
             .filter(|p| self.model.tab_of(p.id) == tab)
             .filter_map(|p| self.cells.get(&p.id).map(|cell| cell.get()))
             .filter(|cell| cell.size.width > px(1.));
         let all = cells.reduce(|a, b| a.union(&b))?;
-        let to = self.model.city_view(at);
         // As near as the whole workspace was wider: the city filled it.
         let near = (f32::from(b.size.width) / f32::from(all.size.width)).clamp(0.3, 1.);
-        let here = self.city_ground(floor, at, b.center())?;
-        let there = self.city_ground(floor, at, all.center())?;
+        let here = ground(&camera, b, b.center())?;
+        let there = ground(&camera, b, all.center())?;
         // Its middle drawn where the workspace's was: the ground moved by what lies between, nearer.
         let pan = [to.pan[0] + (here[0] - there[0]) * near, to.pan[1] + (here[1] - there[1]) * near];
         Some(View { zoom: to.zoom * near, pan, ..to }.clamped())
@@ -2530,31 +2509,58 @@ impl Workspace {
     /// The view a place's picture is made from: the model's, or on the way back to it after a
     /// reset or a glide in (eased, frames asked and counted; none under Reduce Motion).
     fn eased_view(&self, at: At, to: View) -> View {
-        let Some((_, from, since, over)) = self.city_ease.get().filter(|(of, ..)| *of == at) else { return to };
-        let t = since.elapsed().as_secs_f32() / over.as_secs_f32();
-        if t >= 1. || crate::dial::calm() {
-            self.city_ease.set(None);
+        let mut ease = self.city_ease.borrow_mut();
+        let Some(on) = ease.as_mut().filter(|on| on.at == at) else { return to };
+        let Some(t) = on.clock.step(Instant::now(), crate::dial::calm()) else {
+            *ease = None;
             return to;
-        }
+        };
         self.city_frames.set(self.city_frames.get() + 1);
-        from.towards(to, t)
+        on.from.towards(to, t)
     }
 
-    /// The camera a place's picture shows, and where it is: for the ground under the pointer.
-    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, [f32; 3])> {
+    /// Whether `at`'s camera is on its way to the model's.
+    fn city_easing(&self, at: At) -> bool {
+        self.city_ease.borrow().as_ref().is_some_and(|on| on.at == at)
+    }
+
+    /// `at`'s camera eases to the model's from `from`, now.
+    fn city_ease_from(&self, at: At, from: View) {
+        self.city_ease_on(Anim::CityCamera, at, from, Instant::now(), EASE);
+    }
+
+    /// `at`'s camera eases from `from`, starting at `since`: the same ease begun again, else a new
+    /// one in place of any other (one at a time).
+    fn city_ease_on(&self, anim: Anim, at: At, from: View, since: Instant, over: Duration) {
+        let mut ease = self.city_ease.borrow_mut();
+        if ease.as_ref().is_none_or(|on| on.at != at || on.clock.anim() != anim) {
+            *ease = Some(Ease { at, from, clock: Clock::new(anim, pane_of(self.floor_of(at)), over) });
+        }
+        if let Some(on) = ease.as_mut() {
+            on.from = from;
+            on.clock.begin(since);
+        }
+    }
+
+    /// The camera a place's picture shows, where it is, and its fit: for the ground under the pointer.
+    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+        self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
+    }
+
+    /// `city_camera`, seen from `view`.
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
         let b = place.bounds;
         let aspect = f32::from(b.size.width) / f32::from(b.size.height);
-        Some((fit.camera(&self.eased_view(at, self.model.city_view(at)), aspect), b, fit.target))
+        Some((fit.camera(view, aspect), b, fit))
     }
 
     /// The point of the plan under `p` (window points), as the camera now sees it.
     fn city_ground(&self, floor: Floor, at: At, p: Point<Pixels>) -> Option<[f32; 2]> {
         let (camera, b, _) = self.city_camera(floor, at)?;
-        let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
-        camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+        ground(&camera, b, p)
     }
 
     pub(crate) fn city_visit(
@@ -2567,8 +2573,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let at = At::Pane(pane);
-        if !self.model.can_visit(at, caller) {
-            return Err("a visible city with Allow local tour is required");
+        if !self.model.may_guide(at, caller) {
+            return Err("a visible city pane is required");
         }
         let drawn = self.city_drawn.borrow();
         let made = drawn
@@ -2577,7 +2583,7 @@ impl Workspace {
             .and_then(|p| drawn.city_picture(p))
             .filter(|m| m.key.rise == 1000 && Some(m.key.dir.as_str()) == self.model.empty_folder(at))
             .ok_or("city is loading")?;
-        if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
+        if path.len() > TOUR_PATH || trail.len() > TOUR_TRAIL || trail.lines().count() > TOUR_STOPS {
             return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
         }
         let was = self.model.city_view(at);
@@ -2604,13 +2610,27 @@ impl Workspace {
         }
         drop(drawn);
         let from = self.eased_view(at, was);
+        // Not the agents' to guide yet: an offer on the city, which plays this once the user says Show.
+        if !self.model.can_visit(at, caller) {
+            let step = CameraStep::Ask { caller, path: path.into(), trail: trail.into() };
+            self.dispatch(Action::CityCamera { at, step }, Origin::Socket, window, cx);
+            cx.notify();
+            // Asked after: the dispatch tells the model the time, by which a "not now" ends.
+            return Err(match self.model.tour_asked(at) {
+                Some(asked) if (asked.caller, &*asked.path, &*asked.trail) == (caller, path, trail) => {
+                    "offered on the city: it plays when the user chooses Show. Do not ask again until they have"
+                }
+                Some(_) => "another offer waits on this city for the user's answer",
+                None => "the user said not now: stop",
+            });
+        }
         let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
         if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
             return Err(reason);
         }
         self.dispatch(action, Origin::Socket, window, cx);
         if self.model.city_view(at) != was {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            self.city_ease_from(at, from);
             cx.notify();
         }
         Ok(())
@@ -2627,32 +2647,33 @@ impl Workspace {
         if made.key.dir != root || made.key.rise != 1000 {
             return;
         }
-        // Only resolve the folder again when the directory, plan or pane size changed.
+        // Only resolve the folder again when the terminal, directory, plan or pane size changed.
         let mut hash = DefaultHasher::new();
-        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        (terminal, &cwd, made.key.plan, made.key.size).hash(&mut hash);
         let stamp = hash.finish();
         if last == Some(stamp) {
             return;
         }
         let was = self.model.city_view(at);
-        let view = made.scene.folder_view(&made.plan, folder, was);
+        // A folder the plan has not (ignored, or empty) frames the nearest one above that it has.
+        let above = Path::new(folder).ancestors().filter_map(Path::to_str);
+        let view = above.into_iter().find_map(|folder| made.scene.folder_view(&made.plan, folder, was));
         drop(drawn);
         let from = self.eased_view(at, was);
         self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
         if self.model.city_view(at) != was {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
+            self.city_ease_from(at, from);
             cx.notify();
         }
     }
 
     fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
-        if matches!(
-            step,
-            CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
-        ) && self.city_ease.get().is_some_and(|(of, ..)| of == at)
+        // Not at a press (`Grab`): one that moves nothing leaves the ease, and a follow, as they are.
+        if matches!(step, CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. })
+            && self.city_easing(at)
         {
             let view = self.eased_view(at, self.model.city_view(at));
-            self.city_ease.set(None);
+            *self.city_ease.borrow_mut() = None;
             self.dispatch(Action::CityCamera { at, step: CameraStep::Frame(view) }, self.input, window, cx);
         }
         if matches!(step, CameraStep::Reset | CameraStep::Follow | CameraStep::Tour)
@@ -2796,7 +2817,7 @@ impl Workspace {
         true
     }
 
-    /// The wheel over a city: a mouse wheel's lines zoom about the point under the pointer; a
+    /// The wheel over a city: a mouse wheel's lines zoom (`View::zoomed`); a
     /// trackpad's scroll pans (the city follows the fingers), with ⌥ turns, with ⌘ zooms (GPUI
     /// 0.2.2 delivers no pinch or rotate gesture).
     fn city_wheel(&mut self, floor: Floor, at: At, e: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -2829,21 +2850,21 @@ impl Workspace {
     /// A pan by `by` (points) from `from`: across, the ground under the pointer follows it; up and
     /// down, the picture slides as far (`View::lift`), the perspective kept.
     fn city_pan(&self, floor: Floor, at: At, from: Point<Pixels>, by: Point<Pixels>) -> Option<CameraStep> {
-        let (_, bounds, _) = self.city_camera(floor, at)?;
+        let (_, bounds, fit) = self.city_camera(floor, at)?;
         let up = -f32::from(by.y) / f32::from(bounds.size.height);
         let across = point(by.x, px(0.));
         let a = self.city_ground(floor, at, from);
         let b = self.city_ground(floor, at, from + across);
         let [dx, dz] = a.zip(b).map_or([0., 0.], |(a, b)| [a[0] - b[0], a[1] - b[1]]);
-        Some(CameraStep::Pan { dx, dz, up })
+        Some(CameraStep::Pan { dx, dz, up, lower: fit.lower })
     }
 
-    /// The point a zoom keeps where it is: under `position`, in plan units from the city's middle;
+    /// The point a zoom in keeps where it is: under `position`, in plan units from the city's middle;
     /// above the horizon (a low pitch), the point looked at (the view's pan, kept).
     fn city_about(&self, floor: Floor, at: At, position: Point<Pixels>) -> Option<[f32; 2]> {
-        let (_, _, target) = self.city_camera(floor, at)?;
+        let (_, _, fit) = self.city_camera(floor, at)?;
         let Some(p) = self.city_ground(floor, at, position) else { return Some(self.model.city_view(at).pan) };
-        Some([p[0] - target[0], p[1] - target[2]])
+        Some([p[0] - fit.target[0], p[1] - fit.target[2]])
     }
 
     /// A step of the wheel or a pinch: moving until the steps stop, then drawn once more, full size
@@ -3001,10 +3022,7 @@ impl Workspace {
     pub(crate) fn sync_city_small(&mut self, window: &Window, cx: &mut Context<Self>) {
         let mut panes: Vec<ottospace_core::PaneId> = (self.city_drawn.borrow().places.iter())
             .filter(|(_, place)| place.measured && place.small)
-            .filter_map(|(floor, _)| match floor {
-                Floor::Pane(id) => Some(*id),
-                Floor::Main => None,
-            })
+            .filter_map(|(floor, _)| pane_of(*floor))
             .collect();
         panes.sort_unstable();
         if panes != self.model.city_small() {
@@ -3032,24 +3050,19 @@ impl Workspace {
         self.city_drawn.borrow().rise_frames
     }
 
+    /// Rises started: for the counts of a test run.
+    pub(crate) fn city_rises(&self) -> u64 {
+        self.city_drawn.borrow().rises
+    }
+
     /// Frames an agent's icon gliding asked for: for the counts of a test run.
     pub(crate) fn city_agent_frames(&self) -> u64 {
         self.city_drawn.borrow().agent_frames
     }
 
-    /// Frames a busy agent's pulse asked for: for the counts of a test run.
-    pub(crate) fn city_pulse_frames(&self) -> u64 {
-        self.city_drawn.borrow().pulse_frames
-    }
-
-    /// Frames a needs-you radar's ping asked for: for the counts of a test run.
-    pub(crate) fn city_radar_frames(&self) -> u64 {
-        self.city_drawn.borrow().radar_frames
-    }
-
-    /// Frames a running call's beam or antenna asked for: for the counts of a test run.
-    pub(crate) fn city_station_frames(&self) -> u64 {
-        self.city_drawn.borrow().station_frames
+    /// The marks the live layers' motions move now (`motion_layer`): for the state of a test run.
+    pub(crate) fn city_motions(&self) -> usize {
+        self.city_drawn.borrow().live_views.values().map(|(view, _)| view.moving()).sum()
     }
 
     /// Frames the reads' and searches' effects asked for: for the counts of a test run.
@@ -3439,6 +3452,12 @@ fn head_room(floor: Bounds<Pixels>, hints: Bounds<Pixels>) -> Pixels {
     if hints.size.width > px(0.) && tall { below.top() - floor.top() } else { px(0.) }
 }
 
+/// The point of the plan under `p` (window points), as `camera` sees it over `b`.
+fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 2]> {
+    let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
+    camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+}
+
 /// A live picture is on its layer as soon as made, before GPUI's next frame: `paint` draws over
 /// it with the camera this frame asked for, which the layer shows at the same refresh. Put back
 /// after: the picture may be another place's too, and its hit tests are its own camera's.
@@ -3492,7 +3511,7 @@ fn paint(
     let asked_view = place.asked.as_ref().map(|key| key.view);
     let was = std::mem::take(&mut place.icons);
     let mut glimmer = std::mem::take(&mut place.glimmer);
-    let (waited, fade, first_ms, laid) = (place.waited, place.fade, place.first_ms, place.since);
+    let (waited, mut fade, first_ms, laid) = (place.waited, place.fade.take(), place.first_ms, place.since);
     let drawn = &mut *drawn;
     let made = drawn.places.get(&floor).and_then(|place| drawn.picture(place));
     // A frame of the rise rendered too slowly: no rise for this city, its standing picture fades in.
@@ -3504,16 +3523,16 @@ fn paint(
     if made.is_some_and(|made| made.live && !slow) && !drawn.live_shown.contains_key(&floor) {
         if let Some(place) = drawn.places.get_mut(&floor) {
             // No icons: the last folder's are not to be clicked on this one's empty rectangle.
-            place.glimmer = glimmer;
+            (place.glimmer, place.fade) = (glimmer, fade);
         }
         return;
     }
     let Some(made) = made.filter(|_| !slow) else {
         // Its lattice shows while it waits: its first picture will rise, or fade in.
         if let Some(place) = drawn.places.get_mut(&floor) {
-            place.waited = true;
+            (place.waited, place.fade) = (true, fade);
             if slow {
-                (place.rise, place.rise_off, place.newest) = (None, true, None);
+                place.no_rise(floor, Why::Slow);
                 window.refresh();
             }
         }
@@ -3540,15 +3559,15 @@ fn paint(
 
     // A first picture after the lattice waited fades in from the background; one made already
     // (a tab come back) shows at once, as under Reduce Motion.
-    let fade = fade.or_else(|| (waited && first_ms.is_none() && !rising).then(Instant::now));
-    let faded = match fade {
-        Some(at) if !crate::dial::calm() => (at.elapsed().as_secs_f32() / FADE_IN.as_secs_f32()).min(1.),
-        _ => 1.,
-    };
+    if fade.is_none() && waited && first_ms.is_none() && !rising {
+        let mut clock = Clock::new(Anim::CityFade, pane_of(floor), FADE_IN);
+        clock.begin(Instant::now());
+        fade = Some(clock);
+    }
+    let faded = fade.as_mut().and_then(|fade| fade.frame(window)).unwrap_or(1.);
     let fading_in = faded < 1.;
     if fading_in {
         window.paint_quad(fill(bounds, Hsla::from(rgb(theme::BACKGROUND)).opacity(1. - faded * faded)));
-        window.request_animation_frame();
     }
     // The grid alone is no first picture: its city's, rising from it, is.
     let grid = shown.grid();
@@ -3813,7 +3832,8 @@ fn paint(
     }
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
-    let (icons, gliding, pulsing, stationing, radar) = agents(made, floating, &was, bounds, window, cx, &shape);
+    let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
+    let (icons, gliding) = agents(made, floating, &was, live_view, bounds, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
@@ -3848,7 +3868,7 @@ fn paint(
         beacon(made, i, beam, pointer, alpha, bounds, clear, window, cx, &shape)
     });
     let fades = beacon.is_some() && alpha < 1.;
-    let animating = fades || gliding || glimmering || stationing || radar.pinging;
+    let animating = fades || gliding || glimmering;
     if animating {
         window.request_animation_frame();
     }
@@ -3862,30 +3882,6 @@ fn paint(
     drawn.fade_frames += u64::from(fading_in);
     drawn.rise_frames += u64::from(rising);
     drawn.agent_frames += u64::from(gliding);
-    // A 1.6 s pulse needs no full-window redraw every refresh. Other frames still sample its clock.
-    if pulsing && !animating && !rising && !fading_in && drawn.pulse_wake.is_none_or(|due| due <= Instant::now()) {
-        let delay = Duration::from_millis(66);
-        drawn.pulse_wake = Some(Instant::now() + delay);
-        drawn.pulse_frames += 1;
-        let handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = handle.update(cx, |_, window, _| window.refresh());
-        })
-        .detach();
-    }
-    drawn.radar_frames += u64::from(radar.pinging);
-    // A radar resting: the window drawn again when the next ping starts, no frames meanwhile.
-    if let Some(rest) = radar.rest.filter(|_| drawn.radar_wake.is_none_or(|due| due <= Instant::now())) {
-        drawn.radar_wake = Some(Instant::now() + rest);
-        let handle = window.window_handle();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(rest).await;
-            let _ = handle.update(cx, |_, window, _| window.refresh());
-        })
-        .detach();
-    }
-    drawn.station_frames += u64::from(stationing);
     drawn.glimmer_frames += u64::from(glimmering);
     if let Some(made) = drawn.pictures.get_mut(&shown) {
         (made.used, made.painted) = (Instant::now(), true);
@@ -3917,7 +3913,7 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// The box of the atlas place `id`, drawn or not: an effect keeps it, and is drawn on whatever
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
-    let at = made.plan.places.iter().position(|place| place.id == id)?;
+    let at = made.plan.index(id)?;
     made.scene.blocks.iter().position(|block| block.place == Some(at))
 }
 
@@ -4042,8 +4038,8 @@ fn glance(g: &mut Glimmer, made: &Made, glimpses: &[Glimpse], bounds: Bounds<Pix
     !g.effects.is_empty()
 }
 
-/// A box's top face (window points), filled.
-fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
+/// Four corners (window points), filled: a box's top face, a piece of confetti.
+pub(crate) fn fill_face(face: &[Point<Pixels>; 4], colour: Hsla, window: &mut Window) {
     let mut path = PathBuilder::fill();
     path.move_to(face[0]);
     for corner in &face[1..] {
@@ -4185,18 +4181,51 @@ fn name_agent(
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
 
-/// An icon's last glide: its target, start, place and start time.
-type Glided = (Point<Pixels>, Point<Pixels>, Point<Pixels>, Instant);
+/// What an icon stands at, whatever the camera: the box drawn for its file (none: a row), and its
+/// place there: how far down the beam, how far aside, of how many.
+#[derive(Clone, Debug, PartialEq)]
+struct Spot {
+    on: Option<String>,
+    place: (usize, i32, usize),
+}
 
-/// Where an icon is drawn now, gliding from where it was (`was`) to `to`: (shown, from, since). At once under Reduce Motion.
-fn glide(was: Option<Glided>, to: Point<Pixels>, now: Instant, calm: bool) -> (Point<Pixels>, Point<Pixels>, Instant) {
-    let (from, since) = match was {
-        Some((target, from, _, since)) if target == to => (from, since),
-        Some((_, _, shown, _)) => (shown, now),
-        None => (to, now),
+/// An icon's glide: the spot it goes to, how far off it began, when and for how long, and where it
+/// was last drawn.
+#[derive(Clone)]
+struct Glided {
+    spot: Spot,
+    off: Point<Pixels>,
+    since: Instant,
+    over: Duration,
+    shown: Point<Pixels>,
+}
+
+/// Where an icon is drawn now, gliding to `to` from where it was (`was`), at once under Reduce
+/// Motion. Only another spot starts a glide: `to` moved by the camera takes the icon with it. One
+/// moved to another place at its box on the way there still ends when it would have.
+fn glide(was: Option<&Glided>, spot: Spot, to: Point<Pixels>, now: Instant, calm: bool) -> Glided {
+    let none = point(px(0.), px(0.));
+    let (off, since, over) = match was {
+        Some(was) if was.spot == spot => (was.off, was.since, was.over),
+        Some(was) => {
+            let left = (was.since + was.over).saturating_duration_since(now);
+            let on_the_way = was.spot.on == spot.on && !left.is_zero();
+            (was.shown - to, now, if on_the_way { left } else { GLIDE })
+        }
+        None => (none, now, Duration::ZERO),
     };
-    let t = if calm { 1. } else { (since.elapsed().as_secs_f32() / GLIDE.as_secs_f32()).min(1.) };
-    (from + (to - from) * (1. - (1. - t).powi(3)), from, since)
+    let gone = now.duration_since(since);
+    if calm || gone >= over {
+        return Glided { spot, off: none, since, over, shown: to };
+    }
+    let left = 1. - gone.as_secs_f32() / over.as_secs_f32();
+    Glided { spot, off, since, over, shown: to + off * left.powi(3) }
+}
+
+/// `at`, moved so an icon of `side` there is all inside `bounds` (a camera moved while it glides).
+fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -> Point<Pixels> {
+    let half = point(side.width / 2., side.height / 2.);
+    at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
 /// Each agent's icon (`Scene::marks`): over the building it is at, at its beam's end, a cone of
@@ -4213,33 +4242,27 @@ fn agents(
     made: &Made,
     floating: &[Floating],
     was: &[Icon],
+    live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
-) -> (Vec<Icon>, bool, bool, bool, Radar) {
-    let Some(camera) = made.scene.camera else { return (Vec::new(), false, false, false, Radar::default()) };
+) -> (Vec<Icon>, bool) {
+    let Some(camera) = made.scene.camera else { return (Vec::new(), false) };
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let to_window = |p: [f32; 3]| camera.project(p).map(|(x, y)| bounds.origin + point(px(x * w), px(y * h)));
     let boxes: Vec<Option<usize>> = floating.iter().map(|agent| block_of(made, agent.at.as_deref()?)).collect();
     let (calm, now) = (crate::dial::calm(), Instant::now());
     let side = gpui::size(px(ICON), px(ICON));
-    let (mut gliding, mut pulsing, mut stationing) = (false, false, false);
+    let mut gliding = false;
     let mut icons = Vec::new();
-    let (ping, rest) = ping_now(calm);
-    let mut radars = Radar::default();
-    // 0 to 1 and back, one clock for every icon so two busy ones pulse together.
-    let beat = {
-        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        let t = START.get_or_init(Instant::now).elapsed().as_secs_f32() / PULSE.as_secs_f32();
-        0.5 - 0.5 * (t * std::f32::consts::TAU).cos()
-    };
-    // 0 to 1, again and again: a station's beam falls, its waves rise.
-    let cycle = {
-        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        (START.get_or_init(Instant::now).elapsed().as_secs_f64() / STATION_CYCLE.as_secs_f64()).fract() as f32
-    };
+    // Each agent's motions: under the window on the live layer, which plays them with no frame here.
+    let mut moves = Vec::new();
+    // With no live layer the window paints the marks, still.
+    let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
+    // The place id of the box drawn: a layout made again numbers its blocks anew.
+    let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for (agent, mark) in floating.iter().zip(&marks) {
@@ -4257,84 +4280,62 @@ fn agents(
         // At no file: along the picture's top edge, a place of its own whatever covers the city
         // (the hints stand in its middle, then go when a pane opens over it).
         // Room above it for its station's dot and a network call's waves (`rise`).
-        let hover = point(end.x, bounds.top() + px(ICON / 2. + WAVES + 2.));
+        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
+        let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
+        let (left, right) = (bounds.left() + half, bounds.right() - half);
+        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
+        let hover = point(x, bounds.top() + px(ICON / 2. + WAVES + 2.));
         let to = match foot {
             // Down its beam while it is off the picture.
-            Some(f) => [1., 0.75, 0.5, 0.25].into_iter().find_map(|t: f32| fits(f + (end - f) * t + offset)),
-            None => fits(hover + offset),
+            Some(f) => (0..4).find_map(|n| Some((n, fits(f + (end - f) * (1. - 0.25 * n as f32) + offset)?))),
+            None => fits(hover + offset).map(|to| (0, to)),
         };
-        let Some(to) = to else { continue };
+        let Some((down, to)) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
-        let (shown, from, since) =
-            glide(before.map(|icon| (icon.to, icon.from, icon.shown, icon.since)), to, now, calm);
+        let on = mark.over.filter(|_| foot.is_some()).and_then(stands_on);
+        let spot = Spot { on, place: (down, f32::from(offset.x) as i32, mark.fan.1) };
+        let mut glided = glide(before.map(|icon| &icon.glided), spot, to, now, calm);
+        glided.shown = within(glided.shown, bounds, side);
+        let shown = glided.shown;
         gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
         let colour = Hsla::from(rgb(agent.colour));
-        let pulse = (agent.busy && !calm).then_some(beat);
-        pulsing |= pulse.is_some();
-        // Its beam and glowing roof are in the picture (`city_gpu::perches`). A busy one's halo
-        // swells and fades round its icon.
-        if let Some(p) = pulse {
-            let halo = rect.dilate(px(2. + 6. * p));
-            let ring = fill(halo, gpui::transparent_black()).corner_radii(px(ICON / 4. + 4.));
-            window.paint_quad(ring.border_widths(px(2.)).border_color(colour.opacity(0.6 * (1. - p))));
-        }
-        // One that needs the person: its radar pings, flat on its roof (round its icon at none).
+        // Its beam and glowing roof are in the picture (`city_gpu::perches`).
+        let mut motion =
+            motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
+        // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
+        // icon at none).
         if agent.needs {
-            radars = Radar { pinging: ping.is_some() && !calm, rest };
             // On its glowing slab's top, not under it.
             let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
             let roof = block.map(|b| (top(b), (b.max[0] - b.min[0]).max(b.max[2] - b.min[2])));
-            // At rest, the still ring: no frames, still marked.
-            radar(window, roof, shown, &to_window, ping.unwrap_or(STILL));
+            let on_roof = roof.and_then(|(c, side)| Some((to_window(c)?, roof_ring(c, side, &to_window)?)));
+            let (at, ring) = on_roof.unwrap_or_else(|| (shown, motions::round(RING)));
+            motion.radar(at, ring, Hsla::from(rgb(theme::task(Group::NeedsYou))));
         }
-        // The call it runs, below and above it: a shell line's beam falls from it to its building
-        // or the ground, a network call's waves rise over it. Moving while it runs (still under
-        // Reduce Motion), in its station's colour as on the dial.
-        let effect = match agent.station {
+        // Else its call's, in its station's colour as on the dial; else what it does between calls; else
+        // that it is busy.
+        let hue = |station| Hsla::from(rgb(theme::station(station)));
+        let effect = match agent.station.filter(|_| !agent.needs) {
             Some(Station::Shell) => {
                 let to = foot.or_else(|| to_window([mark.at[0], 0., mark.at[2]]));
-                let hue = Hsla::from(rgb(theme::station(Station::Shell)));
-                let drawn =
-                    to.is_some_and(|to| fall(window, point(shown.x, rect.bottom()), to, hue, (!calm).then_some(cycle)));
-                drawn.then_some(Around::Beam)
+                let from = point(shown.x, rect.bottom());
+                to.is_some_and(|to| motion.beam(from, to, hue(Station::Shell))).then_some(Around::Beam)
             }
             Some(station @ (Station::Network | Station::Mcp)) => {
-                let hue = Hsla::from(rgb(theme::station(station)));
-                rise(window, point(shown.x, rect.top()), hue, (!calm).then_some(cycle));
+                motion.waves(point(shown.x, rect.top()), hue(station));
                 Some(Around::Antenna)
             }
             _ => None,
         };
-        stationing |= effect.is_some() && !calm;
-        // What it does between calls: thinking dots over it, a reply's bubble beside it, a message
-        // just sent drawing in to it once. Still under Reduce Motion (the ring then not drawn).
         let ink = Hsla::from(rgb(theme::TEXT));
-        let sent = match (agent.mood, agent.sent_at) {
-            (Some(Mood::Sent), Some(at)) => {
-                let same = before.and_then(|icon| icon.sent).filter(|(was, _)| *was == at);
-                Some(same.unwrap_or((at, now)))
-            }
-            _ => None,
-        };
-        match agent.mood {
-            Some(Mood::Thinking) => {
-                think(window, point(shown.x, rect.top() - px(5.)), ink, (!calm).then_some(cycle));
-                stationing |= !calm;
-            }
-            Some(Mood::Talking) => {
-                talk(window, point(rect.right() + px(3.), rect.top() - px(2.)), ink, (!calm).then_some(cycle));
-                stationing |= !calm;
-            }
-            Some(Mood::Sent) if !calm => {
-                let t = sent.map_or(1., |(_, since)| since.elapsed().as_secs_f32() / MOOD_SENT.as_secs_f32());
-                if t < 1. {
-                    let r = ICON / 2. + 2. + ICON * (1. - t);
-                    let ring = crate::dial::arc(1.5, shown, r, 0., std::f32::consts::TAU);
-                    crate::dial::stroke(window, ring, colour.opacity(0.9 * t));
-                    stationing = true;
-                }
-            }
+        match (effect, agent.mood) {
+            (Some(_), _) => {}
+            _ if agent.needs => {}
+            (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
+            (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
+            (_, Some(Mood::Sent)) => motion.sent(shown, ICON, colour, agent.sent_at.unwrap_or(0)),
+            _ if agent.busy => motion.busy(shown, ICON, colour),
             _ => {}
         }
         // Its context used, as the dial says it: an arc round it from the top, faint until amber.
@@ -4367,18 +4368,19 @@ fn agents(
         let in_row = blocks.iter().filter(|b| b.is_none()).count().min(width.max(1));
         let mut k = 0;
         for (sub, block) in agent.subs.iter().zip(&blocks).take(SUBS) {
-            let to = match block.and_then(|i| Some((i, to_window(made.scene.agent_tip(i)?)?))) {
+            let (spot, to) = match block.and_then(|i| Some((i, to_window(made.scene.agent_tip(i)?)?))) {
                 Some((i, end)) => {
                     let fanned = marks.iter().filter(|m| m.over == Some(i)).count() as f32;
                     let j = beside.entry(i).or_default();
                     let dx = fanned * (ICON + FAN_GAP) / 2. - FAN_GAP / 2. + SUB_GAP + SUB_ICON / 2. + *j as f32 * step;
                     *j += 1;
-                    end + point(px(dx), px(0.))
+                    (Spot { on: stands_on(i), place: (0, dx as i32, 0) }, end + point(px(dx), px(0.)))
                 }
                 None if k < in_row => {
                     k += 1;
                     let offset = (k as f32 - 1. - (in_row as f32 - 1.) / 2.) * step;
-                    point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.))
+                    let to = point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.));
+                    (Spot { on: None, place: (0, offset as i32, in_row) }, to)
                 }
                 None => continue,
             };
@@ -4388,7 +4390,9 @@ fn agents(
                 continue;
             }
             let was = before.and_then(|icon| icon.subs.iter().find(|s| s.key == sub.key));
-            let (at, from, since) = glide(was.map(|s| (s.to, s.from, s.shown, s.since)), to, now, calm);
+            let mut glided = glide(was.map(|s| &s.glided), spot, to, now, calm);
+            glided.shown = within(glided.shown, bounds, size);
+            let at = glided.shown;
             gliding |= at != to;
             let small = Bounds::centered_at(at, size);
             let mut tie = PathBuilder::stroke(px(1.));
@@ -4408,7 +4412,7 @@ fn agents(
                 let _ = sign.paint(at, px(SUB_ICON * 0.8), window, cx);
             }
             let (key, cone) = (sub.key.clone(), foot.is_some());
-            subs.push(SubIcon { key, shown: at, from, to, since, rect: small, cone, station: sub.station });
+            subs.push(SubIcon { key, glided, rect: small, cone, station: sub.station });
         }
         let more = agent.subagents.max(agent.subs.len()).saturating_sub(subs.len());
         if more > 0 {
@@ -4450,14 +4454,11 @@ fn agents(
         icons.push(Icon {
             task,
             key,
-            shown,
-            from,
-            to,
-            since,
+            glided,
             rect,
             cone,
             fan: mark.fan,
-            pulsing: pulse.is_some(),
+            pulsing: agent.busy && !calm,
             subagents,
             station: agent.station,
             caption,
@@ -4465,153 +4466,35 @@ fn agents(
             effect,
             context: agent.context,
             mood: agent.mood,
-            sent,
             subs,
             needs: agent.needs,
         });
     }
-    (icons, gliding, pulsing, stationing, radars)
-}
-
-/// The radars drawn: whether one pings now (frames asked), else how long until the next does.
-#[derive(Clone, Copy, Debug, Default)]
-struct Radar {
-    pinging: bool,
-    rest: Option<Duration>,
-}
-
-/// How long a radar's ping lasts, then how long it rests (no frames): needs-you may wait hours.
-const PING: Duration = Duration::from_millis(1600);
-const RADAR: Duration = Duration::from_millis(4000);
-
-/// Where every radar is in its ping, one clock for all: `Some(0 to 1)` while one plays, none
-/// while they rest (a still ring); under Reduce Motion `Some(STILL)`, and no frames asked.
-fn ping_now(calm: bool) -> (Option<f32>, Option<Duration>) {
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    if calm {
-        return (Some(STILL), None);
+    match live {
+        Some(view) => view.show(&moves, window.scale_factor().into()),
+        None => motions::paint_still(&moves, bounds.origin, window),
     }
-    let t = START.get_or_init(Instant::now).elapsed().as_secs_f64() % RADAR.as_secs_f64();
-    let ping = PING.as_secs_f64();
-    if t < ping {
-        (Some((t / ping) as f32), None)
-    } else {
-        (None, Some(Duration::from_secs_f64(RADAR.as_secs_f64() - t)))
-    }
+    (icons, gliding)
 }
 
-/// A still radar's share of its swell (at rest, and under Reduce Motion).
-const STILL: f32 = 0.6;
-
-/// An agent's radar (`Floating::needs`): an amber ring in needs-you's colour, swelling from `p` 0
-/// to 1 and fading. On a roof (its middle and widest side), a circle on its plane seen through the
-/// camera: drawn over the picture, not hidden by a building in front (a ring in the picture would
-/// render the city every frame). At no building, round its icon at `at`.
-fn radar(
-    window: &mut Window,
-    roof: Option<([f32; 3], f32)>,
-    at: Point<Pixels>,
-    to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>,
-    p: f32,
-) {
-    let hue = Hsla::from(rgb(theme::task(Group::NeedsYou))).opacity(0.9 * (1. - p).max(0.15));
-    // As wide on screen whatever the building's size: from `RING_FROM` to `RING_TO` points across.
-    let wide = RING_FROM + (RING_TO - RING_FROM) * p;
-    let ring = roof.and_then(|(c, side)| {
-        let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
-        let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
-        let r = side * wide / per_side;
-        let points: Option<Vec<Point<Pixels>>> = (0..RING_STEPS)
-            .map(|k| {
-                let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
-                to_window([c[0] + r * a.cos(), c[1], c[2] + r * a.sin()])
-            })
-            .collect();
-        let points = points?;
-        let mut ring = PathBuilder::stroke(px(2.));
-        ring.move_to(points[0]);
-        for point in &points[1..] {
-            ring.line_to(*point);
-        }
-        ring.close();
-        Some(ring)
-    });
-    let ring = ring.unwrap_or_else(|| crate::dial::arc(2., at, wide, 0., std::f32::consts::TAU));
-    crate::dial::stroke(window, ring, hue);
+/// A radar's ring on a roof (its middle and widest side): a circle on its plane seen through the
+/// camera, round its middle in the window, as wide on screen whatever the building's size. Over the
+/// picture, not hidden by a building in front.
+fn roof_ring(c: [f32; 3], side: f32, to_window: &dyn Fn([f32; 3]) -> Option<Point<Pixels>>) -> Option<Vec<[f32; 2]>> {
+    let (o, x, z) = (to_window(c)?, to_window([c[0] + side, c[1], c[2]])?, to_window([c[0], c[1], c[2] + side])?);
+    let per_side = ((x - o).magnitude().max((z - o).magnitude()) as f32).max(1.);
+    let r = side * RING / per_side;
+    let at = |k: usize| {
+        let a = k as f32 / RING_STEPS as f32 * std::f32::consts::TAU;
+        let p = to_window([c[0] + r * a.cos(), c[1], c[2] + r * a.sin()])? - o;
+        Some([p.x.into(), p.y.into()])
+    };
+    (0..RING_STEPS).map(at).collect()
 }
 
-/// The points round a radar's ring on a roof.
+/// The points round a radar's ring on a roof, and its radius on screen, in points.
 const RING_STEPS: usize = 48;
-/// A radar's ring's radius on screen, in points, as its ping starts and ends.
-const RING_FROM: f32 = ICON / 2.;
-const RING_TO: f32 = ICON * 2.;
-
-/// A shell line's beam from `from` (an icon's foot) down to `to`: a faint line, and dashes falling
-/// along it with `phase` (0 to 1; none: still, the dashes where they start). Drawn only below its
-/// icon and at least a dash and a gap long: whether it was.
-fn fall(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, colour: Hsla, phase: Option<f32>) -> bool {
-    const DASH: f32 = 6.;
-    if f32::from(to.y - from.y) < DASH * 2. {
-        return false;
-    }
-    let mut line = PathBuilder::stroke(px(1.));
-    line.move_to(from);
-    line.line_to(to);
-    crate::dial::stroke(window, line, colour.opacity(0.25));
-    let length = (to - from).magnitude() as f32;
-    let shift = phase.unwrap_or(0.) * DASH * 2.;
-    let mut at = shift - DASH * 2.;
-    while at < length {
-        let (a, b) = (at.max(0.) / length, (at + DASH).min(length) / length);
-        if b > a {
-            let mut dash = PathBuilder::stroke(px(2.));
-            dash.move_to(from + (to - from) * a);
-            dash.line_to(from + (to - from) * b);
-            crate::dial::stroke(window, dash, colour.opacity(0.9 - 0.6 * a));
-        }
-        at += DASH * 2.;
-    }
-    true
-}
-
-/// Thinking: three dots centred at `at`, each brightening in turn with `phase` (none: all half lit).
-fn think(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    for k in 0..3 {
-        let lit = phase.map_or(0.5, |phase| {
-            let d = (phase * 3. - k as f32).rem_euclid(3.);
-            if d < 1. { 1. - d } else { 0.25 }
-        });
-        let c = at + point(px((k as f32 - 1.) * 4.), px(0.));
-        crate::dial::disc(window, c, 1.4, colour.opacity(0.3 + 0.7 * lit));
-    }
-}
-
-/// Talking: a small bubble with its corner at `at` (the icon's top right), its dots filling in
-/// turn with `phase` (none: all lit).
-fn talk(window: &mut Window, at: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    let bubble = Bounds { origin: at - point(px(0.), px(8.)), size: gpui::size(px(16.), px(10.)) };
-    let quad = fill(bubble, rgb(theme::SELECTED)).corner_radii(px(4.)).border_widths(px(1.));
-    window.paint_quad(quad.border_color(colour.opacity(0.6)));
-    let shown = phase.map_or(3, |phase| (phase * 4.) as usize);
-    for k in 0..shown.min(3) {
-        let c = bubble.center() + point(px((k as f32 - 1.) * 4.), px(0.));
-        crate::dial::disc(window, c, 1.2, colour);
-    }
-}
-
-/// A network call's antenna over `top` (an icon's top): three arcs rising and fading with
-/// `phase` (0 to 1; none: still, evenly spaced), at most `WAVES` points above it.
-fn rise(window: &mut Window, top: Point<Pixels>, colour: Hsla, phase: Option<f32>) {
-    const ARCS: usize = 3;
-    for k in 0..ARCS {
-        let t = (k as f32 + phase.unwrap_or(0.5)) / ARCS as f32;
-        let r = 6. + (WAVES - 6.) * t;
-        let centre = top + point(px(0.), px(r * 0.4));
-        let sweep = std::f32::consts::PI * 0.7;
-        let arc = crate::dial::arc(2., centre, r, -sweep / 2., sweep);
-        crate::dial::stroke(window, arc, colour.opacity(1. - 0.7 * t));
-    }
-}
+const RING: f32 = ICON * 0.9;
 
 /// Where the end of a beam from `foot` to `end` is drawn (window points), and its label's box (`label`: its
 /// size) beside the dot, right of it or else left: the beam lowered (to three quarters, a half, a
@@ -4783,6 +4666,63 @@ fn beacon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rise waits at its start for its first frame, plays once over `RISE`, and never again:
+    /// not though its city has yet to show.
+    #[test]
+    fn a_rise_starts_at_its_first_frame_and_plays_once() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        let new = || Clock::new(Anim::CityRise, None, RISE);
+        let next = |rise: &mut Clock, ready, at| rise_next(rise, ready, false, false, at);
+        let mut rise = new();
+        assert_eq!(next(&mut rise, false, t), 0);
+        assert_eq!(next(&mut rise, false, t + RISE * 3), 0, "a slow layout uses up none of it");
+        assert_eq!((next(&mut rise, true, t), rise.playing()), (0, true));
+        assert_eq!(next(&mut rise, false, t + ms(200)), 500, "started, it waits for nothing");
+        assert_eq!(rise_next(&mut rise, true, true, false, t + ms(200)), 500, "its own frames shown do not end it");
+        assert_eq!((next(&mut rise, true, t + RISE), rise.done()), (1000, true));
+        assert_eq!(next(&mut rise, true, t + RISE * 2), 1000);
+        assert_eq!(next(&mut rise, false, t + RISE * 2), 1000);
+        assert_eq!(rise_next(&mut new(), true, true, false, t), 1000, "a city standing never falls to rise");
+        let mut rise = new();
+        next(&mut rise, true, t);
+        assert_eq!(rise_next(&mut rise, true, true, true, t + ms(200)), 1000, "Reduce Motion turned on");
+    }
+
+    /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
+    /// when the move changes the icon's place at its box. Another box starts one.
+    #[test]
+    fn a_moving_camera_never_starts_an_icons_glide_again() {
+        let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));
+        let spot = |on: &str, down: usize| Spot { on: Some(on.into()), place: (down, 0, 1) };
+        let was = glide(None, spot("a.rs", 0), at(0.), now, false);
+        assert_eq!(was.shown, at(0.), "where it is first drawn");
+        let start = glide(Some(&was), spot("b.rs", 0), at(100.), now, false);
+        assert_eq!(start.shown, at(0.));
+        let mut last = start.clone();
+        for n in 1..=10 {
+            let to = at(100. + 10. * n as f32);
+            last = glide(Some(&last), spot("b.rs", 0), to, now + GLIDE * n / 10, false);
+            assert_eq!((last.shown == to, last.since), (n == 10, now), "{n}");
+            if n == 5 {
+                assert_eq!(last.shown, at(150. - 100. / 8.), "half way");
+            }
+        }
+        // Its place down the beam changed by the camera, at 100 ms and again: it ends as it would have.
+        let mut last = start;
+        for (n, down) in [(3, 1), (6, 0), (9, 1)] {
+            last = glide(Some(&last), spot("b.rs", down), at(100.), now + GLIDE * n / 10, false);
+            assert_ne!(last.shown, at(100.), "{n}");
+        }
+        last = glide(Some(&last), spot("b.rs", 1), at(100.), now + GLIDE, false);
+        assert_eq!(last.shown, at(100.));
+        // At rest the camera takes it along; another box starts a glide, at once under Reduce Motion.
+        let later = now + GLIDE * 2;
+        last = glide(Some(&last), spot("b.rs", 1), at(5.), later, false);
+        assert_eq!(last.shown, at(5.));
+        assert_eq!(glide(Some(&last), spot("a.rs", 0), at(50.), later, false).shown, at(5.));
+        assert_eq!(glide(Some(&last), spot("a.rs", 0), at(50.), later, true).shown, at(50.));
+    }
 
     /// A failed GPU opens again 5 s after, then 10, 20.. to 5 min; at once after the displays
     /// change, the wait from 5 s again; never while none failed.

@@ -311,6 +311,19 @@ impl Workspace {
         if key.modifiers.platform && !renaming {
             return; // ⌘ shortcuts still reach their bindings, and end the wait
         }
+        // A comment's ⇥: who sees it; ⌃G: a bigger field, or back.
+        let tall = key.key == "g" && key.modifiers.control;
+        if (key.key == "tab" || tall)
+            && let Some(MarkInput::Comment { pane, .. }) = self.model.mark_input
+            && let Some(typed) = self.model.typed_comment(pane)
+        {
+            cx.stop_propagation();
+            use ottospace_core::model::threads::ThreadAct;
+            let next = self.model.audience_next(pane, typed.id, typed.to);
+            let act = if tall { ThreadAct::Tall } else { ThreadAct::To(next) };
+            self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {
@@ -328,6 +341,9 @@ impl Workspace {
         let text = lettered(event);
         let action = match key.key.as_str() {
             "escape" => Action::MarkCancel,
+            "enter" if key.modifiers.shift && matches!(self.model.mark_input, Some(MarkInput::Comment { .. })) => {
+                Action::FieldEdit { edit: ottospace_core::edit::Edit::Insert("\n".into()) }
+            }
             "enter" if !event.is_held => Action::MarkSubmit,
             "enter" => return,
             "backspace" => Action::MarkBackspace,

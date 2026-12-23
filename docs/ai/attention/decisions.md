@@ -1,5 +1,8 @@
 # Decisions: the slices
 
+**Superseded (2026-12-22): built, then removed.** The owner answers inline, with the context there: a
+question, a message or a setting waits in its task's conversation, and ⌘J goes to the next. Kept as a record.
+
 A plan, 2026-11-19, for proposal 1 of [plan.md](plan.md) (#305), which the owner picked to build
 first. Slice 1 is built behind the flag `decisions` (Experimental, off); the rest is planned.
 
@@ -42,7 +45,7 @@ person through what waits on them, one card at a time, in a 15-minute block.
 | Workspaces: `Owner` (Home, Task, Session, Workbook); a temporary workspace is an unkept workbook; tabs titled "Tab n" or by the task's repository | `model/spaces.rs`, `workbook.rs`, `Model::push_tab_of` |
 | The drawer follows the selected space's conversation (`space_subject`, `follow_space`); its right rail lists that space's tasks | `model/spaces.rs`, `model/rail.rs` |
 | btw: side questions beside the conversation; "Use as my answer" fills a card's Other… | `model/btw.rs` |
-| Done's seal, fold and land: drawn over a model that has already moved on | `ottospace-core/src/seal.rs`, `ottospace/src/seal.rs` |
+| Done's seal: drawn over a model that has already moved on | `ottospace-core/src/seal.rs`, `ottospace/src/seal.rs` |
 | Feature flags: off in an e2e run unless named; every flag on in the core's unit tests | `ottospace-core/src/features.rs` |
 | Property test: every `Action` from every `Origin`, `MAKERS`, `check` | `model/tests/prop.rs` |
 

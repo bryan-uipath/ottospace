@@ -215,7 +215,7 @@ fn read(
             .into_iter()
             .chain([rel])
             .collect();
-        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
+        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels, true) {
             parts.extend(edits(patch, lines));
         }
     }
@@ -349,9 +349,7 @@ impl Workspace {
 
     fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
         self.city_step(at, CameraStep::Frame(view), window, cx);
-        if !crate::dial::calm() {
-            self.city_ease.set(Some((at, from, Instant::now(), EASE)));
-        }
+        self.city_ease_from(at, from);
     }
 }
 

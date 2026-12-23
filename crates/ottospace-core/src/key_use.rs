@@ -60,7 +60,7 @@ pub enum Binding {
     DialToggle,
     NextChat,
     HideSpace,
-    /// ⌃-, ⌃⇧-: back and forward through the spaces visited.
+    /// ⌃-, ⌃= (also ⌃+, ⌃⇧-): back and forward through the spaces visited.
     GoBack,
     MarkJump,
     MarkNumber,
@@ -364,7 +364,7 @@ impl Group {
             Group::Text => &[
                 ("⇧PgUp ⇧PgDn", "Scroll a page"),
                 ("⌃G", "Compose in your editor"),
-                ("⌥⌘N", "New task: this checkout or a new worktree"),
+                ("⌥⌘N", "New task: its own workspace, or this one"),
             ],
             Group::List => &[
                 ("J K ↓ ↑", "Move"),

@@ -225,7 +225,7 @@ impl Workspace {
                         .bypasses()
                         .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
                     let last = self.model.routine_last(&routine.name);
-                    let state = last.map(|run| run.state);
+                    let state = last.map(|run| run.shown());
                     let armed = self.model.routines.armed(routine);
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
@@ -282,21 +282,8 @@ impl Workspace {
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
                     let menu_open = menu_of == Some(routine.name.as_str());
-                    let dots = div()
-                        .id(("routine-menu", at))
-                        .relative()
-                        .flex_none()
-                        .px_1()
-                        .rounded_sm()
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
-                        .child("⋯")
-                        .child(self.controls.mark(format!("routine-menu:{at}")))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.open_row_menu(MenuOf::Row(ListRow::Routine(menu.clone())), false, window, cx);
-                        }));
+                    let menu = MenuOf::Row(ListRow::Routine(menu));
+                    let dots = self.row_dots(("routine-menu", at), format!("routine-menu:{at}"), menu, cx);
                     // A run whose agent runs (or is resuming): ■ stops it. Else ▶ runs one now.
                     let at_work = self.model.routine_stoppable(&routine.name);
                     let (glyph, id, control) = match at_work {
@@ -393,7 +380,7 @@ impl Workspace {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, armed, paused, last, &home), runs)
+                    (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -432,13 +419,29 @@ impl Workspace {
                 // Its verdict's headline beside its age, the run in one line: `1d  CI green, 2 flaky`.
                 let headline = run.verdict.as_ref().map(|v| v.headline.clone()).unwrap_or_default();
                 let control = format!("routine-runrow:{id}");
+                // ⋯ on hover (always while sneak labels, or its menu open): Discuss.
+                let menu = MenuOf::Row(ListRow::RoutineRun(id));
+                let menu_open = self.model.row_menu_of() == Some(&menu);
+                let dots = self.row_dots(("routine-runmenu", id as usize), format!("routine-runmenu:{id}"), menu, cx);
+                let dots = crate::words::words("routine-runrow", self.model.sneak.is_some() || menu_open)
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .items_center()
+                    .px_1()
+                    .child(dots);
                 sidebar_row(("routine-runrow", id as usize), selected)
+                    .group("routine-runrow")
                     .child(slot())
                     .child(div().flex_none().w(px(16.)).flex().justify_center().child(icon))
                     .child(div().flex_none().min_w(px(28.)).text_color(rgb(theme::MUTED)).child(when))
                     .child(cut_text(headline).flex_1())
                     .child(self.controls.mark(control))
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+                    .child(dots)
+                    // No tooltip while its menu is open: it would cover the menu.
+                    .when(!menu_open, |row| {
+                        row.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.dispatch(Action::RoutineRunOpen { task: id }, this.input, window, cx);
                         // Its row in Done, revealed: scrolled into view, as ↵ would.
@@ -449,6 +452,31 @@ impl Workspace {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// A row's ⋯, `control` its mark: a click opens `menu`, and is no click on the row.
+    fn row_dots(
+        &self,
+        id: (&'static str, usize),
+        control: String,
+        menu: MenuOf,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .hover(|s| s.bg(rgb(theme::BACKGROUND)).text_color(rgb(theme::TEXT)))
+            .child("⋯")
+            .child(self.controls.mark(control))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_row_menu(menu.clone(), false, window, cx);
+            }))
     }
 
     /// A run's state as an icon in the tasks' colours: running the conversation's spinner (still
@@ -462,7 +490,7 @@ impl Workspace {
         if run.group().is_none() {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
         }
-        match (run.state, run.verdict.as_ref().map(|v| v.level)) {
+        match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
             (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
             (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
@@ -697,9 +725,11 @@ fn arm_said(armed: Armed, paused: bool) -> &'static str {
     }
 }
 
-/// A routine's hover: whether it fires by itself, its trigger, model, permission and file.
+/// A routine's hover: whether it fires by itself, its trigger, model, who runs it (`runs`),
+/// permission and file.
 fn tip(
     routine: &Routine,
+    runs: &str,
     armed: Armed,
     paused: bool,
     last: Option<&ottospace_core::tasks::Task>,
@@ -724,7 +754,7 @@ fn tip(
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
-    [last, armed, Some(trigger), model, Some(mode), Some(short(&routine.file, home))]
+    [last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -734,7 +764,7 @@ fn tip(
 /// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
 /// (a reply to a run with a verdict runs again, its verdict kept). e.g. `running · critical · CI red`.
 fn run_said(run: &ottospace_core::tasks::Task) -> String {
-    let state = match run.state {
+    let state = match run.shown() {
         State::Running => Some("running"),
         State::NeedsYou if run.verdict.is_none() => Some("needs you"),
         State::Done if run.verdict.is_none() => Some("done"),
@@ -879,6 +909,20 @@ impl Workspace {
             .child(div().text_xs().child(tabs.notes.clone()))
             .into_any_element()
     }
+}
+
+/// A task to talk about routine run `task`: its notes' path, if last read a plain file (`notes_of`),
+/// and each report found on disk.
+pub(crate) fn discuss(model: &ottospace_core::Model, task: TaskId) -> Option<Action> {
+    let notes = model.tasks.get(task)?.routine.as_deref().and_then(|name| model.routine_notes(name));
+    let notes =
+        notes.and_then(|notes| config::memory_file(&notes.name)).map(|file| file.to_string_lossy().into_owned());
+    let found = |run: &ottospace_core::tasks::Task| {
+        let path = report_path(run, report_found(run)?)?;
+        Some((run.id, path.to_string_lossy().into_owned()))
+    };
+    let reports = model.routine_discussed(task).into_iter().filter_map(found).collect();
+    Some(Action::RoutineDiscuss { task, notes, reports })
 }
 
 /// The routine `name` in its viewer beside, on its notes' tab (`memory`) or its file's.

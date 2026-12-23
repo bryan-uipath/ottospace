@@ -12,7 +12,7 @@
 {"click":"agent-edit:@bob"}
 {"settle":800}
 {"shot":"file"}
-{"cmd":"key","keys":"shift-v c m a k e space h i m space t e r s e r enter","as":"user"}
+{"cmd":"key","keys":"g m m a k e space h i m space t e r s e r enter","as":"user"}
 {"settle":300}
 {"cmd":"key","keys":"cmd-enter","as":"user"}
 {"until":"compose_agent","is":"bob"}

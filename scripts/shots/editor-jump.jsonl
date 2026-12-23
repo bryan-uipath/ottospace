@@ -1,0 +1,39 @@
+# A made-up file of 6,000 lines in 60 numbered sections, for `--record --fps 60`:
+# the caret glides on ↓ and ⌥→, pages carry it, ⌘↓ and ⌘↑ jump with the caret riding over the view to
+# where it lands, its trail behind it.
+{"write": "code/sections.rs", "text": "// \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550 section {N} of 60 \u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2550\n/// A made-up tally 1 of section {N}.\npub fn tally_{N}_1(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 2 of section {N}.\npub fn tally_{N}_2(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 3 of section {N}.\npub fn tally_{N}_3(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 4 of section {N}.\npub fn tally_{N}_4(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 5 of section {N}.\npub fn tally_{N}_5(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 6 of section {N}.\npub fn tally_{N}_6(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 7 of section {N}.\npub fn tally_{N}_7(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 8 of section {N}.\npub fn tally_{N}_8(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n/// A made-up tally 9 of section {N}.\npub fn tally_{N}_9(counts: &mut Vec<u32>, colony: usize) -> u32 {\n    // Seen once more on the cliff.\n    let seen = counts.get(colony).copied().unwrap_or(0) + 1;\n    counts.resize(counts.len().max(colony + 1), 0);\n    counts[colony] = seen;\n    let label = \"made-up colony\";\n    if seen > 10 { return seen * 2; }\n    seen\n}\n\n", "repeat": 60, "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/sections.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"settle": 400}
+{"record": "start"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 250}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 250}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 250}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "alt-right", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "pagedown", "as": "user"}
+{"sleep_ms": 700}
+{"cmd": "key", "keys": "pagedown", "as": "user"}
+{"sleep_ms": 700}
+{"cmd": "key", "keys": "cmd-down", "as": "user"}
+{"sleep_ms": 900}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "up", "as": "user"}
+{"sleep_ms": 400}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 900}
+{"cmd": "key", "keys": "cmd-down", "as": "user"}
+{"sleep_ms": 900}
+{"cmd": "key", "keys": "cmd-up", "as": "user"}
+{"sleep_ms": 900}
+{"settle": 600}
+{"record": "stop"}
+{"shot": "end"}

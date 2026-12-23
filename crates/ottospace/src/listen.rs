@@ -279,8 +279,6 @@ impl Workspace {
                 self.listen_open_file(window, cx);
                 return true;
             }
-            // The header's →, as ⌘⇧R.
-            "listen-collapse" => Action::ListenShow { on: false },
             _ => return false,
         };
         self.dispatch(action, self.input, window, cx);
@@ -1060,14 +1058,8 @@ impl Workspace {
 
     /// The drawer's transcript view, `width` wide: its header over its body.
     fn listen_panel(&self, width: f32, header: Div, body: impl IntoElement, cx: &mut Context<Self>) -> AnyElement {
-        // At the header's right end, over the left rail: ← back into it; collapsed into the rail,
-        // the transcript goes on.
-        let collapse = self
-            .slide_button("listen-collapse", (crate::slide::LEFT, ""), "Collapse into the rail")
-            .on_click(cx.listener(|this, _, window, cx| this.rail_transcript(window, cx)));
-        // The sidebar's pin, beside the panes or over them, as a section.
-        let pin = Some(self.sidebar_pin_button(cx));
-        let header = header.child(div().ml_auto().flex().items_center().children(pin).child(collapse));
+        // The pin alone at its right end, as a section's: its rail icon hides it, and it goes on.
+        let header = header.child(div().ml_auto().flex().items_center().child(self.sidebar_pin_button(cx)));
         let header = header.id("drawer-head");
         div()
             .id("listen")

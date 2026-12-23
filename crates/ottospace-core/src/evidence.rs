@@ -216,20 +216,28 @@ pub enum Place {
 /// The piece a `task_evidence` call's reply says it kept: `{"ok":true,"evidence":{"n":2,…}}`,
 /// also as an MCP result's text (`[{"type":"text","text":"{…}"}]`). `None`: refused, or cut.
 pub(crate) fn reply_n(output: &str) -> Option<u32> {
-    fn find(v: &serde_json::Value, depth: u8) -> Option<u32> {
+    in_reply(output, &|reply| reply.get("evidence")?["n"].as_u64()).and_then(|n| u32::try_from(n).ok())
+}
+
+/// What `named` finds in a call's reply: in its JSON, or in one inside an MCP result's text.
+pub(crate) fn in_reply<T>(
+    output: &str,
+    named: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> Option<T>,
+) -> Option<T> {
+    type Named<'a, T> = &'a dyn Fn(&serde_json::Map<String, serde_json::Value>) -> Option<T>;
+    fn find<T>(v: &serde_json::Value, depth: u8, named: Named<T>) -> Option<T> {
         use serde_json::Value;
-        let deeper = |v: &Value| (depth < 4).then(|| find(v, depth + 1)).flatten();
+        let deeper = |v: &Value| (depth < 4).then(|| find(v, depth + 1, named)).flatten();
         match v {
-            Value::Object(o) => match o.get("evidence").and_then(|e| e["n"].as_u64()) {
-                Some(n) => u32::try_from(n).ok(),
-                None => o.values().find_map(deeper),
-            },
+            Value::Object(o) => named(o).or_else(|| o.values().find_map(deeper)),
             Value::Array(a) => a.iter().find_map(deeper),
             Value::String(s) => serde_json::from_str(s).ok().as_ref().and_then(deeper),
             _ => None,
         }
     }
-    find(&serde_json::from_str(output).ok()?, 0)
+    // Codex's file heads it: `Wall time: 0.01 seconds\nOutput:\n{…}`.
+    let headed = output.strip_prefix("Wall time: ").and_then(|rest| rest.split_once("\nOutput:\n"));
+    find(&serde_json::from_str(headed.map_or(output, |(_, reply)| reply)).ok()?, 0, named)
 }
 
 /// What a `task_evidence` call's detail names, to find the piece it attached when its reply is not
@@ -304,6 +312,19 @@ fn newest<'a>(pieces: &[(&'a Proof, Status)]) -> Vec<(&'a Proof, Status)> {
 /// The older pieces of `old` that `new` replaces: those of its key.
 pub fn replaces(old: &[Proof], new: &Proof) -> Vec<u32> {
     old.iter().filter(|p| key(p) == key(new)).map(|p| p.n).collect()
+}
+
+/// The newest of each subject that no longer speak for the checkout, newest first: named on the
+/// brief, each still opening its kept copy.
+pub(crate) fn stale<'a>(pieces: &[(&'a Proof, Status)]) -> Vec<&'a Proof> {
+    let mut stale: Vec<_> = newest(pieces).into_iter().filter(|(_, s)| *s == Status::Stale).map(|(p, _)| p).collect();
+    stale.sort_by_key(|p| std::cmp::Reverse(p.n));
+    stale
+}
+
+/// The brief draws piece `n`: on its shelf, or named as older code. The user's click there opens it.
+pub(crate) fn on_brief(pieces: &[(&Proof, Status)], n: u32) -> bool {
+    shelf(pieces).shows(n) || stale(pieces).iter().any(|p| p.n == n)
 }
 
 /// The shelf of one task's `pieces`, each with its status now.
@@ -469,9 +490,13 @@ pub(crate) mod tests {
         assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":2,"kind":"tests"}}"#), Some(2));
         let mcp = r#"[{"type":"text","text":"{\"ok\":true,\"evidence\":{\"n\":7}}"}]"#;
         assert_eq!(reply_n(mcp), Some(7));
+        let nested = r#"{"evidence":null,"content":[{"type":"text","text":"{\"evidence\":{\"n\":2}}"}]}"#;
+        assert_eq!(reply_n(nested), Some(2));
         assert_eq!(reply_n(r#"{"ok":false,"error":"the summary is empty"}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evidence":{"n":4294967297}}"#), None);
         assert_eq!(reply_n(r#"{"ok":true,"evid"#), None, "cut");
+        let headed = "Wall time: 0.0100 seconds\nOutput:\n{\"ok\":true,\"evidence\":{\"n\":3}}";
+        assert_eq!(reply_n(headed), Some(3), "Codex's file");
     }
 
     /// With no reply kept, a call's detail names its piece: Claude Code's path, Codex's

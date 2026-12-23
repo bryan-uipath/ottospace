@@ -1,0 +1,10 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]", "OTTOSPACE_PAIRING": "compare"}}
+# The pairing dialog at `compare`: a made-up worker (atlas) and digits (`OTTOSPACE_PAIRING`), no worker run.
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"click": "machines:add"}
+{"settle": 500}
+{"shot": "compare"}
+{"click": "machines:allows"}
+{"settle": 300}
+{"shot": "compare-details"}

@@ -1,4 +1,4 @@
-//! Chrome's cookies read for an import (`cookie_import` flag, `docs/ai/web-sign-in-via-chrome.md`)
+//! Chrome's cookies read for an import (`docs/ai/web-sign-in-via-chrome.md`)
 //! on a thread of their own: its profiles listed, one's cookie file and WAL copied into a 0700
 //! folder of ottospace's (Chrome's live file is never opened), its sites listed, and on the user's
 //! Import the ticked sites' rows decrypted with the Keychain's key. Values stay here, by row, for
@@ -352,8 +352,6 @@ fn unseal(sealed: &[u8], host: &str, key: &[u8; 16], schema: i64) -> Option<Stri
 
 /// Whether a request could send cookies `a` and `b` (name, domain as kept, path) together: one's
 /// domain covers the other's host, and one's path is the other's or above it.
-// Used by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn overlap(a: &(String, String, String), b: &(String, String, String)) -> bool {
     // `.github.com` covers github.com and its subdomains; a host-only `github.com` itself alone.
     let covers = |domain: &str, host: &str| match domain.strip_prefix('.') {

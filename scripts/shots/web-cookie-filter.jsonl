@@ -1,4 +1,4 @@
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"cookie_import","OTTOSPACE_CHROME_HOME":"{ROOT}/chrome","OTTOSPACE_CHROME_KEY":"made-up"}}
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_CHROME_HOME":"{ROOT}/chrome","OTTOSPACE_CHROME_KEY":"made-up"}}
 # Import Sign-in from Chrome on a made-up Chrome of many sites: the dialog, then its filter's words
 # (`git, atlassian`) and Tick N, which ticks every site shown.
 {"cmd":"split"}
@@ -9,7 +9,7 @@
 {"settle":300}
 {"click":"slot-dots:2"}
 {"settle":300}
-{"click":"row-menu:0"}
+{"cmd":"key","keys":"up enter","as":"user"}
 {"until":"cookie_import.stage","is":"picking"}
 {"settle":300}
 {"shot":"dialog"}

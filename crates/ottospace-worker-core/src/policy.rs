@@ -301,6 +301,12 @@ impl Policy {
         }
     }
 
+    /// Whether this is `was` with folders added and nothing else changed.
+    pub fn only_adds(&self, was: &Policy) -> bool {
+        let rest = Policy { folders: was.folders.clone(), rev: was.rev, ..self.clone() };
+        rest == *was && was.folders.iter().all(|f| self.folders.contains(f))
+    }
+
     /// Whether this policy may be in force on `host`, the worker's own files in `data`.
     fn check(&self, host: Host, data: &str) -> Result<(), Why> {
         // Unknown, the worker's folder can't be kept out: nothing is granted.
@@ -377,11 +383,31 @@ impl Policy {
     }
 }
 
+/// A line of `lines` a pairing's summary may fold behind its disclosure: one that grants little
+/// (`apps: none`, a read-only folder). A grant to run commands, to write, or a line not known stays.
+pub fn folds(line: &str) -> bool {
+    matches!(line, "no folders" | "shell: off" | SHELL_HERE | "apps: none")
+        || ["network: ", "offline limit: "].iter().any(|p| line.starts_with(p))
+        || (line.starts_with("folder ") && line.ends_with("(read only)"))
+}
+
 /// An alias a policy takes.
 pub fn is_alias(alias: &str) -> bool {
     (1..=64).contains(&alias.len())
         && !alias.starts_with(['.', '-'])
         && alias.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// An alias for a folder: its name as the policy takes one (`is_alias`), unique. `.config` →
+/// `config`, `my app` → `my-app`, a second `app` → `app-2`.
+pub fn alias_for(path: &Path, taken: &[Folder]) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let base: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' }).collect();
+    let base: String = base.trim_start_matches(['.', '-']).chars().take(56).collect();
+    let base = if is_alias(&base) { base } else { "folder".to_string() };
+    let free = |a: &str| !taken.iter().any(|f| f.alias.eq_ignore_ascii_case(a));
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|a| free(a)).unwrap_or(base)
 }
 
 /// Absolute, with no `..` (nor, on Windows, a name Win32 rewrites), no control character (a NUL,
@@ -398,6 +424,35 @@ fn never(app: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folders_alias_is_one_the_policy_takes() {
+        let taken = [Folder { alias: "app".into(), path: "/a".into(), write: false, bypass: false }];
+        let long = "x".repeat(80);
+        for (name, want) in [
+            (".config", "config"),
+            ("-tmp", "tmp"),
+            ("my app", "my-app"),
+            ("app", "app-2"),
+            ("App", "App-2"),
+            ("...", "folder"),
+        ] {
+            assert_eq!(alias_for(Path::new(&format!("/h/{name}")), &taken), want);
+        }
+        assert!(is_alias(&alias_for(Path::new(&format!("/h/{long}")), &taken)));
+    }
+
+    #[test]
+    fn a_pairings_summary_keeps_each_grant_to_run_or_write() {
+        let p = Policy {
+            folders: vec![Folder { alias: "app".into(), path: "/w".into(), write: true, bypass: false }],
+            ..Policy::default()
+        };
+        let kept: Vec<String> = p.lines().into_iter().filter(|l| !folds(l)).collect();
+        assert_eq!(kept, ["folder app: /w (read and write)", SHELL_BY_MAIN]);
+        assert!(!folds("shell: allowed") && !folds("apps: Safari") && !folds("a line from a newer worker"));
+        assert!(folds("folder docs: /d (read only)") && folds("network: on") && folds("offline limit: 2 min"));
+    }
     use crate::rng::{Rng, seeds};
 
     #[test]
@@ -737,5 +792,17 @@ mod tests {
                 assert_eq!(p, before);
             }
         }
+    }
+
+    #[test]
+    fn folders_added_are_told_from_any_other_change() {
+        let folder =
+            |alias: &str| Folder { alias: alias.into(), path: format!("/w/{alias}"), write: true, bypass: false };
+        let was = Policy { folders: vec![folder("app")], rev: 3, ..Policy::default() };
+        let more = Policy { folders: vec![folder("app"), folder("new")], rev: 4, ..was.clone() };
+        assert!(more.only_adds(&was) && !was.only_adds(&more));
+        assert!(!Policy { shell: Shell::Off, ..more.clone() }.only_adds(&was));
+        let less = Folder { write: false, ..folder("app") };
+        assert!(!Policy { folders: vec![less, folder("new")], ..more }.only_adds(&was));
     }
 }

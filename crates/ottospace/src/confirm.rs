@@ -4,21 +4,51 @@
 use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px, rgb};
 use ottospace_core::keys::Mods;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
-use ottospace_core::{Action, Kind, Origin, theme};
+use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
 use crate::{Workspace, dialog, ui};
 
 impl Workspace {
     /// ⌘Q, Quit in the menu or the window's close button: the core quits, or asks if a terminal
     /// runs something.
-    pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Whether it quits at once.
+    pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        // Written first: what it does not keep is asked about.
+        self.store_layout(true);
         let running = self.running();
-        self.dispatch(Action::QuitAsked { running }, self.input, window, cx);
+        let quits = self.dispatch(Action::QuitAsked { running }, self.input, window, cx).contains(&Effect::Quit);
         // Asked from the menu while minimised or behind: the question must be seen. Not in a
         // test run, which never comes forward.
         if self.model.confirm.is_some() && self.hosting {
             cx.activate(true);
             window.activate_window();
+        }
+        quits
+    }
+
+    /// Relaunch: a quit, asked about as any, after which the app opens again (`opens_again`).
+    pub(crate) fn relaunch(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            return;
+        }
+        self.reopens = self.ask_quit(window, cx);
+        self.relaunch = !self.reopens;
+    }
+
+    /// At the end of a Relaunch's quit: a shell that waits for this process to end, then opens the
+    /// app's bundle. A test run opens nothing.
+    pub(crate) fn opens_again(&self) {
+        if !self.reopens || std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return;
+        }
+        let bundle = ottospace_mac::icon::bundle_of(std::process::id() as i32);
+        let Some(bundle) = bundle.filter(|path| path.extension().is_some_and(|ext| ext == "app")) else { return };
+        // `-n`: another instance of the bundle may run, and `open` alone would only bring it forward.
+        let wait = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -n "$2""#;
+        let pid = std::process::id().to_string();
+        let opened = std::process::Command::new("/bin/sh").args(["-c", wait, "sh", &pid]).arg(bundle).spawn();
+        if let Err(err) = opened {
+            eprintln!("could not relaunch: {err}");
         }
     }
 
@@ -53,7 +83,7 @@ impl Workspace {
         // Fn counts as a modifier the core has no name for: with it no key is a yes.
         let mods = Mods { shift: m.shift || m.function, ..crate::mods(m) };
         match () {
-            _ if confirm.destroys() => Confirm::answer_delete(&key.key, mods, origin),
+            _ if confirm.deliberate() => Confirm::answer_delete(&key.key, mods, origin),
             _ => Confirm::answer(&key.key, mods, origin),
         }
     }
@@ -103,7 +133,7 @@ impl Workspace {
             let title = match self.model.pane(pane).map(|pane| &pane.kind) {
                 Some(Kind::App { title, .. }) if !title.is_empty() => title.clone(),
                 Some(Kind::App { name, .. }) => format!("this {name} window"),
-                // A file viewer's unsaved text (`editor`).
+                // A file viewer's unsaved text.
                 Some(Kind::File { path }) => crate::viewer::name_and_dir(path).0,
                 _ => "this window".into(),
             };
@@ -138,6 +168,19 @@ impl Workspace {
             let file = routine.map(|r| crate::routines::short(&r.file, &crate::config::user_home()));
             let body = file.map(|file| muted().font_family(crate::terminal::font_family()).child(file));
             (format!("Delete {label}?"), "Its file moves to the Trash: put it back from there to restore it.", body)
+        } else if let Some(review) = &confirm.review {
+            // "Submit review to PR #7?": each comment's place and first line, at most 8.
+            let line = |at: String, words: &str| {
+                let words = words.lines().next().unwrap_or_default().to_string();
+                div().flex().gap_2().child(div().flex_none().child(at)).child(crate::cut_text(words))
+            };
+            let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+            let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
+            let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
+            let more = review.count().saturating_sub(8);
+            let rows = fresh.chain(replies).take(8);
+            let body = muted().children(rows).children((more > 0).then(|| div().child(format!("and {more} more"))));
+            (confirm.title(), "", Some(body))
         } else if !confirm.delete_all.is_empty() {
             // "Delete N done worktrees?": each one's branch, at most 8.
             let branch = |path: &String| {
@@ -228,6 +271,22 @@ impl Workspace {
             // No sentence: the section heads say it.
             (confirm.title(), "", Some(div().child(list)))
         };
+        let purpose: SharedString = match &confirm.review {
+            Some(review) => {
+                let (what, them) = if review.count() == 1 { ("goes", "it") } else { ("go", "them") };
+                let (n, slug) = (review.counted(), &review.of.slug);
+                let mut said = format!(
+                    "{n} {what} to {slug} as one review, under your GitHub account. Others see {them} at once."
+                );
+                if let Some(file) = review.stays.first() {
+                    let (stay, n) = (review.stays.len(), review.of.number);
+                    let where_ = if stay == 1 { format!("on {file} stays") } else { "stay".into() };
+                    said += &format!(" {stay} more {where_} a draft: PR #{n} no longer has its lines or thread.");
+                }
+                said.into()
+            }
+            None => purpose.into(),
+        };
         let answers = confirm.answers().into_iter().enumerate().map(|(at, answer)| {
             let kind = match answer.look {
                 Look::Cancel => ui::Button::Secondary(answer.label.into()),
@@ -249,7 +308,7 @@ impl Workspace {
         let panel = ui::dialog::frame(
             ui::dialog::QUESTION,
             title,
-            (!purpose.is_empty()).then(|| SharedString::from(purpose)),
+            (!purpose.is_empty()).then_some(purpose),
             close,
             body,
             ui::dialog::actions(None, None, answers.collect()),

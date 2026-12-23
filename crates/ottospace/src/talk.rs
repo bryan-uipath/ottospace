@@ -206,7 +206,7 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model } => {
+            Start::Resume { runner, session, model, effort } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
@@ -217,6 +217,7 @@ impl Workspace {
                         *runner,
                         session,
                         model.as_deref(),
+                        effort.as_deref(),
                         resumed(
                             task.is_some(),
                             task.and_then(|id| self.model.task_instructions(id)).as_deref(),
@@ -259,14 +260,16 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            _ => None,
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
+            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());
         match (home, std::fs::canonicalize(dir).ok()) {
@@ -436,14 +439,31 @@ impl Workspace {
             }
             return true;
         }
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`.
+        if matches!(kind, "chat-draft" | "chat-setting") {
+            let mut parts = name.rsplitn(3, ':');
+            let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
+            if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
+                self.dispatch(act.action(id), self.input, window, cx);
+            }
+            return true;
+        }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if kind == "chat-row" || kind == "chat-group" || kind == "chat-file" {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
             {
                 match kind {
+                    // A call's row that leads somewhere, as its click.
+                    "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    // Its piece beside, as its click.
+                    "chat-proof" => {
+                        if let Some(row) = self.proof_row(subject, id) {
+                            self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
+                        }
+                    }
                     "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
@@ -465,6 +485,10 @@ impl Workspace {
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
+            }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
             }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
@@ -542,42 +566,15 @@ impl Workspace {
                 };
                 Action::TalkAnswer { allow: false, ticket }
             }
-            // The Decisions card's Skip and Later, as their clicks.
-            ("decision", "skip" | "later", _) => {
-                let Some((task, ticket)) = self.model.decision_card() else {
-                    return true;
-                };
-                match name {
-                    "skip" => Action::DecisionsSkip { task, ticket },
-                    _ => {
-                        let until = crate::now_ms().saturating_add(ottospace_core::model::decisions::LATER_MS);
-                        Action::DecisionsLater { task, ticket, until }
-                    }
-                }
-            }
             // A task decision's proof tile: its piece, beside.
-            ("talk" | "decision", _, _)
-                if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) =>
-            {
-                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
-                let Some(task) = host.or(task) else { return true };
+            ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
+                let Some(task) = task else { return true };
                 Action::EvidenceOpen { task, n }
             }
-            // A question card's rows and buttons: `chat-ask:<question>:<row>`. The drawer's, or the
-            // Decisions card's (`decision:`), whose card is the run's.
-            ("talk" | "decision", _, _) if name.starts_with("chat-ask") => {
-                let host = self.model.decisions.as_ref().and_then(|run| run.task).filter(|_| kind == "decision");
-                let shown_subject = host.map(Subject::Task).or(shown.clone());
-                let cards =
-                    shown_subject.as_ref().and_then(|subject| self.model.chat(subject)).map(|c| &c.transcript.cards);
-                let shown = match host {
-                    Some(_) => {
-                        let ticket = self.model.decisions.as_ref().and_then(|run| run.ticket);
-                        cards.and_then(|cards| cards.iter().find(|card| Some(card.ticket) == ticket))
-                    }
-                    None => self.model.shown_chat().and_then(|chat| chat.transcript.cards.front()),
-                };
-                let Some(ticket) = shown.map(|card| card.ticket) else { return true };
+            // A question card's rows and buttons: `chat-ask:<question>:<row>`.
+            ("talk", _, _) if name.starts_with("chat-ask") => {
+                let card = self.model.shown_chat().and_then(|chat| chat.transcript.cards.front());
+                let Some(ticket) = card.map(|card| card.ticket) else { return true };
                 let row = name.strip_prefix("chat-ask:").and_then(|at| at.split_once(':'));
                 let row = row.and_then(|(q, r)| {
                     Some(ottospace_core::ask::Act::Row { question: q.parse().ok()?, row: r.parse().ok()? })
@@ -587,8 +584,8 @@ impl Workspace {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
                     "chat-ask-show-all" => {
-                        let tab = shown.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown_subject, tab) {
+                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
+                        if let (Some(subject), Some(q)) = (&shown, tab) {
                             self.toggle_ask_context(subject, ticket, q, cx);
                         }
                         return true;
@@ -599,7 +596,7 @@ impl Workspace {
                         None => return true,
                     },
                 };
-                crate::conversation::ask_action(host, ticket, act)
+                Action::TalkAsk { ticket, act }
             }
             // The editor and the card under it: the keyboard goes there.
             ("talk", "editor-terminal" | "editor-card", _) => {
@@ -607,9 +604,23 @@ impl Workspace {
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
+            // The machine chip's label: as its click, the user's alone.
+            ("talk", "talk-machine", _) => {
+                let Some((task, (worker, _, picked))) = task.and_then(|t| Some((t, self.model.machine_chip(t)?)))
+                else {
+                    return true;
+                };
+                Action::TaskMachine { task, machine: (!picked).then_some(worker) }
+            }
             ("talk", "talk-model", _) => {
                 if let Some(subject) = shown {
                     self.open_row_menu(MenuOf::Model(subject), true, window, cx);
+                }
+                return true;
+            }
+            ("talk", "talk-effort", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Effort(subject), true, window, cx);
                 }
                 return true;
             }
@@ -813,17 +824,12 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size:
 impl Workspace {
     /// A small button of the drawer's header, named for sneak mode and tests.
     pub(crate) fn talk_button(&self, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
-        self.button_of("talk", name, label, tip)
+        self.marked("talk", name, ui::Button::Ghost(ui::Face::Label(label.to_string().into())), tip)
     }
 
     /// An action of the header's controls row: the secondary button, one style for all.
     pub(crate) fn talk_action(&self, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
         self.marked("talk", name, ui::Button::Secondary(label.to_string().into()), tip)
-    }
-
-    /// `talk_button`, its control `<of>:<name>`: the Decisions card's are `decision:…`.
-    pub(crate) fn button_of(&self, of: &str, name: &'static str, label: &str, tip: &'static str) -> Stateful<Div> {
-        self.marked(of, name, ui::Button::Ghost(ui::Face::Label(label.to_string().into())), tip)
     }
 
     /// A button of `kind`, its control `<of>:<name>`, its tip on hover.
@@ -890,6 +896,36 @@ impl Workspace {
         ran.or_else(|| self.model.agent_dir(subject)).or(moved).or(dir).or_else(home)
     }
 
+    /// An agent's suggestion of a worker for a task not started (`Model::machine_chip`): the
+    /// user's click runs it there, again here; ↵ then starts it where the chip says. Under the
+    /// page's composer too: never hidden with the native foot.
+    fn machine_chip(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        let task = subject.task()?;
+        let (worker, name, picked) = self.model.machine_chip(task)?;
+        let (text, tip) = match picked {
+            true => (format!("Runs on {name} · run here instead"), "It starts on that worker: click to run it here"),
+            false => (format!("Suggested: run on {name}"), "Its agent suggested this worker: click to run it there"),
+        };
+        let machine = (!picked).then_some(worker);
+        let button = div()
+            .id("talk-machine")
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .text_color(rgb(if picked { theme::TEXT } else { theme::MUTED }))
+            .when(picked, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(text)
+            .child(self.controls.mark("talk:talk-machine"))
+            // The press must not reach the drawer, which takes the keyboard on a press.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                drop(this.dispatch(Action::TaskMachine { task, machine }, this.input, window, cx))
+            }))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))));
+        Some(div().flex_none().px_3().pb_1().w_full().text_xs().flex().child(button))
+    }
+
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
     pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
@@ -909,6 +945,11 @@ impl Workspace {
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = self.model.talk_switch(subject);
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
+            // No other model to switch to: the effort chip, if any, after the line.
+            if let Some(effort) = self.effort_button(subject, cx) {
+                let line = div().min_w_0().truncate().child(rest);
+                return Some(div().child(foot.flex().items_center().gap_1().child(line).child(effort)));
+            }
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
         let after = rest[model.len()..].to_string();
@@ -917,7 +958,9 @@ impl Workspace {
         let button =
             div()
                 .id("talk-model")
-                .flex_none()
+                // Short of room it is cut, never the mode after it.
+                .min_w_0()
+                .truncate()
                 .ml(px(-4.))
                 .px_1()
                 .rounded_sm()
@@ -931,8 +974,33 @@ impl Workspace {
                     this.open_row_menu(MenuOf::Model(of.clone()), false, window, cx)
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
-        let row = foot.flex().items_center().child(button).child(div().min_w_0().truncate().child(after));
+        let row = foot.flex().items_center().child(button);
+        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
         Some(div().child(row))
+    }
+
+    /// The effort chip beside the model's (`effort_chip`): it opens the levels its model takes.
+    fn effort_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let level = self.model.effort_chip(subject)?;
+        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Effort(_)));
+        let (of, now) = (subject.clone(), self.model.effort_now(subject));
+        let tip = if now { "Change effort: it goes on at it now" } else { "Change effort: from its next start" };
+        Some(
+            div()
+                .id("talk-effort")
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(format!("{level} ▾"))
+                .child(self.controls.mark("talk:talk-effort"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_row_menu(MenuOf::Effort(of.clone()), false, window, cx)
+                }))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
+        )
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1058,8 +1126,6 @@ impl Workspace {
         // Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(subject, cx);
         let done = finish.pop_if(|_| self.model.finish(subject).is_some_and(|b| b.done));
-        // The agent goes on, its rail item with it.
-        let close = self.drawer_collapse("talk:talk-close", cx);
         // One line, the rest on hover with the facts.
         let tip: gpui::SharedString = match facts.is_empty() {
             true => title.clone().into(),
@@ -1090,8 +1156,7 @@ impl Workspace {
                     .child(name)
                     .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))),
             )
-            .child(self.drawer_pull_button(cx))
-            .child(close);
+            .children(self.drawer_arrows(subject, cx));
         let prompt = prompt.map(|prompt| {
             let line = div().flex_1().min_w_0().truncate().child(prompt);
             div()
@@ -1173,8 +1238,7 @@ impl Workspace {
             .child(back)
             .child(muted("›".into()))
             .child(kind)
-            .child(self.drawer_pull_button(cx))
-            .child(self.drawer_collapse("talk:talk-close", cx));
+            .children(self.drawer_arrows(subject, cx));
         let task = div().flex_1().min_w_0().truncate().child(format!("Task: {}", face.about));
         let task = div().h(px(18.)).flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(task);
         let status = transcript.and_then(|t| t.sub_status(&face.id)).unwrap_or_default();
@@ -1211,11 +1275,15 @@ impl Workspace {
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
+        // Whatever else it shows, what waits for the user is docked under it; `chat_body` docks its own.
+        let dock = self.asks_dock(subject, cx);
+        let docked =
+            |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
         // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
-                return div().relative().flex_1().child(record).child(view).into_any_element();
+                return docked(div().relative().flex_1().min_h_0().child(record).child(view));
             }
         }
         // Drawn natively, or watched read-only: the transcript.
@@ -1240,7 +1308,7 @@ impl Workspace {
                 }
                 .into(),
             );
-            return div().relative().flex_1().child(record).child(wait).into_any_element();
+            return docked(div().relative().flex_1().min_h_0().child(record).child(wait));
         }
         let Some(agent) = self.drawer.agents.get(subject) else {
             // The note, if there is one, is the line under the header (`render_talk`): once.
@@ -1262,7 +1330,7 @@ impl Workspace {
                     .child(div().pt_1().flex().children(self.start_button(cx)).children(again))
                     .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
             });
-            return div().relative().flex_1().child(record).children(why).into_any_element();
+            return docked(div().relative().flex_1().min_h_0().child(record).children(why));
         };
         let (screen, cell) = (agent.terminal.screen(), self.cell);
         let keys = self.model.mode() == Mode::Talk;
@@ -1283,7 +1351,7 @@ impl Workspace {
                 .child("The agent ended.")
                 .children(self.start_button(cx))
         });
-        div()
+        let terminal = div()
             .flex_1()
             .min_h_0()
             .flex()
@@ -1301,8 +1369,8 @@ impl Workspace {
                     }
                 }
             })))
-            .children(ended)
-            .into_any_element()
+            .children(ended);
+        docked(terminal)
     }
 
     /// `subject`'s conversation pane lets the city behind its tab show (`city_behind`).
@@ -1321,7 +1389,7 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
+        // The page draws it (`chat_page_heads`), or its cover while it loads (`chat_cover`).
         let header = match self.chat_page_heads(&talk.task) {
             true => None,
             false => Some(self.talk_header(&talk.task, cx)?),
@@ -1376,9 +1444,9 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
-            // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)));
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
+            .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
         if width.is_none() {
@@ -1395,7 +1463,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {

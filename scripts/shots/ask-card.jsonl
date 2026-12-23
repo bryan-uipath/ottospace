@@ -1,8 +1,8 @@
-# Ask's card at each step (`ask`): listening (⌘⌘, the words heard, the meter), asking (the pill),
+# Ask's card at each step: listening (⌘⌘, the words heard, the meter), asking (the pill),
 # the dispatcher's words held (`held`), then sent on ↵: the outcome. The web bundle (`--bin
-# target/web/ottospace.app/Contents/MacOS/ottospace`) draws it as the page's slip; the lite build, the
+# target/web/ottospace.app/Contents/MacOS/ottospace`) draws it as the page's slip; without Chromium, the
 # native card.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"ask","OTTOSPACE_SAY":"{ROOT}/router.sh","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/heard.jsonl"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/heard.jsonl"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"fix the made-up login redirect >app"}
 {"cmd":"modifier_flags","changes":[{"at":1000,"cmd":true},{"at":1080,"cmd":false},{"at":1200,"cmd":true},{"at":1270,"cmd":false}]}

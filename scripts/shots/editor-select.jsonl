@@ -1,0 +1,32 @@
+# 80 lines: a selection grows with the caret as it is drawn: words, a
+# line, to the end and back to the top; Esc.
+{"write": "code/select.rs", "text": "let made_up_{N} = \"line {N}\";\n", "repeat": 79, "tail": "// the last line, made up", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/select.rs"}
+{"until": "state.viewers.1.most", "exists": true}
+{"settle": 400}
+{"settle": 400}
+{"record": "start"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 200}
+{"cmd": "key", "keys": "down", "as": "user"}
+{"sleep_ms": 200}
+{"cmd": "key", "keys": "right", "as": "user"}
+{"sleep_ms": 150}
+{"cmd": "key", "keys": "right", "as": "user"}
+{"sleep_ms": 150}
+{"cmd": "key", "keys": "right", "as": "user"}
+{"sleep_ms": 300}
+{"cmd": "key", "keys": "shift-alt-right", "as": "user"}
+{"sleep_ms": 400}
+{"cmd": "key", "keys": "shift-down", "as": "user"}
+{"sleep_ms": 400}
+{"cmd": "key", "keys": "cmd-shift-down", "as": "user"}
+{"sleep_ms": 900}
+{"cmd": "key", "keys": "cmd-shift-up", "as": "user"}
+{"sleep_ms": 900}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 500}
+{"settle": 600}
+{"record": "stop"}
+{"shot": "end"}
