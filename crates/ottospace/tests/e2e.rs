@@ -2258,6 +2258,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     });
     assert_eq!(otto.control_opt(&format!("viewer-edit:{after}")), None);
     assert!(otto.control_opt(&format!("viewer-edit:{id}")).is_some());
+    assert_eq!(otto.control_opt(&format!("diff-folds:{id}")), None, "a narrow header keeps Edit, not this");
 }
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
@@ -27101,6 +27102,70 @@ fn gw_hides_a_diffs_white_space_but_never_a_commented_line() {
         (view(&s, pane)["read"]["status"] == "diff" && s["state"]["diff_comments"][0]["outdated"] == false).then_some(s)
     });
     assert!(!state.to_string().contains("SECRET"));
+}
+
+/// A diff's unchanged lines fold and open by `za`, `zM`, `zR`, the header's button and a click on the row
+/// they fold into; the change on show stays on show, a commented line too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-fold-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    let mut lines: Vec<String> = (1..=300).map(|n| format!("made-up line {n}")).collect();
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    (lines[99], lines[199]) = ("changed".into(), "changed".into());
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-fold", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-fold", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 1).then_some(()));
+    otto.user_key("shift-d");
+    let (pane, all) = otto.wait_for("the diff read", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, v) = s["state"]["viewers"].as_object()?.iter().next()?;
+        (v["read"]["status"] == "diff" && v["change"] == 99).then_some(())?;
+        Some((id.parse::<u64>().unwrap(), v["most"].as_u64()?))
+    });
+    // Rows 0 to 95, 104 to 196 and 205 to the last, 301.
+    let folded = |want: Value, most: u64, top: u64| {
+        otto.wait_for(&format!("folded: {want}, {most} rows to scroll, {top} at the top"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let v = view(&s, pane);
+            let is = v.get("folded").cloned().unwrap_or_default();
+            (is == want && v["most"] == most && v["top"] == top && v["change"] == 99).then_some(())
+        })
+    };
+    folded(Value::Null, all, 96);
+    otto.user_key("z a");
+    folded(json!([1]), all - 92, 96);
+    otto.user_key("z a");
+    folded(Value::Null, all, 96);
+    // The button: only the changes, all on show; its first row, a click on it, opens the lines above.
+    let button = || at(otto.control(&format!("diff-folds:{pane}")), 0.5, 0.5);
+    otto.user_click(button());
+    folded(json!([0, 1, 2]), 0, 0);
+    let [x, y] = button();
+    otto.user_click([x, y + 26.]);
+    folded(json!([1, 2]), all - 92 - 96, 0);
+    otto.user_key("z R");
+    folded(Value::Null, all, 0);
+    // The other side as the page, by `gb` or the header; nothing moves.
+    let before = |reply: &Value| (view(reply, pane)["before"].clone(), view(reply, pane)["top"].clone());
+    assert_eq!(before(&otto.user_key("g b")), (json!(true), json!(0)));
+    let after = otto.control(&format!("diff-after:{pane}"));
+    assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
 }
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies

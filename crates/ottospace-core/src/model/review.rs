@@ -396,7 +396,15 @@ mod tests {
         }
         let viewer = m.focused.unwrap_or_default();
         let read = |m: &mut Model, name: &str| {
-            let read = crate::viewer::Read::Diff { rows: 50, hunks: vec![5, 30], added: 2, removed: 1, cut: false };
+            let read = crate::viewer::Read::Diff {
+                rows: 50,
+                hunks: vec![5, 30],
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            };
             let path = format!("{ROOT}/src/{name}");
             m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
             m.update(Action::ViewerScrolled { pane: viewer, top: 0, most: 40, page: 10 }.sent_by(Origin::System));
