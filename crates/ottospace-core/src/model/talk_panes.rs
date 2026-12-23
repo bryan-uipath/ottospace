@@ -294,7 +294,13 @@ impl Model {
         }
         // Its conversation is the space's: in front, or a session looked at over it.
         match &subject {
-            Subject::Task(task) => self.set_front(*task),
+            // One snoozed, its pane left open, is opened again by it. A done one stays put away.
+            Subject::Task(task) => {
+                if self.snoozed(*task) {
+                    self.finish.away.retain(|id| id != task);
+                }
+                self.set_front(*task);
+            }
             Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
                 self.glance = Some((self.space().clone(), subject.clone()));
             }

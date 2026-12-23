@@ -10749,6 +10749,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A snoozed task's conversation, its pane still open, focused: the drawer was on it, the space on no
+/// task (seed 308, with `terminal_open`'s maker).
+#[test]
+fn a_snoozed_tasks_conversation_focused_is_in_front_again() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::Focus { pane: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).
 #[test]
