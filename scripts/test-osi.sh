@@ -58,7 +58,7 @@ run() {
 }
 says() { printf '%s' "$out" | grep -qF -- "$1"; }
 # Build $1 is installed: its app, and the command that runs it.
-installed_is() { app_is "$1" && grep -qF "exec '$app/Contents/MacOS/ottospace'" "$bin/ottospace"; }
+installed_is() { app_is "$1" && grep -qF "exec '$app/Contents/MacOS/ottospace' \"\$@\"" "$bin/ottospace"; }
 state_has() { grep -qxF -- "$1" "$state/current"; }
 app_is() { [ "$(cat "$app/Contents/Resources/id")" = "$1" ]; }
 
@@ -71,7 +71,7 @@ fixture_osi() {
   echo "# fixture osi $2" >>"$1"
 }
 
-# make_build <dir> <id> <commit> [<osi version>]: the files scripts/package.sh --web makes: an ad hoc
+# make_build <dir> <id> <commit> [<osi version>]: the files scripts/package.sh makes: an ad hoc
 # signed fake app (its id in Resources), zipped, BUILD and SHA256SUMS (a release's: BUILD-web and
 # SHA256SUMS-web). With a version, also this osi with that OSI_VERSION and a last line
 # `# fixture osi <version>`.
@@ -519,8 +519,32 @@ for kind in "" kind=lite; do
   check "and forward again" installed_is W1
 done
 make_lite "$(commit 1)" kind=lite
+run "$osi" list
+check "lite at main's own commit: list does not mark main's build installed" not_says "(installed)"
 run "$osi" update
-check "lite at main's own commit: moved too" installed_is W1
+check "and update moves it" installed_is W1
+run "$osi" list
+check "then list marks it" says "(installed)"
+run "$osi" rollback
+check "a rollback at one commit brings the lite build back" [ "$("$bin/ottospace")" = "fake ottospace lite" ]
+make_lite "$(commit 4)" kind=lite
+sed -i '' 's/^channel=.*/channel=version/; s/^ref=.*/ref=v0.1.0/' "$state/current"
+run "$osi" update
+check "pinned to a release: moved to that release's app" installed_is V1
+check "and still pinned" state_has "ref=v0.1.0"
+# The lite command running: its program is the command itself.
+make_lite "$(commit a)" kind=lite
+sleep 60 &
+alive=$!
+lite_program="$(cd -P "$bin" && pwd)/ottospace"
+printf '#!/bin/sh\necho %s\n' "$lite_program" >"$work/ps-lite"
+chmod 755 "$work/ps-lite"
+printf '%s\n%s\n' "$alive" "$lite_program" >"$HOME/.ottospace/running"
+run env OSI_PS="$work/ps-lite" "$osi" update
+check "the lite command running: says to start it again" says "ottospace is running the old build"
+kill "$alive"
+wait "$alive" 2>/dev/null || true
+rm "$HOME/.ottospace/running"
 # Its app too, when the user had asked for it.
 make_lite "$(commit a)" kind=lite
 mkdir -p "$app/Contents/Resources"
@@ -530,7 +554,6 @@ run "$osi" update
 check "a lite app osi installed: replaced" installed_is W1
 run "$osi" rollback
 check "and put back by a rollback" app_is lite
-run "$osi" update
 make_lite "$(commit a)" kind=lite
 mkdir -p "$app/Contents/Resources"
 printf mine >"$app/Contents/Resources/id"
@@ -538,7 +561,9 @@ run "$osi" update
 check "an app osi did not install: left alone" app_is mine
 check "and says why" says "ottospace.app exists and osi did not install it"
 check "the lite command stays" [ "$("$bin/ottospace")" = "fake ottospace lite" ]
-rm -rf "$app"
+run "$osi" update --force
+check "update --force replaces it" installed_is W1
+make_lite "$(commit a)" kind=lite
 rm "$main_dir/BUILD-web"
 run "$osi" update
 check "no web build published: says so" says "no build at"

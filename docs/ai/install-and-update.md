@@ -34,9 +34,11 @@ has an identity of its own, at the price above.
 
 **The lite build is gone** (osi 9, #1062): a bare binary, the default until osi 5, then `--lite`. It
 showed web features it could not run. `osi update` moves a lite install to the app, also when it is at
-the channel's newest commit. An osi older than 9 only follows lite builds, and gets a newer osi only
-from one: the last lite tarball, `BUILD` and `SHA256SUMS` stay in `main-latest`, with osi 9 in it. Its
-first update installs that, its second moves to the app.
+the channel's newest commit. A lite install whose osi is older than 9 follows lite builds, and gets a
+newer osi only from one: the last lite `.tar.gz`, `.app.zip`, `BUILD` and `SHA256SUMS` stay in
+`main-latest`, with osi 9 in it. Its first update installs that, its second moves to the app. An install
+of a pull request takes no osi from its build: `osi self-update` first. The app may be a commit older
+than the lite build it replaces while `main`'s newest is still being built; osi says so.
 
 **What the release certificate changes.** Builds of `main` and releases are signed with one
 self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, secrets of the `release-signing`
@@ -201,8 +203,7 @@ POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `plutil`, `iconv`, `ditto`
   executable).
 
 `install.sh` downloads `scripts/osi` from `main`, installs it as `~/.local/bin/osi`, and runs
-`osi install main`. `OTTOSPACE_CHANNEL=stable` or `=v0.1.0` picks another build;
-`OTTOSPACE_LITE=1` installs the build without web panes, and `OTTOSPACE_APP=1` adds its app. osi itself has no checksum: like `install.sh`, it is trusted
+`osi install main`. `OTTOSPACE_CHANNEL=stable` or `=v0.1.0` picks another build. osi itself has no checksum: like `install.sh`, it is trusted
 because it comes over HTTPS from this repository.
 
 ## A running ottospace
@@ -329,7 +330,7 @@ Not tested here, and stated from how macOS is known to behave:
 5. Add build provenance (`actions/attest-build-provenance`, checked with `gh attestation verify`)?
    It would tie a download to the workflow run that made it, at the price of needing `gh` for
    every install.
-6. Is 14 days right for pull request artifacts?
+6. Is 5 days right for pull request artifacts?
 7. `cargo install` puts another `ottospace` in `~/.cargo/bin`, which may come first on `PATH`.
    Should osi warn when `command -v ottospace` is not the one it installed?
 8. Build the restart notice in the app?

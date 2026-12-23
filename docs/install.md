@@ -81,8 +81,8 @@ System Settings › Privacy & Security › Open Anyway.
 ### From a build without web panes
 
 Builds without Chromium (`--lite`, and every build before osi 5) are no longer made. `osi update`
-moves such an install to `ottospace.app`, and `osi rollback` undoes it. An older osi updates itself
-first: run `osi update` twice. It also removes the `ottospace Web.app` and `ottospace-web` that osi 4
+moves such an install to `ottospace.app`, and `osi rollback` undoes it. With an osi older than 9
+(`osi --version`), run `osi self-update` first. It also removes the `ottospace Web.app` and `ottospace-web` that osi 4
 installed beside it.
 
 How this works and why: [docs/ai/install-and-update.md](ai/install-and-update.md).

@@ -14,7 +14,7 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
 repo="bryan-uipath/ottospace"
-# These names must match scripts/package.sh --web and .github/workflows/build-web.yml: the app's zip
+# These names must match scripts/package.sh and .github/workflows/build-web.yml: the app's zip
 # (Chromium inside), a release's BUILD and SHA256SUMS, and a pull request's workflow, label and artifact.
 target="aarch64-apple-darwin"
 webzip="ottospace-$target-web.app.zip"
@@ -61,7 +61,7 @@ usage: osi <command>
   install <vX.Y.Z>           that release
   list                       builds you can install: main, and each open pull request
   current                    what is installed: channel, version, commit, date
-  update [--check]           install the channel's newer build, if there is one (--no-wait too)
+  update [--check]           install the channel's newer build, if there is one (--no-wait, --force too)
   rollback                   put the previous build back (again: undo the rollback)
   uninstall                  remove ottospace and osi; settings and tasks are kept
   self-update                replace osi with the one on main
@@ -356,7 +356,7 @@ pr_build() {
         fi
         # A run takes a little while to appear after a label or a push.
         if [ "$no_wait" = 1 ] || [ $(($(date +%s) - began)) -ge "$start_max" ]; then
-          die "no build for commit $(short "$pr_sha"): it has not started (gh pr checks $1 -R $repo), it changes only docs, or it is older than 14 days."
+          die "no build for commit $(short "$pr_sha"): it has not started (gh pr checks $1 -R $repo), it changes only docs, or it is older than 5 days."
         fi
         state=requested
         url="https://github.com/$repo/pull/$1/checks"
@@ -808,6 +808,8 @@ cmd_install() {
 cmd_list() {
   setup
   have="$(get commit "$state_dir/current")"
+  # A lite build of the same commit is not the one listed.
+  if is_lite; then have=""; fi
   mark() { if [ -n "$have" ] && [ "$(short "$1")" = "$(short "$have")" ]; then printf '  (installed)'; fi; }
 
   release_base main
@@ -902,10 +904,12 @@ cmd_current() {
 cmd_update() {
   check=0
   update_no_wait=0
+  force=0
   for arg in "$@"; do
     case "$arg" in
       --check) check=1 ;;
       --no-wait) update_no_wait=1 ;;
+      --force) force=1 ;;
       *) die "unknown option: $arg" ;;
     esac
   done
@@ -916,12 +920,16 @@ cmd_update() {
   channel="$(get channel "$state_dir/current")"
   ref="$(get ref "$state_dir/current")"
   have="$(get commit "$state_dir/current")"
-  force=0
   allow_fork=0
   no_wait="$update_no_wait"
 
   case "$channel" in
-    main | stable)
+    main | stable | version)
+      # A pinned lite build still moves to the app, of the same release.
+      if [ "$channel" = version ] && ! is_lite; then
+        say "Pinned to $ref. Follow a channel instead: osi install main, or osi install stable."
+        return 0
+      fi
       release_base "$channel" "$ref"
       fetch "$base/$rel_build" "$tmp/BUILD.latest" || die "no build at $base (download failed)"
       latest="$(get commit "$tmp/BUILD.latest")"
@@ -932,10 +940,6 @@ cmd_update() {
       pr_read "$ref"
       latest="$pr_sha"
       if [ "$pr_state" = MERGED ]; then say "Pull request #$ref is merged: osi install main"; fi
-      ;;
-    version)
-      say "Pinned to $ref. Follow a channel instead: osi install main, or osi install stable."
-      return 0
       ;;
     *) die "the state file is damaged: $state_dir/current" ;;
   esac

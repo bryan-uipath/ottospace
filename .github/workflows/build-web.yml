@@ -125,8 +125,8 @@ jobs:
   publish-main:
     # The only job with a write token. It runs no code from the repository: it uploads what `web`
     # made. BUILD and SHA256SUMS go up as BUILD-web and SHA256SUMS-web: main-latest's own BUILD,
-    # SHA256SUMS and .tar.gz are the last lite build's, kept for osi 8 and older, which update from
-    # nothing else (docs/ai/install-and-update.md). Never replace or delete those.
+    # SHA256SUMS, .tar.gz and .app.zip are the last lite build's, kept for lite installs on osi 8 or
+    # older, which update from nothing else (docs/ai/install-and-update.md). Never replace or delete those.
     needs: [scripts, web]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04

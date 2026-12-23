@@ -768,9 +768,10 @@ Design note: `docs/ai/attention/plan.md`.
   `pr-build-web`. Change them in `scripts/package.sh`, `build-web.yml` and `scripts/osi` together.
 - An install is `ottospace.app` in `~/Applications` and the command `ottospace`, a script
   that runs the app's binary in place. A record of another `kind` than web, or of none, is a lite
-  build (a bare binary, no longer made): `osi update` moves it to the app. osi 8 and older follow
-  lite builds: `main-latest` keeps the last tarball, `BUILD` and `SHA256SUMS`, whose osi is 9, so
-  their next update moves them. Never delete those three. An install
+  build (a bare binary, no longer made): `osi update` moves it to the app. A lite install
+  whose osi is 8 or older follows lite builds: `main-latest` keeps the last one's `.tar.gz`, `.app.zip`,
+  `BUILD` and `SHA256SUMS`, whose osi is 9, so the update after that one moves it. Never delete those
+  four. (One of a pull request takes no osi from a build: `osi self-update`.) An install
   removes the `ottospace Web.app` / `ottospace-web` pair osi 4 installed (`install/web`).
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
