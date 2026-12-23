@@ -271,46 +271,50 @@ body.box .drawer { position: static; background: transparent; }
 body.box .drawer::after, body.box .head, body.box .scroll, body.box #asks, body.box .latest { display: none; }
 body.box .foot { padding: 0; }
 body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 32px -12px rgba(34,211,238,.55); }
-.boxline { padding: 8px 12px 0; font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--brand-hi); }
-.boxnote { padding: 2px 12px; font-size: 12px; color: var(--err); }
-.boxchips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
-.boxchips .art { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 2px 0 6px; display: inline-flex; gap: 4px; align-items: center; }
-.boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
-.boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
-.boxchips .x:hover { color: var(--fg); }
+body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
+.boxline { padding: 0 2px 8px; font: 12px var(--sans); color: var(--brand-hi); }
+.boxline .to { color: var(--fg); cursor: pointer; }
+.boxline .to:hover { text-decoration: underline; }
+.boxnote { padding: 6px 2px 0; font-size: 12px; color: var(--err); }
+.inset { background: var(--surface); border: 1px solid var(--border-2); border-radius: 8px; }
+.inset .field { padding: 10px 12px 6px; }
+/* What it points at, between the tools and Start; each cut before the row is. */
+.mid { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 4px; overflow: hidden; }
+.mid .art { flex: 0 1 auto; min-width: 0; height: 28px; display: inline-flex; align-items: center; gap: 7px; padding: 0 4px 0 8px; border-radius: 6px; background: var(--overlay); font: 12px var(--sans); color: var(--fg-2); }
+.mid .art:has(.thumb) { padding-left: 4px; }
+.mid .art .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mid .art .thumb { flex: none; width: 32px; height: 20px; border-radius: 3px; object-fit: cover; background-repeat: no-repeat; }
+.mid .art .x { flex: none; cursor: pointer; color: var(--muted); padding: 0 5px; border-radius: 4px; }
+.mid .art .x:hover { color: var(--fg); background: var(--hover); }
+.mid .over { flex: none; height: 28px; line-height: 28px; padding: 0 8px; border-radius: 6px; background: var(--overlay); font-size: 12px; color: var(--fg-2); cursor: pointer; }
+.mid .over:hover { background: var(--hover); color: var(--fg); }
 .t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
-.tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
-/* The box's lower part (tools, dropdowns, hint) sits a shade darker under a hairline: where you
-   type stands apart from what you set. */
-body.box .field { padding-bottom: 10px; }
-body.box .tools { padding-top: 6px; border-top: 1px solid var(--border); background: rgba(0,0,0,.22); box-shadow: inset 0 1px 0 rgba(255,255,255,.02); }
-body.box .tools + .cfoot { background: rgba(0,0,0,.22); border-radius: 0 0 9px 9px; }
-.tools .sp { flex: 1; }
-.tools .sep { width: 1px; height: 14px; margin: 0 6px; background: var(--border-2); flex: none; }
+.tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 6px; }
 .tools > * { flex: none; }
-.tools .picks { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 4px; }
-.tools .pick { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; min-width: 52px; max-width: 200px; height: 22px; padding: 0 7px; border: 1px solid var(--border-2); border-radius: 5px; font: 12px var(--mono); color: var(--fg-2); cursor: pointer; }
-.tools .pick:hover { color: var(--fg); border-color: var(--brand-hi); }
-.tools .pick .l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tools .pick .m, .tools .pick .v { flex: none; }
-.tools .pick .v { color: var(--subtle); font-size: 10px; }
-/* Short of room, where's name cuts first; then who's and project's, never below 6 characters. */
-.tools .pick.where { min-width: 64px; flex-shrink: 1000; }
-.tools .pick:not(.where) .l { min-width: 6ch; max-width: 16ch; }
-/* The clock's time is never cut: `tomorrow 09:00`. */
-.tools .pick.when { flex: none; max-width: none; }
-.tools .pick.when .l { max-width: none; overflow: visible; }
-.tools .pick.wt { flex: none; min-width: 0; }
-/* The clock: muted at now; lit once a time is picked, what ↵ will do. */
-.tools .pick.when .m { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.tools .pick.when.lit { color: var(--brand-hi); border-color: var(--brand-hi); }
-/* A narrow box: the worktree toggle is its ⇄ alone (its words in its tooltip). */
-body.box .composer { container-type: inline-size; }
-@container (max-width: 560px) { .tools .pick.wt .l { display: none; } }
-.tools .ib { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 5px; color: var(--muted); cursor: pointer; font: 12px var(--mono); }
-.tools .ib:hover { color: var(--fg); background: var(--overlay); }
+.tools > .mid { flex: 1; }
+/* The dropdowns, no borders: the defaults quiet, what the user chose bright. */
+.picks { display: flex; align-items: center; gap: 2px; padding-top: 8px; overflow: hidden; }
+.picks > * { flex: none; }
+.picks > [hidden] { display: none !important; }
+.picks .sp { flex: 1; }
+.picks .pick { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 6px; font: 13px var(--sans); color: var(--muted); cursor: pointer; white-space: nowrap; }
+.picks .pick:not(.over)::after { content: ""; width: 5px; height: 5px; margin: -3px 1px 0 2px; border: solid var(--subtle); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); flex: none; }
+.picks .pick:hover { background: var(--overlay); color: var(--fg); }
+.picks .pick.set { color: var(--fg); }
+.picks .pick .l { min-width: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.picks .pick.where { flex: 0 1 auto; min-width: 150px; }
+.picks .pick.where .l { max-width: 44ch; }
+.picks .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.picks .hint { font-size: 12px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
+.caps { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 8px 8px 0; font-size: 12px; color: var(--muted); }
+.caps .cap { display: inline-flex; align-items: center; gap: 5px; }
+.caps .cap[data-tag] { cursor: pointer; }
+.caps .cap[data-tag]:hover { color: var(--fg); }
+.caps kbd { font: 11px var(--mono); padding: 0 5px; border: 1px solid var(--border-2); border-radius: 4px; color: var(--fg-2); }
+.tools .ib, .picks .ib { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 5px; color: var(--muted); cursor: pointer; font: 12px var(--mono); }
+.tools .ib:hover, .picks .ib:hover { color: var(--fg); background: var(--overlay); }
 .tools .ib.on { color: var(--brand-hi); }
-.tools .ib svg { width: 14px; height: 14px; }
+.tools .ib svg, .picks .ib svg { width: 14px; height: 14px; }
 .tools .mic.on { color: var(--err); }
 .tools .start { font: 600 12px var(--sans); color: var(--surface); background: var(--brand-hi); border: 1px solid var(--brand-hi); border-radius: 6px; padding: 3px 10px; box-shadow: 0 0 14px -5px rgba(34,211,238,.9); cursor: pointer; white-space: nowrap; }
 .collapsed { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }

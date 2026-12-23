@@ -1947,6 +1947,21 @@ pub(super) mod tests {
         assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
     }
 
+    /// The row as drawn on another machine: its name, and its folder alone, filled in or still to pick.
+    #[test]
+    fn the_boxs_row_says_the_machine_and_its_folder() {
+        let mut m = paired();
+        let row = |m: &Model, mark| m.compose_shown().into_iter().find(|s| s.mark == mark).map(|s| (s.label, s.set));
+        m.update(Action::OpenCompose { text: "build it".into() });
+        assert_eq!(row(&m, '%'), Some(("this Mac".into(), false)));
+        m.workers[0].aliases = vec!["app".into()];
+        m.workers[0].folders = 1;
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!((row(&m, '%'), row(&m, '>')), (Some(("on atlas".into(), true)), Some(("app".into(), false))));
+        m.workers[0].folders = 2;
+        assert_eq!(row(&m, '>'), Some(("pick a folder".into(), false)));
+    }
+
     /// A client neither picks the machine nor sends a line there, and what names one never runs here instead.
     #[test]
     fn only_the_user_sends_a_line_to_a_machine() {

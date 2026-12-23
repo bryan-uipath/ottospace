@@ -1806,6 +1806,10 @@ pub enum Action {
     ComposePicker {
         mark: Option<char>,
     },
+    /// The box's "…": a list of the pickers its row had no room for (`marks`); a row opens that one's.
+    ComposeMore {
+        marks: Vec<char>,
+    },
     /// ⇧Tab with no tag to finish: the picker before (Tab, `ComposeComplete`, the one after).
     ComposePickerStep {
         delta: i32,
@@ -4330,6 +4334,7 @@ impl Action {
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
+            | Action::ComposeMore { .. }
             | Action::ComposePickerStep { .. }
             | Action::ComposeDefault
             | Action::ComposePen
@@ -5222,6 +5227,7 @@ impl Action {
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
+            | Action::ComposeMore { .. }
             | Action::ComposePickerStep { .. }
             | Action::ComposeDefault
             | Action::ComposePen
@@ -5699,6 +5705,8 @@ pub enum Effect {
     /// The user's ✎ in the new-task box: start a capture of the pane in use, as the capture key
     /// does (`Action::CaptureStart`), for the box.
     PenStart,
+    /// The user's "Attach a file" in the box's + menu: show the file panel.
+    ComposeFiles,
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
         kept: crate::projects::Kept,
@@ -6770,6 +6778,9 @@ pub struct Model {
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
+    /// The pickers its row had no room for, as the page drew it: the rows of "…" (`ComposeMore`).
+    #[serde(skip)]
+    compose_over: Vec<char>,
     /// What the box's pickers chose, off its line.
     #[serde(skip)]
     pub(crate) compose_picked: Picked,
@@ -7480,6 +7491,7 @@ impl Default for Model {
             compose_agent: None,
             compose_comments: Vec::new(),
             compose_picker: None,
+            compose_over: Vec::new(),
             compose_picked: Picked::default(),
             compose_pen: false,
             compose_kept: None,
@@ -8739,6 +8751,7 @@ impl Model {
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
+            | Action::ComposeMore { .. }
             | Action::ComposePickerStep { .. }
             | Action::ComposeDefault
             | Action::ComposePen
@@ -10299,7 +10312,7 @@ impl Model {
                     self.compose_picker = None;
                     if let Some(exact) = self.spelled_out(&edit) {
                         // A space after a name that is one of the rows takes that row.
-                        self.accept(exact);
+                        self.accept(exact, effects);
                     } else if let Some(field) = &mut self.compose {
                         self.compose_note = None;
                         field.apply(edit);
@@ -10308,11 +10321,11 @@ impl Model {
                 None => {}
             },
             Action::ComposeComplete => match self.dropdown().filter(|menu| !menu.rows.is_empty()) {
-                Some(menu) => self.accept(menu.selected.unwrap_or(0)),
+                Some(menu) => self.accept(menu.selected.unwrap_or(0), effects),
                 // No tag to finish: the next picker's list.
                 None => self.picker_step(1),
             },
-            Action::ComposeAccept { index } => self.accept(index),
+            Action::ComposeAccept { index } => self.accept(index, effects),
             Action::ComposeFolderClear => self.compose_folder = None,
             Action::ComposeWorktree { new } if self.composing() && self.compose_where().is_some() => {
                 self.compose_worktree = new.unwrap_or(!self.compose_worktree);
@@ -10357,7 +10370,7 @@ impl Model {
                 // ⌘⇧↵ takes a row as ↵ does (`enter`). ⌘↵ always adds.
                 match self.enter() {
                     _ if open => {}
-                    Enter::Take(row) => return self.accept(row),
+                    Enter::Take(row) => return self.accept(row, effects),
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
@@ -10416,14 +10429,7 @@ impl Model {
                             effects.push(Effect::Notice { text });
                         }
                         // For later: where the box said, kept for the user's start.
-                        (None, new) if !open && self.by_user => {
-                            let fresh =
-                                new.map(worktrees::NewWorktree::fresh).filter(|_| !self.on_worker(&Subject::Task(id)));
-                            self.keep_place(id, shares, fresh.as_ref());
-                            if let Some(task) = self.tasks.get_mut(id) {
-                                task.set_new_worktree(fresh);
-                            }
-                        }
+                        (None, new) if !open && self.by_user => self.file_place(id, shares, new),
                         // A worker's task makes no worktree here: it runs in the worker's folder.
                         (None, Some(new)) if !self.on_worker(&Subject::Task(id)) => {
                             self.start_in_worktree(id, new, effects)
@@ -10461,6 +10467,7 @@ impl Model {
             Action::ComposeSheet if self.composing() => self.compose_sheet = !self.compose_sheet,
             Action::ComposeSheet => {}
             Action::ComposePicker { mark } => self.picker_toggle(mark),
+            Action::ComposeMore { marks } => self.picker_more(marks),
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
             // From the box, and not over a draft in the bar: the capture key's draft is the bar's.
@@ -11819,7 +11826,7 @@ impl Model {
             }
             Action::ComposeEnter => {
                 if let Enter::Take(row) = self.enter() {
-                    self.accept(row);
+                    self.accept(row, effects);
                 }
             }
             Action::AgentStarted { task: subject, session, at } => {
@@ -13577,8 +13584,11 @@ impl Model {
             return;
         }
         // Only a name its picker lists.
-        let listed =
-            |name: &String| self.picker_rows(mark).iter().any(|row| row.name == *name && row.kind != pickers::NONE);
+        let listed = |name: &String| {
+            self.picker_rows(mark)
+                .iter()
+                .any(|row| row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE))
+        };
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
         }
@@ -13739,6 +13749,12 @@ impl Model {
             let row = menu.selected.and_then(|at| menu.rows.get(at));
             // By name alone, as the picker shows it: the marks are the line's.
             let name = row.map_or("", |row| row.name.as_str());
+            match menu.mark {
+                pickers::ATTACHED_MENU => return Some("↵ removes it · Esc closes the list".into()),
+                pickers::MORE_MENU => return Some("↵ opens it · Esc closes the list".into()),
+                pickers::ADD_MENU => return Some("↵ takes it · Esc closes the list".into()),
+                _ => {}
+            }
             let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
             return Some(format!("↵ takes {name}{default} · Esc closes the list"));
         }
@@ -14012,9 +14028,9 @@ impl Model {
     /// dropdown stays, on what is in it. A name the line has no room for is not taken in
     /// part: the line stays, and the box says so. A folder the user takes is where the task's
     /// agent will run. Rows still being read again are not taken.
-    fn accept(&mut self, index: usize) {
+    fn accept(&mut self, index: usize, effects: &mut Vec<Effect>) {
         if self.picker_menu().is_some() {
-            return self.picker_take(index);
+            return self.picker_take(index, effects);
         }
         let Some(menu) = self.dropdown().filter(|menu| !menu.stale) else { return };
         let Some(row) = menu.rows.get(index) else { return };
@@ -14943,7 +14959,8 @@ impl Model {
         if open && self.by_user {
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
-                if shares {
+                // A worker's takes no folder of this Mac's (Run here would run it there).
+                if shares && !self.on_worker(&Subject::Task(id)) {
                     self.share_place(id);
                 }
                 if let Some(of) = joins {
@@ -15057,6 +15074,17 @@ impl Model {
         let (repo, folder) = self.shared_place();
         if let Some(task) = self.tasks.get_mut(id).filter(|task| task.dir().is_none()) {
             (task.repo, task.folder) = (repo, folder);
+        }
+    }
+
+    /// A task the user filed for later: the box's place and its new worktree, made at their start. A
+    /// worker's has none here.
+    fn file_place(&mut self, id: TaskId, shares: bool, new: Option<worktrees::NewWorktree>) {
+        let new = new.filter(|_| !self.on_worker(&Subject::Task(id)));
+        let fresh = new.map(worktrees::NewWorktree::fresh);
+        self.keep_place(id, shares, fresh.as_ref());
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.set_new_worktree(fresh);
         }
     }
 
@@ -17701,6 +17729,7 @@ mod tests {
         Action::ComposeTag { .. },
         Action::ComposeSheet,
         Action::ComposePicker { .. },
+        Action::ComposeMore { .. },
         Action::ComposePickerStep { .. },
         Action::ComposeDefault,
         Action::ComposePen,
@@ -18372,6 +18401,7 @@ mod tests {
             Action::ComposeTag { mark: '>' },
             Action::ComposeSheet,
             Action::ComposePicker { mark: Some('@') },
+            Action::ComposeMore { marks: vec!['~'] },
             Action::ComposePickerStep { delta: -1 },
             Action::ComposeDefault,
             Action::ComposePen,
@@ -23101,7 +23131,7 @@ mod tests {
 
     /// The quick note's ⌘↵ had no choice: it started in the home folder, whatever was on show.
     #[test]
-    fn a_quick_notes_start_offers_the_worktree_choice_and_its_enter_only_files() {
+    fn a_quick_note_offers_the_worktree_choice_and_its_enter_keeps_it_for_later() {
         let note = |m: &mut Model| {
             m.update(Action::QuickOpen { now: 1, word: "k3f9a2c41b7d".into(), transcript: None });
             m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("ask about it".into()) });
@@ -23123,11 +23153,12 @@ mod tests {
         assert_eq!(m.compose_status().as_deref(), Some("↵ file for later · ⌘↵ start now in this workspace · Esc"));
         let effects = m.update(Action::ComposeSubmit { open: true });
         assert_eq!((worktrees_asked(&effects), started_in(&effects, last(&m))), (0, Some(Some("/code/app".into()))));
-        // ↵ files the note alone: no place, nothing started.
+        // ↵ starts nothing: the task keeps where the box said for the user's start.
         note(&mut m);
         let effects = m.update(Action::ComposeEnter);
         let task = m.tasks.list.last().expect("filed");
-        assert_eq!((&task.fresh, &task.repo, worktrees_asked(&effects)), (&None, &None, 0));
+        assert_eq!(task.fresh.as_ref().map(|fresh| fresh.repo.as_str()), Some("/code/app"));
+        assert_eq!((task.repo.as_deref(), worktrees_asked(&effects)), (Some("/code/app"), 0));
         // No repository there: nothing to choose, and ⌘↵ starts it in its own space.
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
@@ -24980,7 +25011,7 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((names, menu.selected), (vec!["no repository", "app", "app-2"], Some(2)));
+        assert_eq!((&names[2..], menu.selected), (&["no repository", "app", "app-2"][..], Some(4)));
     }
 
     /// The pickers show the default agent at once and follow a typed tag; their own choice is kept
@@ -24991,7 +25022,7 @@ mod tests {
         let choices = |m: &Model| m.compose_choices().expect("pickers");
         let c = choices(&m);
         assert_eq!((c.project, c.place, c.agent.as_str(), c.default), (None, None, "claude", true));
-        assert_eq!(m.compose_pickers(), ['#', '>', '@', '!', '~']);
+        assert_eq!(m.compose_pickers(), ['>', '@', '!', '~', '#']);
         // A typed tag fills its picker, and the picker's list opens on it.
         keys(&mut m, "fix zoom >app #canvas ");
         let c = choices(&m);
@@ -24999,9 +25030,13 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some('>') });
         let menu = m.picker_menu().expect("the repository list");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!((names, menu.selected), (vec!["no repository", "app"], Some(1)), "repositories, not worktrees");
+        assert_eq!(
+            (&names[2..], menu.selected),
+            (&["no repository", "app"][..], Some(3)),
+            "repositories, not worktrees"
+        );
         // A row taken is the picker's: the typed tag goes from the line; the list closes.
-        m.update(Action::ComposeAccept { index: 0 });
+        m.update(Action::ComposeAccept { index: 2 });
         assert_eq!((line(&m), m.picker_menu()), ("fix zoom #canvas ", None));
         assert_eq!(choices(&m).place.as_deref(), None);
         // A tag typed again wins over the picker's choice.
@@ -25036,7 +25071,7 @@ mod tests {
         m.update(Action::FieldEdit { edit: Edit::Insert("x".repeat(MAX_PROMPT)) });
         m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
         assert_eq!((line(&m).len(), choices(&m).agent.as_str()), (MAX_PROMPT, "codex"));
-        // The quick note has none, and no list stays open from the box it was.
+        // No list stays open from the box the quick note was.
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         m.update(Action::ComposePicker { mark: Some('@') });
         m.update(Action::QuickOpen { now: 0, word: "note".into(), transcript: None }.sent_by(Origin::User));
@@ -25095,21 +25130,17 @@ mod tests {
         m.update(Action::ComposeComplete);
         assert_eq!(
             (open(&m), m.compose_status().as_deref()),
-            (Some('#'), Some("↵ takes no project · Esc closes the list"))
+            (Some('>'), Some("↵ takes no repository · Esc closes the list"))
         );
-        m.update(Action::ComposeComplete);
-        assert_eq!(open(&m), Some('>'));
         m.update(Action::ComposeMove { delta: 1 });
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes app · Esc closes the list"));
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
-        // To the agent's: ⇧Tab from the line goes to the last, the clock's, the effort's, then the agent's.
-        m.update(Action::ComposePickerStep { delta: -1 });
-        assert_eq!(open(&m), Some('~'));
-        m.update(Action::ComposePickerStep { delta: -1 });
-        assert_eq!(open(&m), Some('!'));
-        m.update(Action::ComposePickerStep { delta: -1 });
-        assert_eq!(open(&m), Some('@'));
+        // To the agent's: ⇧Tab from the line goes to the last, and back from there.
+        for mark in ['#', '~', '!', '@'] {
+            m.update(Action::ComposePickerStep { delta: -1 });
+            assert_eq!(open(&m), Some(mark));
+        }
         let said = "↵ takes claude · ⌥↵ makes it the default · Esc closes the list";
         assert_eq!(m.compose_status().as_deref(), Some(said));
         m.update(Action::ComposeMove { delta: 1 });
@@ -25185,6 +25216,77 @@ mod tests {
         m.update(Action::SetRepos { repos: [listed(), vec![web]].concat() }.sent_by(Origin::System));
         m.update(Action::ComposePick { mark: '>', name: Some("web".into()) });
         assert_eq!((m.compose_read(), m.compose_repo().as_deref()), (false, Some("/code/web")));
+    }
+
+    /// The row as drawn: where in one picker with its workspace, who by its role, the machine only once
+    /// one is paired; each `set` only once the user chose.
+    #[test]
+    fn the_boxs_row_says_what_enter_uses_and_what_the_user_chose() {
+        let mut m = in_app();
+        m.update(Action::OpenCompose { text: String::new() });
+        let row = |m: &Model| -> Vec<(char, String, bool)> {
+            m.compose_shown().into_iter().map(|s| (s.mark, s.label, s.set)).collect()
+        };
+        let of = |m: &Model, mark: char| row(m).into_iter().find(|(m, ..)| *m == mark).map(|(_, l, set)| (l, set));
+        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        assert_eq!(of(&m, '@'), Some(("worker".into(), false)));
+        assert!(m.compose_shown().iter().any(|s| s.mark == '@' && s.colour.is_some()));
+        assert_eq!((of(&m, '%'), of(&m, '#')), (None, None), "no machine paired, no task with a project");
+        assert!(row(&m).iter().all(|(.., set)| !set), "{:?}", row(&m));
+        // Its list: this checkout, then the repositories.
+        m.update(Action::ComposePicker { mark: Some('>') });
+        let rows = m.picker_menu().expect("where").rows;
+        let first: Vec<(&str, &str)> = rows.iter().take(2).map(|r| (r.name.as_str(), r.detail.as_str())).collect();
+        assert_eq!(first, [("new worktree", "✓"), ("this checkout", "⌥⌘N")]);
+        // A client's click on it chooses nothing.
+        m.update(Action::ComposeAccept { index: 1 }.sent_by(Origin::Socket));
+        assert_eq!(of(&m, '>'), Some(("app, new worktree".into(), false)));
+        m.update(Action::ComposePicker { mark: None });
+        m.update(Action::ComposePicker { mark: Some('>') });
+        // ↑ from the repository's row goes to it, by its place in the list.
+        let at = |m: &Model| m.picker_menu().and_then(|menu| menu.selected);
+        m.update(Action::ComposeMove { delta: -(at(&m).unwrap_or(0) as i32) });
+        m.update(Action::ComposeMove { delta: 1 - at(&m).unwrap_or(0) as i32 });
+        assert_eq!(at(&m), Some(1));
+        m.update(Action::ComposeEnter);
+        assert_eq!((of(&m, '>'), m.picker_menu()), (Some(("app, this checkout".into(), true)), None));
+        // An agent picked is by its own name, no longer the default.
+        m.update(Action::ComposePick { mark: '@', name: Some("codex".into()) });
+        assert_eq!(of(&m, '@'), Some(("codex".into(), true)));
+    }
+
+    /// "…": the pickers with no room, each with what it says; its row opens that one's list.
+    #[test]
+    fn what_has_no_room_is_in_the_more_menu() {
+        let mut m = composing();
+        m.update(Action::ComposeMore { marks: vec!['~', '!', '/'] });
+        let menu = m.picker_menu().expect("its list");
+        let rows: Vec<(&str, &str)> = menu.rows.iter().map(|r| (r.name.as_str(), r.detail.as_str())).collect();
+        assert_eq!((menu.mark, rows), ('…', vec![("Effort", "default"), ("When", "now")]));
+        assert_eq!(m.compose_tip().as_deref(), Some("↵ opens it · Esc closes the list"));
+        m.update(Action::ComposeAccept { index: 1 });
+        assert_eq!(m.picker_menu().map(|menu| menu.mark), Some('~'));
+        // Again: a click on it closes it; with everything in the row there is none.
+        m.update(Action::ComposeMore { marks: vec!['~'] });
+        m.update(Action::ComposeMore { marks: vec!['~'] });
+        assert_eq!(m.picker_menu(), None);
+        m.update(Action::ComposeMore { marks: vec![] });
+        assert_eq!(m.picker_menu(), None);
+    }
+
+    /// The + menu: a file, a snapshot, the editor; each the user's alone.
+    #[test]
+    fn the_add_menu_asks_the_shell_for_a_file_or_a_snapshot() {
+        let mut m = composing();
+        let take = |m: &mut Model, index: usize, origin: Origin| {
+            m.update(Action::ComposePicker { mark: Some('+') });
+            m.update(Action::ComposeAccept { index }.sent_by(origin))
+        };
+        assert_eq!(take(&mut m, 0, Origin::User), [Effect::ComposeFiles]);
+        assert_eq!(m.picker_menu(), None);
+        assert_eq!(take(&mut m, 1, Origin::User), [Effect::PenStart]);
+        assert_eq!(take(&mut m, 0, Origin::Socket), []);
+        assert_eq!(take(&mut m, 1, Origin::Socket), []);
     }
 
     /// ⌥↵ in the agent list makes the highlighted one the default, written as the user's own act;
