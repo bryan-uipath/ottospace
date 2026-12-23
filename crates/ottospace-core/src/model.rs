@@ -8762,6 +8762,7 @@ impl Model {
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
         self.settle_page_uses(&mut effects);
+        self.count_stops(&effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);

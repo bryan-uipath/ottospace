@@ -17388,13 +17388,16 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let Some(bin) = web_bin() else { return };
     // The menu opens late, its item is enabled later still; the dialog is short-lived but for Cancel.
     let port = page_server(
-        "<title>Debug made-up</title><button id=bar>Debug</button><button id=run>Run</button><div id=menu></div>\
-         <input aria-label='Made-up name' value='old words'><textarea aria-label='Made-up note'>old note</textarea>\
+        "<title>Debug made-up</title><button id=bar>Debug</button><button id=run>Run</button><button id=load>Load</button><div id=menu></div>\
+         <input aria-label='Made-up name' value='old words'><textarea id=note aria-label='Made-up note'>old note</textarea>\
          <div role=textbox aria-label='Made-up rich' contenteditable>old <b>rich</b></div>\
          <input type=password aria-label='Made-up secret' value=hunter2><p id=log>log:</p>\
          <div id=cover style='position:fixed;inset:0;background:#0008;display:none'></div><script>\
          const at = id => document.getElementById(id), log = t => at('log').textContent += ' ' + t;\
          at('bar').onclick = () => log('bar');\
+         at('note').onkeydown = e => { if (e.metaKey && e.key === 'a') at('note').title = 'made-up all'; };\
+         at('load').onclick = () => { const c = document.createElement('div'); c.style = 'position:fixed;inset:0;z-index:3';\
+         document.body.append(c); setTimeout(() => c.remove(), 900); };\
          at('run').onclick = () => { log('run'); setTimeout(() => { at('menu').innerHTML =\
          '<div role=menu aria-label=Run><button role=menuitem disabled id=i>Debug</button><button role=menuitem>Debug step</button></div>';\
          setTimeout(() => { at('i').disabled = false; }, 400);\
@@ -17450,13 +17453,17 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let typed = run(
         json!([
             into("textbox", "Made-up name", "new words"), into("textbox", "Made-up note", ""),
-            into("textbox", "Made-up rich", "new rich"), {"do": "read"},
+            into("textbox", "Made-up rich", "new rich"), {"do": "click", "target": node("button", "Load")},
+            into("textbox", "Made-up name", "newer words"), {"do": "read"},
         ]),
         20000,
     );
-    let read = typed["captured"]["steps"][3]["tree"].to_string();
-    assert!(read.contains("new words") && read.contains("new rich"), "{typed}");
+    let read = typed["captured"]["steps"][5]["tree"].to_string();
+    assert!(read.contains("newer words") && read.contains("new rich"), "{typed}");
     assert!(!read.contains("old") && !read.contains("hunter2"), "{typed}");
+    assert!(read.contains("made-up all"), "an editor hears the select all: {typed}");
+    let ms = typed["captured"]["steps"][4]["ms"].as_u64();
+    assert!(ms.is_some_and(|ms| ms >= 500), "a covered field waits for its cover to go: {typed}");
     // A failure: which step, why, what is there; the steps after it never run.
     let failed = |steps: Value, at: u64, why: &str| {
         let reply = run(steps, 20000);
@@ -17469,7 +17476,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let missing = json!({"do": "wait", "target": {"role": "dialog"}, "timeout_ms": 600});
     let after = json!({"do": "click", "target": node("button", "Debug")});
     failed(json!([{"do": "read"}, missing, after]), 2, "no node fits its target");
-    let two = failed(json!([{"do": "click", "target": {"role": "button"}, "timeout_ms": 600}]), 1, "2 nodes fit");
+    let two = failed(json!([{"do": "click", "target": {"role": "button"}, "timeout_ms": 600}]), 1, "3 nodes fit");
     assert_eq!(two["captured"]["matches"][0]["title"], "Debug", "{two}");
     let secret = failed(json!([into("textbox", "Made-up secret", "x")]), 1, "never a password");
     assert!(!secret.to_string().contains("hunter2"), "{secret}");

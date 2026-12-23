@@ -1107,12 +1107,12 @@ them checked before the first runs:
 - `click`, `type` (`text`, `replace`), `key` (`key`): as `web_click`, `web_type`, `web_key`.
 - `wait`: until its target shows, or with `"gone":true` until none does.
 - `read`: its target's subtree, or the page's; 500 nodes at most over all the reads.
-- `snapshot`: a picture, as `app_look` (5 at most). `requests` (`pattern`): as `web_network`.
+- `snapshot`: a picture, as `app_look` (5 at most). `requests` (`pattern`): as `web_network`, never a `body`.
 
 A `target` is looked for as its step runs, never before: `role` and `name` as `app_read` gives them
 (`title` is the name; a part of it in any case, or with `"exact":true` all of it as written), under
 a node `within` names (a target too), or a `ref`. A click or a type waits until exactly one node fits, enabled
-and with nothing over it; a target that fits two is never guessed at. Each waits 5 s, or its
+and with nothing over it; a target that fits two is never guessed at (a code editor's field is under its lines: `click` the editor first). Each waits 5 s, or its
 `timeout_ms`; the whole list 30 s, or its own (at most 60000). No wait is needed between steps, or
 between the list and a call before it.
 

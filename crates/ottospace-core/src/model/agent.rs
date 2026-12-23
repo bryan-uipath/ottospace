@@ -92,7 +92,8 @@ impl Model {
         if self.by_user || !self.usable_page(pane) {
             return;
         }
-        let turn = self.turn_of(task);
+        let chat = self.chat(&crate::talk::Subject::Task(task)).filter(|chat| chat.transcript.live);
+        let turn = chat.and_then(|chat| chat.transcript.turn.as_ref()).map(|turn| turn.from);
         self.agent.using.insert((pane, task), agent_mode::PageUse { at, turn });
         effects.push(Effect::WebPaints { pane });
     }
@@ -322,10 +323,19 @@ impl Model {
         Ok(task)
     }
 
-    /// The turn `task`'s agent is in (`Turn::from`): another, or none, once the user stops it.
-    pub fn turn_of(&self, task: TaskId) -> Option<u64> {
-        let chat = self.chat(&crate::talk::Subject::Task(task)).filter(|chat| chat.transcript.live)?;
-        chat.transcript.turn.as_ref().map(|turn| turn.from)
+    /// How many times the user stopped `task`'s agent: more than when a list of steps began, it ends.
+    /// Not its turn's end: a sub-agent it left at work may run one past it.
+    pub fn stops(&self, task: TaskId) -> u64 {
+        self.agent.stops.get(&task).copied().unwrap_or_default()
+    }
+
+    /// After every step: each agent told to stop is counted at once, before its runner says it did.
+    pub(super) fn count_stops(&mut self, effects: &[Effect]) {
+        for effect in effects {
+            if let Effect::AgentInterrupt { task: crate::talk::Subject::Task(task) } = effect {
+                *self.agent.stops.entry(*task).or_default() += 1;
+            }
+        }
     }
 
     /// `app_access`'s rules but the time between two uses.
@@ -672,11 +682,20 @@ mod tests {
         m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
         assert_eq!(m.steps_access(page, caller, &click), Err(Feature::WebDevtools.off().into()));
-        // The turn a list began in, over once stopped.
+    }
+
+    /// The user's stop counts as it is sent; a turn that ends by itself is none.
+    #[test]
+    fn a_stop_counts_at_once_and_a_turns_end_does_not() {
+        let (mut m, task, _) = page_behind();
         turn(&mut m, task, Some(3));
-        assert_eq!(m.turn_of(task), Some(3));
         turn(&mut m, task, None);
-        assert_eq!(m.turn_of(task), None);
+        assert_eq!(m.stops(task), 0);
+        turn(&mut m, task, Some(4));
+        m.update(Action::SpaceOpen { space: m.task_space(task) });
+        let effects = m.update(Action::TalkInterrupt);
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::AgentInterrupt { .. })), "{effects:?}");
+        assert_eq!(m.stops(task), 1, "its turn still runs until the agent says");
     }
 
     #[test]

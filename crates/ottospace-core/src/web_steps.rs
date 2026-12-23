@@ -17,6 +17,8 @@ pub const STEP_MS: u64 = 5_000;
 /// The most nodes a `read` keeps, and the page's tree at a failure.
 pub const READ_NODES: usize = 500;
 pub const FAILED_NODES: usize = 200;
+/// How deep a target may nest: itself, and each `within`.
+pub const NESTED_MOST: usize = 4;
 /// The most nodes named when a target is more than one.
 pub const NAMED_MOST: usize = 5;
 
@@ -129,12 +131,9 @@ impl Step {
     }
 
     fn check(&self) -> Result<(), String> {
-        self.target().map_or(Ok(()), Target::check)?;
+        self.target().map_or(Ok(()), |target| target.check(NESTED_MOST))?;
         match self {
-            Step::Type { text, .. } if text.chars().count() > crate::ax_web::MAX_TYPED => {
-                Err(format!("at most {} characters at once", crate::ax_web::MAX_TYPED))
-            }
-            Step::Type { text, replace: false, .. } if text.is_empty() => Err("no text to type".into()),
+            Step::Type { text, .. } => crate::ax_web::typed(text),
             Step::Key { key } if crate::ax_web::key(key).is_none() => Err(crate::ax_web::no_key(key)),
             _ => Ok(()),
         }
@@ -156,17 +155,19 @@ pub fn check(steps: &[Step]) -> Result<(), String> {
 }
 
 impl Target {
-    fn check(&self) -> Result<(), String> {
+    /// `most`: how deep it may still nest.
+    fn check(&self, most: usize) -> Result<(), String> {
         let named = self.role.is_some() || self.name.is_some();
         let empty = |text: &Option<String>| text.as_ref().is_some_and(|text| text.trim().is_empty());
         match () {
+            _ if most == 0 => Err(format!("within: at most {} deep", NESTED_MOST - 1)),
             _ if empty(&self.role) || empty(&self.name) => Err("an empty role or name".into()),
             _ if self.reference.is_some() && (named || self.within.is_some()) => {
                 Err("a target by ref takes no role, name or within".into())
             }
             _ if self.reference.is_none() && !named => Err("a target needs a role, a name or a ref".into()),
             _ if self.exact && self.name.is_none() => Err("exact is of a name".into()),
-            _ => self.within.as_ref().map_or(Ok(()), |within| within.check()),
+            _ => self.within.as_ref().map_or(Ok(()), |within| within.check(most - 1)),
         }
     }
 
@@ -186,11 +187,22 @@ impl Target {
         })
     }
 
-    /// Whether the last of `path` (the page's root first) is one, under what `within` names.
+    /// Whether the last of `path` (the page's root first) is one, under what `within` names. Up the
+    /// path once: the nearest that fits leaves the most above it for the next `within`.
     fn fits(&self, path: &[&Node]) -> bool {
         let Some((node, above)) = path.split_last() else { return false };
-        self.names(node, above.is_empty())
-            && self.within.as_ref().is_none_or(|within| (1..=above.len()).any(|n| within.fits(&above[..n])))
+        if !self.names(node, above.is_empty()) {
+            return false;
+        }
+        let mut wanted = self.within.as_deref();
+        for (at, node) in above.iter().enumerate().rev() {
+            match wanted {
+                Some(target) if target.names(node, at == 0) => wanted = target.within.as_deref(),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        wanted.is_none()
     }
 }
 
@@ -247,7 +259,7 @@ mod tests {
 
     fn refs(json: &str) -> Vec<u64> {
         let target: Target = serde_json::from_str(json).unwrap();
-        target.check().unwrap();
+        target.check(NESTED_MOST).unwrap();
         find(&page(), &target).iter().filter_map(|node| node.reference).collect()
     }
 
@@ -289,13 +301,15 @@ mod tests {
             (r#"{"do":"click","target":{"ref":3,"name":"Run"}}"#, "by ref"),
             (r#"{"do":"wait","target":{"role":"dialog","exact":true}}"#, "exact"),
             (r#"{"do":"wait","target":{"role":"dialog","within":{}}}"#, "needs a role"),
-            (r#"{"do":"type","target":{"ref":3},"text":""}"#, "no text"),
+            (
+                r#"{"do":"wait","target":{"role":"a","within":{"role":"b","within":{"role":"c","within":{"role":"d","within":{"role":"e"}}}}}}"#,
+                "at most 3 deep",
+            ),
             (r#"{"do":"key","key":"q"}"#, "no key"),
         ] {
             let refused = check(&[click.clone(), step(bad)]).unwrap_err();
             assert!(refused.starts_with("step 2 (") && refused.contains(why), "{bad}: {refused}");
         }
-        assert_eq!(check(&[step(r#"{"do":"type","target":{"ref":3},"text":"","replace":true}"#)]), Ok(()), "clears it");
         let long = Step::Type {
             target: Target { reference: Some(3), ..Target::default() },
             text: "a".repeat(crate::ax_web::MAX_TYPED + 1),

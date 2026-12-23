@@ -549,8 +549,12 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     }
     // Each snapshot's picture after the reply; a step that failed is an error, with what the others gave.
     if tool.name == "web_steps" {
-        let paths = parsed["captured"]["steps"].as_array().into_iter().flatten().filter_map(|s| s["path"].as_str());
-        let pictures = paths.filter_map(|path| std::fs::read(path).ok()).map(|png| picture(&png));
+        let steps = parsed["captured"]["steps"].as_array().into_iter().flatten().zip(1..);
+        let pictures = steps.filter_map(|(step, n)| Some((std::fs::read(step["path"].as_str()?), n)));
+        let pictures = pictures.map(|(read, n)| match read {
+            Ok(png) => picture(&png),
+            Err(_) => json!({ "type": "text", "text": format!("step {n}'s picture is gone: ask again") }),
+        });
         let content: Vec<Value> = [json!({ "type": "text", "text": reply })].into_iter().chain(pictures).collect();
         return json!({ "content": content, "isError": !parsed["failed"].is_null() });
     }

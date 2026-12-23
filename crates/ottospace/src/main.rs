@@ -4879,7 +4879,14 @@ impl Workspace {
                     continue;
                 }
                 Request::WebType { pane, node, text, replace } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Type(node, text, replace), pass, reply, window, cx);
+                    self.serve_web_act(
+                        pane,
+                        agent_mode::WebAct::Type { node, text, replace, shown: false },
+                        pass,
+                        reply,
+                        window,
+                        cx,
+                    );
                     continue;
                 }
                 Request::WebSteps { pane, steps, timeout_ms } => {

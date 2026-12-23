@@ -24,12 +24,13 @@ const FAILED_READ: Duration = Duration::from_secs(3);
 /// A page read whole, to find a target anywhere in it; what is given back is cut (`READ_NODES`).
 const WHOLE: Limits = Limits { depth: 200, nodes: 20_000, millis: None };
 
-/// Who runs the list, on which pane, in which turn of its agent (none: no turn seen).
+/// Who runs the list, on which pane; `stops`: how often the user had stopped its agent as it began.
+#[derive(Clone)]
 struct Run {
     pane: PaneId,
     task: TaskId,
     pass: Option<Pass>,
-    turn: Option<u64>,
+    stops: u64,
 }
 
 /// The page as a step looks at it.
@@ -37,6 +38,8 @@ struct Page {
     root: Node,
     truncated: Truncated,
     url: Option<String>,
+    /// Why its last step elsewhere was stopped (`app_read`'s `stopped`).
+    stopped: Option<&'static str>,
 }
 
 /// Why a step is not done; `again`: it may be yet. `matches`: the nodes its target fits, if many.
@@ -97,7 +100,7 @@ impl Workspace {
             }
         };
         let limit = timeout_ms.unwrap_or(TIME_MS).min(TIME_MOST_MS);
-        let run = Run { pane, task, pass, turn: self.model.turn_of(task) };
+        let run = Run { pane, task, pass, stops: self.model.stops(task) };
         cx.spawn_in(window, async move |this, cx| {
             let until = Instant::now() + Duration::from_millis(limit);
             let answer = run.all(&this, cx, &steps, (until, limit)).await;
@@ -107,10 +110,10 @@ impl Workspace {
         .detach();
     }
 
-    /// Whether the list may go on with `what`: the grant, the pass, the flag, and the turn it began in.
+    /// Whether the list may go on with `what`: the grant, the pass, the flag, and no stop since it began.
     fn step_may(&self, run: &Run, what: AppUse) -> Result<(), String> {
-        if run.turn.is_some() && self.model.turn_of(run.task) != run.turn {
-            return Err("your turn was stopped".into());
+        if self.model.stops(run.task) != run.stops {
+            return Err("the user stopped your turn".into());
         }
         self.model.app_may(run.pane, self.caller(run.pass.as_ref()), what).map(drop)
     }
@@ -172,6 +175,9 @@ impl Run {
                 if let Some(url) = page.url {
                     captured["url"] = url.into();
                 }
+                if let Some(why) = page.stopped {
+                    captured["stopped"] = why.into();
+                }
             }
         }
         answer["captured"] = captured;
@@ -201,12 +207,13 @@ impl Run {
         closing(begun)?.map_err(Miss::never)?;
         match step {
             Step::Key { key } => {
-                self.act(this, cx, what, WebAct::Key(key.clone())).await?;
+                self.act(this, cx, what, WebAct::Key(key.clone()), until).await?;
                 return Ok(json!({}));
             }
             Step::Snapshot => return self.picture(this, cx, at).await,
             Step::Requests { pattern } => {
-                let listed = this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None));
+                let listed =
+                    this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None, false));
                 let (requests, total) = closing(listed)?.ok_or_else(|| Miss::never(NO_PAGE))?;
                 return Ok(json!({ "total": total, "requests": requests }));
             }
@@ -216,7 +223,7 @@ impl Run {
         let until = until.min(started + Duration::from_millis(step.waits_ms()));
         loop {
             let miss = match self.look(this, cx, until).await {
-                Ok(page) => match self.on(this, cx, step, &page, left).await {
+                Ok(page) => match self.on(this, cx, step, &page, until, left).await {
                     Ok(said) => return Ok(said),
                     Err(miss) => miss,
                 },
@@ -241,6 +248,7 @@ impl Run {
         cx: &mut AsyncWindowContext,
         step: &Step,
         page: &Page,
+        until: Instant,
         left: &mut usize,
     ) -> Result<Value, Miss> {
         // A tree cut short may hold the node past its cut: a miss there proves nothing.
@@ -255,7 +263,9 @@ impl Run {
             })
         };
         let act = |node: &Node| match step {
-            Step::Type { text, replace, .. } => Some(WebAct::Type(node.reference?, text.clone(), *replace)),
+            Step::Type { text, replace, .. } => {
+                Some(WebAct::Type { node: node.reference?, text: text.clone(), replace: *replace, shown: true })
+            }
             _ => Some(WebAct::Click(node.reference?)),
         };
         match step {
@@ -271,34 +281,53 @@ impl Run {
             },
             Step::Read { target, .. } => {
                 let node = target.as_ref().map_or(Ok(&page.root), the_one)?;
+                if *left == 0 {
+                    let truncated = Truncated { nodes: true, ..page.truncated };
+                    return Ok(json!({ "count": 0, "truncated": truncated, "tree": null }));
+                }
                 let read = tree(node, page.truncated, *left);
                 *left = left.saturating_sub(read["count"].as_u64().unwrap_or_default() as usize);
                 Ok(read)
             }
             Step::Click { target, .. } | Step::Type { target, .. } => {
                 let node = the_one(target)?;
+                // Past the cut there may be another: only a ref is sure to be the one.
+                if cut_short && target.reference.is_none() {
+                    return Err(Miss::again(format!("not known to be the only one{past}: name it by ref")));
+                }
                 if node.enabled == Some(false) {
                     return Err(Miss::again("its target is disabled"));
                 }
                 let act = act(node).ok_or_else(|| Miss::again("its target has no ref"))?;
-                self.act(this, cx, step.used(), act).await?;
+                self.act(this, cx, step.used(), act, until).await?;
                 Ok(named(node))
             }
             Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => Err(Miss::never("no target")),
         }
     }
 
-    /// An act, as its single tool does it, then a moment for the page.
+    /// An act, as its single tool does it, then a moment for the page. Asked again just before its first
+    /// event: a stop, or `until` past, and nothing is sent.
     async fn act(
         &self,
         this: &WeakEntity<Workspace>,
         cx: &mut AsyncWindowContext,
         what: AppUse,
         act: WebAct,
+        until: Instant,
     ) -> Result<(), Miss> {
         let mut sent = None;
-        let acted = web_act(this, cx, self.pane, (self.task, self.pass.as_ref()), act, &mut sent).await;
-        ghost(this, cx, self.pane, (self.task, self.pass.as_ref()), what, sent, (acted.is_ok(), now_ms())).await;
+        let may = |this: &Workspace| {
+            this.step_may(self, what)?;
+            (Instant::now() < until).then_some(()).ok_or_else(|| "its time was up before it was sent".to_string())
+        };
+        let acted = web_act(this, cx, self.pane, (self.task, self.pass.as_ref()), act, &may, &mut sent).await;
+        // Beside the list, never in its way: the next step may be on a menu soon gone.
+        let (run, of, ok, ended) = (self.clone(), this.clone(), acted.is_ok(), now_ms());
+        cx.spawn(async move |cx| {
+            ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), what, sent, (ok, ended)).await;
+        })
+        .detach();
         acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;
         cx.background_executor().timer(SETTLE).await;
         Ok(())
@@ -327,8 +356,12 @@ impl Run {
         until: Instant,
     ) -> Result<Page, String> {
         let who = (self.task, self.pass.as_ref());
-        let (tree, (url, _)) = web_read(this, cx, self.pane, who, WHOLE, Some(until)).await?;
-        Ok(Page { root: agent_mode::seen(tree.root), truncated: tree.truncated, url })
+        let (tree, (url, stopped)) = web_read(this, cx, self.pane, who, WHOLE, Some(until)).await?;
+        // Late, each field was taken for a credential's: values and what is under them are missing.
+        if Instant::now() >= until {
+            return Err("the page was not read in time".into());
+        }
+        Ok(Page { root: agent_mode::seen(tree.root), truncated: tree.truncated, url, stopped })
     }
 }
 

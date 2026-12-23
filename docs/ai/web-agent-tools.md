@@ -71,12 +71,17 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `
   step runs. Two that fit are an error naming them, never the first. The page's own title
   never matches a name alone.
 - **Wait**: a click or a type tries again every 200 ms while nothing reached the page
-  (`Undone::early`: no such node, disabled, covered, not drawn); once an event was sent, never.
+  (`Undone::early`: no such node, disabled, covered, not drawn, a field that lost the keys as it got them); once an event was sent, never.
+  A field that has the keys already may be covered (an editor's own text area: click the editor first).
+  A page over 20,000 nodes is cut: there only a ref is clicked.
+- **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
+  after either.
 - **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).
-- **Stop**: a stopped turn (`Model::turn_of`), a lowered grant or a dead pass ends it before the next look or
-  event. With no turn seen (an agent in a terminal), the grant alone.
-- `replace` (`web_type` too): an input's own `select()`; an editable element's ⌘A, so an editor that
-  draws only some of its lines selects them all.
+- **Stop**: the user's stop (`Model::stops`, counted as it is sent), a lowered grant or a dead pass ends it before the
+  next look or act; a turn that ends by itself does not (a sub-agent may still run one). An agent in
+  a terminal is stopped unseen: there, the grant alone.
+- `replace` (`web_type` too): an input's own `select()`; any other field's ⌘A, so an editor that
+  draws only some of its lines, or takes its keys in a small text area, selects them all.
 
 Develop is See and act plus the profile's `devtools` for the page's address. It is checked again
 at each call, so a page that leaves loopback loses it.
