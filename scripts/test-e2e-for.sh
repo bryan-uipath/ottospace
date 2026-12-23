@@ -205,6 +205,12 @@ for f in window.rs zz_new.rs; do
   check "$f: the full suite" says "crates/ottospace-mac/src/$f reaches every test"
 done
 
+echo "# the app every test runs"
+git -C "$repo" checkout -q main
+change web-bundle sh -c "echo '# made up' >>'$repo/scripts/web-bundle'"
+run "$for_" main
+check "scripts/web-bundle reaches every test" says "scripts/web-bundle reaches every test"
+
 echo "# a file the table does not know"
 git -C "$repo" checkout -q main
 change unknown sh -c "echo '//' >'$repo/crates/ottospace/src/zz_new_thing.rs'"

@@ -120,7 +120,7 @@ Design note: `docs/ai/attention/plan.md`.
   "Regressions" and fix the bug. Running one seed again, the thread count and the long run:
   `DEVELOPMENT.md`.
 - **Outer loop:** `scripts/web-bundle && cargo e2e`. Launches the web bundle's app (one older than the
-  build fails the test; `OTTOSPACE_E2E_WEB_BIN` names another) and drives it over the control socket
+  build fails the test) and drives it over the control socket
   (`crates/ottospace/tests/e2e.rs`). Use it for anything the core cannot prove: drawing, layout
   bounds, key bindings, socket protocol.
 - In an E2E run a reply with the state waits for the frame that draws its request: read bounds

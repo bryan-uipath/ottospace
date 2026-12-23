@@ -40,7 +40,12 @@ got="$(cef_version "$CEF_PATH")"
 cef="$(cd "$CEF_PATH" && pwd -P)"
 unset CEF_PATH
 mkdir -p target
-ln -sfn "$cef" target/cef
+# Made again only when it changes: a new link's date alone would build CEF again. A folder there is a
+# CEF that cargo downloaded, run before this script.
+if [ "$cef" != "$(pwd -P)/target/cef" ] && [ "$(readlink target/cef)" != "$cef" ]; then
+  rm -rf target/cef
+  ln -s "$cef" target/cef
+fi
 
 profile=debug
 [ "${1:-}" = --release ] && profile=release
@@ -57,7 +62,18 @@ version="${version##*[#@]}"
 # Where cargo built: CARGO_TARGET_DIR or cargo config can move it out of ./target.
 target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
 app="$target/web/ottospace.app"
-rm -rf "$app"
+# A dev bundle newer than all it is made of stays: a test run in this checkout may be using it.
+stamp="$target/web/dev-of" made=1
+[ "$profile $cef" = "debug $(cat "$stamp" 2>/dev/null)" ] || made=0
+for from in "$target/debug/ottospace" "$target/debug/ottospace-web-helper" scripts/web-bundle scripts/bundle.sh \
+  Cargo.toml crates/ottospace/assets/ottospace.icns; do
+  [ $made = 1 ] && [ "$stamp" -nt "$from" ] || made=0
+done
+if [ $made = 1 ]; then
+  echo "$app"
+  exit
+fi
+rm -rf "$app" "$stamp"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 
 # The main app's keys, as scripts/bundle.sh's: its icon, and the usage strings macOS needs before
@@ -108,4 +124,5 @@ done
 codesign --force --sign - "$app/Contents/Frameworks/Chromium Embedded Framework.framework"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
+[ $profile = release ] || echo "$cef" >"$stamp"
 echo "$app"

@@ -34,7 +34,7 @@ impl Proc {
         // Never the user's settings, tasks or repositories.
         command.env(socket_var, &socket).env_remove("OTTOSPACE_HOME").env("OTTOSPACE_REPOS", "");
         // Nor a key taken from every app, nor flags, unless the test names them.
-        command.env_remove("OTTOSPACE_CAPTURE_KEY").env_remove("OTTOSPACE_FEATURES");
+        command.env_remove("OTTOSPACE_CAPTURE_KEY").env_remove("OTTOSPACE_FEATURES").env_remove("OTTOSPACE_E2E_WEB");
         let child = command.envs(env.iter().copied()).spawn().expect("launch");
         let who = if socket_var == "OTTOSPACE_SOCKET" { "otto" } else { "canary" };
         if who == "otto" {
