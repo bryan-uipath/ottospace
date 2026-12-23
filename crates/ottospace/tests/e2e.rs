@@ -22509,7 +22509,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
     let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
     otto.user_click(item(&otto, 1));
-    assert_eq!(labels(&otto), ["✓ Off", "See"]);
+    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"]);
     otto.user_click(item(&otto, 1));
     otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
     let listed = otto.call(json!({"cmd": "windows"}));
@@ -22517,6 +22517,14 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(notes["level"], "see", "{listed}");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved["desktop_grants"], json!({"com.example.notes": "see"}), "{saved}");
+    // See and act, kept too.
+    otto.user_click(p);
+    otto.user_click(item(&otto, 1));
+    otto.user_click(item(&otto, 2));
+    otto.wait_for("act saved", |_| {
+        let text = std::fs::read_to_string(home.join("settings.json")).ok()?;
+        serde_json::from_str::<Value>(&text).ok().filter(|s| s["desktop_grants"]["com.example.notes"] == "act")
+    });
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
