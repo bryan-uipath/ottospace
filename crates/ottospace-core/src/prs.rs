@@ -240,6 +240,11 @@ impl Pr {
     pub fn link(&self) -> Option<&str> {
         self.url.as_deref().filter(|url| openable(url))
     }
+
+    /// `owner/name` of the repository it is in: `https://github.com/org/app/pull/7` → `org/app`.
+    pub(crate) fn base_slug(&self) -> Option<String> {
+        slug(self.link()?.rsplitn(3, '/').nth(2)?)
+    }
 }
 
 /// A pull request's hover card.
@@ -383,7 +388,7 @@ pub(crate) fn history(branch: &Branch) -> Vec<String> {
 }
 
 /// Whether `pr`'s head is the checkout's commit.
-fn at_head(pr: &Pr, branch: &Branch) -> bool {
+pub(crate) fn at_head(pr: &Pr, branch: &Branch) -> bool {
     branch.oid.is_some() && pr.head_ref_oid == branch.oid
 }
 

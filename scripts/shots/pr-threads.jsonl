@@ -1,5 +1,5 @@
-# A pull request's review threads in its diff (`pr_threads`), from a stand-in gh: two open, one resolved
-# (folded), one outdated (not drawn); then ]n to the first, and a comment for the agent beside it.
+# A pull request's review threads in its diff (`pr_threads`), from a stand-in gh: two open, two resolved
+# (folded, on one line), one outdated (not drawn); then ]n to the first, and a comment for the agent beside it.
 {"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "editor,pr_threads"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
@@ -13,7 +13,7 @@
 {"until": "changes_bar.branch", "is": "read"}
 {"settle": 800}
 {"click": {"rect": "changes_bar.rows.0.row"}}
-{"until": "state.diff_comments.2"}
+{"until": "state.diff_comments.3"}
 {"settle": 1200}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "threads"}

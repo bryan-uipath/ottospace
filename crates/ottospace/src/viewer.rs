@@ -552,8 +552,11 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
         name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
+    // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.
+    let here = matches!(revs, Some([_, "--merge-base", ..])).then(|| head_commit(&top)).flatten();
+    let head = base.head.clone().or(here);
     // Another pull request's commit in place of `HEAD`, its last commit's parent in place of `HEAD~1`.
-    let moved: Option<Vec<String>> = match (&base.head, revs) {
+    let moved: Option<Vec<String>> = match (&head, revs) {
         (None, _) => None,
         (Some(head), Some([_, "--merge-base", name, _])) if review::commit_id(head) => Some(
             ["-M", "--merge-base"]
@@ -570,11 +573,22 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
             match git_diff(&top, revs, &rels, path) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
+                (read, Some(Loaded::Diff(patch, marks))) => {
+                    (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
+                }
                 read => read,
             }
         }
         _ => (Read::Unreadable, None),
     }
+}
+
+/// The commit checked out at `top`.
+fn head_commit(top: &str) -> Option<String> {
+    let mut git = crate::child::git_read(Path::new(top));
+    git.args(["rev-parse", "--verify", "HEAD^{commit}"]);
+    let said = crate::child::run(git, DIFF_TIME, 1024).ok().filter(|said| said.ok)?;
+    Some(said.out.trim().to_string()).filter(|id| review::commit_id(id))
 }
 
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
@@ -1861,7 +1875,9 @@ impl Workspace {
     /// Over viewer `id`'s rows, moving with them: what of its threads takes the pointer or types.
     fn threads_over(&self, id: PaneId, cx: &mut Context<Self>) -> ThreadsOver {
         let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
-        let chips = folded.map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
+        let mut folded: Vec<_> = folded.collect();
+        folded.sort_by_key(|c| c.rows[1]);
+        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
 
@@ -2064,8 +2080,10 @@ impl Workspace {
 
     /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
     fn threads_place(&self, pane: PaneId) -> Option<Action> {
-        let (_, threads) = self.model.viewer_pr_threads(pane)?;
+        let (of, threads) = self.model.viewer_pr_threads(pane)?;
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
+        // A commit not pushed: its lines are not those GitHub numbered, none is drawn.
+        let threads = if patch.head.as_ref() == Some(&of.head) { threads } else { Vec::new() };
         let placed = threads.into_iter().filter_map(|thread| {
             let rows = ottospace_core::pr_threads::place(thread, &patch.rows)?;
             let lines = self.rows_lines(pane, rows);
@@ -2100,7 +2118,7 @@ impl Workspace {
         // A thread in focus says its own keys, in its inset.
         let picked =
             self.model.viewer(id).filter(|_| self.model.focused_thread(id).is_none()).and_then(|view| view.selected());
-        let on = picked.is_some() && self.model.selected_comment(id).is_some();
+        let on = picked.is_some() && self.model.selected_comment(id).is_some_and(|c| c.github.is_none());
         let said: gpui::AnyElement = if on {
             let keys = "c writes it again · dc deletes it · esc ends the selection";
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
@@ -2992,6 +3010,8 @@ impl gpui::UniformListDecoration for ThreadsOver {
             if !opened && this.model.typed_comment(pane).is_some() {
                 over.push(at(-2. * LINE, LINE).child(this.render_field("comment", cx)));
             }
+            // Those of one row side by side, the first at the right.
+            let mut rows: Vec<(u32, gpui::Div)> = Vec::new();
             for (thread, row, count, label, colour) in &self.chips {
                 let y = drawn.insets.shown(*row) as f32 * LINE + drawn.shift(*row) + f32::from(scroll.y);
                 if !shows(y, LINE) {
@@ -2999,8 +3019,8 @@ impl gpui::UniformListDecoration for ThreadsOver {
                 }
                 let count = div().text_color(rgb(theme::MUTED)).child(count.to_string());
                 let chip = div()
-                    .absolute()
-                    .right(px(SIDE))
+                    .relative()
+                    .flex_none()
                     .px(px(6.))
                     .rounded(px(3.))
                     .bg(rgb(FLOOR))
@@ -3009,8 +3029,13 @@ impl gpui::UniformListDecoration for ThreadsOver {
                     .child(label.drawn(*colour).child(count))
                     .child(crate::shown_mark(&this.marks, crate::Mark::ThreadChip(*thread)))
                     .on_mouse_down(gpui::MouseButton::Left, focus(*thread));
-                over.push(at(y, LINE).child(chip));
+                let on = || at(y, LINE).left_auto().right(px(SIDE)).flex().flex_row_reverse().gap(px(4.));
+                match rows.last_mut().filter(|(of, _)| of == row) {
+                    Some((_, on)) => on.extend([chip.into_any_element()]),
+                    None => rows.push((*row, on().child(chip))),
+                }
             }
+            over.extend(rows.into_iter().map(|(_, on)| on));
             over
         });
         div()
@@ -3487,6 +3512,9 @@ mod tests {
         // Another pull request's commit, not checked out: its file's change all the same.
         let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&top).output();
         let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        // The rows are of the commit checked out as they were read.
+        let read = base_patch(&format!("{root}/gone.rs"), &base(None), &roots).ok().flatten();
+        assert_eq!(read.and_then(|patch| patch.head), Some(feature.clone()));
         git(&["checkout", "-q", "main"]);
         let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
         assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots).0), Some((1, 1)));

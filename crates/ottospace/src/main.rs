@@ -8764,8 +8764,7 @@ impl Workspace {
     /// The review threads of each pull request whose diff is open (`pr_threads`), to the core.
     fn tick_pr_threads(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.pr_threads.ask(self.model.prs_viewed());
-        let reads: Vec<_> = self.pr_threads.reads.try_iter().collect();
-        for (of, threads) in reads {
+        for (of, threads) in self.pr_threads.take() {
             let Some(threads) = threads else { continue };
             self.dispatch(Action::SetPrThreads { of, threads }, Origin::System, window, cx);
             cx.notify();

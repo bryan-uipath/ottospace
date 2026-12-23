@@ -235,12 +235,13 @@ impl Model {
     }
 
     /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
-    /// overlaps. What the foot shows, `c` writes again and `dc` deletes.
+    /// overlaps; the user's own before a pull request's. What the foot shows, `c` writes again and
+    /// `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
         let comments = self.drawn_comments(pane);
-        let exact = comments.iter().find(|c| c.rows == rows);
-        exact.or_else(|| comments.iter().find(|c| overlaps(c.rows, rows))).copied()
+        let on = comments.iter().filter(|c| overlaps(c.rows, rows));
+        on.min_by_key(|c| (c.github.is_some(), c.rows != rows)).copied()
     }
 
     /// The workspace of the tab that holds `pane`.
@@ -492,18 +493,23 @@ impl Model {
     /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        // From the thread in focus: the caret may be on any of its lines.
-        let picked = self.focused_thread(id).map(|c| c.rows[0]).or(self.viewer_on(id));
-        let from = picked.map_or((view.insets.row(view.top), false), |first| (first, true));
-        let mut comments = self.drawn_comments(id);
-        match forward {
-            true => comments.retain(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
-            false => {
-                comments.retain(|c| c.rows[0] < from.0);
-                comments.reverse();
-            }
-        }
-        let to = comments.get((count.max(1) as usize).min(comments.len()).saturating_sub(1));
+        let comments = self.drawn_comments(id);
+        // From the thread in focus, by its place: others may start on its row.
+        let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
+        let (at, picked) = self.viewer_on(id).map_or((view.insets.row(view.top), false), |row| (row, true));
+        let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
+        let before = comments.partition_point(|c| c.rows[0] < at);
+        let count = count.max(1) as usize;
+        let to = match forward {
+            true => comments
+                .get(focused.map_or(next, |on| on + 1)..)
+                .filter(|on| !on.is_empty())
+                .map(|on| on[(count - 1).min(on.len() - 1)]),
+            false => comments
+                .get(..focused.unwrap_or(before))
+                .filter(|on| !on.is_empty())
+                .map(|on| on[on.len().saturating_sub(count)]),
+        };
         let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
         self.thread_focus(id, comment);
         let [lead, _] = self.viewer_clear(id);

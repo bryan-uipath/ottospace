@@ -5,13 +5,16 @@ use serde::Deserialize;
 
 use crate::review::Row;
 
-/// One page of a pull request's threads: `owner`, `name`, `number` and `after` are its variables.
-pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){\
+/// One page of a pull request's threads: `owner`, `name`, `number`, `first` and `after` are its
+/// variables. The hunk once a thread: it runs from its top to the line, and may be long.
+pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$first:Int!,$after:String){\
 repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid \
-reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} \
+reviewThreads(first:$first,after:$after){pageInfo{hasNextPage endCursor} \
 nodes{id isResolved isOutdated path line startLine diffSide startDiffSide \
-comments(first:50){totalCount nodes{author{login} body viewerDidAuthor state diffHunk}}}}}}}";
+on:comments(first:1){nodes{diffHunk}} comments(first:50){totalCount nodes{author{login} body state}}}}}}}";
 
+/// How many threads a page asks for, and the page after one longer than `prs::MAX_BYTES`.
+pub const PAGES: [u32; 2] = [20, 4];
 /// The most threads kept of a pull request.
 pub const MAX_THREADS: usize = 500;
 /// The most characters kept of a comment.
@@ -32,8 +35,6 @@ pub enum Side {
 pub struct Said {
     /// Its author's login; none: a deleted account.
     pub by: Option<String>,
-    /// The user wrote it.
-    pub mine: bool,
     /// The user's, in a review not submitted yet.
     pub pending: bool,
     pub words: String,
@@ -113,6 +114,7 @@ mod wire {
         pub start_line: Option<u32>,
         pub diff_side: Side,
         pub start_diff_side: Option<Side>,
+        pub on: On,
         pub comments: Comments,
     }
     #[derive(Deserialize)]
@@ -126,8 +128,15 @@ mod wire {
     pub struct Comment {
         pub author: Option<Author>,
         pub body: String,
-        pub viewer_did_author: bool,
         pub state: String,
+    }
+    #[derive(Deserialize)]
+    pub struct On {
+        pub nodes: Vec<Hunk>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Hunk {
         pub diff_hunk: String,
     }
     #[derive(Deserialize)]
@@ -149,7 +158,7 @@ pub fn parse(text: &str) -> Result<Page, String> {
             let first = t.start_line.map_or((t.diff_side, last), |n| (t.start_diff_side.unwrap_or(t.diff_side), n));
             [first, (t.diff_side, last)]
         }),
-        quote: t.comments.nodes.first().and_then(|c| hunk_end(&c.diff_hunk)),
+        quote: t.on.nodes.first().and_then(|c| hunk_end(&c.diff_hunk)),
         more: t.comments.total_count.saturating_sub(t.comments.nodes.len()),
         said: t.comments.nodes.into_iter().map(said).collect(),
         id: t.id,
@@ -163,13 +172,14 @@ pub fn parse(text: &str) -> Result<Page, String> {
 /// The text of a hunk's last line: GitHub ends it at the one commented on.
 fn hunk_end(hunk: &str) -> Option<String> {
     let last = hunk.lines().rfind(|line| !line.starts_with('\\'))?;
-    last.strip_prefix(['+', '-', ' ']).map(String::from)
+    let last = last.trim_end_matches('\r');
+    // An empty context line, as `review::parse` reads one.
+    if last.is_empty() { Some(String::new()) } else { last.strip_prefix(['+', '-', ' ']).map(String::from) }
 }
 
 fn said(c: wire::Comment) -> Said {
     Said {
         by: c.author.map(|a| a.login),
-        mine: c.viewer_did_author,
         pending: c.state == "PENDING",
         words: crate::transcript::clean(&c.body.replace("\r\n", "\n")).chars().take(MAX_BODY).collect(),
     }
@@ -190,7 +200,7 @@ pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
     let [first, last] = thread.lines?;
     let (first, last) = (row(first)?, row(last)?);
     let same = |quote: &String| matches!(&rows[last as usize], Row::Line { text, .. } if text == quote);
-    (first <= last && thread.quote.as_ref().is_none_or(same)).then_some([first, last])
+    (first <= last && thread.quote.as_ref().is_some_and(same)).then_some([first, last])
 }
 
 #[cfg(test)]
@@ -205,9 +215,9 @@ mod tests {
         };
         format!(
             r#"{{"id":"T1","isResolved":false,"isOutdated":{outdated},"path":"src/a.rs","line":{line},
-            "startLine":{start},"diffSide":"{side}","startDiffSide":{},"comments":{{"totalCount":3,"nodes":[
-            {{"author":{{"login":"ada"}},"body":"why?\r\nhere\u001b[31m","viewerDidAuthor":false,"state":"SUBMITTED","diffHunk":"{hunk}"}},
-            {{"author":null,"body":"ok","viewerDidAuthor":true,"state":"PENDING","diffHunk":""}}]}}}}"#,
+            "startLine":{start},"diffSide":"{side}","startDiffSide":{},"on":{{"nodes":[{{"diffHunk":"{hunk}"}}]}},"comments":{{"totalCount":3,"nodes":[
+            {{"author":{{"login":"ada"}},"body":"why?\r\nhere\u001b[31m","state":"SUBMITTED"}},
+            {{"author":null,"body":"ok","state":"PENDING"}}]}}}}"#,
             if start == "null" { "null".into() } else { format!("\"{side}\"") }
         )
     }
@@ -233,7 +243,7 @@ mod tests {
         let t = &read.threads[0];
         assert_eq!((t.lines, t.more), (Some([(Side::Right, 2), (Side::Right, 3)]), 1));
         assert_eq!((t.said[0].by.as_deref(), t.said[0].words.as_str()), (Some("ada"), "why?\nhere"));
-        assert_eq!((t.said[1].by.as_deref(), t.said[1].mine, t.said[1].pending), (None, true, true));
+        assert_eq!((t.said[1].by.as_deref(), t.said[1].pending), (None, true));
         assert_eq!(page(&node("3", "null", "RIGHT", false), false).next, None);
         assert!(parse(r#"{"data":{"repository":null}}"#).is_err());
     }
@@ -254,6 +264,13 @@ mod tests {
         let mut other = page(&node("2", "null", "RIGHT", false), false).threads.remove(0);
         other.quote = Some("else".into());
         assert_eq!(place(&other, &rows()), None);
+        // Nothing to know it by.
+        other.quote = None;
+        assert_eq!(place(&other, &rows()), None);
+        // CRLF: the diff's rows have no `\r`.
+        assert_eq!(hunk_end("@@ -1 +1 @@\n+a\r").as_deref(), Some("a"));
+        assert_eq!(hunk_end("@@ -1 +1 @@\n+a\n\n").as_deref(), Some(""));
+        assert_eq!(hunk_end(""), None);
         // Outdated, on the whole file, and past the diff: nowhere.
         assert_eq!(at("2", "null", "RIGHT", true), None);
         assert_eq!(at("null", "null", "RIGHT", false), None);

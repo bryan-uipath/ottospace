@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in for gh: logged in; #5 is the checked-out branch's, at its commit, with four review threads.
+# A stand-in for gh: logged in; #5 is the checked-out branch's, at its commit, with five review threads.
 [ "$1" = auth ] && exit 0
 kept=$(dirname "$0")/head
 if [ "$1" = pr ]; then
@@ -7,10 +7,11 @@ if [ "$1" = pr ]; then
   printf '[{"number":5,"title":"Made-up 5","headRefName":"store-take","baseRefName":"main","headRefOid":"%s","headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,"url":"https://github.com/o/notes/pull/5"}]\n' "$(cat "$kept")"
   exit 0
 fi
-said() { printf '{"author":{"login":"%s"},"body":"%s","viewerDidAuthor":false,"state":"SUBMITTED","diffHunk":"@@ -1 +1 @@\\n%s"}' "$1" "$2" "$3"; }
-thread() { printf '{"id":"%s","isResolved":%s,"isOutdated":%s,"path":"src/store.rs","line":%s,"startLine":%s,"diffSide":"%s","startDiffSide":%s,"comments":{"totalCount":%s,"nodes":[%s]}}' "$@"; }
-a=$(thread A false false 14 13 RIGHT '"RIGHT"' 2 "$(said ada-lovelace 'Should this check for overflow? The count only grows, and a store that runs for years would wrap to an id it already gave away.' '+        self.next - 1'),$(said grace 'A u32 is enough here, but a test that says so would help.' '')")
-b=$(thread B false false 4 null LEFT null 1 "$(said grace 'Why make it public?' '-    next: u32,')")
-c=$(thread C true false 9 null RIGHT null 1 "$(said ada-lovelace 'Settled long ago.' '         Store { next: 1 }')")
-d=$(thread D false true null null RIGHT null 1 "$(said grace 'On lines that are gone.' '+old')")
-printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s,%s,%s,%s]}}}}}\n' "$(cat "$kept")" "$a" "$b" "$c" "$d"
+said() { printf '{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}' "$1" "$2"; }
+thread() { printf '{"id":"%s","isResolved":%s,"isOutdated":%s,"path":"src/store.rs","line":%s,"startLine":%s,"diffSide":"%s","startDiffSide":%s,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":%s,"nodes":[%s]}}' "$@"; }
+a=$(thread A false false 14 13 RIGHT '"RIGHT"' '+        self.next - 1' 2 "$(said ada-lovelace 'Should this check for overflow? The count only grows, and a store that runs for years would wrap to an id it already gave away.'),$(said grace 'A u32 is enough here, but a test that says so would help.')")
+b=$(thread B false false 4 null LEFT null '-    next: u32,' 1 "$(said grace 'Why make it public?')")
+c=$(thread C true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said ada-lovelace 'Settled long ago.')")
+d=$(thread D false true null null RIGHT null '+old' 1 "$(said grace 'On lines that are gone.')")
+e=$(thread E true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said grace 'Settled too.')")
+printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s,%s,%s,%s,%s]}}}}}\n' "$(cat "$kept")" "$a" "$b" "$c" "$d" "$e"

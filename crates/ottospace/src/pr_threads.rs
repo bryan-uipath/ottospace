@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ottospace_core::model::pr_comments::Of;
-use ottospace_core::pr_threads::{self, MAX_THREADS, Thread};
+use ottospace_core::pr_threads::{self, MAX_THREADS, PAGES, Thread};
 use ottospace_core::prs::MAX_BYTES;
 
 /// How long gh may take for one page.
@@ -18,9 +18,9 @@ const EVERY: Duration = Duration::from_secs(60);
 pub struct Reader {
     jobs: Sender<Of>,
     /// What was read; none: that read failed, and what was drawn stays.
-    pub reads: Receiver<(Of, Option<Vec<Thread>>)>,
-    /// Each pull request on show and when it was last asked for.
-    asked: Vec<(Of, Instant)>,
+    reads: Receiver<(Of, Option<Vec<Thread>>)>,
+    /// Each pull request on show and when its last read ended; none: one is on its way.
+    asked: Vec<(Of, Option<Instant>)>,
 }
 
 impl Reader {
@@ -41,17 +41,26 @@ impl Reader {
         Self { jobs, reads, asked: Vec::new() }
     }
 
-    /// Asks for each of `viewed` at once when new there, then every `EVERY`.
+    /// What was read since the last look, that is still asked for.
+    pub fn take(&mut self) -> Vec<(Of, Option<Vec<Thread>>)> {
+        let reads: Vec<_> = self.reads.try_iter().collect();
+        for (of, _) in &reads {
+            self.asked.iter_mut().filter(|(asked, _)| asked == of).for_each(|(_, at)| *at = Some(Instant::now()));
+        }
+        reads
+    }
+
+    /// Asks for each of `viewed` at once when new there, then `EVERY` after its last read.
     pub fn ask(&mut self, viewed: Vec<Of>) {
         self.asked.retain(|(of, _)| viewed.contains(of));
         for of in viewed {
             let had = self.asked.iter().position(|(asked, _)| *asked == of);
-            if had.is_some_and(|at| self.asked[at].1.elapsed() < EVERY) {
+            if had.is_some_and(|at| self.asked[at].1.is_none_or(|read| read.elapsed() < EVERY)) {
                 continue;
             }
             match had {
-                Some(at) => self.asked[at].1 = Instant::now(),
-                None => self.asked.push((of.clone(), Instant::now())),
+                Some(at) => self.asked[at].1 = None,
+                None => self.asked.push((of.clone(), None)),
             }
             let _ = self.jobs.send(of);
         }
@@ -62,15 +71,24 @@ impl Reader {
 fn read(gh: &std::path::Path, of: &Of) -> Option<Vec<Thread>> {
     let (owner, name) = of.slug.split_once('/')?;
     let (mut threads, mut after): (Vec<Thread>, Option<String>) = (Vec::new(), None);
+    let mut sizes = PAGES.into_iter();
+    let mut first = sizes.next()?;
     loop {
         let mut ask = crate::prs::command(gh);
         ask.args(["api", "graphql", "--hostname", "github.com", "-f"]).arg(format!("query={}", pr_threads::QUERY));
         ask.arg("-f").arg(format!("owner={owner}")).arg("-f").arg(format!("name={name}"));
         ask.arg("-F").arg(format!("number={}", of.number));
+        ask.arg("-F").arg(format!("first={first}"));
         if let Some(after) = &after {
             ask.arg("-f").arg(format!("after={after}"));
         }
-        let said = crate::child::run(ask, TIMEOUT, MAX_BYTES as u64 + 1).ok().filter(|said| said.ok)?;
+        let said = crate::child::run(ask, TIMEOUT, MAX_BYTES as u64 + 1).ok()?;
+        // Too long: its threads fewer at a time.
+        if said.out.len() > MAX_BYTES {
+            first = sizes.next()?;
+            continue;
+        }
+        let said = Some(said).filter(|said| said.ok)?;
         let page = pr_threads::parse(&said.out).ok().filter(|page| page.head == of.head)?;
         threads.extend(page.threads);
         // A page that starts where it did would never end.

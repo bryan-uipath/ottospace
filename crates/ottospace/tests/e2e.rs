@@ -26977,12 +26977,12 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     otto.user_click(centre(&row));
     let threads = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
     let all =
-        otto.wait_for("three threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 3)));
+        otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
     let mut all: Vec<_> = all.as_array().unwrap().clone();
     all.sort_by_key(|t| t["rows"][0].as_u64());
     // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
     let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
-    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
     let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
     assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
     let state = otto.wait_for("two insets", |o| {
@@ -26991,7 +26991,7 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
         (view["insets"].as_array()?.len() == 2).then_some(drawn)
     });
     assert!(
-        !state.to_string().contains("overflow") && !state.to_string().contains("ada-lovelace"),
+        !state.to_string().contains("already gave away") && !state.to_string().contains("ada-lovelace"),
         "words in the state"
     );
     // Read only: gone to, `r` types nothing and `x` folds it.
@@ -26999,7 +26999,21 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     assert_eq!(reply["state"]["mark_input"], Value::Null);
     otto.user_key("x");
     let shut = threads(&otto).as_array().unwrap().iter().filter(|t| t["folded"] == true).count();
-    assert_eq!((shut, threads(&otto).as_array().unwrap().len()), (2, 3));
+    assert_eq!((shut, threads(&otto).as_array().unwrap().len()), (3, 4));
+    // The two resolved on one line: a chip each, side by side.
+    let chips = otto.wait_for("three chips", |o| {
+        let drawn = o.drawn();
+        let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
+        let chips: Vec<_> = view["threads"]["chips"].as_object()?.values().filter(|c| c.is_array()).map(rect).collect();
+        (chips.len() == 3).then_some(chips)
+    });
+    let twin = |c: &&[f64; 4]| chips.iter().filter(|d| (d[1] - c[1]).abs() < 1.).count() == 2;
+    let of_line: Vec<_> = chips.iter().filter(twin).collect();
+    let [a, b] = of_line[..] else { panic!("{chips:?}") };
+    assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0], "chips over each other: {chips:?}");
+    // A commit not pushed: the lines are no longer those GitHub numbered.
+    commit(&format!("// more\n{head}    pub next: u32,\n{new}{take}}}\n"));
+    otto.wait_for("no threads", |o| (threads(o) == json!([])).then_some(()));
 }
 
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a

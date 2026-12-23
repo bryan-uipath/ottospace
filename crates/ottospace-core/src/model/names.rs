@@ -259,13 +259,9 @@ impl Model {
         let Some(brief) = self.brief(id) else { return Vec::new() };
         let allowed = |url: &&str| crate::summary::on_hosts(url, &self.brief_hosts);
         let branch = self.task_worktree(id).and_then(|path| self.checkout_branch(path));
-        // `https://github.com/org/app/pull/7` → `org/app`.
-        let base = |pr: &crate::prs::Pr| {
-            let url = pr.url.as_deref().filter(|url| crate::prs::openable(url))?;
-            crate::prs::slug(url.rsplitn(3, '/').nth(2)?)
-        };
         let prs = branch.and_then(|branch| branch.prs.as_deref()).unwrap_or_default();
-        let slug = prs.iter().find_map(base).or_else(|| branch.and_then(|branch| branch.slug.clone()));
+        let slug =
+            prs.iter().find_map(crate::prs::Pr::base_slug).or_else(|| branch.and_then(|branch| branch.slug.clone()));
         let link = |artifact: &crate::summary::Artifact| match artifact.url.as_deref() {
             Some(url) => Some(url).filter(allowed).map(str::to_string),
             None => match slug.as_deref() {
