@@ -574,7 +574,8 @@ custom headers.
   not the Mac's composer, so a start that fails leaves it there. An agent that is stopping
   refuses it (`409`): nothing restarts one for a device. A new task is what the new-task box's ↵ does: the line read for its tags, a long
   first line cut into the title and asked whole, the agent started. Neither changes what the
-  Mac shows: no drawer, space, tab or focus; and neither makes a worktree (only the user's ↵ does).
+  Mac shows: no drawer, space, tab or focus; and neither makes a worktree,
+  but the one the user chose for a task not started (`409` if it cannot be made).
   Nor does an answer: one to the card on show in Decisions, its last too, leaves Decisions on show
   until the person's next step. Typing into a terminal leaves its scroll position and the command
   a workspace offered there alone.

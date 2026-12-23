@@ -2,16 +2,17 @@
 //! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
 //! dispatched as whoever made it.
 
-use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
+use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace};
 
 /// Done's green: never mistaken for Snooze.
-pub(crate) const DONE: u32 = 0x34c38f;
+pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
@@ -119,6 +120,15 @@ impl Workspace {
         // Its times (1 hour, tomorrow) count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.open_row_menu(MenuOf::Snooze(id), false, window, cx);
+    }
+
+    /// Whether the disk is nearly full, as it changes: a call's members are then told not to build.
+    pub(crate) fn tell_disk(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((free, _)) = self.status_usage.disk else { return };
+        let low = free < ottospace_core::call::LOW_DISK;
+        if low != self.model.low_disk() {
+            self.dispatch(Action::DiskLow { low }, ottospace_core::Origin::System, window, cx);
+        }
     }
 
     /// The local day's start, when it turns: what Done today counts from.

@@ -50,6 +50,8 @@ pub enum State {
 pub enum Group {
     NeedsYou,
     Running,
+    /// Nothing runs: its agent wakes itself at a known time (`Task::asleep`).
+    Sleeping,
     Captured,
     OnHold,
     Done,
@@ -60,6 +62,7 @@ impl Group {
         match self {
             Group::NeedsYou => "Needs you",
             Group::Running => "Running",
+            Group::Sleeping => "Sleeping",
             Group::Captured => "Captured",
             Group::OnHold => "On hold",
             Group::Done => "Done",
@@ -99,6 +102,7 @@ pub const CLEAR_USERS: &str = "only the user clears a done task from the list";
 pub enum Heading {
     NeedsYou,
     Running,
+    Sleeping,
     /// What waits: captured, on hold, or snoozed by the user (back under Needs you at its time,
     /// or at its agent's next news).
     Later,
@@ -115,6 +119,7 @@ impl Heading {
         match self {
             Heading::NeedsYou => Group::NeedsYou.title(),
             Heading::Running => Group::Running.title(),
+            Heading::Sleeping => Group::Sleeping.title(),
             Heading::Later => "Later",
             Heading::DoneToday => "Done today",
             Heading::Done => Group::Done.title(),
@@ -129,6 +134,7 @@ impl From<Group> for Heading {
         match group {
             Group::NeedsYou => Heading::NeedsYou,
             Group::Running => Heading::Running,
+            Group::Sleeping => Heading::Sleeping,
             Group::Captured | Group::OnHold => Heading::Later,
             Group::Done => Heading::Done,
         }
@@ -209,10 +215,11 @@ pub enum Pending {
 }
 
 /// The one fact a row shows at its right, by its group: how long it has run (since its agent
-/// first started), waited (since filed) or been done. Needs you: none, its dot says it.
+/// first started), waited (since filed) or been done, or when it wakes. Needs you: none, its dot says it.
 pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
     let since = match group {
         Group::NeedsYou => None,
+        Group::Sleeping => return task.asleep.map(|at| wakes(at, now)),
         Group::Running => task.started_at,
         Group::Captured | Group::OnHold => task.created,
         Group::Done => task.finished_at,
@@ -224,6 +231,11 @@ pub fn fact(task: &Task, group: Group, now: u64) -> Option<String> {
 pub(crate) fn back(until: u64, now: u64) -> String {
     // As `age`, its minutes rounded up: a minute left says `in 1m`, never `in now`.
     format!("in {}", age(0, until.saturating_sub(now).max(1).saturating_add(59_999)))
+}
+
+/// When an agent asleep until `at` wakes: `wakes in 12m`, then `waking`.
+pub fn wakes(at: u64, now: u64) -> String {
+    if at <= now { "waking".into() } else { format!("wakes {}", back(at, now)) }
 }
 
 /// A snoozed row's fact under Later: `back in 52m`, or `when it needs you` (snoozed in
@@ -271,7 +283,7 @@ pub fn by_project<'a>(
     }
     let state = |group: Group| Heading::from(group);
     for (_, tasks) in &mut groups {
-        tasks.sort_by_key(|(group, task)| (state(*group), task.priority, task.id));
+        tasks.sort_by_key(|(group, task)| (state(*group), task.wakes_in(*group), task.priority, task.id));
     }
     // Lowercased once: `Web` takes the place of a repository `web`.
     let repos: Vec<String> = repos.iter().map(|r| r.to_lowercase()).collect();
@@ -290,6 +302,7 @@ pub fn by_project<'a>(
 pub struct Segments {
     pub needs_you: usize,
     pub running: usize,
+    pub sleeping: usize,
     pub later: usize,
     pub done: usize,
 }
@@ -301,6 +314,7 @@ impl Segments {
             match Heading::from(*group) {
                 Heading::NeedsYou => s.needs_you += 1,
                 Heading::Running => s.running += 1,
+                Heading::Sleeping => s.sleeping += 1,
                 Heading::Done | Heading::DoneToday | Heading::Dispatcher => s.done += 1,
                 Heading::Later | Heading::Sessions => s.later += 1,
             }
@@ -309,16 +323,18 @@ impl Segments {
     }
 
     /// Each segment's share of the bar, by task count, in order. All 0 with no tasks.
-    pub fn shares(&self) -> [f32; 4] {
-        let counts = [self.needs_you, self.running, self.later, self.done];
+    pub fn shares(&self) -> [f32; 5] {
+        let counts = [self.needs_you, self.running, self.sleeping, self.later, self.done];
         let total: usize = counts.iter().sum();
         counts.map(|n| if total == 0 { 0. } else { n as f32 / total as f32 })
     }
 
-    /// The bar's tooltip: `1 needs you · 2 running · 0 later · 3 done`.
+    /// The bar's tooltip: `1 needs you · 2 running · 0 later · 3 done`, with `1 sleeping` while one does.
     pub fn tip(&self) -> String {
         let need = if self.needs_you == 1 { "needs" } else { "need" };
-        format!("{} {need} you · {} running · {} later · {} done", self.needs_you, self.running, self.later, self.done)
+        let sleeping = if self.sleeping > 0 { format!(" · {} sleeping", self.sleeping) } else { String::new() };
+        let Segments { needs_you, running, later, done, .. } = self;
+        format!("{needs_you} {need} you · {running} running{sleeping} · {later} later · {done} done")
     }
 }
 
@@ -512,6 +528,19 @@ pub struct Task {
     /// agent's `state`. `None`: none does.
     #[serde(skip)]
     pub call: Option<State>,
+    /// When its agent, asleep, wakes itself (ms since 1970), as of the last step
+    /// (`Model::settle_asleep`): its row is under Sleeping, not Running.
+    #[serde(skip)]
+    pub asleep: Option<u64>,
+    /// The call its line's tags make, its agent the mediator: who is in it, where it is, and what they
+    /// posted. The state has no word of it; its file has all (`file_json`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::call::seen",
+        deserialize_with = "crate::call::kept"
+    )]
+    pub board: Option<crate::call::Call>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -586,6 +615,10 @@ pub struct Task {
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bug_saved: bool,
+    /// Not started, and its start makes a new worktree first: the user's choice in the box it was filed
+    /// from, or at its composer (`Model::start_pick`). One filed for a time keeps it there (`Later::worktree`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<crate::later::Fresh>,
     /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatched: bool,
@@ -680,6 +713,9 @@ impl Task {
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
+        if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
+            fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
+        }
         value
     }
 
@@ -688,7 +724,14 @@ impl Task {
     /// where an app is installed, or its job. The tasks folder may be shared; those stay in memory.
     pub fn for_file(&self) -> Task {
         let kept = |r: &Ref| Ref { title: None, cwd: None, program: None, bundle: None, ..r.clone() };
-        Task { refs: self.refs.iter().map(kept).collect(), job: None, asks: false, call: None, ..self.clone() }
+        Task {
+            refs: self.refs.iter().map(kept).collect(),
+            job: None,
+            asks: false,
+            call: None,
+            asleep: None,
+            ..self.clone()
+        }
     }
 
     /// Where its agent runs: the folder taken in the box, else its repository. `None`: the
@@ -827,12 +870,46 @@ impl Task {
     /// The inbox heading for this task. `None`: not listed (cleaned, snoozed or dismissed).
     pub fn group(&self) -> Option<Group> {
         let group = self.shown().group().filter(|_| !self.dismissed && self.snoozed_until().is_none())?;
-        Some(if self.asks && self.undone() { Group::NeedsYou } else { group })
+        let asleep = group == Group::Running && self.asleep.is_some() && self.call.is_none();
+        Some(match group {
+            _ if self.asks && self.undone() => Group::NeedsYou,
+            _ if asleep => Group::Sleeping,
+            group => group,
+        })
+    }
+
+    /// Under Sleeping, when it wakes: soonest first there. None under any other group.
+    fn wakes_in(&self, group: Group) -> Option<u64> {
+        self.asleep.filter(|_| group == Group::Sleeping)
     }
 
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
     pub fn snoozed_until(&self) -> Option<u64> {
         self.later.as_ref().filter(|later| later.then == Then::Back).and_then(Later::at)
+    }
+
+    /// The new worktree it starts in, if one was chosen: its time's, else its own.
+    pub(crate) fn new_worktree(&self) -> Option<&crate::later::Fresh> {
+        match &self.later {
+            Some(later) if later.then == crate::later::Then::Start => later.worktree.as_ref(),
+            _ => self.fresh.as_ref(),
+        }
+    }
+
+    pub(crate) fn set_new_worktree(&mut self, fresh: Option<crate::later::Fresh>) {
+        match &mut self.later {
+            Some(later) if later.then == crate::later::Then::Start => (later.worktree, self.fresh) = (fresh, None),
+            _ => self.fresh = fresh,
+        }
+    }
+
+    /// `later` in place of its time, which it returns. A new worktree chosen stays chosen: snoozed,
+    /// a timed task's moves onto the task; Undo gives it back to its time.
+    fn put_later(&mut self, later: Option<Later>) -> Option<Later> {
+        let fresh = self.new_worktree().cloned();
+        let before = std::mem::replace(&mut self.later, later);
+        self.set_new_worktree(fresh);
+        before
     }
 
     /// Its snooze ends. A time to start is no snooze: it stays.
@@ -1037,11 +1114,11 @@ impl Tasks {
         self.get(id).and_then(|task| task.member_of).unwrap_or(id)
     }
 
-    /// The inbox: listed tasks by group, then most urgent first, then oldest first.
+    /// The inbox: listed tasks by group, then most urgent first (asleep: soonest to wake), then oldest first.
     pub fn inbox(&self) -> Vec<(Group, &Task)> {
         let mut rows: Vec<(Group, &Task)> = self.list.iter().filter_map(|t| Some((t.group()?, t))).collect();
         // Ids rise with age, so the id is the "oldest first" tie-break.
-        rows.sort_by_key(|(group, task)| (*group, task.priority, task.id));
+        rows.sort_by_key(|(group, task)| (*group, task.wakes_in(*group), task.priority, task.id));
         rows
     }
 
@@ -1097,6 +1174,13 @@ impl Tasks {
             task.member_of = task.member_of.filter(|id| *id < task.id && hosts.contains(id));
         }
         (self.members, self.list) = tasks.into_iter().partition(|task| task.member_of.is_some());
+        self.members.iter_mut().for_each(|task| task.board = None);
+        for task in &mut self.list {
+            let (host, members) = (task.id, &self.members);
+            if let Some(call) = &mut task.board {
+                call.restored(|id| members.iter().any(|member| member.id == id && member.member_of == Some(host)));
+            }
+        }
         self.undo = None;
     }
 
@@ -1143,6 +1227,8 @@ impl Tasks {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1162,6 +1248,7 @@ impl Tasks {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
@@ -1169,6 +1256,25 @@ impl Tasks {
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// A member of `host`'s call: its title, words and place, no place on the list.
+    pub(crate) fn add_member(&mut self, host: &Task) -> TaskId {
+        let id = self.add(host.title.clone(), host.priority, State::Captured);
+        if let Some(task) = self.list.pop() {
+            self.members.push(Task {
+                member_of: Some(host.id),
+                repo: host.repo.clone(),
+                line: host.line.clone(),
+                body: host.body.clone(),
+                filed_by: host.filed_by,
+                images: host.images.clone(),
+                refs: host.refs.clone(),
+                created: host.created,
+                ..task
+            });
+        }
+        id
     }
 
     /// Filed from the box's routine line: its agent writes a routine's file.
@@ -1487,7 +1593,7 @@ impl Tasks {
     /// one before it. A time to start is replaced: snoozed, it starts nothing (Undo puts it back).
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() != Some(until)) {
-            self.undo = Some(Undo::Snooze { id, before: task.later.replace(Later::back_at(until)) });
+            self.undo = Some(Undo::Snooze { id, before: task.put_later(Some(Later::back_at(until))) });
         }
     }
 
@@ -1495,7 +1601,7 @@ impl Tasks {
     /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
-            task.later = Some(Later::back_at(until));
+            task.put_later(Some(Later::back_at(until)));
         }
     }
 
@@ -1533,7 +1639,9 @@ impl Tasks {
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
         let task = self.get_mut(id)?;
         match undo {
-            Undo::Snooze { before, .. } => task.later = before,
+            Undo::Snooze { before, .. } => {
+                task.put_later(before);
+            }
             Undo::Hold { before, .. } => task.state = before,
             Undo::Dismiss { .. } => task.dismissed = false,
         }
@@ -1834,6 +1942,8 @@ mod tests {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            asleep: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1853,6 +1963,7 @@ mod tests {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,

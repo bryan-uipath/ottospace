@@ -1057,6 +1057,14 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
+    /// Proposes that the pass's task goes on on a paired machine: `{"cmd":"task_move","machine":"atlas",
+    /// "why":".."}`. Nothing moves: a card in its conversation asks the user. The reply is
+    /// `{"ok":true,"status":"pending","revision":..}`. Refused: no live task pass, no such machine, or
+    /// one that cannot take the task now, saying why.
+    TaskMove {
+        machine: String,
+        why: String,
+    },
     /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
     /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).

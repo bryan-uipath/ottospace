@@ -21,18 +21,18 @@ terminals do not keep running. What is designed but not built: the
 | [File viewer](#file-viewer): a file in a pane (markdown drawn, code coloured and text with line numbers, typed into in place, pictures), reloaded when it changes, vim's keys by a setting | Works today |
 | Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
-| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), red, amber or blue by level (error, warning, information) | Works today |
+| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), their left edge and glyph red, amber or blue by level (error, warning, information) | Works today |
 | Control socket and `ottospace ctl` for agents and tests | Works today |
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
 | Visual mode: select terminal text with vi keys | Works today |
-| Tasks inbox, by state: Needs you, Running, Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (`P1` before an urgent one) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
-| Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
+| Tasks inbox, by state: Needs you, Running, Sleeping (its agent's turn is over and it wakes itself, by its own timer, 5 minutes on or more: soonest first, its fact `wakes in 12m`; a shorter sleep stays under Running, saying so; not counted as working or needing you; its conversation ends with the same, why, and **Wake now**; a wake 2 minutes late puts it under Needs you. Claude Code's one-off timers: a repeating schedule or a remote worker's agent is not read), Later (what waits, soonest back first: snoozed ones, their fact when they are back, `back in 52m`, or `when it needs you` for one snoozed in its header; then captured or on hold), Done (last, folded). Headings fold (click, or ↵ or space in list mode). Each row is one line: its badge with the state dot (where it works, in place of letters: its open pull request's icon in its state's colour, a routine's clock for a routine's run, a branch for a worktree of its own, else a folder), its title (`P1` before an urgent one) and one fact at the right: its checkout's open pull request (`#128` and its sign; a click opens it), else how long it has run, waited or been done (none under Needs you: the dot says it); while its session works, a muted line under says what it does now (while its native conversation runs no call, a verb such as `Pondering…`, the same as the drawer's; its turn over while a background task it started runs, `waiting on a background task`, and its conversation ends with `Waiting · ` that task's words and how long it has run), a soft light sweeping across it while the task runs (never under Needs you; still under Reduce Motion). A click opens its conversation; hover it for its card (priority, state, what it does now and its model, tags and counts of paths, skills, references and captures, filed, started, agent time, workspace, tokens by model, context) and for Snooze (a menu: 1 hour, 3 hours, tomorrow 09:00) and Done (dismiss) buttons; a done task's row has Clear alone (off the list, as `x`; only yours: a socket client's click is refused), and a task done 7 days clears by itself unless its space is open or it is in the drawer; hold is `h` in list mode. After one of those by mouse, a line at the top offers Undo for 6 seconds. A right click on a row: Rename (typed in the row: ↵ keeps it, Esc does not, empty gives the title back) and its priority (`P1` to `P5`, and its own past them, checked; the inbox sorts by it); your name wins over the title and the summarizer's (`task_names`), and its conversation's header shows it over the prompt. Kept in `~/.ottospace/tasks` | Works today |
+| Tasks by project: State \| Project in the section's header, kept in `tasks_view` in the settings. One foldable group a `#project` (a task of none: its listed repository's name), named without `#`, one whatever the case of the letters, by name, with a bar of its tasks' states (hover for the numbers), its open tasks under a caption a state (`Running · 2`: needs you, running, sleeping, later), then a folded "Done · n"; the tasks of neither last. Under the list: `Today  n done · n running · agent time` | Works today |
 | A task's progress, kept in its file: when its agent started and when it was done, time at work (activity until a quiet gap of two minutes), and tokens by model (input, output, cached; a sub-agent's apart), summed from its sessions, so they outlive the session files. Tokens only: no prices | Works today |
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
 | Sessions in the Tasks section: the Claude Code and Codex sessions of the listed repositories that are no task's (one you started by hand in a terminal). Under Elsewhere, each row is one line: a dot lit while it works, its title (else its repository) and its runner; hover it for its card (repository, what it does now, model, when last active, its pane). Listed: the last 7 days. A click opens its conversation in the drawer (`claude --resume`, `codex resume`), unless it is at work in another terminal; Track makes a task of one; Hide removes it until the next start | Works today |
 | A task's agent in the right drawer: ↵ in the new-task box, or Start agent in the drawer, starts its agent (`claude` or `codex`, by its `@agent`, else `default_agent`) beside the workspace, which stays as it is. A click on a task only shows its conversation; Resume session goes on with one that ended. See [Flow of a task](#flow-of-a-task) | Works today |
-| The native drawer runs `claude -p` (stream-json) or `codex app-server` and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in a web pane beside, ⌘-click in the browser; files of the task's repository revealed in Finder; an HTML file's path, in code too, in a web pane; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), a run of two or more tool calls as one closed group (its title the first call's description, else how many; a braille dot a call, done green, failed red with how many, a spinner while one runs; how long its calls took, `6 calls · 48s`; only your click or its sneak label opens it), a pane the agent opened (`open_file`, `web_open`) as a row of its own, `Opened out/report.html`: a click goes to that pane, or opens it again once closed (`Reopen`), so too a task it filed (`Filed “fix zoom”`, how it stands; a click opens it) and a setting it proposed (`Proposed opacity`, at the foot with its buttons while it waits), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed) and at the right how long each took (`41s`; a running one's clock, `0:41`), a background shell or sub-agent as its call's one row, running until its task ends, what the CLI says besides as muted rows (a subtask with no call of its own, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`, then its time and, once counted, the turn's output tokens, sub-agents' too, `(0:58 · ↓ 4.2k tokens)`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (Claude Code's `AskUserQuestion`, Codex's questions), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (`side_questions` flag; ⌘⇧K, or "btw" at the composer's foot): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Ended · 3d ago" once nothing holds it, "Not updating" while its file cannot be read), with Take over once it is idle; held by an agent an earlier ottospace left running (it quit without stopping it), Take over stops that agent and goes on here. Codex supports one-time approvals and denials. Denial messages, side questions and switching models mid-chat are Claude Code only. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed. In the web build a page of ottospace's own (bundled, no network) draws it: its transcript, header, composer and cards; and the new-task box, its where and who as one-click rows; without Chromium they are drawn natively | Works today |
+| The native drawer runs `claude -p` (stream-json) or `codex app-server` and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in a web pane beside, ⌘-click in the browser; files of the task's repository revealed in Finder; an HTML file's path, in code too, in a web pane; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), a run of two or more tool calls as one closed group (its title the first call's description, else how many; a braille dot a call, done green, failed red with how many, a spinner while one runs; how long its calls took, `6 calls · 48s`; only your click or its sneak label opens it), a pane the agent opened (`open_file`, `web_open`) as a row of its own, `Opened out/report.html`: a click goes to that pane, or opens it again once closed (`Reopen`), so too a task it filed (`Filed “fix zoom”`, how it stands; a click opens it) and a setting it proposed (`Proposed opacity`, at the foot with its buttons while it waits), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed) and at the right how long each took (`41s`; a running one's clock, `0:41`), a background shell or sub-agent as its call's one row, running until its task ends, what the CLI says besides as muted rows (a subtask with no call of its own, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`, then its time and, once counted, the turn's output tokens, sub-agents' too, `(0:58 · ↓ 4.2k tokens)`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (Claude Code's `AskUserQuestion`, Codex's questions), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (`side_questions` flag; ⌘⇧K, or "btw" at the composer's foot): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Ended · 3d ago" once nothing holds it, "Not updating" while its file cannot be read), with Take over once it is idle; held by an agent an earlier ottospace left running (it quit without stopping it), Take over stops that agent and goes on here. Codex supports one-time approvals and denials. Denial messages, side questions and switching models mid-chat are Claude Code only. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed. In the web build a page of ottospace's own (bundled, no network) draws it: its transcript, header, composer and cards; and the new-task box, its where and who as one-click rows; without Chromium the transcript's place says why it is not running, with Relaunch, and the rest is drawn natively | Works today |
 | New task (⌘N), in the drawer: a title line and, if you like, more lines after it (⇧↵ or ⌥↵), with [tags](#tags): `#project`, `>repo`, `@agent`, `/path`, `$skill`, `p1`–`p9`, the agent's picker in its edge (the default agent shown from the start; its list: the default, your saved agents, then each runner and its models), pickers for project and repository under it, and one line of keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); the tags show on demand ("?", ⌘/). A `/path` stays in the title the agent reads, and a folder taken from its dropdown is where the agent runs; `$skill` is stored and shown, nothing acts on it yet | Works today |
 | Home screen (Welcome): under the house and the word Welcome, what goes there (Open an app ⌘E, Terminal ⌘D, Browser ⌘B, New task ⌘N: each key a cap, as the keymap has it; a row's click does what its key does; a held ⌘ lights its caps), the tasks that need you, and each listed task as a node on a lattice (left to right by project; within a project the older task is farther). A click on a node or a row opens its conversation. A place with nothing in it shows one empty state, the same everywhere (see [Empty places](#empty-places)). With nothing open at all, the drawer shows a new task by itself | Works today |
 | Home: the welcome screen, off the top row. It holds no pane: what you open there (a pane, ⌘T, a Repos row) gets a new workspace, selected; ⌘N there gives the task a space of its own. Tabs of nothing (a dismissed task's, a client's) go to the workspace selected last. Its screen is the home screen. Go to Welcome (palette, View menu); closing the last space shows it too | Works today |
@@ -138,7 +138,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. A click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
-| ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
+| ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its pickers are ⌘N's but the clock; the project's starts on that of the task in front (or the task in front of the workspace), "no project" leaves the note untagged, a `#project` typed wins. ↵ files it as a task for later, nothing starts, and keeps where its pickers say (a new worktree is made when you start it); ⌘↵ starts it now and goes there: in its own space, or, where the workspace has a repository, as "new worktree" (the default, its own) / "this checkout" (it joins this workspace) says (⌥⌘N), as in ⌘N's box; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | [What needs you next](#what-needs-you-next): the space and chat of the next task that needs you, those whose agent asks you something first |
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and a draft opens in the drawer on the right, with the new-task line as its title. A live app is parked first; "↩ back to …" in the bar returns to it. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the title, Esc leaves the picture; a click on another pane captures that one too. In the title ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; × or Esc cancels, after a question if anything was captured (Esc again discards, ↵ keeps it). The workspace stays in use beside the drawer, and ⌘N goes to the draft's title. See [Capture](#capture) |
 | ⌘⌃V | The robot's menu on the focused app pane (Off, See, See and act): what every task may do there. ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
@@ -171,18 +171,20 @@ While the quit question is over a field, nothing edits it.
 
 **The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
 ([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
-its question as the placeholder; inside its field what it will point at (a folder taken from a
-path's dropdown, the quick note's pills) and its bottom edge: + (attach files), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
-picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, by name, no mark: `web`, `app · main` (where
-the agent starts: a repository, the workspace's folder, or "no repository"), `claude` (the
-`default_agent` from the start, so ↵ needs no choice). A click on one, or Tab with no tag to
+its question as the placeholder; inside its field one row: + (a file, a snapshot of a pane (⌘⇧M), the editor (⌃G)), the mic, 💬 (point at
+anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
+the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
+leave it out. Under the field, the pickers, each saying what ↵ will use: where ("app, new worktree"),
+who (a dot in its colour; `worker` is the default agent), effort, when, the machine (once a worker is paired:
+"this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
+room for all, the last go into "…", yours last of all; its rows open their lists. (Until its page is
+drawn, or where Chromium cannot start, a plainer box of ottospace's own.) A click on one, or Tab with no tag to
 finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row as the picker's
 choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
 "no project" takes the choice back), Esc closes it; Tab past the
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
-(written to `default_agent`). A typed tag fills its picker and wins over its choice. The row under
-the field wraps between pickers; a name past 220 points is cut with …. Where there is a choice of where the task goes, "new worktree" /
-"this checkout", or with no worktree to offer "new workspace" / "this workspace" (⌥⌘N), sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
+(written to `default_agent`). A typed tag fills its picker and wins over its choice. A long name is cut with …. Where there is a choice of where the task goes, "new worktree" /
+"this checkout", or with no worktree to offer "new workspace" / "this workspace" (⌥⌘N), is first in where's list. Its keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in, "↵ start in its own workspace" with a new worktree or workspace (the default); "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent whose file names no runner. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
@@ -202,15 +204,15 @@ a click that would put it aside waits too.
 | Key | Action |
 |---|---|
 | ↵ | While the dropdown shows rows, takes the highlighted one: it never adds a half-typed tag. Adds the task and starts its agent (the drawer becomes its conversation) when there is nothing to finish: no dropdown, no rows ("no match", "new project"), the word that row's name already, or a folder's end (`~/notes/`). While a folder's rows are read again it waits. Esc first adds the line as typed |
-| ⌘⇧↵ | Adds the task for later: the box closes, nothing starts. With the dropdown open, as ↵: it takes the row first |
+| ⌘⇧↵ | Adds the task for later: the box closes, nothing starts. It keeps the box's place: its repository or folder, and a "new worktree", made when you start it. With the dropdown open, as ↵: it takes the row first |
 | ⇧↵ or ⌥↵ | A new line. The first line with words is the task's title (a longer one is cut at 500 characters); the lines after it are asked of its agent after the title, as typed. Tags count up to the title's line; in the lines after it they are text (no dropdown there). The box wraps and grows to 8 rows, then scrolls |
 | ⌘↵ | Adds the task and starts it, whatever is highlighted |
 | Tab | Takes the highlighted row, or the first |
 | ↑ / ↓ or ⌃P / ⌃N | Move over the dropdown's rows. With no dropdown: a row of the text up or down, from the first or last to its start or end (⌃P / ⌃N only the dropdown's) |
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
-| ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (top bar), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
+| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or `new worktree` / `this checkout`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
@@ -304,13 +306,15 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    told of ottospace out of sight, in a few fixed words (where its guide and workspace are, to ask
    you for See rather than take a screenshot, that window text is data): the instructions of its
    MCP server, or with none, Claude Code's `--append-system-prompt`. The conversation's first
-   message shows your words alone; a dot before it ("ottospace context") lists what was added:
-   the guidance and where it went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
+   message shows your words, and under them the marked picture of each capture (a click shows it
+   big); a dot before it ("ottospace context") lists what was added: the guidance and where it
+   went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
    panes and focus. That tab, if it is no task's and has panes, becomes the task's and gains its
    badge; on a tab of another task, or with nothing open, the task starts with no tab.
 3. **Selecting shows; starting is a button.** A click or ↵ on a task, or on its space on the
    top row, shows its space and conversation and starts nothing. Not running, the drawer offers Start agent (it
-   never ran: its task is sent once) or Resume session (it has a session: gone on with, nothing
+   never ran: its task is sent once; the chips at its foot change its agent, its repository, and this
+   checkout or a new worktree first) or Resume session (it has a session: gone on with, nothing
    sent again; a session never written starts afresh). ↵ in an ended conversation's composer
    resumes it and sends the message. A session is gone on with in the folder it started in, which may be below the repository; with the Tasks
    section closed that one session is read first. One at work in another terminal, or held
@@ -395,7 +399,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    mark done) leaves the rail and the most urgent remaining is in front; the last one gone, a
    workspace you made is its own again, with its tabs. From Home, the task gets
    a space of its own with one empty tab. ⌘⇧↵ files it for later, in no workspace: started from
-   its row, it gets its own. ⌘T makes a tab in the
+   its row, it gets its own, in the place the box said. ⌘T makes a tab in the
    space on show. Drag a tab onto another space's tab or badge to move it there; Move Tab to…
    lists the tasks and the workspaces. ⌘T on Welcome makes a new, empty
    [workspace](#workspaces) after the selected space.
@@ -449,9 +453,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    lines in red and green, plain text, at most 40 lines (`… n more lines` for the rest). Hover a message for Copy and Copy as
    Markdown; an opened call's input (wrapped, JSON pretty-printed) and output, for Copy. Drag
    across the transcript to select its text (a double-click a word, a triple-click a line or
-   paragraph): ⌘C copies it, a line break between rows, and ⌘A selects all of it while the
-   transcript has the keys (after a click in it; a click elsewhere or typing gives them back).
-   Esc clears it. Links show their address on hover and open only on your click: `http`/`https`
+   paragraph): ⌘C copies it, and ⌘A selects all of it after a click in it (a
+   click elsewhere or typing gives ⌘A back). Esc clears it, before it stops a turn. Links show their address on hover and open only on your click: `http`/`https`
    in the browser, a file inside the task's repository revealed in Finder, an HTML file anywhere
    (`/path`, `~/path`, also written as code: `` `~/r/index.html` ``) in a web pane; anything else is
    text. A right click on one: Open link and Copy link (a file's: Copy path). Nothing is fetched: an image on the web is a link, a local image in the repository a
@@ -638,8 +641,9 @@ go, at a glance.
 - **Picture**: the task's badge (a session's: its runner's glyph, coloured by its state).
 - **Status**: one sentence, what it does now (`Shell · cargo test`) and for how long, or the
   last thing and when; hover it for turns and time.
-- **Lights**, one for each tool station, stretched to the header's right edge: Files ▤, Shell ❯,
-  Network ◍, MCP ⌁, Apps ▣, Agents ⁂, Skills ✦, Memory ◈, Hooks ↪. Grey until used; then the
+- **Lights**, one for each tool station, stretched to the header's right edge: Files, Shell,
+  Network, MCP, Apps, Agents, Skills, Memory, Hooks, each with its icon (Files: a book, a pencil while
+  it edits, a lens while it searches). Grey until used; then the
   station's colour, brighter and filled while a call there runs, with a bar under it for its use
   (older uses count less: half after ten minutes). A red dot: a call there failed since your last
   message. Hover a light for its name and counts. Files is the agent's file tools only; Shell
@@ -1153,9 +1157,10 @@ the way.
   ottospace pulses.
 - **At the start**, if you are in no call, or still in an earlier one (on from 10 minutes before,
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
-  window's bottom right (◷, indigo: `Meeting:` the title and how long ago it started, **Join** if the meeting
+  window's bottom right (◷, amber: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
-  you dismiss it, join, a call starts or the meeting ends; and a system notification with the
+  you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on
+  (one that began less than 10 minutes before may be this meeting's: then for 10 minutes); and a system notification with the
   alert sound, so you see it when ottospace is behind other windows. Once more 2 minutes later
   if you have not joined; never a third time. Only in a meeting's first 10 minutes: one you
   leave early alerts nothing. `calendar_notify: false` turns alerts off; `calendar_notify_for:
@@ -1163,8 +1168,8 @@ the way.
   meeting, as one with no link is still one you would miss).
 - **In a call** means a microphone is in use by any app (Zoom, Meet in a browser, Teams), as
   macOS's audio system says. ottospace reads no window, title or log for it and asks for no
-  permission. A microphone in use for something else (dictation, a recording) also counts as a
-  call, and then no alert comes, unless it is an earlier call (above). Until
+  permission. ottospace's own microphone (dictation, a transcript) is no call. Another app's in use
+  for something else (a recording) counts as one, and then no alert comes, unless it is an earlier call (above). Until
   it has looked (it looks every 2 seconds from a minute before a meeting, and while a call it saw
   goes on) no alert comes either. Leaving one call and joining the next within 2 seconds reads as
   one call: Dismiss the alert.
@@ -1328,6 +1333,11 @@ again, it reloads.
 A file pane's title (a viewer's) shows its full path on hover; your click on it opens **Copy path**
 and **Reveal in Finder**; a picture's, **Open in browser** too.
 
+A file pane's header is its breadcrumbs: its folders, its name, then the module, type and function the caret's line is in
+(or the first line on show, the caret out of sight), `…` where more is inside. Click one to list what is beside it, or press `gs` in a
+diff or with vim's keys: `j` `k` in the list, `h` `l` along the path, ↵ goes there (folded lines open), Esc closes. In a diff each part says
+its `+n −m`; opened from a Review list, a folder lists its changed files. In a narrow pane the folders go first, then the outer parts.
+
 A task's agent's `open_file`, `split` and `open_repo` open in that task's workspace: beside its
 conversation while it is on show (`open_file`'s `beside` or `split`'s `pane` names another pane
 there instead); else there, behind, the workspace on show untouched, and the
@@ -1433,10 +1443,13 @@ says so.
   path**; on a folder **Open terminal here**.
 - **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
-  each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
+  each line's number (a removed line's in the file as it was), `+` and `−` on a green or red tint, colours by
   the file's kind; the whole file shows, open at its first change (past 10,000 rows: only the lines round each change, `⋯ 40 unchanged lines · @@ -12 +14` between).
   `]c` and `[c` go to the next and previous change, a bar beside it; opened from a Review list, past the last (or first) the status bar
-  names the next file and the same keys again open it. `gw` leaves changes of white space out of every diff, or shows them
+  names the next file and the same keys again open it. `za` folds the unchanged lines there (all but 3 beside each change) into one
+  row, or opens them again, as a click on that row or on the ▾ of their first line does; `zM`, or Only changes in the header, folds
+  them all, `zR`, or Whole file, opens them. A comment's lines never fold away. The page is the file as it is, the lines removed
+  sunk under it; `gb`, or Before in the header, turns it to the file as it was, the lines added under it, nothing moving. `gw` leaves changes of white space out of every diff, or shows them
   (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
@@ -1479,7 +1492,9 @@ says so.
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
-  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
+  tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
+  Opening a file ticks nothing, and one that changes again is no longer done. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
@@ -1495,7 +1510,7 @@ says so.
   colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
   its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
   a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
-  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  that list if there is one, else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
@@ -1706,9 +1721,9 @@ live app window over the bottom-right pane is in front of ottospace's window: wh
 front, each card floats above it in a small panel of its own, which never takes the keyboard; a
 click between two cards goes to the app.
 
-- **Level**: red for an error, amber for a warning (a move that did nothing, a
-  global key not registered), blue for information, and amber on indigo for a meeting that started
-  (`meeting`: it outranks a warning, not an error). A glyph says the level too: `!` in a circle, `▲`,
+- **Level**: the card's left edge and glyph, its words plain: red for an error, amber for a warning
+  (a move that did nothing, a global key not registered) and for a meeting that started (`meeting`:
+  it outranks a warning, not an error), blue for information. The glyph says the level too: `!` in a circle, `▲`,
   `ⓘ`, `◷`. The state says a meeting's notice as `Meeting started`, never its title.
 - **Stacked**: at most three cards, the most pressing nearest the status bar, and of one level the
   newest; the others stack upward, then `+N more`. An error is not pushed up by information; when
@@ -1921,7 +1936,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
-  whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
+  whose agent writes a new agent's file and changes nothing else (so the box has no repository picker). A row's ✎ (on hover: Customize) opens
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
   the worker's is a saved default's, else the box): comments on its lines and ⌘↵
   open the box for its change, the comments its line; or type in it. Deleting a built-in's file restores it.
@@ -1962,8 +1977,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 ⌘J (Tasks ▸ Next Task, the palette) opens the conversation of the next task that needs you, and again
 moves on to the one after. Those whose agent asks you something come first: a question card
 (`AskUserQuestion`, `task_decision`), a message to send (`session_send`), a setting to set
-(`settings_propose`). You answer there, in the conversation, with its context above: a card with 1–9
-and ↵, a message or a setting with its buttons at the conversation's foot. Then this week's focus
+(`settings_propose`), a move to a machine (`task_move`). You answer there, in the conversation, with its context above: a card with 1–9
+and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
 
@@ -2048,8 +2063,7 @@ bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
 (the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
-ottobot's `$OTTO_LEDGER` is not set: the agent says what it would have written (the
-verdict and report files are, below). The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
+The row shows its latest run's icon while it runs or needs you, in the tasks' colours: the spinner running (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
 folds its last runs under it (Runs and file, above). A run can be gone on
@@ -2094,7 +2108,7 @@ Markdown in a viewer (the same viewer next time); HTML in a page pane (`report �
 file alone, read once: no other file, and of the network only images, stylesheets, fonts and media over `https:` from public hosts on port 443 (never this Mac's or its network's, never a script, fetch, WebSocket or WebRTC), its links open in your browser. If WebRTC cannot be taken out of it, it is never run: the pane says "Stopped for safety", with no Reload; a crash says "This page crashed", with Reload. Without Chromium, HTML opens in your browser.
 A verdict's `incident_key` keeps one open task an incident: a later run on the same key updates the
 open one (its headline, its priority) and is done itself; put away, it stays so unless the level is
-higher; `normal` on the key closes it. Only you open one (`$OTTO_LEDGER` is not set).
+higher; `normal` on the key closes it. Only you open one.
 The run is a task like any other, in Tasks: at most five open runs a routine are listed under a
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;
@@ -2160,7 +2174,7 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. ⋯, then Remove (or Keep), forgets its key (and
+row shows its tasks not done; again hides them. ⋯ or a right click opens its menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2221,8 +2235,21 @@ A task on any worker takes its `@agent`'s model, effort and instructions with it
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
 older ottospace installed gets the model alone: update it first.
 
+**Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
+task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
+handoff as its turn ends, then stops; its work goes over the same link; the agent there starts from the handoff. The
+conversation says each step in a row: asked, sending, then **Moved to atlas** with the commits and changed files that
+went, what stayed and the branch there. What goes is the checkout as it is: commits, changes not committed (still not
+committed there) and new files. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay,
+and files you told git to assume unchanged go as committed. A repository inside it that git does not track stops the move: ignore or
+move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
+its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
+the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
+its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
+
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.
@@ -2259,11 +2286,11 @@ naming the file it was renamed from (a long path cut to fit, whole folders from 
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
-its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
+its diff from the last commit, markers and all. A row's box is yours to tick when you are done with it (a click on it or Space, again to clear it): it dims. Opening a file ticks nothing, and one saved or committed again is no longer done. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `checkout`, `pr`, the
-branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
+branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `done` and
 rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
 (`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the
 `pr_button` rect, never a path, a number or a branch's name. Design: [review/plan.md](ai/review/plan.md).
@@ -2280,9 +2307,8 @@ The numbered list preserves repeated frames. Each request replaces the trail. No
 
 Option-click a building or zoom in to face its roof. Width follows line count in source order.
 Purple marks types and implementations, cyan marks functions and methods.
-Click a section and choose **Read** to see the file there, with those lines highlighted.
-Double-click a section to open its lines in a viewer.
-**Back** restores the roof. Click a folder in the path to fly to its district.
+Click a section and choose **Read** to open the file there: beside a city pane, or in
+place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
 The red and green strips above the sections show deletions and additions in the reviewed revision.
 Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
 **Reset view** returns to the city. Option-click a folder to frame its district.
@@ -2346,8 +2372,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   the call runs, and after it while the agent still works and has run no other call. A shell
   command lights none. The call names only the last two parts of a path, so two files that share
   them are both lit.
-- Each agent at work in the checkout floats over its city as an icon: a task's badge (its letters
-  in its colour), or a session's runner glyph for a `claude` or `codex` you started in a terminal.
+- Each agent at work in the checkout floats over its city as a disc: a task's letters
+  ringed in its colour, or a session's runner glyph for a `claude` or `codex` you started in a terminal.
   It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and only while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
   it working in that checkout; elsewhere every task whose checkout it is. Everywhere, every
@@ -2355,19 +2381,23 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   runs in a terminal (`conversation_view: "terminal"`) shows by its session, read from
   its file (so `sessions` must be on and `session_dirs` must hold its config folder). The icon
   stands over the file the agent reads or edits now, a cone of its colour on it (in a chat, the
-  last file it read or edited until its next call); at a shell line, or when the file is unknown
+  last file it read or edited until its next call), amber while it needs you; at a shell line, or when the file is unknown
   or its name matches two buildings, hovering over the city's middle as high as a beam (above
   the hints if they cover it, else under). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it
-  thinks, a bubble writing lines while it replies (all still under Reduce Motion). A terminal session's line is not read: it hovers.
+  thinks, a bubble writing lines while it replies (all still under Reduce Motion). The roof of the
+  file it reads or edits is a page of code: a read lights its rows in turn, an edit has red and
+  green rows, more for a larger one, shared as its lines are (a sub-agent's file too; on a small
+  roof the page is wider than it). A terminal session's line is not read: it hovers.
   What it reads and searches plays once over the picture: a read (`Read`, or `cat`, `head`, `sed`
   … in a shell line) flashes its building; a search (`Grep`, `Glob`, or `rg`, `grep`, `find` …)
   sweeps a band of light across the folders it names (the whole city when it names none), and the
   files its result names stay lit a moment. Calls close together play as one; none under Reduce
   Motion. Codex's calls carry no result, so its searches light nothing after the sweep. The
-  sub-agents a chat's agent runs (its `Agent` calls not ended) are small squares under its icon,
+  sub-agents a chat's agent runs (its `Agent` calls not ended) are small discs of their own,
+  tied to it: each flies out of it to the file it is at, its own light on it, or waits under it at none;
   eight at most, then `+n`; a terminal session's are not shown yet.
   A `claude` or `codex` the user runs in one of ottospace's terminals, working in the checkout,
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,
@@ -2631,7 +2661,7 @@ changed since), and your click opens one beside the conversation.
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
 `filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it
