@@ -220,9 +220,9 @@ pub struct Settings {
     #[serde(default)]
     pub rail_apps: Vec<String>,
     /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name: one
-    /// arrangement for each number of windows, each window with its `identifier` or `title` and `at`, its left, top,
-    /// width and height as shares of the display. Saved from the menu of the app's icon on the rail.
-    #[serde(default)]
+    /// arrangement for each number of `windows` it has, its `places` each a window's `identifier` or `title` and `at`, its
+    /// left, top, width and height as shares of the display. Saved from the menu of the app's icon on the rail.
+    #[serde(default, deserialize_with = "crate::window_layout::from_settings")]
     pub window_layouts: Option<crate::window_layout::Layouts>,
     /// What each app grants agents on the desktop, by bundle id, else name:
     /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
@@ -1459,6 +1459,21 @@ pub fn with_desktop_grant(text: &str, app: &str, level: crate::agent_mode::Level
     with_value(text, "desktop_grants", &serde_json::Value::Object(grants))
 }
 
+/// `text` with `window_layouts.<app>` as `layouts`, none removing it: the other apps' stay as written, also
+/// one that is not as it should be.
+pub fn with_window_layouts(text: &str, app: &str, layouts: &[crate::window_layout::Layout]) -> Result<String, String> {
+    let mut apps = match object(text)?.remove("window_layouts") {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(apps)) => apps,
+        Some(_) => return Err("`window_layouts` is not an object, by app".into()),
+    };
+    match layouts {
+        [] => drop(apps.remove(app)),
+        layouts => drop(apps.insert(app.to_string(), serde_json::json!(layouts))),
+    }
+    with_value(text, "window_layouts", &serde_json::Value::Object(apps))
+}
+
 /// `text` with `features.<name>` set to `on`: the other flags, and every other key, as they were.
 /// e.g. `{"features": {"whisper": true}}` and `remote` on → both named.
 pub fn with_feature(text: &str, name: &str, on: bool) -> Result<String, String> {
@@ -1628,6 +1643,19 @@ mod tests {
         assert!(catalog["conversation_view"].as_str().unwrap().contains("terminal"));
     }
 
+    #[test]
+    fn a_saved_layout_leaves_the_other_apps_as_written() {
+        let layout = crate::window_layout::Layout { windows: 1, places: Vec::new() };
+        let text = r#"{"window_layouts": {"Notes": [{"windws": 2}]}}"#;
+        let saved = with_window_layouts(text, "Zoom", &[layout]).unwrap();
+        assert_eq!(
+            value_of(&saved, "window_layouts").unwrap(),
+            r#"{"Notes":[{"windws":2}],"Zoom":[{"places":[],"windows":1}]}"#
+        );
+        let gone = with_window_layouts(&saved, "Zoom", &[]).unwrap();
+        assert_eq!(value_of(&gone, "window_layouts").unwrap(), r#"{"Notes":[{"windws":2}]}"#);
+    }
+
     /// A client sees every key but the private ones, which it is told are set; a mistake in one
     /// is said without its words.
     #[test]
@@ -1647,7 +1675,9 @@ mod tests {
         assert_eq!(for_clients(""), empty, "no file: the defaults");
         // A layout names windows by their titles: never given, nor in what is wrong with it.
         for at in ["[0, 0, 1, 1]", "[\"Offer letter\"]"] {
-            let layout = format!(r#"{{"window_layouts": {{"Notes": [[{{"title": "Offer letter", "at": {at}}}]]}}}}"#);
+            let places = format!(r#"[{{"title": "Offer letter", "at": {at}}}]"#);
+            let layout = format!(r#"{{"window_layouts": {{"Notes": [{{"windows": 1, "places": {places}}}]}}}}"#);
+            assert!(!format!("{:?}", Settings::read(&layout).1).contains("Offer letter"), "said in the state");
             let seen = for_clients(&layout);
             assert_eq!(seen["withheld"], serde_json::json!(["window_layouts"]));
             assert!(!seen.to_string().contains("Offer letter"), "{seen}");

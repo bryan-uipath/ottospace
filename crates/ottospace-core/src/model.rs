@@ -5641,9 +5641,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write the apps' window layouts (`window_layouts`).
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
     SaveWindowLayouts {
-        layouts: crate::window_layout::Layouts,
+        app: String,
+        layouts: Vec<crate::window_layout::Layout>,
     },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {

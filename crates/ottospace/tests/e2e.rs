@@ -23056,7 +23056,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     otto.wait_for("the layout in the settings", |_| {
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
-        let layout = &settings["window_layouts"]["com.example.editor"][0];
+        let layout = &settings["window_layouts"]["com.example.editor"][0]["places"];
         (layout[0]["title"] == "Text" && layout[1]["title"] == "Preview").then_some(())
     });
     let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
@@ -23066,6 +23066,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     menu();
     press("side-rail:menu-back");
     are("both back", away);
+    menu();
     press("side-rail:menu-forget");
     press("side-rail:app-0");
     are("the front one fills the display", [[1600., 0., 1920., 1080.], away[1]]);

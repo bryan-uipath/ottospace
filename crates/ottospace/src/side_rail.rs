@@ -293,14 +293,16 @@ impl Workspace {
                 self.dispatch(Action::SideRail(Act::Menu { app: named, bundle, y, look }), Origin::User, window, cx);
             }
             Press::Row(row) => {
-                let Some((menu, _)) = self.model.side_rail_menu() else { return };
+                let Some((menu, _)) = self.model.side_rail_menu().filter(|(_, rows)| rows.contains(&row)) else {
+                    return;
+                };
                 let (app, bundle) = (menu.app.clone(), menu.bundle.clone());
                 let action = match row {
                     MenuRow::Keep => {
                         let look = self.look_at(bundle.as_deref(), &app, None);
                         Action::SideRail(Act::Keep { app, bundle, look })
                     }
-                    MenuRow::Back => Action::LayoutUndo,
+                    MenuRow::Back => Action::SideRail(Act::Back { app, bundle }),
                     MenuRow::Forget => Action::SideRail(Act::Forget { app, bundle }),
                     MenuRow::Unpin => Action::SideRail(Act::PinApp { app }),
                 };

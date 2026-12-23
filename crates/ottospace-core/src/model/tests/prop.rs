@@ -3139,7 +3139,7 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(14) {
+        Action::SideRail(match g.rng.below(15) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3150,13 +3150,14 @@ const MAKERS: &[Make] = &[
                 let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
                 Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
             }
-            n @ 7..=10 => {
+            n @ 7..=11 => {
                 let look = g.look();
                 let (app, bundle) = (look.name.clone(), look.bundle.clone());
                 match n {
                     7 => Act::Snap { app, bundle, look },
                     8 => Act::Menu { app, bundle, y: g.rng.pick(&[0., 80., 9e9]), look },
                     9 => Act::Keep { app, bundle, look },
+                    10 => Act::Back { app, bundle },
                     _ => Act::Forget { app, bundle },
                 }
             }

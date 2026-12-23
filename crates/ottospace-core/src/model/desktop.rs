@@ -236,6 +236,11 @@ pub fn near(a: Frame, b: Frame) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
 }
 
+/// Whether a window at `a` was put at `b`: a size its app would not take is no move of the user's.
+fn put_at(a: Frame, b: Frame) -> bool {
+    (a.x - b.x).abs() <= 2. && (a.y - b.y).abs() <= 2.
+}
+
 /// Whether `app` can be an app's name or bundle id: never a path or a flag.
 pub(super) fn app_named(app: &str) -> bool {
     !(app.trim().is_empty() || app.contains('/') || app.starts_with('-'))
@@ -470,6 +475,18 @@ impl Model {
         self.desktop.pending.push(Pending { app, region, seen, by_user, reads: 0, placed: None });
     }
 
+    /// A hidden app's windows (none is in the list of those on screen), as a look read them: to be placed.
+    pub(super) fn desktop_unhides(&mut self, look: &crate::slot::Look, windows: &[u32]) {
+        let app = look.bundle.clone().unwrap_or_else(|| look.name.clone());
+        for seen in look.windows.iter().filter(|seen| windows.contains(&seen.window)) {
+            if self.frame_of(seen.window).is_none() {
+                let (id, pid, frame) = (seen.window, seen.pid, seen.frame);
+                let (app, name) = (app.clone(), look.name.clone());
+                self.desktop.windows.push(Window { id, pid, app, name, frame, title: String::new(), front: false });
+            }
+        }
+    }
+
     /// The front window on the desktop of `app` (`AppId`): they are listed front to back.
     pub(super) fn desktop_window(&self, app: &str, bundle: Option<&str>) -> Option<u32> {
         let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
@@ -492,7 +509,7 @@ impl Model {
         }
         // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
         // goes back to where it was before that.
-        let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
+        let there = self.frame_of(id).is_some_and(|f| put_at(f, to));
         self.arrange_again(vec![(id, to)], there, effects);
     }
 
@@ -504,13 +521,12 @@ impl Model {
         to: Vec<(u32, Frame)>,
         effects: &mut Vec<Effect>,
     ) {
-        effects.push(Effect::OpenApp { app: bundle.unwrap_or(app), front: true });
+        let app = AppId { named: app, bundle };
+        effects.push(Effect::OpenApp { app: app.bundle.as_ref().unwrap_or(&app.named).clone(), front: true });
         // As after the last click, but for a size one would not take.
-        let at = |(id, to): &(u32, Frame)| {
-            self.frame_of(*id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.)
-        };
-        let there = to.iter().all(at);
-        self.desktop.pending.retain(|p| !p.placed.as_ref().is_some_and(|p| to.iter().any(|(id, _)| *id == p.window)));
+        let there = to.iter().all(|(id, to)| self.frame_of(*id).is_some_and(|f| put_at(f, *to)));
+        // Clicked as it starts: followed no more, it would fill the display.
+        self.desktop.pending.retain(|p| !p.app.same(&app));
         self.arrange_again(to, there, effects);
     }
 
@@ -519,9 +535,7 @@ impl Model {
         let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
         let there = |m: &Move| {
             let window = self.desktop.windows.iter().find(|w| w.id == m.window && w.pid == m.pid);
-            window.is_some_and(|w| {
-                app.owns(w) && (w.frame.x - m.frame.x).abs() <= 2. && (w.frame.y - m.frame.y).abs() <= 2.
-            })
+            window.is_some_and(|w| app.owns(w) && put_at(w.frame, m.frame))
         };
         self.desktop.undo.last().is_some_and(|u| u.by_user && u.placed.iter().all(there))
     }
@@ -535,8 +549,15 @@ impl Model {
         let last = self.desktop.undo.pop_if(first);
         let depth = self.desktop.undo.len();
         self.arrange(to, true, effects);
-        if let Some(last) = last {
-            self.desktop.undo.truncate(depth);
+        if let Some(mut last) = last {
+            // And the windows only this time moved, where they were now.
+            let now = self.desktop.undo.drain(depth..).next();
+            for (before, placed) in now.into_iter().flat_map(|now| now.moves.into_iter().zip(now.placed)) {
+                if !last.moves.iter().any(|m| m.window == before.window) {
+                    last.moves.push(before);
+                    last.placed.push(placed);
+                }
+            }
             self.desktop.undo.push(last);
         }
     }
