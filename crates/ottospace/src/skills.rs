@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb, svg};
+use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, svg};
 use ottospace_core::skills::{Scope, Skill};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
 
+use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// What to read: the global folders, and the workspace's folder.

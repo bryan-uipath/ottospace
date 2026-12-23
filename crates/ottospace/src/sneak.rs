@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
-    Window, black, canvas, div, point, prelude::*, px, rgb,
+    Window, black, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
@@ -23,6 +23,7 @@ use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
 
 /// The mode's own shortcuts: ⌘; on the home row, and ⌘⌃G. Not ⌃G alone: that is BEL in a

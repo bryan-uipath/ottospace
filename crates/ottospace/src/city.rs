@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, Bounds, Context, Corners, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Pixels,
     Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, TextRun, Window, WindowId, canvas, div, fill,
-    point, prelude::*, px, rgb,
+    point, prelude::*, px,
 };
 use ottospace_core::Action;
 use ottospace_core::activity::{FileAct, Station};
@@ -44,6 +44,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
+use crate::look::rgb;
 use crate::motion::Clock;
 use crate::{Workspace, rect};
 
@@ -913,7 +914,7 @@ struct Effect {
     play: Play,
     blocks: Vec<usize>,
     whole: bool,
-    colour: u32,
+    colour: theme::Token,
     since: Instant,
 }
 
@@ -953,7 +954,7 @@ impl Glimmer {
 struct Floating {
     task: Option<TaskId>,
     key: String,
-    colour: u32,
+    colour: theme::Token,
     mono: String,
     title: String,
     at: Option<String>,
@@ -982,7 +983,7 @@ struct Floating {
 
 impl Floating {
     /// The colour of its disc and its light: its own, amber while it needs the person.
-    fn light(&self) -> u32 {
+    fn light(&self) -> theme::Token {
         if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
     }
 }
@@ -1559,8 +1560,8 @@ fn make(
             signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
     }
-    let rgba = |hex: u32, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(hex);
+    let rgba = |token, a: f32| {
+        let [r, g, b] = crate::city_gpu::rgb(crate::look::hex(token));
         [r, g, b, a]
     };
     let labels: Vec<Label> = (signs.iter())
@@ -2071,7 +2072,7 @@ impl Workspace {
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
-                let colour = theme::identity(lit.colour);
+                let colour = crate::look::hex(theme::identity(lit.colour));
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
@@ -2207,13 +2208,13 @@ impl Workspace {
         let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs));
         for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
             if !perched.iter().any(|(p, _)| *p == at) {
-                perched.push((at, colour));
+                perched.push((at, crate::look::hex(colour)));
             }
         }
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let worked = own.chain(subs).map(|(at, colour, work)| (at, colour, scene::row_kinds(work)));
+        let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
@@ -3880,7 +3881,7 @@ fn paint(
         Some((foot, end, made.scene.changes.get(i).copied().flatten()))
     };
     if let Some((foot, end, status)) = based.or_else(roofed) {
-        let colour = status.map_or(theme::TEXT, |s| s.colour());
+        let colour = status.map_or(crate::look::hex(theme::TEXT), |s| s.colour());
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
@@ -5458,7 +5459,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(theme::BACKGROUND).map(|c| (c * 255.).round() as i32);
+        let bg = crate::city_gpu::rgb(crate::look::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }

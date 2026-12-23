@@ -24,7 +24,7 @@ use gpui::{
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
     Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, rgb, size, surface, svg, transparent_black,
+    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -70,6 +70,8 @@ use ottospace_mac::{ax, capture, display, hotkey, icon, input, recovery};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
+
+use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
@@ -140,6 +142,7 @@ mod listen_file;
 mod listen_live;
 mod listen_meter;
 mod local_access;
+mod look;
 mod machines;
 mod markdown;
 mod marks;
@@ -2768,6 +2771,10 @@ impl Workspace {
         }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
+        // Pasted or dictated into the composer: ⌘A is its.
+        if origin == Origin::User && matches!(action, Action::FieldEdit { .. }) {
+            self.chat_page_unpress();
+        }
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -5182,6 +5189,27 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::TaskMove { machine, why } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error(
+                            "task_move requires a live task pass: the user answers it in that task's conversation",
+                        ));
+                        continue;
+                    };
+                    let now = now_ms();
+                    let asked = self.model.move_proposable(task, &machine, &why, now);
+                    // Refused too: it counts in the hour's.
+                    drop(self.dispatch(Action::MovePropose { task, machine, why, now }, Origin::Socket, window, cx));
+                    let said = match asked {
+                        Err(why) => control::error(&why),
+                        Ok(_) => {
+                            let asked = self.model.move_ask(task).map(|(ask, ..)| ask.revision);
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": asked }).to_string()
+                        }
+                    };
+                    let _ = reply.send(said);
+                    continue;
+                }
                 Request::SettingsPropose { key, value, why } => {
                     // Answered in the conversation that proposed it: no other has a place to ask.
                     let Caller::Task(task) = self.caller(pass.as_ref()) else {
@@ -7490,6 +7518,10 @@ impl Workspace {
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
         }
+        // A watched session's transcript, selected: Esc clears it, never the focused terminal's.
+        if self.chat_page_key(&key.key, crate::mods(key.modifiers)) {
+            return cx.stop_propagation();
+        }
         if self.model.keyboard_explorer().is_some() && self.explorer_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -7585,6 +7617,9 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User {
+            self.chat_page_unpress();
+        }
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -8160,9 +8195,9 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // The conversation page's selection, unless the composer has one (`chat_page`).
+        // The conversation page's selection, unless the composer has one and was used last (`chat_page`).
         if self.web_edit(web::WebEdit::Copy)
-            || (!self.field_selected() && self.chat_page_copy())
+            || ((self.chat_page_pressed() || !self.field_selected()) && self.chat_page_copy())
             || self.field_copy(false, window, cx)
             || self.viewer_copy(cx)
         {
@@ -10894,7 +10929,7 @@ impl Workspace {
     /// buttons on the right.
     /// `room`: the points the top row has for its spaces.
     /// The colour a space is drawn in: its task's (`Model::space_task`), else the accent.
-    fn space_colour(&self, of: &Owner) -> u32 {
+    fn space_colour(&self, of: &Owner) -> theme::Token {
         let task = self.model.space_task(of).and_then(|id| self.model.tasks.get(id));
         task.map_or(theme::PRIMARY, |task| theme::identity(task.colour))
     }
@@ -12491,7 +12526,10 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.web_edit(web::WebEdit::SelectAll) && !this.viewer_select_all(window, cx) {
+                if !this.web_edit(web::WebEdit::SelectAll)
+                    && !this.viewer_select_all(window, cx)
+                    && !this.chat_page_select_all()
+                {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

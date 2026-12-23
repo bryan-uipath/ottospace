@@ -3,17 +3,18 @@
 //! dispatched as whoever made it.
 
 use gpui::{
-    AnyElement, AnyView, Context, Div, MouseButton, SharedString, Stateful, Window, div, prelude::*, px, relative, rgb,
+    AnyElement, AnyView, Context, Div, MouseButton, SharedString, Stateful, Window, div, prelude::*, px, relative,
 };
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{PaneId, Tooltip, Workspace, ui};
 
 /// Done's green: never mistaken for Snooze.
-pub(crate) const DONE: u32 = 0x34c38f;
+pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
