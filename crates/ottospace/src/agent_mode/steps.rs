@@ -42,6 +42,9 @@ struct Page {
     stopped: Option<&'static str>,
 }
 
+/// A read of the page that ended past its step's time.
+const LATE: &str = "the page was not read in time";
+
 /// Why a step is not done; `again`: it may be yet. `matches`: the nodes its target fits, if many.
 struct Miss {
     why: String,
@@ -221,12 +224,15 @@ impl Run {
         }
         let started = Instant::now();
         let until = until.min(started + Duration::from_millis(step.waits_ms()));
+        let mut seen: Option<Miss> = None;
         loop {
             let miss = match self.look(this, cx, until).await {
                 Ok(page) => match self.on(this, cx, step, &page, until, left).await {
                     Ok(said) => return Ok(said),
                     Err(miss) => miss,
                 },
+                // Its last read cut off by the clock: what the reads before it found is the reason.
+                Err(why) if why == LATE => seen.take().unwrap_or_else(|| Miss::again(why)),
                 Err(why) => Miss::again(why),
             };
             if !miss.again {
@@ -236,6 +242,7 @@ impl Run {
                 let why = format!("{} (after {} ms)", miss.why, started.elapsed().as_millis());
                 return Err(Miss { why, ..miss });
             }
+            seen = Some(miss);
             cx.background_executor().timer(LOOK_EVERY).await;
             closing(this.update(cx, |this, _| this.step_may(self, what)))?.map_err(Miss::never)?;
         }
@@ -359,7 +366,7 @@ impl Run {
         let (tree, (url, stopped)) = web_read(this, cx, self.pane, who, WHOLE, Some(until)).await?;
         // Late, each field was taken for a credential's: values and what is under them are missing.
         if Instant::now() >= until {
-            return Err("the page was not read in time".into());
+            return Err(LATE.into());
         }
         Ok(Page { root: agent_mode::seen(tree.root), truncated: tree.truncated, url, stopped })
     }
