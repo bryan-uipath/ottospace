@@ -46,6 +46,8 @@ pub(crate) struct Clock {
     anim: Anim,
     pane: Option<PaneId>,
     over: Duration,
+    /// It plays under Reduce Motion too (`fades`).
+    fades: bool,
     /// When it starts. `None`: it waits at its start.
     since: Option<Instant>,
     started: bool,
@@ -55,7 +57,13 @@ pub(crate) struct Clock {
 impl Clock {
     /// Waiting at its start until `begin`. `over`: how long it lasts.
     pub(crate) fn new(anim: Anim, pane: Option<PaneId>, over: Duration) -> Self {
-        Self { anim, pane, over, since: None, started: false, done: false }
+        Self { anim, pane, over, fades: false, since: None, started: false, done: false }
+    }
+
+    /// Under Reduce Motion it plays as well: nothing in it moves then, it only fades.
+    pub(crate) fn fades(mut self) -> Self {
+        self.fades = true;
+        self
     }
 
     /// From its start at `at`, which may be yet to come: moved before its first frame, it has not
@@ -81,7 +89,7 @@ impl Clock {
         if self.done {
             return None;
         }
-        if calm {
+        if calm && !self.fades {
             self.stop(Why::ReduceMotion);
             return None;
         }
@@ -280,6 +288,14 @@ mod tests {
         assert_eq!(phases(), [(Phase::GaveUp, calm)], "said once");
     }
 
+    #[test]
+    fn one_that_only_fades_plays_under_reduce_motion() {
+        let (t, mut clock) = (Instant::now(), clock().fades());
+        clock.begin(t);
+        assert_eq!((clock.step(t + OVER / 2, true), clock.step(t + OVER, true)), (Some(0.5), None));
+        assert_eq!(phases(), [(Phase::Start, None), (Phase::End, None)]);
+    }
+
     /// The files that ask for animation frames themselves, and how often: from before the clock.
     /// Only ever lowered: a new animation plays on `Clock`.
     const OWN_CLOCKS: &[(&str, usize)] = &[
@@ -288,9 +304,7 @@ mod tests {
         ("fly.rs", 1),
         ("ghost.rs", 1),
         ("main.rs", 3),
-        ("notices.rs", 1),
         ("scrollbar.rs", 1),
-        ("seal.rs", 1),
         ("viewer.rs", 2),
     ];
 

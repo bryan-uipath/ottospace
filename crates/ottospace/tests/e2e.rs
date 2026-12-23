@@ -20993,6 +20993,9 @@ fn dones_seal_plays_its_frames_and_stops() {
     assert!(done.as_u64().unwrap() > 2, "{done}");
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(counts(&otto)["seal_frames"], done, "no frames at rest");
+    // By the clock's log: once, to its end; its toast slid in once.
+    assert_eq!(otto.motions("done"), ["start", "end"]);
+    assert_eq!(otto.motions("toast"), ["start", "end"]);
     assert_eq!(task_state(&otto), json!("done"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -21012,6 +21015,7 @@ fn an_undo_stops_dones_seal() {
     let after = counts(&otto);
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(counts(&otto), after, "no frame after the Undo");
+    assert_eq!(otto.motions("done"), ["start", "cut"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21028,6 +21032,8 @@ fn dones_seal_has_no_confetti_with_reduce_motion() {
     otto.wait_for("the seal's frames", |o| (counts(o)["seal_frames"].as_u64()? > 2).then_some(()));
     std::thread::sleep(Duration::from_millis(1000));
     assert_eq!(counts(&otto)["seal_confetti_frames"], 0, "{}", counts(&otto));
+    assert_eq!(otto.motions("done"), ["start", "end"]);
+    assert_eq!(otto.motions("toast"), ["gave_up"]);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
