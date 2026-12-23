@@ -1148,9 +1148,8 @@ impl Calendar {
     pub fn banner(&self, now: u64) -> Option<&Event> {
         let shown = |e: &&Event| {
             let alerted = self.alerts.iter().any(|a| a.id == e.id && !a.done);
-            // In another call, only in the first minutes: a switch between two looks reads as one call.
-            let other = self.in_other_call(e) && now < e.start.saturating_add(ALERT_WINDOW);
-            alerted && stage(e, now) == Stage::Running && (self.in_call != Some(true) || other)
+            // In an earlier call it stays too: only the user, this meeting's call or its end takes it away.
+            alerted && stage(e, now) == Stage::Running && (self.in_call != Some(true) || self.in_other_call(e))
         };
         self.events.iter().rfind(shown)
     }

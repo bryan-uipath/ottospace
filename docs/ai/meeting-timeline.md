@@ -263,7 +263,8 @@ first:
 read failed and none said `InCall`); `Unknown` gives no alert. It is asked every 2 seconds from a minute
 before a meeting until it ends, never otherwise, and not in a test run (`calendar_call` stands in).
 
-Limits: a microphone in use for something else (dictation, a voice memo, a recording app) counts as
+Limits: another app's microphone in use for something else (a voice memo, a recording app; not
+ottospace's own dictation or transcript, since 2026-12-23) counts as
 a call, so the alert is wrongly held back; and a user who joined without computer audio is "in no
 call", so the alert comes. The first is the safe failure for "non-intrusive", the second costs one
 Dismiss.
@@ -277,15 +278,15 @@ whose predecessor ran over alerted nothing, unless that call ended in its first 
 - `CallSeen { in_call, at }`: the core keeps when the call on was first seen (`call_since`),
   forgotten when one is seen off or not known. A call first seen at least `JOINED_EARLY` (10
   minutes) before a start, or before its last minute while another meeting ran (a short one
-  overrunning), is another call: the meeting alerts, and its banner shows in that call for its
-  first 10 minutes. One seen later, or after the start, is taken for this meeting: no alert.
+  overrunning), is another call: the meeting alerts, and its banner shows in that call
+  until it ends (its first 10 minutes only, before 2026-12-23). One seen later, or after the start, is taken for this meeting: no alert.
 - A call that is on is watched (every 2 seconds) until it is seen off, not only near a meeting,
   so `call_since` is of this call: a call that ended unseen and a new one would otherwise read
   as the old one.
 - Once per occurrence, at most twice (start and 2 minutes on), as before: a feed read keeps the
   alerts of an id, and the same call read again changes nothing. A new call ends the alert.
 - Limits: leaving one call and joining the next between two looks (2 seconds) reads as one call,
-  so the joined meeting alerts (one Dismiss; the banner goes after 10 minutes). Joining early
+  so the joined meeting alerts (one Dismiss). Joining early
   while another meeting's slot still runs reads as another call too. A call with no meeting
   before it is first looked at a minute before the start, so it is taken for this meeting.
 

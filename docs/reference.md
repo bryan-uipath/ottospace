@@ -1155,7 +1155,7 @@ the way.
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
   window's bottom right (◷, indigo: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
-  you dismiss it, join, a call starts or the meeting ends; and a system notification with the
+  you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on; and a system notification with the
   alert sound, so you see it when ottospace is behind other windows. Once more 2 minutes later
   if you have not joined; never a third time. Only in a meeting's first 10 minutes: one you
   leave early alerts nothing. `calendar_notify: false` turns alerts off; `calendar_notify_for:
@@ -1163,8 +1163,8 @@ the way.
   meeting, as one with no link is still one you would miss).
 - **In a call** means a microphone is in use by any app (Zoom, Meet in a browser, Teams), as
   macOS's audio system says. ottospace reads no window, title or log for it and asks for no
-  permission. A microphone in use for something else (dictation, a recording) also counts as a
-  call, and then no alert comes, unless it is an earlier call (above). Until
+  permission. ottospace's own microphone (dictation, a transcript) is no call. Another app's in use
+  for something else (a recording) counts as one, and then no alert comes, unless it is an earlier call (above). Until
   it has looked (it looks every 2 seconds from a minute before a meeting, and while a call it saw
   goes on) no alert comes either. Leaving one call and joining the next within 2 seconds reads as
   one call: Dismiss the alert.

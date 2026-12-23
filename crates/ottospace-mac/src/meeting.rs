@@ -102,8 +102,9 @@ const fn code(name: &[u8; 4]) -> u32 {
 /// (`kAudioProcessPropertyIsRunningInput`, macOS 14.2; before it, any input device running,
 /// `kAudioDevicePropertyDeviceIsRunningSomewhere`). Zoom, Meet in a browser and Teams all record.
 /// Nothing of another app is read: no name, window, title or log, and no permission is asked.
-/// A microphone in use for something else (dictation, a recording) counts as a call too. A read
-/// that fails makes the answer `Unknown`, unless another one already says `InCall`.
+/// Another app's microphone in use for something else (a recording) counts as a call too; ottospace's
+/// own (dictation, a transcript) does not. A read that fails makes the answer `Unknown`, unless
+/// another one already says `InCall`.
 pub fn call() -> Call {
     // No process list (before 14.2): the input devices. None of those: no microphone to tell by.
     let (list, flag, unknown) = match objects(b"prs#") {
@@ -115,12 +116,18 @@ pub fn call() -> Call {
             (inputs, b"gone", none)
         }
     };
+    // Ours is left out by its pid, which only a process has.
+    let own = std::process::id();
+    let others = list.into_iter().filter(|id| flag != b"piri" || read_u32(*id, b"ppid") != Some(own));
+    judge(others.map(|id| read_u32(id, flag).map(|on| on != 0)), unknown)
+}
+
+/// Whether a call is on, by what each recorder says (`None`: not read).
+fn judge(recording: impl IntoIterator<Item = Option<bool>>, unknown: bool) -> Call {
     let (mut running, mut failed) = (false, unknown);
-    for id in list {
-        match read_u32(id, flag) {
-            Some(on) => running |= on != 0,
-            None => failed = true,
-        }
+    for on in recording {
+        running |= on == Some(true);
+        failed |= on.is_none();
     }
     match (running, failed) {
         (true, _) => Call::InCall,
@@ -201,6 +208,16 @@ pub fn open_in_browser(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_recorder_is_a_call_and_one_not_read_leaves_it_unknown() {
+        use super::{Call, judge};
+        assert_eq!(judge([], false), Call::NotInCall, "ours alone, left out");
+        assert_eq!(judge([Some(false), Some(true)], false), Call::InCall);
+        assert_eq!(judge([None, Some(true)], true), Call::InCall);
+        assert_eq!(judge([Some(false), None], false), Call::Unknown);
+        assert_eq!(judge([], true), Call::Unknown, "no microphone");
+    }
+
     #[test]
     fn a_named_zone_has_its_summer_and_winter_offsets() {
         // 2026-03-01 to 2026-04-30 UTC: Berlin goes from +1 to +2 on 29 March, 01:00 UTC.
