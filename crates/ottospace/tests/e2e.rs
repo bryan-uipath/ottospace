@@ -17413,10 +17413,6 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
         std::thread::sleep(Duration::from_millis(1100));
         ask(json!({"cmd": "web_wait", "query": words, "timeout_ms": 10000}));
     };
-    fn found(node: &Value, name: &str) -> Option<u64> {
-        let own = node["ref"].as_u64().filter(|_| node["title"] == name);
-        own.or_else(|| node["children"].as_array()?.iter().find_map(|child| found(child, name)))
-    }
     // The first use a script that waits for a frame: a hidden page draws none.
     let first = "await new Promise(done => requestAnimationFrame(() => done('made-up frame')))";
     let ran = ask(json!({"cmd": "web_eval", "expression": first}));
@@ -17437,6 +17433,7 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     let picker = found(&tree, "Made-up file").unwrap();
     ask(json!({"cmd": "web_click", "ref": picker}));
     shows("made-up no file");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["web_file_picks"], 0, "none would have opened");
     let shot = ask(json!({"cmd": "pane_snapshot"}));
     let png = std::fs::read(shot["captured"]["path"].as_str().expect("a path")).unwrap();
     assert!(png.starts_with(b"\x89PNG"), "a PNG");
@@ -17661,10 +17658,6 @@ fn a_web_page_opens_a_file_picker_only_on_show_in_chromium() {
         assert_eq!(done["ok"], true, "{args}: {done}");
         done
     };
-    fn found(node: &Value, name: &str) -> Option<u64> {
-        let own = node["ref"].as_u64().filter(|_| node["title"] == name);
-        own.or_else(|| node["children"].as_array()?.iter().find_map(|child| found(child, name)))
-    }
     ask(json!({"cmd": "pane_record_start"}));
     let tree = || ask(json!({"cmd": "app_read"}))["captured"]["tree"].clone();
     let told = |tree: &Value| tree.to_string().matches("made-up no file").count();
@@ -23713,6 +23706,12 @@ fn agent_mode_lets_any_tasks_agent_read_a_web_page() {
     says(act(json!({"cmd": "web_type", "pane": page, "ref": 3, "text": "x", "pass": second})), "no page open");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The `ref` of the node called `name` in a page's tree.
+fn found(node: &Value, name: &str) -> Option<u64> {
+    let own = node["ref"].as_u64().filter(|_| node["title"] == name);
+    own.or_else(|| node["children"].as_array()?.iter().find_map(|child| found(child, name)))
 }
 
 /// A page served on 127.0.0.1, the same `body` for every path; each path asked, kept.
