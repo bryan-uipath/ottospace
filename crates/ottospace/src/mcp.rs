@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const TOOLS: [Tool; 49] = [
     Tool {
         name: "city_focus",
-        about: "Frame a city after Allow local tour.",
+        about: "Frame a city, once the user agrees.",
         cmd: Some("city_focus"),
         args: &[
             PANE,

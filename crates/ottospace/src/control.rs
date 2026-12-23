@@ -584,6 +584,17 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the side rail's pointer (`at`, global, at `now` ms), or its drop at
+    /// a point (`drop`), over `displays_set`'s made-up displays. Refused outside a test run: only
+    /// the user's own hand calls or moves the rail.
+    SideRail {
+        #[serde(default)]
+        at: Option<[f64; 2]>,
+        #[serde(default)]
+        now: u64,
+        #[serde(default)]
+        drop: Option<[f64; 2]>,
+    },
     /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
     /// in front. Refused outside a test run: only the user brings ottospace back.
     Unhide,
@@ -1268,7 +1279,7 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would make up displays that are not there.
+/// `displays_set`: it would make up displays that are not there. `side_rail`: it would move ottospace's window.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -1362,6 +1373,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
         Request::UiGallery { .. } => Some("ui_gallery is for tests (OTTOSPACE_E2E): it covers the user's workspace"),
+        Request::SideRail { .. } => {
+            Some("side_rail is for tests (OTTOSPACE_E2E): only the user's own hand calls or moves the rail")
+        }
         Request::DisplaysSet { .. } => {
             Some("displays_set is for tests (OTTOSPACE_E2E): ottospace reads the displays itself")
         }

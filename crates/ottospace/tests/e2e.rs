@@ -19159,6 +19159,60 @@ fn kill_renderers(otto: &Otto) {
     Command::new("kill").arg("-9").args(&renderers).status().unwrap();
 }
 
+/// Chromium did not start (`OTTOSPACE_E2E_WEB=fails`): a conversation says so, never the native
+/// transcript; its composer stays, native. The user's Relaunch quits, a client's click does not.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (mut otto, root, record) = chat_replied("chromium-off", false, &fixtures, "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
+    assert_eq!(state(&otto)["counts"]["native_chats"], 0, "the native transcript drawn");
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("g o enter");
+    otto.wait_for("the message sent", |_| {
+        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        stdin.contains("\"go\"").then_some(())
+    });
+    otto.click(at(relaunch, 0.5, 0.5), 1);
+    assert!(state(&otto)["state"]["confirm"].is_null(), "a client's click asks for no quit");
+    otto.user_click(at(otto.control("chromium-relaunch"), 0.5, 0.5));
+    if !state(&otto)["state"]["confirm"].is_null() {
+        otto.user_key("enter");
+    }
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(relaunches(&root), "the quit is a Relaunch");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Whether the quit in the event log of `root`'s home opens the app again.
+fn relaunches(root: &Path) -> bool {
+    let log = std::fs::read_to_string(root.join("home/log")).expect("the event log");
+    let mut lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    lines.find(|line| line["ev"] == "quit").expect("a quit")["relaunch"] == true
+}
+
+/// A Relaunch still asking (its agent is live) when a signal quits the app opens nothing again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_relaunch_not_agreed_to_is_forgotten() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (mut otto, root, _) = chat_replied("relaunch-dropped", false, &fixtures, "", &extra);
+    let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
+    otto.user_click(at(relaunch, 0.5, 0.5));
+    let asks = |o: &Otto| (!o.call(json!({"cmd": "state"}))["state"]["confirm"].is_null()).then_some(());
+    otto.wait_for("the question", asks);
+    unsafe { libc::kill(otto.child.id() as i32, libc::SIGTERM) };
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(!relaunches(&root), "a Relaunch not agreed to");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A crash of the drawer's page (its renderer killed) says "This page crashed" with the error and
 /// Reload; the user's Reload opens it again, and the log says why. A client's click reloads nothing.
 #[test]
@@ -22712,6 +22766,60 @@ fn a_tasks_agent_runs_a_command_in_a_terminal_it_opened() {
     otto.call(json!({"cmd": "terminal_type", "pane": users, "text": "echo yes-$((6*7))\n", "pass": pass}));
     otto.call(json!({"cmd": "wait", "pane": users, "pattern": "^yes-42$", "timeout_ms": 40000, "pass": pass}));
     drop(otto);
+}
+
+/// The side rail on the display ottospace is not on: out as the pointer rests at its far edge, its
+/// buttons the user's, and a drop on ottospace's display swaps the two.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
+    let otto = Otto::launch_with("side-rail", &[("OTTOSPACE_FEATURES", "side_rail"), ("OTTOSPACE_REDUCE_MOTION", "1")]);
+    let displays = |main: &str| {
+        let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+        let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+        json!({"cmd": "displays_set", "displays": [built_in, right], "main": main})
+    };
+    let rail = |s: &Value| {
+        let rail = &s["side_rail"];
+        (rail["display"].clone(), rail["side"].clone(), rail["out"].clone(), rail["pinned"].clone())
+    };
+    let is =
+        |display: u64, side: &str, out: bool, pinned: bool| (json!(display), json!(side), json!(out), json!(pinned));
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let one = otto.call(json!({"cmd": "displays_set", "displays": [
+        {"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}], "main": "built-in"}));
+    assert!(one["side_rail"].is_null(), "one display: no rail: {}", one["side_rail"]);
+    assert_eq!(rail(&otto.call(displays("built-in"))), is(1, "right", false, false));
+    // Resting at the far edge brings it out.
+    let at = |x: f64, now: u64| otto.call(json!({"cmd": "side_rail", "at": [x, 500.0], "now": now}));
+    assert_eq!(rail(&at(3519.0, 1000)), is(1, "right", false, false));
+    assert_eq!(rail(&at(3519.0, 1200)), is(1, "right", true, false));
+    // Pinned, it stays with the pointer gone.
+    press("side-rail:pin");
+    otto.wait_for("the rail pinned", |o| {
+        (rail(&o.call(json!({"cmd": "state"}))) == is(1, "right", true, true)).then_some(())
+    });
+    at(2000.0, 2000);
+    assert_eq!(rail(&at(2000.0, 9000)), is(1, "right", true, true));
+    // New task opens its box on that display.
+    press("side-rail:new-task");
+    let beside = otto.wait_for("the box on the rail's display", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["side_rail"]["boxed"] == true && !s["compose_rects"].is_null()).then_some(s)
+    });
+    assert_eq!(beside["compose_centred"], false, "not over the panes");
+    otto.user_key("f i x");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["compose"], "fix");
+    otto.user_key("escape");
+    otto.wait_for("the box closed", |o| (o.call(json!({"cmd": "state"}))["side_rail"]["boxed"] == false).then_some(()));
+    // Dropped on ottospace's display: ottospace would move (a test run's does not), and the rail
+    // follows once it is there, at that display's far edge.
+    let dropped = otto.call(json!({"cmd": "side_rail", "drop": [500.0, 500.0]}));
+    assert_eq!((rail(&dropped), &dropped["counts"]["main_moves"]), (is(1, "right", true, true), &json!(1)));
+    assert_eq!(rail(&otto.call(displays("right"))), is(0, "left", true, true));
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
@@ -30030,13 +30138,21 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     otto.call(json!({"cmd": "type", "pane": 1, "text": "cd ..\r"}));
     otto.wait_for("back at the root", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
     let visit = r#"{"cmd":"city_focus","pane":2,"path":"src","trail":"src/f1.rs\nsrc/f2.rs"}"#;
+    // Nothing asks for a tour until an agent does: then an offer, which its Show plays.
+    assert_eq!((otto.control_opt("city:tour:2"), otto.control_opt("city:tour-show:2")), (None, None));
     assert_eq!(otto.raw(visit)["ok"], false);
-    otto.user_click(at(otto.control("city:tour:2"), 0.5, 0.5));
-    assert_eq!(otto.raw(visit)["ok"], true);
+    otto.wait_for("the offer", |o| o.control_opt("city:tour-show:2"));
+    otto.user_click(at(otto.control("city:tour-show:2"), 0.5, 0.5));
     otto.wait_for("tour frames src", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z < 0.95));
+    assert_eq!(otto.raw(visit)["ok"], true);
     otto.user_click(at(otto.control("city:tour:2"), 0.5, 0.5));
-    assert_eq!(otto.raw(visit)["ok"], false);
     otto.wait_for("the tour restores the view", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
+    // Not now: the offer goes, and no other comes.
+    assert_eq!(otto.raw(visit)["ok"], false);
+    otto.wait_for("the offer again", |o| o.control_opt("city:tour-no:2"));
+    otto.user_click(at(otto.control("city:tour-no:2"), 0.5, 0.5));
+    assert_eq!(otto.raw(visit)["ok"], false);
+    otto.wait_for("no offer", |o| Some(()).filter(|_| o.control_opt("city:tour-no:2").is_none()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
