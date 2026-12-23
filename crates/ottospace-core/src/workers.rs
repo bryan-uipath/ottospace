@@ -461,13 +461,20 @@ impl Worker {
     }
 }
 
+/// Why `worker` does not run `runner`. None: it does.
+pub(crate) fn unrun(worker: &Worker, runner: RunnerId) -> Option<String> {
+    // A runner the worker cannot confine is refused, whatever its `Hello` claims.
+    if runner.spec().confined.is_none() {
+        return Some(format!("does not run {}", runner.name()));
+    }
+    (!worker.runners.contains(&runner)).then(|| format!("has no {}", runner.name()))
+}
+
 /// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
-        // A runner the worker cannot confine is refused, whatever its `Hello` claims.
-        _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
-        _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
+        _ if unrun(worker, runner).is_some() => unrun(worker, runner),
         None => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
