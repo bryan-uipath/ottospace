@@ -443,9 +443,8 @@ impl Workspace {
         if matches!(kind, "chat-draft" | "chat-setting") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
-            let action = act.zip(id).and_then(|(act, id)| ottospace_core::chat_page::RowAct::action(act, id));
-            if let Some(action) = action {
-                self.dispatch(action, self.input, window, cx);
+            if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
+                self.dispatch(act.action(id), self.input, window, cx);
             }
             return true;
         }
@@ -1272,11 +1271,15 @@ impl Workspace {
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let at = self.drawer.body.clone();
         let record = canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().size_full();
+        // Whatever else it shows, what waits for the user is docked under it; `chat_body` docks its own.
+        let dock = self.asks_dock(subject, cx);
+        let docked =
+            |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
         // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
-                return div().relative().flex_1().child(record).child(view).into_any_element();
+                return docked(div().relative().flex_1().min_h_0().child(record).child(view));
             }
         }
         // Drawn natively, or watched read-only: the transcript.
@@ -1301,7 +1304,7 @@ impl Workspace {
                 }
                 .into(),
             );
-            return div().relative().flex_1().child(record).child(wait).into_any_element();
+            return docked(div().relative().flex_1().min_h_0().child(record).child(wait));
         }
         let Some(agent) = self.drawer.agents.get(subject) else {
             // The note, if there is one, is the line under the header (`render_talk`): once.
@@ -1323,7 +1326,7 @@ impl Workspace {
                     .child(div().pt_1().flex().children(self.start_button(cx)).children(again))
                     .children(line.map(|line| div().pt_2().text_color(rgb(theme::TEXT)).child(line)))
             });
-            return div().relative().flex_1().child(record).children(why).into_any_element();
+            return docked(div().relative().flex_1().min_h_0().child(record).children(why));
         };
         let (screen, cell) = (agent.terminal.screen(), self.cell);
         let keys = self.model.mode() == Mode::Talk;
@@ -1344,7 +1347,7 @@ impl Workspace {
                 .child("The agent ended.")
                 .children(self.start_button(cx))
         });
-        div()
+        let terminal = div()
             .flex_1()
             .min_h_0()
             .flex()
@@ -1362,8 +1365,8 @@ impl Workspace {
                     }
                 }
             })))
-            .children(ended)
-            .into_any_element()
+            .children(ended);
+        docked(terminal)
     }
 
     /// `subject`'s conversation pane lets the city behind its tab show (`city_behind`).

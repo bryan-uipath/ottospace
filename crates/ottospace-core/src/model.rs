@@ -2701,7 +2701,7 @@ pub enum Action {
     /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
-        choice: crate::drafts::Choice,
+        act: crate::chat_page::RowAct,
     },
     /// ⌘⇧\: every tab of the space on show as a tile (`zoom_out`); zoomed out, back to the tab it
     /// opened on. Only the user's.
@@ -18032,7 +18032,7 @@ mod tests {
                 title: None,
                 at: 0,
             },
-            Action::SessionSendDecide { draft: 1, choice: crate::drafts::Choice::Send },
+            Action::SessionSendDecide { draft: 1, act: crate::chat_page::RowAct::Send },
             Action::ZoomOut,
             Action::ZoomMove { dir: Dir::Right },
             Action::ZoomEnter { tab: None },

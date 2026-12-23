@@ -114,11 +114,9 @@ impl Model {
                 self.waiting.push(Waiting { task, ticket, since: self.now });
             }
         }
-        let drafts = self.drafts_pending().into_iter();
-        // One that can only be declined now waits for its recipient, not for the user.
-        let mut asks: Vec<TaskId> =
-            drafts.filter(|d| self.draft_asks(d).is_some_and(|a| a.act.is_some())).map(|d| d.from).collect();
+        let mut asks: Vec<TaskId> = self.drafts_pending().iter().map(|d| d.from).collect();
         asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
+        asks.retain(|task| self.foot_asks(*task));
         for task in &mut self.tasks.list {
             task.asks = asks.contains(&task.id);
         }

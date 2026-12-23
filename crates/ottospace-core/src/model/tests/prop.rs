@@ -2768,9 +2768,9 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let waiting = g.m.drafts_pending().first().map(|d| d.id).filter(|_| !g.rng.one_in(4));
-        let choice =
-            g.rng.pick(&[crate::drafts::Choice::Send, crate::drafts::Choice::Decline, crate::drafts::Choice::Copy]);
-        Action::SessionSendDecide { draft: waiting.unwrap_or(1), choice }
+        use crate::chat_page::RowAct;
+        let act = g.rng.pick(&[RowAct::Send, RowAct::Decline, RowAct::Copy, RowAct::Set]);
+        Action::SessionSendDecide { draft: waiting.unwrap_or(1), act }
     },
     // Zoom-out: open or back, the selection, into a tile (else a stray tab).
     |_| Action::ZoomOut,
@@ -3988,7 +3988,11 @@ fn check_needs(m: &Model) -> Result<(), String> {
         ensure!(front == Some(w.ticket), "card {w:?} queued, {front:?} in front");
     }
     let foot = |id: TaskId| crate::chat_page::foot_rows(m, &Subject::Task(id));
-    let acts = |id: TaskId| foot(id).iter().any(|row| row.asks.as_ref().is_some_and(|asks| asks.act.is_some()));
+    // A sub-agent's view draws none: it asks still.
+    let acts = |id: TaskId| match m.foot_drawn(&Subject::Task(id)) {
+        true => foot(id).iter().any(|row| row.asks.ready),
+        false => m.foot_asks(id),
+    };
     for task in &m.tasks.list {
         ensure!(task.asks == acts(task.id), "task {} asks: {}, its foot {:?}", task.id, task.asks, foot(task.id));
         let needs = task.asks && task.undone() && task.snoozed_until().is_none() && task.group().is_some();
@@ -8341,7 +8345,7 @@ impl Run {
                 | Effect::AgentSetModel { task, .. } => {
                     let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
                     // Or Send on an agent's message to it, in its sender's conversation.
-                    let decided = matches!(&action, Action::SessionSendDecide { draft, choice: crate::drafts::Choice::Send }
+                    let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
                         if drafts_before.iter().find(|d| d.id == *draft).is_some_and(|d| d.given.to == *task));
                     // Or a device's answer to its card: the user's, on another screen.
                     // Or a device's message to its agent: sent now, or the next queued once it is idle.
@@ -9740,6 +9744,13 @@ fn code(sent: &Envelope) -> String {
         let image = image.unwrap_or_else(|| "None".into());
         return format!(
             "Action::CommentPictured {{ chat: {chat}, image: {image} }}.sent_by(Origin::{:?})",
+            sent.origin
+        );
+    }
+    if let Action::SessionSendDecide { draft, act } = &sent.action {
+        let act = format!("crate::chat_page::RowAct::{act:?}");
+        return format!(
+            "Action::SessionSendDecide {{ draft: {draft}, act: {act} }}.sent_by(Origin::{:?})",
             sent.origin
         );
     }

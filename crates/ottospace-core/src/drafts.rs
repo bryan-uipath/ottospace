@@ -66,14 +66,6 @@ impl Status {
     }
 }
 
-/// What the user does with the draft on show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice {
-    Send,
-    Decline,
-    Copy,
-}
-
 /// What an agent gives: to whom, its words, and why the recipient needs them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Given {

@@ -1028,7 +1028,7 @@ pub enum Request {
     /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
     /// Refused: no live task pass (nowhere to ask), a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
-    /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
+    /// the file would not take, six an hour.
     SettingsPropose {
         key: String,
         value: serde_json::Value,

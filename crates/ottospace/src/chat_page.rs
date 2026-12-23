@@ -102,6 +102,8 @@ pub(crate) struct Sent {
     card: String,
     /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
     pre: String,
+    /// What waits for the user, its JSON as sent (`FootRow`).
+    asks: String,
     view: Option<View>,
     /// Each reply's links, in the order its page lists them, as of each of the last pushes (by
     /// revision): a click reads the ones the page drew, though the reply grew since.
@@ -963,13 +965,12 @@ impl Workspace {
                 (message.who, message.colour, message.status).hash(&mut hasher);
             }
             // A call's row says how what it leads to stands.
-            self.model.call_link(item, None).hash(&mut hasher);
+            self.model.call_link(subject, item, None).hash(&mut hasher);
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
-        for row in chat_page::foot_rows(&self.model, subject) {
-            (row.id, row.who, row.colour, row.asks).hash(&mut hasher);
-        }
+        // One that waits is docked, not a row (`held_at_foot`).
+        chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
         let turn = t.turn.as_ref().map(|turn| (turn.since, turn.tool.clone(), turn.tokens));
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
@@ -1072,7 +1073,7 @@ impl Workspace {
                 let proofs = subject.task().map(|task| chat_page::proof_rows(&self.model, task, transcript));
                 // Each call whose row leads somewhere.
                 let row = |item: &ottospace_core::transcript::Item| {
-                    Some((item.id, self.model.call_link(item, repo.as_deref())?))
+                    Some((item.id, self.model.call_link(subject, item, repo.as_deref())?))
                 };
                 let links: Vec<_> = transcript.items().filter_map(row).collect();
                 for row in &mut rows {
@@ -1087,18 +1088,19 @@ impl Workspace {
                         call.link = links.iter().find(|(id, _)| *id == call.id).map(|(_, row)| row.clone());
                     }
                 }
-                // What waits for the user is at the foot alone.
-                if chat.is_none_or(|chat| chat.drilled().is_none()) {
-                    let held =
-                        |item: &&ottospace_core::transcript::Item| chat_page::held_at_foot(&self.model, subject, item);
-                    let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
-                    rows.retain(|row| !held.contains(&row_id(row)));
-                    rows.extend(chat_page::foot_rows(&self.model, subject).into_iter().map(Row::Message));
-                }
+                // What waits for the user is docked over the composer alone.
+                let held =
+                    |item: &&ottospace_core::transcript::Item| chat_page::held_at_foot(&self.model, subject, item);
+                let held: Vec<u64> = transcript.items().filter(held).map(|item| item.id).collect();
+                rows.retain(|row| !held.contains(&row_id(row)));
                 rows
             }
         };
         let mut view = chat_page::around(transcript, &seen, rows);
+        // Where the app draws the composer, it docks them too (`asks_dock`).
+        if !talk || self.chat_page_foots(subject) {
+            view.asks = chat_page::foot_rows(&self.model, subject);
+        }
         view.foot = foot;
         view.head = head;
         view.card = card;
@@ -1113,6 +1115,7 @@ impl Workspace {
             sent.head.clear();
             sent.card.clear();
             sent.pre.clear();
+            sent.asks.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
         }
@@ -1193,6 +1196,12 @@ impl Workspace {
         if sent.pre != pre_text {
             patch["pre"] = pre_json;
             sent.pre = pre_text;
+        }
+        let asks_json = serde_json::to_value(&view.asks).unwrap_or(Value::Null);
+        let asks_text = asks_json.to_string();
+        if sent.asks != asks_text {
+            patch["asks"] = asks_json;
+            sent.asks = asks_text;
         }
         if sent.card != card_text {
             patch["card"] = card_json;
@@ -1912,9 +1921,7 @@ impl Workspace {
             // Ask's card's alone (`ask_slip`): a conversation's page draws none.
             Ask::Slip { .. } => {}
             Ask::RowAsk { id, act } => {
-                if let Some(action) = chat_page::RowAct::action(act.name(), id) {
-                    self.dispatch(action, self.input, window, cx);
-                }
+                self.dispatch(act.action(id), self.input, window, cx);
             }
             Ask::Dispatch { ask, act } => {
                 let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));

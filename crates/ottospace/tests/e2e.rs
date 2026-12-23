@@ -31478,6 +31478,44 @@ fn a_proposed_setting_is_written_only_by_the_users_click_in_its_conversation() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What waits for the user is docked outside the scroll: its buttons stay put as the transcript is
+/// read back, and in Terminal view they are under the terminal, which ends above them.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn what_waits_for_the_user_is_docked_while_scrolled_up_and_in_terminal_view() {
+    let long: String = (0..80).map(|n| format!("Made-up line {n}.\n\n")).collect();
+    let (root, _, otto, pass) = two_agents("asks-docked", &[("turn1.jsonl", said(&long))]);
+    let line = json!({"cmd": "settings_propose", "key": "tasks_view", "value": "project", "why": "w", "pass": pass});
+    let pending = otto.raw(&line.to_string());
+    let button = format!("chat-setting:1:{}:set", pending["revision"]);
+    let set = otto.wait_for("its Set it", |o| o.control_opt(&button));
+    let away = |reply: &Value| reply["drawer"]["native"]["chats"]["1"]["away"].clone();
+    let body = rect(&otto.drawn()["drawer"]["body"]);
+    let (x, y) = (body[0] + body[2] / 2., body[1] + body[3] / 4.);
+    let up = json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": 400, "precise": true, "as": "user"});
+    let scrolled = otto.call(up);
+    assert_eq!(away(&scrolled), true, "scrolled up");
+    let still = otto.control(&button);
+    assert!((still[1] - set[1]).abs() < 1., "it moved: {set:?} {still:?}");
+
+    otto.user_click(at(otto.control("talk:view-terminal"), 0.5, 0.5));
+    let set = otto.wait_for("its Set it under the terminal", |o| {
+        let reply = o.drawn();
+        let terminal = reply["drawer"]["agents"]["1"].is_object();
+        o.control_opt(&button).filter(|_| terminal)
+    });
+    let grid = rect(&otto.drawn()["drawer"]["body"]);
+    assert!(grid[1] + grid[3] <= set[1], "over the terminal: {grid:?} {set:?}");
+    otto.user_click(at(set, 0.5, 0.5));
+    otto.wait_for("it written", |_| {
+        let file = std::fs::read_to_string(root.join("home/settings.json")).ok()?;
+        (serde_json::from_str::<Value>(&file).ok()?["tasks_view"] == "project").then_some(())
+    });
+    otto.wait_for("its row gone", |o| o.control_opt("chat-asks:1").is_none().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Dictation's fixture: a guess, then the words settled, as the mic would give them.
 const DICTATE_FIXTURE: &str =
     "{\"after_ms\":50,\"volatile\":\"made-up\"}\n{\"after_ms\":50,\"settled\":\"made-up words\"}\n";

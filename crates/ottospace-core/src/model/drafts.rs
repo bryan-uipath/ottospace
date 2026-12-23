@@ -5,7 +5,7 @@
 
 use super::{Action, Effect, Model};
 use crate::chat_page::{RowAct, RowAsks};
-use crate::drafts::{Choice, Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
+use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
 use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
@@ -167,16 +167,34 @@ impl Model {
             id: draft.id,
             why: crate::transcript::clean(&draft.given.why),
             advice: self.draft_advice(draft, way),
-            act: way.ok().map(|way| if way == Way::Copy { RowAct::Copy } else { RowAct::Send }),
+            act: if way == Ok(Way::Copy) { RowAct::Copy } else { RowAct::Send },
+            ready: way.is_ok(),
             refuse: RowAct::Decline,
         })
     }
 
-    /// The conversation shown is task `task`'s, whole (no sub-agent's view): its foot rows are on show.
+    /// `subject`'s conversation draws its foot rows (`chat_page::foot_rows`): everywhere but in a
+    /// sub-agent's view, which Terminal view never shows.
+    pub(crate) fn foot_drawn(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_none_or(|chat| {
+            chat.drilled().is_none()
+                || (!chat.transcript.watched && self.talk_view(subject) == crate::transcript::View::Terminal)
+        })
+    }
+
+    /// The conversation shown is task `task`'s, its foot rows drawn: not under the editor.
     pub(crate) fn foot_on_show(&self, task: TaskId) -> bool {
         let of = Subject::Task(task);
         self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of)
-            && self.chat(&of).is_some_and(|chat| chat.drilled().is_none())
+            && self.foot_drawn(&of)
+            && !self.editor_shown()
+    }
+
+    /// Task `task` has a message or a setting the user can answer now. One that can only be
+    /// declined waits for its recipient, not for the user.
+    pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
+        self.setting_asks.of(task).is_some()
+            || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
     }
 
     /// Draft `id`'s question on its row, while its sender's conversation shows it: never under a
@@ -252,12 +270,7 @@ impl Model {
                 }
             }
             // Only a draft whose row is on show, and only while it waits.
-            Action::SessionSendDecide { draft: id, choice } => {
-                let act = match choice {
-                    Choice::Send => RowAct::Send,
-                    Choice::Copy => RowAct::Copy,
-                    Choice::Decline => RowAct::Decline,
-                };
+            Action::SessionSendDecide { draft: id, act } => {
                 if !self.draft_row(id).is_some_and(|asks| asks.offers(act)) {
                     return;
                 }
@@ -266,13 +279,13 @@ impl Model {
                 };
                 // Asked again now: its agent may have ended or started, its queue filled. A click that no
                 // longer fits does nothing; the row says what does.
-                match (choice, self.draft_way(&draft)) {
-                    (Choice::Decline, _) => self.draft_set(Some(id), Status::Declined, effects),
-                    (Choice::Copy, Ok(Way::Copy)) => {
+                match (act, self.draft_way(&draft)) {
+                    (RowAct::Decline, _) => self.draft_set(Some(id), Status::Declined, effects),
+                    (RowAct::Copy, Ok(Way::Copy)) => {
                         effects.push(Effect::CopyText { text: draft.message() });
                         self.draft_set(Some(id), Status::Copied, effects);
                     }
-                    (Choice::Send, Ok(Way::Now | Way::Queue | Way::Held)) => {
+                    (RowAct::Send, Ok(Way::Now | Way::Queue | Way::Held)) => {
                         let to = &draft.given.to;
                         let queued = self.queued(draft.message(), Vec::new());
                         if let Some(queue) = self.queue_mut(to) {
@@ -388,22 +401,22 @@ mod tests {
     }
 
     /// The user's act on draft `id`'s row, its sender's conversation on show.
-    fn answer(m: &mut Model, id: u64, choice: Choice) -> Vec<Effect> {
+    fn answer(m: &mut Model, id: u64, act: RowAct) -> Vec<Effect> {
         let from = m.message_draft(id).unwrap().from;
         m.update(Action::TaskTalk { id: from });
-        m.update(Action::SessionSendDecide { draft: id, choice })
+        m.update(Action::SessionSendDecide { draft: id, act })
     }
 
     /// The drafts the user may send or copy now, oldest first.
     fn ready(m: &Model) -> Vec<u64> {
-        let asked = |d: &&Draft| m.draft_asks(d).is_some_and(|asks| asks.act.is_some());
+        let asked = |d: &&Draft| m.draft_asks(d).is_some_and(|asks| asks.ready);
         m.drafts_pending().into_iter().filter(asked).map(|d| d.id).collect()
     }
 
     /// The user's Send on the oldest that may go.
     fn send(m: &mut Model) -> Vec<Effect> {
         let id = ready(m)[0];
-        answer(m, id, Choice::Send)
+        answer(m, id, RowAct::Send)
     }
 
     fn status(m: &Model, id: u64) -> Option<Status> {
@@ -419,12 +432,12 @@ mod tests {
         m.update(Action::TaskTalk { id: a });
         let (tab, talk) = (m.active, m.talk.clone());
         for origin in [Origin::Socket, Origin::System] {
-            for choice in [Choice::Send, Choice::Decline, Choice::Copy] {
-                assert!(m.update(Action::SessionSendDecide { draft: 1, choice }.sent_by(origin)).is_empty());
+            for act in [RowAct::Send, RowAct::Decline, RowAct::Copy] {
+                assert!(m.update(Action::SessionSendDecide { draft: 1, act }.sent_by(origin)).is_empty());
             }
         }
         assert_eq!(status(&m, 1), Some(Status::Pending));
-        let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, choice: Choice::Send }));
+        let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, act: RowAct::Send }));
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, Subject::Task(b));
         assert!(sent[0].1.starts_with(&format!("The agent of task {a} sent you")), "{}", sent[0].1);
@@ -448,7 +461,7 @@ mod tests {
         m.chat_mut(&Subject::Task(a)).unwrap().drilled = Some("s1".into());
         m.update(m.next_needs_you());
         assert!(m.foot_on_show(a) && m.chat(&Subject::Task(a)).unwrap().drilled.is_none());
-        answer(&mut m, 1, Choice::Decline);
+        answer(&mut m, 1, RowAct::Decline);
         assert_eq!((status(&m, 1), group(&m)), (Some(Status::Declined), Some(crate::tasks::Group::Running)));
         let full = m.queued("y".repeat(crate::model::chat::MAX_QUEUE), Vec::new());
         m.queue_mut(&Subject::Task(b)).unwrap().push(full);
@@ -507,7 +520,7 @@ mod tests {
         events(&mut m, b, Event::TurnStarted);
         let full = m.queued("y".repeat(crate::model::chat::MAX_QUEUE), Vec::new());
         m.queue_mut(&Subject::Task(b)).unwrap().push(full);
-        let effects = answer(&mut m, 1, Choice::Send);
+        let effects = answer(&mut m, 1, RowAct::Send);
         assert!(effects.iter().all(|e| !matches!(e, Effect::AgentSend { .. } | Effect::Notice { .. })));
         assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Pending), vec![None]));
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Err(FULL));
@@ -528,16 +541,16 @@ mod tests {
         m.chat_mut(&Subject::Task(b)).unwrap().transcript.live = false;
         draft(&mut m, a, b, "x");
         assert_eq!(m.draft_way(m.message_draft(1).unwrap()), Ok(Way::Copy));
-        assert!(answer(&mut m, 1, Choice::Send).iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
+        assert!(answer(&mut m, 1, RowAct::Send).iter().all(|e| !matches!(e, Effect::AgentSend { .. })));
         assert_eq!((status(&m, 1), queue(&m, b)), (Some(Status::Pending), vec![]));
-        let effects = answer(&mut m, 1, Choice::Copy);
+        let effects = answer(&mut m, 1, RowAct::Copy);
         assert!(copies(&effects)[0].starts_with(&format!("The agent of task {a} sent you")), "{effects:?}");
         assert!(sends(&effects).is_empty() && queue(&m, b).is_empty());
         assert_eq!(status(&m, 1), Some(Status::Copied));
         // Its agent runs here again: its row has no Copy.
         m.chat_mut(&Subject::Task(b)).unwrap().transcript.live = true;
         draft(&mut m, a, b, "y");
-        assert!(copies(&answer(&mut m, 2, Choice::Copy)).is_empty());
+        assert!(copies(&answer(&mut m, 2, RowAct::Copy)).is_empty());
         assert_eq!(status(&m, 2), Some(Status::Pending));
     }
 
@@ -562,8 +575,8 @@ mod tests {
         let draft = m.message_draft(1).unwrap();
         assert_eq!((m.draft_way(draft), draft.title.as_deref()), (Ok(Way::Copy), Some("fix the build")));
         assert_eq!(draft.seen()["to"], serde_json::json!({"runner": "claude", "session": "s-c"}));
-        assert!(sends(&answer(&mut m, 1, Choice::Send)).is_empty());
-        assert_eq!(copies(&answer(&mut m, 1, Choice::Copy)).len(), 1);
+        assert!(sends(&answer(&mut m, 1, RowAct::Send)).is_empty());
+        assert_eq!(copies(&answer(&mut m, 1, RowAct::Copy)).len(), 1);
         assert_eq!(status(&m, 1), Some(Status::Copied));
     }
 
@@ -642,7 +655,7 @@ mod tests {
         let said = m.message_draft(1).unwrap().message();
         m.tasks.list[0].title = "another name".into();
         assert_eq!((m.message_draft(1).unwrap().message(), ready(&m)), (said, vec![1, 2]));
-        answer(&mut m, 1, Choice::Decline);
+        answer(&mut m, 1, RowAct::Decline);
         assert_eq!(ready(&m), [2, 3]);
     }
 
@@ -704,7 +717,7 @@ mod tests {
         for _ in 0..25 {
             draft(&mut m, a, b, "x");
             let id = ready(&m)[0];
-            answer(&mut m, id, Choice::Decline);
+            answer(&mut m, id, RowAct::Decline);
         }
         let mut effects = Vec::new();
         m.queue_send_all(&Subject::Task(b), false, &mut effects);
@@ -758,8 +771,8 @@ mod tests {
             Some(crate::sessions::Link { runner: "claude".into(), id: "s-c".into(), state: None });
         m.settle_drafts(&mut Vec::new());
         assert_eq!(m.message_draft(1).unwrap().given.to, Subject::Task(b));
-        assert!(copies(&answer(&mut m, 1, Choice::Copy)).is_empty());
-        assert_eq!(sends(&answer(&mut m, 1, Choice::Send))[0].0, Subject::Task(b));
+        assert!(copies(&answer(&mut m, 1, RowAct::Copy)).is_empty());
+        assert_eq!(sends(&answer(&mut m, 1, RowAct::Send))[0].0, Subject::Task(b));
     }
 
     /// A session an open task's agent ran before its link moved on, or says it is with no link yet,
@@ -814,7 +827,7 @@ mod tests {
         for _ in 0..25 {
             draft(&mut m, a, b, "x");
             let id = ready(&m)[0];
-            answer(&mut m, id, Choice::Decline);
+            answer(&mut m, id, RowAct::Decline);
         }
         draft(&mut m, a, b, "no reply");
         draft(&mut m, b, a, "a reply");
@@ -929,20 +942,19 @@ mod tests {
             events(&mut m, a, start);
             events(&mut m, a, Event::ToolEnd { id: call.into(), failed: false, output: Some(reply) });
         }
-        let asks = |m: &Model| {
-            foot_rows(m, &of).into_iter().filter_map(|row| row.asks).map(|a| (a.id, a.act)).collect::<Vec<_>>()
-        };
+        let asks =
+            |m: &Model| foot_rows(m, &of).into_iter().map(|row| (row.asks.id, row.asks.ready)).collect::<Vec<_>>();
         let held = |m: &Model| m.chat(&of).unwrap().transcript.items().filter(|i| held_at_foot(m, &of, i)).count();
-        let decide = |draft, choice| Action::SessionSendDecide { draft, choice };
-        assert_eq!((asks(&m), held(&m)), (vec![(1, Some(RowAct::Send)), (2, None)], 2), "in the order written");
+        let decide = |draft, act| Action::SessionSendDecide { draft, act };
+        assert_eq!((asks(&m), held(&m)), (vec![(1, true), (2, false)], 2), "in the order written");
         // Nor by a click that was on its way.
-        assert!(sends(&m.update(decide(2, Choice::Send))).is_empty());
+        assert!(sends(&m.update(decide(2, RowAct::Send))).is_empty());
         assert_eq!(status(&m, 2), Some(Status::Pending));
         // Another conversation shown, or a client's: nothing.
         m.talk = Some(crate::talk::Talk { task: Subject::Task(b), ..m.talk.clone().unwrap() });
-        assert!(sends(&m.update(decide(1, Choice::Send))).is_empty());
+        assert!(sends(&m.update(decide(1, RowAct::Send))).is_empty());
         m.talk = Some(crate::talk::Talk { task: of.clone(), open: true, ..m.talk.clone().unwrap() });
-        assert!(m.update(decide(1, Choice::Send).sent_by(Origin::Socket)).is_empty());
+        assert!(m.update(decide(1, RowAct::Send).sent_by(Origin::Socket)).is_empty());
         assert_eq!(status(&m, 1), Some(Status::Pending));
         // A sub-agent's calls shown in its place: its row is not.
         let agent = Event::ToolStart {
@@ -958,10 +970,15 @@ mod tests {
         events(&mut m, a, agent);
         m.chat_mut(&of).unwrap().drilled = Some("s1".into());
         assert!(m.chat(&of).unwrap().drilled().is_some());
-        assert!(sends(&m.update(decide(1, Choice::Send))).is_empty());
+        assert!(sends(&m.update(decide(1, RowAct::Send))).is_empty());
+        assert_eq!((asks(&m).len(), held(&m)), (0, 0), "each at its own place there, asking nothing");
+        // Terminal view shows no sub-agent: drawn under the terminal.
+        m.views.push((of.clone(), crate::transcript::View::Terminal));
+        assert!(m.foot_on_show(a) && asks(&m).len() == 2);
+        m.views.clear();
         m.chat_mut(&of).unwrap().drilled = None;
-        assert_eq!(sends(&m.update(decide(1, Choice::Send))).len(), 1);
-        m.update(decide(2, Choice::Decline));
+        assert_eq!(sends(&m.update(decide(1, RowAct::Send))).len(), 1);
+        m.update(decide(2, RowAct::Decline));
         assert_eq!((status(&m, 1), status(&m, 2)), (Some(Status::Delivered), Some(Status::Declined)));
         assert_eq!((asks(&m).len(), held(&m)), (0, 0));
         let rows = m.chat(&of).unwrap().transcript.items().filter_map(|i| message_row(&m, &of, i)?.status).count();

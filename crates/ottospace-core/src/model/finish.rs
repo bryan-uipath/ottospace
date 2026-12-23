@@ -163,7 +163,7 @@ impl Model {
             return None;
         }
         let ending = self.is_ending(subject);
-        let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
+        let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty()) || self.foot_asks(task.id);
         let snooze = !ending && self.agent_runs(subject) && task.state != State::Parked && !asks;
         Some(Buttons { done: !ending, snooze })
     }
@@ -453,7 +453,7 @@ impl Model {
                     .any(|item| matches!(item.entry, Entry::Assistant { .. }))
             });
             snooze.worked |= running || replied;
-            let asks = chat.is_some_and(|t| !t.cards.is_empty());
+            let asks = chat.is_some_and(|t| !t.cards.is_empty()) || self.foot_asks(snooze.task);
             // Opened since (a preview), still snoozed: only its agent's news wakes it.
             let sleeps = self.agent_runs(&subject) && !asks && (running || !snooze.worked);
             if !sleeps {
@@ -1126,6 +1126,17 @@ mod tests {
         let (key, value, why) = ("opacity".to_string(), "0.8".to_string(), "w".to_string());
         let action = Action::SettingPropose { task, key, value, why, current: None, now: 1 };
         m.update(action.sent_by(Origin::Socket));
+    }
+
+    /// A setting to answer wakes it as a question does, in the same step.
+    #[test]
+    fn a_snoozed_task_that_proposes_a_setting_comes_back() {
+        let mut m = idle();
+        m.update(Action::TaskAwait { id: 1, until: None });
+        assert!(m.put_away(1) && m.snoozed(1));
+        propose(&mut m, 1);
+        assert!(!m.put_away(1) && !m.snoozed(1));
+        assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "it needs the user now");
     }
 
     /// Done with its own row still waiting: ⌘J's step never comes back to it.

@@ -1,5 +1,6 @@
 # A setting proposed by a task's agent (`settings_propose`): the foot of its conversation asks, with the
-# key's value now, the one proposed and why. Nothing is written until the user's Set it.
+# key's value now, the one proposed and why. Nothing is written until the user's Set it. Docked: there
+# while the transcript is scrolled up, and under the terminal in Terminal view.
 {"env":{"FAKE_SAY_PASS":"1"}}
 {"write":"repos/app/README.md","text":"# App\n"}
 {"commit":"repos/app"}
@@ -20,6 +21,17 @@
 {"cmd":"settings_propose","pass":"{PASS}","key":"tasks_view","value":"project","why":"Most of your open tasks have a #project: grouped by project they read as your week."}
 {"settle":800}
 {"shot":"waiting"}
+{"wheel":{"rect":"drawer.body"},"at":[0.5,0.3],"dy":12}
+{"settle":500}
+{"shot":"scrolled"}
+{"click":"talk:view-terminal"}
+{"until":"drawer.agents.1","exists":true}
+{"settle":1500}
+{"shot":"terminal"}
+{"click":"talk:view-chat"}
+{"until":"drawer.native.chats.1.native","is":true}
+{"settle":800}
 {"click":"chat-setting:1:1:set"}
+{"click":"talk:chat-latest"}
 {"settle":800}
 {"shot":"set"}

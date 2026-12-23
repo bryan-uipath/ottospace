@@ -61,7 +61,7 @@ pub enum Opened {
     Web { url: String, profile: Option<String> },
 }
 
-/// A call's row that a click takes somewhere, as both drawings show it.
+/// A call's row that opened, filed or proposed something, as both drawings show it.
 #[derive(Clone, Debug, PartialEq, Hash, Serialize)]
 pub struct Link {
     pub mark: &'static str,
@@ -71,6 +71,8 @@ pub struct Link {
     pub said: &'static str,
     /// `said` is something to do: drawn bright.
     pub lit: bool,
+    /// A click takes it somewhere: a setting's row says how it stands, no more.
+    pub goes: bool,
 }
 
 /// Where `item`'s row goes. `None`: an ordinary call, one that failed or still runs, or nowhere.
@@ -135,26 +137,26 @@ impl Opened {
 }
 
 impl Model {
-    /// `item`'s row, if a click takes it somewhere (`go`): a file's path relative to `repo`.
-    pub fn call_link(&self, item: &Item, repo: Option<&str>) -> Option<Link> {
+    /// `item`'s row in `subject`'s conversation, if it is one of `go`'s: a file's path relative to `repo`.
+    pub fn call_link(&self, subject: &Subject, item: &Item, repo: Option<&str>) -> Option<Link> {
         Some(match go(item)? {
             Go::Pane(opened) => {
                 let there = self.opened_pane(&opened).is_some();
                 let said = if there { "open" } else { "Reopen" };
-                Link { mark: "◫", label: format!("Opened {}", opened.label(repo)), said, lit: !there }
+                Link { mark: "◫", label: format!("Opened {}", opened.label(repo)), said, lit: !there, goes: true }
             }
             // One dismissed since leads nowhere: an ordinary call.
             Go::Task(id) => {
                 let task = self.tasks.live(id)?;
                 let name = clean(task.shown_name(self.briefing.names));
                 let label = format!("Filed “{}”", cut(&name, crate::gist::MAX_LINE));
-                Link { mark: "○", label, said: stands(task.state), lit: false }
+                Link { mark: "○", label, said: stands(task.state), lit: false, goes: true }
             }
             Go::Setting { key, value } => {
-                // Waiting, it is not drawn here (`held_at_foot`).
-                let waits = self.setting_asks.pending.iter().any(|p| self.setting_asks.waits(p.task, &key, &value));
+                // Waiting, it is drawn here only in a sub-agent's view (`held_at_foot`).
+                let waits = subject.task().is_some_and(|task| self.setting_asks.waits(task, &key, &value));
                 let said = if waits { "waiting for you" } else { "settled" };
-                Link { mark: "◇", label: format!("Proposed {key}"), said, lit: false }
+                Link { mark: "◇", label: format!("Proposed {key}"), said, lit: false, goes: false }
             }
         })
     }
@@ -323,7 +325,7 @@ mod tests {
         });
         let id = m.tasks.list[0].id;
         let filed = call("task_new", r#"{"line":"fix zoom"}"#, &format!(r#"{{"ok":true,"task":{{"id":{id}}}}}"#));
-        let link = m.call_link(&filed, None).expect("a row");
+        let link = m.call_link(&Subject::Task(id), &filed, None).expect("a row");
         assert_eq!((link.label.as_str(), link.said), ("Filed “fix zoom”", "running"));
         let go = go(&filed).expect("the task");
         m.update(Action::CallGo { go: go.clone() }.sent_by(Origin::Socket));
@@ -334,7 +336,7 @@ mod tests {
         let headed = format!("Wall time: 0.01 seconds\nOutput:\n{{\"ok\":true,\"task\":{{\"id\":{id}}}}}");
         assert_eq!(super::go(&call("task_new", "{}", &headed)), Some(Go::Task(id)));
         m.update(Action::TaskDismiss { id });
-        assert_eq!(m.call_link(&filed, None), None, "dismissed: an ordinary call");
+        assert_eq!(m.call_link(&Subject::Task(id), &filed, None), None, "dismissed: an ordinary call");
     }
 
     /// While it waits, its question is at the foot, not at its place; answered, a row says settled.
@@ -353,8 +355,10 @@ mod tests {
         let of = Subject::Task(task);
         crate::model::tests::started(&mut m, Action::TaskTalk { id: task });
         let proposed = call("settings_propose", r#"{"key":"opacity","value":0.8,"why":"w"}"#, r#"{"ok":true}"#);
-        let said = |m: &Model| m.call_link(&proposed, None).map(|link| (link.label, link.said));
+        let link = |m: &Model| m.call_link(&of, &proposed, None);
+        let said = |m: &Model| link(m).map(|link| (link.label, link.said));
         assert_eq!(said(&m), Some(("Proposed opacity".into(), "settled")));
+        assert!(link(&m).is_some_and(|link| !link.goes), "a click takes it nowhere");
         assert!(foot_rows(&m, &of).is_empty() && !held_at_foot(&m, &of, &proposed));
         let propose = |m: &mut Model, value: &str| {
             let (key, value, why) = ("opacity".to_string(), value.to_string(), "w".to_string());
@@ -363,9 +367,11 @@ mod tests {
         };
         propose(&mut m, "0.8");
         let rows = foot_rows(&m, &of);
-        let asks = rows[0].asks.clone().expect("its question");
+        let asks = rows[0].asks.clone();
         assert_eq!((rows[0].text.as_str(), asks.why.as_str(), asks.id), ("Now: 1\nProposed: 0.8", "w", 1));
         assert!(held_at_foot(&m, &of, &proposed));
+        assert_eq!(link(&m).map(|link| link.said), Some("waiting for you"));
+        assert_eq!(m.call_link(&Subject::Task(9), &proposed, None).map(|link| link.said), Some("settled"), "another's");
         // Never a client's, nor a stale revision's, nor with its conversation closed.
         assert!(m.update(Action::SettingAccept { revision: 1 }.sent_by(Origin::Socket)).is_empty());
         propose(&mut m, "0.7");

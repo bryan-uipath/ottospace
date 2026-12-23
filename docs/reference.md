@@ -1916,7 +1916,8 @@ none. Only you set it; agents read it with `week_focus`.
 
 A task's agent may propose one setting (`settings_propose`): the foot of its conversation shows the
 key, its value now, the one proposed and the agent's reason; Set it writes it to `settings.json` (applied as a hand edit is),
-Keep as it is keeps the file. One a task waits, and none across a restart.
+Keep as it is keeps the file. It stays over the composer (under the terminal in Terminal view) as you
+scroll, and follows the file: changed by hand meanwhile, it shows the new value. One a task waits, and none across a restart.
 
 ### Projects
 

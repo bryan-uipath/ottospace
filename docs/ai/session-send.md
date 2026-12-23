@@ -58,8 +58,9 @@ removed it from B's queue), `copied` (the person took it with C, to paste; owner
 ### 2. The row
 
 **Superseded in part (2026-12-22):** the Decisions pane is gone, so there is no card and no key of its
-own. The draft waits as a row at the foot of A's conversation (`chat_page::foot_rows`), with `why`, what
-Send does, and Send (or Copy) and Decline; ⌘J goes there. The card as first designed:
+own. The draft waits as a row docked over the composer of A's conversation, under the terminal in
+Terminal view (`chat_page::foot_rows`), with `why`, what Send does, and Send (or Copy) and Decline; it
+never scrolls away, and ⌘J goes there. The card as first designed:
 
 One item per target in ⌘J's where-next list (several drafts to B are one item, read in order). No
 task's state changes for it.
