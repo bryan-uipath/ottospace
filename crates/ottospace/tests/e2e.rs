@@ -34109,6 +34109,8 @@ echo $! > "$D/run"
 struct Rig {
     otto: Option<Otto>,
     name: String,
+    /// This Mac's `app`.
+    app: PathBuf,
     home: PathBuf,
     wdir: PathBuf,
     fake: PathBuf,
@@ -34164,7 +34166,7 @@ impl Rig {
             r#"{{"claudeAiOauth":{{"accessToken":"at","refreshToken":"rt","expiresAt":{expires}}},"mcpOAuth":{{}}}}"#
         );
         std::fs::write(fake.join("sign-in.json"), store).unwrap();
-        let mut rig = Rig { otto: Some(otto), name: name.into(), home, wdir, fake, run: None };
+        let mut rig = Rig { otto: Some(otto), name: name.into(), app, home, wdir, fake, run: None };
         let policy = rig.wdir.join("policy.json");
         // Its user lets this Mac approve each shell command (a hand-written policy leaves it off).
         let policy_json =
@@ -34476,7 +34478,7 @@ fn a_task_filed_while_its_worker_is_away_waits_across_a_quit_and_runs_here_on_th
 
 /// A task started here moves to a paired worker by the user's pick in its menu: its agent saves a handoff
 /// and ends, the checkout's commits, changes and new files land there in a worktree of their own, and the
-/// agent there starts from the handoff. Nothing here changes, and the conversation says each step.
+/// agent there starts from the handoff. No file here changes, and the conversation says each step.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
@@ -34503,7 +34505,7 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     let there = vec![rig_init(), rig_text("Going on from atlas."), rig_result()];
     let rig = Rig::with("machines-move", "native", &[("turn1.jsonl", there)], &env);
     // One history: the worker's folder is a clone, then a commit, a change and a new file here.
-    let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
+    let app = rig.app.clone();
     let commit = |words: &str| {
         git(&app, &["add", "-A"]);
         git(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", words]);
