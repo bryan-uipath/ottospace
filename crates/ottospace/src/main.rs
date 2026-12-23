@@ -180,6 +180,7 @@ mod scratch;
 mod scrollbar;
 mod seal;
 mod sessions;
+mod side_rail;
 mod signal_pipe;
 mod skills;
 mod slide;
@@ -1646,6 +1647,7 @@ struct Workspace {
     toast_panels: [float_panel::Panel; toast::PIECES],
     /// Ask's panel: what say anything hears, and the dispatcher's answer.
     ask: ask_panel::AskPanel,
+    side_rail: side_rail::SideRail,
     /// False in e2e runs, which must never move the user's real windows.
     hosting: bool,
     /// While the window fills its display.
@@ -2039,6 +2041,7 @@ impl Workspace {
                     }
                     this.comment_tick(window, cx);
                     this.ask_tick(window, cx);
+                    this.side_rail_tick(window, cx);
                     if hotkey::take_capture() && !covered {
                         this.key_used(Binding::CaptureKey);
                         // From any app: ottospace comes forward with the picture to draw on.
@@ -2518,6 +2521,7 @@ impl Workspace {
             toast: notices::Toast::default(),
             toast_panels: Default::default(),
             ask: Default::default(),
+            side_rail: Default::default(),
             notice,
             settings_looked: settings_read,
             settings_read,
@@ -3052,6 +3056,7 @@ impl Workspace {
                     self.host_picked(app, *id, *axis, *new_tab, window, cx)
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
+                Effect::MoveMain { to } => self.move_main(*to, window, cx),
                 Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
@@ -3722,6 +3727,7 @@ impl Workspace {
             || !self.filing.is_empty()
             || !self.ask_filing.is_empty()
             || self.model.ask_bar().is_some()
+            || self.side_rail_busy()
             || self.remote.filing()
             || !self.pending.is_empty()
             || !self.held_effects.is_empty()
@@ -4583,6 +4589,17 @@ impl Workspace {
                 // A test run only: another app came to the front, as the shell would see it.
                 Request::AppActivated => {
                     self.curtain_front_lost(window, cx);
+                    None
+                }
+                // A test run only: the pointer near the side rail, or its drop.
+                Request::SideRail { at, now, drop } => {
+                    use ottospace_core::model::side_rail::Act;
+                    if let Some([x, y]) = at {
+                        self.dispatch(Action::SideRail(Act::Pointer { x, y, now }), Origin::System, window, cx);
+                    }
+                    if let Some(at) = drop {
+                        self.side_rail_dropped(at, window, cx);
+                    }
                     None
                 }
                 // A test run only: back from a hide, nothing activated.
@@ -6325,6 +6342,8 @@ impl Workspace {
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
+                // Test runs only: the times a drop would have moved ottospace's window.
+                "main_moves": self.side_rail.main_moves,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -6406,6 +6425,8 @@ impl Workspace {
             }),
             // Test runs only: where Ask's card is drawn. Null outside a test run.
             "ask_rects": self.ask_rects(),
+            // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
+            "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -12965,6 +12986,8 @@ impl Render for Workspace {
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
             .children(self.render_ask(cx))
+            // The side rail, in a test run (outside one, its panel).
+            .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children(self.render_row_menu(window, cx))
             .children(self.render_agent_menu(window, cx))
@@ -13446,7 +13469,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 36] = [
+        const TESTS_ONLY: [&str; 37] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13482,6 +13505,7 @@ mod tests {
             "displays_set",
             "auth_answer",
             "app_activated",
+            "side_rail",
             "ask_bar",
         ];
         // As a word: `pane_record_start` is not `record_start`.

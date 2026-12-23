@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Side rail mock</title>
+<style>
+:root{--bg:#09090b;--raised:#18181b;--sel:#27272a;--line:#27272a;--line2:#3f3f46;--text:#fafafa;--muted:#9f9fa9;--cyan:#00b8db;--amber:#ffb900;--green:#00d492;--blue:#51a2ff;--lime:#9ae600;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;padding:20px 24px 40px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin-bottom:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--raised);flex-wrap:wrap}
+.seg button{background:none;border:0;border-radius:5px;padding:4px 11px;color:var(--muted);white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--line2);color:var(--text)}
+.lab{color:var(--muted);margin-right:7px}
+#wrap{overflow-x:auto;overflow-y:hidden}
+#stage{position:relative;width:1474px;height:680px;transform-origin:0 0}
+.disp{position:absolute;overflow:hidden;background:#20242c;border:1px solid #000;border-radius:6px;box-shadow:0 0 0 1px var(--line2)}
+#second{left:0;top:24px;width:1160px;height:652px;background:linear-gradient(160deg,#2b3340,#1b2028 60%,#20232d)}
+#main{left:1174px;top:1px;width:300px;height:652px;border-right:0;border-radius:6px 0 0 6px}
+.swapped #second{left:314px;top:1px}.swapped #main{left:0;top:24px;border-radius:0 6px 6px 0}
+.swapped .otto{inset:34px 18px 14px -10px;padding-left:10px}
+.grip{width:38px;height:14px;display:grid;place-items:center;cursor:grab;flex:none}.grip::before{content:"";width:18px;height:4px;border-top:1px solid #71717a;border-bottom:1px solid #71717a}
+#rail,.otto .top{cursor:grab;user-select:none;-webkit-user-select:none}
+.drop::after{content:attr(data-drop);position:absolute;inset:0;z-index:90;background:#00b8db26;border:2px solid var(--cyan);border-radius:6px;display:grid;place-items:center;font-size:17px;font-weight:600;text-align:center;padding:0 20px;text-shadow:0 1px 6px #000}
+[data-wm] .tb{cursor:grab;user-select:none;-webkit-user-select:none}
+.dv{position:absolute;z-index:20;touch-action:none}.dv.h{cursor:col-resize}.dv.v{cursor:row-resize}
+.dv::after{content:"";position:absolute;border-radius:2px;background:var(--cyan);opacity:0;transition:opacity .1s}
+.dv.h::after{inset:0 4px}.dv.v::after{inset:4px 0}.dv:hover::after,.dv.on::after{opacity:1}
+#zone{position:absolute;z-index:30;background:#00b8db3d;border:2px solid var(--cyan);border-radius:8px;pointer-events:none;display:grid;place-items:center;font-weight:600;color:#fff;text-shadow:0 1px 5px #000}
+.map{position:relative;width:270px;height:152px;background:var(--bg);border:1px solid var(--line2);border-radius:5px;margin-bottom:9px}
+.map [data-leaf]{cursor:grab;user-select:none;-webkit-user-select:none;position:absolute;background:#155e75;border:2px solid var(--bg);border-radius:4px;font-size:11px;display:grid;place-items:center;overflow:hidden}
+#map+div{display:flex;gap:6px}
+[data-in]{position:absolute}
+.map [data-in]{background:#155e75;border:2px solid var(--bg);border-radius:4px;font-size:11px;display:grid;place-items:center;overflow:hidden}
+.shot h4{margin:0 0 10px;font-size:14px;font-weight:600}
+.fr{display:grid;grid-template-columns:104px 1fr;gap:1px 8px;padding:6px 6px;margin:0 -6px;border-radius:6px;font-size:12.5px;align-items:center}.fr:hover{background:var(--sel)}
+.fr select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line2);border-radius:5px;padding:2px 5px;min-width:0;width:100%}
+.fr small{grid-column:2;color:var(--muted)}.fr small.y{color:var(--amber)}
+.win.lit{outline:3px solid var(--cyan);outline-offset:-1px}
+#ghost{position:fixed;z-index:99;pointer-events:none;background:var(--raised);border:1px solid var(--cyan);border-radius:8px;padding:6px 12px;font-size:13px;box-shadow:0 10px 30px #000b}
+.menubar{position:absolute;inset:0 0 auto 0;height:22px;background:#101216cc;color:#cfd2d8;font-size:11.5px;display:flex;align-items:center;gap:12px;padding:0 10px;z-index:1}
+.menubar b{font-weight:600}
+.menubar .r{margin-left:auto}
+/* windows of other apps */
+.win{position:absolute;background:#fff;color:#1d1f24;border-radius:8px;overflow:hidden;box-shadow:0 10px 30px #0007,0 0 0 1px #0006;font-size:12.5px;display:flex;flex-direction:column}
+.win.dark{background:#1b1c20;color:#e8e8ea}
+.tb{height:26px;flex:none;display:flex;align-items:center;gap:6px;padding:0 9px;background:#eceef1;color:#50545c;font-size:11.5px}
+.dark .tb{background:#26272c;color:#a5a8b0}
+.tb i{width:9px;height:9px;border-radius:50%;background:#c9ccd2}.dark .tb i{background:#4a4c54}
+.tb span{margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wb{flex:1;min-height:0;display:flex;overflow:hidden}
+.side{width:150px;flex:none;padding:10px;background:#3b2a45;color:#d9cfe0;line-height:1.9}
+.side b{color:#fff}
+.col{flex:1;padding:12px 16px;min-width:0;overflow:hidden}
+.msg{padding:6px 8px;margin:0 -8px 4px;border-radius:5px}
+.msg b{margin-right:6px}
+.msg small{color:#8a8f99}
+.li{padding:8px 10px;border-bottom:1px solid #e6e8eb}
+.li b{display:block}
+.tiles{flex:1;display:grid;gap:5px;padding:5px;min-height:0}
+.tile{background:#2c2e35;border-radius:6px;display:flex;align-items:center;justify-content:center;position:relative;min-height:0}
+.tile em{font-style:normal;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:600;color:#fff}
+.tile span{position:absolute;left:7px;bottom:5px;font-size:11px;color:#c6c8ce}
+.ztool{flex:none;height:32px;display:flex;justify-content:center;gap:18px;align-items:center;font-size:11.5px;color:#b9bcc4;background:#222328}
+.ztool .x{color:#ff8484}
+.slide{flex:1;background:#fff;color:#22252b;margin:8px;border-radius:3px;padding:24px 30px;overflow:hidden}
+.slide h3{margin:0 0 14px;font-size:21px}
+.bars{display:flex;gap:14px;align-items:flex-end;height:46%}
+.bars div{flex:1;background:#4b7bd1;border-radius:2px 2px 0 0}
+/* ottospace on the second display */
+#sliver{position:absolute;top:22px;bottom:0;width:5px;background:#3f3f46cc;z-index:40;transition:opacity .14s}
+#hot{position:absolute;top:22px;bottom:0;width:12px;z-index:41}
+#rail{position:absolute;top:22px;bottom:0;width:52px;background:var(--bg);z-index:50;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;transition:transform .14s ease-out;box-shadow:0 0 24px #000a}
+.L #sliver,.L #hot,.L #rail{left:0}.R #sliver,.R #hot,.R #rail{right:0}
+.L #rail{border-right:1px solid var(--line)}.R #rail{border-left:1px solid var(--line)}
+.L #rail.in{transform:translateX(-60px)}.R #rail.in{transform:translateX(60px)}
+.cell{width:38px;height:38px;border:0;border-radius:8px;background:none;display:grid;place-items:center;color:var(--muted);position:relative}
+.cell:hover{background:var(--raised);color:var(--text)}
+.cell[aria-pressed=true]{background:var(--sel);color:var(--text)}
+.cell svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.cell .app{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-weight:700;font-size:13px;color:#fff}
+.cell .dot{position:absolute;right:3px;top:3px;width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 0 2px var(--bg)}
+#rail hr{width:24px;border:0;border-top:1px solid var(--line);margin:4px 0}
+#rail .sp{flex:1}
+.tip{position:absolute;background:var(--sel);border:1px solid var(--line2);padding:3px 8px;border-radius:5px;font-size:12px;white-space:nowrap;z-index:70;pointer-events:none}
+#panel{position:absolute;top:22px;bottom:0;background:var(--raised);z-index:45;display:flex;flex-direction:column;box-shadow:0 0 30px #000a}
+.ph{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);flex:none}
+.ph .seg{background:var(--bg);font-size:12.5px}.ph .seg button{padding:2px 9px}
+.ph .g{margin-left:auto}
+.who{padding:7px 12px;font-size:12.5px;color:var(--muted);display:flex;gap:8px;align-items:center;flex:none}
+.who b{color:var(--text);font-weight:600}
+.who button{margin-left:auto;background:none;border:1px solid var(--line2);border-radius:5px;font-size:12px;padding:1px 8px;color:var(--muted)}
+.who button[aria-pressed=true]{color:var(--amber);border-color:var(--amber)}
+.pb{flex:1;display:flex;min-height:0}.pb.v{flex-direction:column}
+.city{position:relative;background:var(--bg);min-width:0;min-height:0}
+.city canvas{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.det{overflow:auto;min-width:0;min-height:0;border-left:1px solid var(--line);font-size:12.5px}
+.v .det{border-left:0;border-top:1px solid var(--line)}
+.row{display:flex;gap:8px;width:100%;text-align:left;background:none;border:0;padding:4px 12px;font:12px/1.5 var(--mono);color:#d4d4d8}
+.row:hover{background:var(--sel)}.row.on{background:var(--sel);color:#fff}
+.row span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left;flex:1}
+.row .p{color:var(--green)}.row .m{color:#ff8484}.row .n{color:var(--muted)}
+.fc{border-top:1px solid var(--line);padding:8px 0}
+.fc .h{display:flex;gap:6px;align-items:center;padding:0 12px 6px}
+.fc .h code{font:12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;flex:1;text-align:left}
+.btn{border:1px solid var(--line2);background:var(--bg);border-radius:5px;padding:2px 9px;font-size:12px;white-space:nowrap}
+.btn.pri{background:var(--cyan);border-color:var(--cyan);color:#04252c;font-weight:600}
+pre{margin:0;font:11.5px/1.6 var(--mono);color:#c9c9cf;white-space:pre;overflow:hidden}
+pre div{padding:0 12px}pre .a{background:#00d49222;color:#a6f4d6}pre .d{background:#ff646722;color:#ffc0c0}
+.q{margin:8px 12px;width:calc(100% - 24px);background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:4px 9px;font-size:12.5px}
+#fly{position:absolute;z-index:60;background:var(--raised);border:1px solid var(--line2);border-radius:9px;padding:10px;box-shadow:0 12px 34px #000b;font-size:12.5px}
+#fly h4{margin:0 0 8px;font-size:12.5px;font-weight:600}
+.pls{display:grid;grid-template-columns:repeat(3,68px);gap:8px}
+.pl{background:none;border:0;padding:0;font-size:11.5px;color:var(--muted)}
+.pl svg{display:block;width:68px;height:39px;background:var(--bg);border:1px solid var(--line2);border-radius:4px;margin-bottom:2px}
+.pl:hover svg,.pl.on svg{border-color:var(--cyan)}.pl.on{color:var(--text)}
+.pl rect{fill:#52525b}.pl.on rect,.pl:hover rect{fill:var(--cyan)}
+.grid{display:grid;grid-template-columns:repeat(4,64px);gap:6px}
+.grid button{background:none;border:0;border-radius:7px;padding:7px 2px;font-size:11.5px;color:#d4d4d8;display:grid;justify-items:center;gap:4px}
+.grid button:hover{background:var(--sel)}
+.grid .app{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-weight:700;color:#fff}
+.box{position:absolute;z-index:65;width:430px;background:var(--raised);border-radius:11px;border:1px solid var(--line2);box-shadow:0 18px 50px #000c;padding:14px}
+.box textarea{width:100%;height:56px;background:none;border:0;color:var(--text);font:15px/1.45 inherit;font-family:inherit;resize:none;outline:0}
+.box .t{display:flex;gap:6px;align-items:center;border-top:1px solid var(--line);padding-top:10px;font-size:12.5px;color:var(--muted)}
+.box .t span{border:1px solid var(--line2);border-radius:5px;padding:1px 7px}
+.box .t .btn{margin-left:auto}
+.pill{display:flex;gap:7px;border:1px solid var(--blue);border-radius:6px;padding:4px 8px;font-size:12px;margin-bottom:9px;color:#cfe3ff}
+.pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{position:absolute;z-index:66;left:50%;top:34px;transform:translateX(-50%);background:var(--raised);border:1px solid var(--blue);border-radius:20px;padding:4px 14px;font-size:12.5px;white-space:nowrap}
+.picking .win{cursor:crosshair}.picking .blk:hover{outline:2px solid var(--blue);outline-offset:1px;background:#51a2ff2b}
+.toast{position:absolute;z-index:66;bottom:16px;background:var(--raised);border:1px solid var(--line2);border-radius:9px;padding:9px 12px;display:flex;gap:10px;align-items:center;font-size:13px;box-shadow:0 10px 30px #000a}
+/* ottospace on the main display */
+.otto{position:absolute;inset:34px -40px 14px 18px;background:var(--bg);border:1px solid var(--line2);border-radius:9px;overflow:hidden;font-size:13px}
+.otto .top{height:30px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 10px;gap:6px}
+.otto .top i{width:10px;height:10px;border-radius:50%;background:var(--line2)}
+.otto .top b{margin-left:8px;font-weight:600;white-space:nowrap}
+.otto .tasks{padding:10px}
+.otto .hd{color:var(--muted);font-size:12px;margin:8px 4px 5px}.otto .hd.y{color:var(--amber)}
+.tk{display:block;width:100%;text-align:left;background:none;border:1px solid var(--line);border-radius:7px;padding:7px 10px;margin-bottom:6px}
+.tk small{display:block;color:var(--muted);font-size:11.5px}
+.tk:hover{background:var(--raised)}.tk[aria-current=true]{background:var(--sel);border-color:var(--cyan)}
+.cap{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+#note{max-width:860px;margin-top:18px}
+#note h2{font-size:17px;margin:0 0 6px;font-weight:600}#note p{margin:0 0 9px;color:#d4d4d8}
+#note p.c{border:1px solid #6b520a;background:#ffb90012;border-radius:7px;padding:8px 12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<div class="bar" id="scenes"></div>
+<div class="bar" id="ctl"></div>
+<div id="wrap"><div id="stage">
+ <div class="disp L" id="second"><div class="menubar"><b id="mbapp">Browser</b><span>File</span><span>Edit</span><span>View</span><span class="r">Wed 10:24</span></div>
+  <div id="wins"></div><div id="panelhost"></div><div id="sliver"></div><div id="hot"></div><div id="rail"></div><div id="over"></div></div>
+ <div class="disp" id="main"></div>
+</div></div>
+<p class="cap">The rail’s display is whole; ottospace’s is cut to its near edge. Click a task there to switch workspace. Drag the rail or ottospace’s title bar onto the other display to swap them. App contents are made up.</p>
+<div id="note"></div>
+<script>
+const FILES=[[32885,"crates/ottospace/tests/e2e.rs"],[29225,"crates/ottospace-core/src/model.rs"],[15141,"crates/ottospace-core/src/model/tests/prop.rs"],[13306,"crates/ottospace/src/main.rs"],[5398,"crates/ottospace/src/city.rs"],[4989,"crates/ottospace/src/conversation.rs"],[4623,"crates/ottospace-core/src/model/chat.rs"],[4533,"sdk/src/parse.ts"],[4151,"sdk/src/types.ts"],[3909,"crates/ottospace-core/src/chat_page.rs"],[3821,"crates/ottospace/src/web.rs"],[3346,"crates/ottospace/tests/e2e_apps.rs"],[2951,"crates/ottospace-core/src/transcript.rs"],[2866,"crates/ottospace-core/src/model/city.rs"],[2643,"crates/ottospace-core/src/marks.rs"],[2629,"docs/reference.md"],[2619,"crates/ottospace-core/src/model/slots.rs"],[2283,"crates/ottospace/src/terminal.rs"],[2267,"crates/ottospace-core/src/model/finish.rs"],[2189,"crates/ottospace-core/src/layout_file.rs"],[2140,"crates/ottospace/src/viewer.rs"],[2135,"crates/ottospace-core/src/routines.rs"],[2109,"crates/ottospace/src/chat_page.rs"],[2022,"crates/ottospace-core/src/settings.rs"],[2011,"crates/ottospace-core/src/model/ask_bar.rs"],[1942,"crates/ottospace/assets/conversation/page.js"],[1874,"crates/ottospace-core/src/tasks.rs"],[1840,"crates/ottospace-core/src/capture.rs"],[1799,"crates/ottospace/src/agent_mode.rs"],[1746,"crates/ottospace-core/src/scene.rs"],[1736,"crates/ottospace/src/city_gpu.rs"],[1683,"crates/ottospace/src/control.rs"],[1652,"crates/ottospace-worker/src/run.rs"],[1648,"crates/ottospace-core/src/ax_web.rs"],[1586,"crates/ottospace/src/talk.rs"],[1486,"crates/ottospace/src/markdown.rs"],[1477,"crates/ottospace-agents/src/claude.rs"],[1421,"crates/ottospace-core/src/filed.rs"],[1409,"crates/ottospace/src/syntax.rs"],[1401,"crates/ottospace-core/src/model/remote.rs"],[1383,"crates/ottospace-agents/src/codex.rs"],[1376,"crates/ottospace-core/src/agents.rs"],[1358,"crates/ottospace/src/listen.rs"],[1358,"crates/ottospace/skill/guide.md"],[1345,"crates/ottospace-core/src/row_menu.rs"],[1303,"crates/ottospace-core/src/workbook.rs"],[1296,"crates/ottospace-core/src/model/decisions.rs"],[1266,"crates/ottospace-sessions/src/station.rs"],[1257,"crates/ottospace-core/src/capture_model.rs"],[1226,"crates/ottospace/src/collect.rs"],[1209,"crates/ottospace-remote/src/page/app.js"],[1197,"crates/ottospace-core/src/calendar.rs"],[1187,"crates/ottospace-core/src/calendar/tests.rs"],[1152,"crates/ottospace/src/calendar.rs"],[1132,"crates/ottospace-core/src/model/transcribe.rs"],[1123,"crates/ottospace-core/src/model/names.rs"],[1117,"crates/ottospace/src/workers.rs"],[1090,"sdk/src/client.ts"],[1077,"crates/ottospace-core/src/compose.rs"],[1053,"crates/ottospace-core/src/layout.rs"],[1041,"crates/ottospace-worker/tests/loopback.rs"],[1031,"crates/ottospace-core/src/edit.rs"],[1027,"crates/ottospace-core/src/ics.rs"],[1023,"crates/ottospace-core/src/model/remote_say.rs"],[1016,"docs/ai/agent-runners.md"],[1009,"crates/ottospace-mac/src/window.rs"],[996,"crates/ottospace-core/src/model/spaces.rs"],[990,"crates/ottospace-core/src/model/web.rs"],[984,"docs/ai/remote-devices/plan.md"],[974,"crates/ottospace/src/workers/job.rs"],[969,"crates/ottospace-core/src/model/editing.rs"],[951,"crates/ottospace/src/mcp.rs"],[951,"crates/ottospace-core/src/model/viewer.rs"],[943,"docs/ai/routines.md"],[942,"crates/ottospace-core/src/atlas.rs"],[938,"crates/ottospace-core/src/activity.rs"],[928,"crates/ottospace/src/new_task.rs"],[921,"crates/ottospace/src/field.rs"],[908,"crates/ottospace-sessions/src/claude.rs"],[900,"scripts/test-osi.sh"],[896,"crates/ottospace-core/src/model/changes.rs"],[888,"crates/ottospace/src/routines.rs"],[883,"crates/ottospace-worker-window/src/window.rs"],[872,"crates/ottospace-core/src/model/workers.rs"],[851,"crates/ottospace-core/src/rules.rs"],[842,"crates/ottospace-core/src/key_use.rs"],[836,"CLAUDE.md"],[836,"AGENTS.md"],[816,"crates/ottospace-core/src/ics/tests.rs"],[806,"crates/ottospace-core/src/review.rs"],[804,"crates/ottospace/src/cookie_import.rs"],[800,"crates/ottospace/src/config.rs"],[798,"crates/ottospace-core/src/model/worktrees.rs"],[795,"crates/ottospace-remote/src/server.rs"],[792,"crates/ottospace-core/src/sessions.rs"],[788,"crates/ottospace-agents/src/lib.rs"],[775,"crates/ottospace-core/src/model/diff_comments.rs"],[770,"crates/ottospace-core/src/model/desktop.rs"],[768,"crates/ottospace-core/src/lod.rs"],[749,"crates/ottospace/src/city/roof.rs"],[742,"crates/ottospace-core/src/ax.rs"],[741,"crates/ottospace/src/comment.rs"],[741,"crates/ottospace-worker-core/src/policy.rs"],[741,"crates/ottospace-sessions/src/codex.rs"],[734,"crates/ottospace-core/src/prs.rs"],[718,"crates/ottospace/src/commands.rs"],[713,"crates/ottospace-core/src/model/personas.rs"],[710,"crates/ottospace-core/src/evidence.rs"],[707,"crates/ottospace-core/src/status_bar.rs"],[704,"crates/ottospace/src/event_log.rs"],[698,"crates/ottospace/src/highlight.rs"],[697,"docs/ai/transcripts.md"],[694,"crates/ottospace/src/sneak.rs"],[694,"crates/ottospace-core/src/bug.rs"],[687,"crates/ottospace/src/sessions.rs"],[685,"crates/ottospace-remote/tests/loopback.rs"],[682,"crates/ottospace/src/remote.rs"],[680,"crates/ottospace-core/src/model/pick.rs"],[679,"crates/ottospace-core/src/listen.rs"],[677,"crates/ottospace/src/status_bar.rs"],[675,"crates/ottospace/src/home.rs"],[675,"crates/ottospace-core/src/model/dictate.rs"],[672,"docs/ai/attention/decision-sources.md"],[667,"crates/ottospace/src/curtain.rs"],[665,"crates/ottospace-core/src/viewer.rs"],[663,"crates/ottospace-core/src/terminal.rs"],[653,"crates/ottospace-core/src/model/reorder.rs"],[648,"crates/ottospace/src/pass.rs"],[641,"crates/ottospace/src/dictate.rs"],[629,"crates/ottospace-core/src/ask.rs"],[621,"crates/ottospace/src/evidence.rs"],[618,"crates/ottospace/src/ui/mod.rs"],[613,"crates/ottospace-core/src/model/explorer.rs"],[612,"crates/ottospace-core/src/curtain/face.rs"],[604,"crates/ottospace-core/src/model/later_start.rs"],[601,"crates/ottospace-worker/src/paths.rs"],[601,"crates/ottospace-core/src/model/focus.rs"],[596,"crates/ottospace/src/explorer_pane.rs"],[596,"crates/ottospace-core/src/sneak_apps.rs"],[596,"crates/ottospace-core/src/caret.rs"],[592,"crates/ottospace-core/src/agent_mode.rs"],[588,"sdk/test/parse.test.ts"],[584,"crates/ottospace/src/marks.rs"],[576,"crates/ottospace/src/slot_panes.rs"],[574,"crates/ottospace-core/src/workers.rs"],[571,"crates/ottospace-core/src/listen/file.rs"],[564,"docs/ai/agent-mode.md"],[560,"crates/ottospace-core/src/repos.rs"],[554,"crates/ottospace/src/worktree.rs"],[549,"docs/ai/spaces.md"],[549,"crates/ottospace/src/pop_ups.rs"],[548,"crates/ottospace-core/src/model/overlay.rs"],[548,"crates/ottospace-core/src/diff.rs"],[545,"crates/ottospace-core/src/model/comment.rs"],[544,"crates/ottospace/src/whisper.rs"],[538,"crates/ottospace-sessions/src/lib.rs"],[537,"docs/ai/sdk.md"],[536,"crates/ottospace/src/zoom.rs"],[535,"crates/ottospace-core/src/model/zones.rs"],[532,"crates/ottospace/src/bug.rs"],[531,"docs/ai/ux-simplification.md"],[530,"crates/ottospace/src/dial.rs"],[529,"crates/ottospace-sessions/src/search.rs"],[527,"crates/ottospace-core/src/runner.rs"],[524,"crates/ottospace-core/src/city_walls.rs"],[520,"crates/ottospace/src/clone.rs"],[518,"crates/ottospace-link/tests/link.rs"],[505,"docs/ai/code-city/plan.md"],[498,"crates/ottospace/src/notices.rs"],[498,"crates/ottospace-core/src/features.rs"],[497,"crates/ottospace-core/src/curtain.rs"],[492,"crates/ottospace-core/src/model/offers.rs"],[490,"crates/ottospace-core/src/model/cookie_import.rs"],[489,"crates/ottospace-link/src/pairing.rs"],[485,"docs/ai/slots.md"],[484,"crates/ottospace-core/src/commands.rs"],[484,"crates/ottospace-core/src/buffer.rs"],[478,"crates/ottospace-core/src/model/btw.rs"],[473,"crates/ottospace-core/src/model/quit.rs"],[471,"crates/ottospace/src/review_pane.rs"],[470,"crates/ottospace-core/src/slot.rs"],[469,"crates/ottospace-agents/tests/driver.rs"],[468,"crates/ottospace/src/scrollbar.rs"],[468,"crates/ottospace-core/src/dictation.rs"],[467,"docs/ai/sessions.md"],[467,"crates/ottospace/src/watchdog.rs"],[466,"crates/ottospace-core/src/model/agent.rs"],[466,"crates/ottospace-core/src/history.rs"],[463,"crates/ottospace/src/bin/ottospace-canary.rs"],[463,"crates/ottospace-core/src/summary.rs"],[462,"crates/ottospace-core/src/keys.rs"],[462,"crates/ottospace-core/src/focus.rs"],[461,"crates/ottospace/src/freeze.rs"],[458,"crates/ottospace-core/src/awake.rs"],[452,"crates/ottospace-core/src/spent.rs"],[451,"crates/ottospace/src/remote/say.rs"],[451,"crates/ottospace-core/src/gist.rs"],[449,"crates/ottospace-core/src/model/review.rs"],[448,"crates/ottospace-core/src/notice.rs"],[445,"docs/ai/later.md"],[444,"crates/ottospace-core/src/model/bug.rs"],[442,"docs/ai/meeting-timeline.md"],[439,"crates/ottospace-core/src/model/editor.rs"],[438,"docs/ai/remote-devices/data-model.md"],[438,"crates/ottospace-core/src/block.rs"],[434,"crates/ottospace-core/src/talk.rs"],[430,"crates/ottospace/src/row_menu.rs"],[427,"crates/ottospace/src/changes.rs"],[427,"crates/ottospace/src/ax_mode.rs"],[427,"crates/ottospace-routines/src/lib.rs"],[427,"crates/ottospace-core/src/model/quick.rs"],[425,"crates/ottospace/src/progress.rs"],[425,"crates/ottospace-agents/src/driver.rs"],[424,"scripts/test-e2e-for.sh"],[424,"crates/ottospace/src/editing.rs"],[422,"docs/development.md"],[416,"crates/ottospace/src/chat_page/task_box.rs"],[415,"crates/ottospace-core/src/sneak.rs"],[413,"crates/ottospace-core/src/changes.rs"],[409,"crates/ottospace/src/pane_record.rs"],[408,"crates/ottospace-core/src/model/zoom.rs"],[404,"crates/ottospace-worker-core/src/jobs.rs"],[401,"crates/ottospace-core/src/model/stacks.rs"],[399,"crates/ottospace-core/src/model/filed.rs"],[399,"crates/ottospace-core/src/inspect.rs"],[398,"crates/ottospace/src/city_text.rs"],[398,"crates/ottospace-core/src/model/ax_mode.rs"],[397,"crates/ottospace/src/ui/gallery.rs"],[396,"crates/ottospace-core/src/projects.rs"],[393,"crates/ottospace-core/src/hosted.rs"],[392,"crates/ottospace-mac/src/ax.rs"],[391,"crates/ottospace/src/tags.rs"],[390,"crates/ottospace/src/decisions.rs"],[390,"crates/ottospace-core/src/model/clone.rs"],[387,"crates/ottospace-core/src/model/repo_dots.rs"],[384,"crates/ottospace/src/inspector.rs"],[380,"crates/ottospace-core/src/model/evidence.rs"],[376,"crates/ottospace/src/chat_select.rs"],[375,"sdk/test/requests.test.ts"],[374,"crates/ottospace/src/recolour.rs"],[369,"crates/ottospace/src/dictate_card.rs"],[369,"crates/ottospace-core/src/cookie_import.rs"],[367,"crates/ottospace/src/ask_panel.rs"],[367,"crates/ottospace-worker/src/tree.rs"],[366,"crates/ottospace-agents/tests/real.rs"],[364,"crates/ottospace-core/src/scrollbar.rs"],[361,"docs/ai/sessions-as-tasks.md"],[360,"crates/ottospace-core/src/clone.rs"],[359,"crates/ottospace/src/editor.rs"],[358,"crates/ottospace-core/src/sneak_place.rs"],[356,"crates/ottospace-mac/src/app_audio.rs"],[354,"crates/ottospace-core/src/goto.rs"],[352,"crates/ottospace/src/listen_live.rs"],[351,"crates/ottospace-core/src/city_labels.rs"],[349,"crates/ottospace/src/pick.rs"],[349,"crates/ottospace-core/src/model/canvas.rs"],[345,"docs/ai/web-conversation.md"],[345,"crates/ottospace/tests/support/mod.rs"],[345,"crates/ottospace-link/src/msg.rs"],[344,"crates/ottospace/src/overlays.rs"],[344,"crates/ottospace-mac/src/process.rs"],[342,"docs/ai/agent-awareness.md"],[339,"crates/ottospace/src/dock.rs"],[339,"crates/ottospace-core/src/secrets.rs"],[339,"crates/ottospace-core/src/model/rail.rs"],[338,"crates/ottospace-core/src/selection.rs"],[333,"docs/ai/install-and-update.md"],[333,"crates/ottospace-core/src/skills.rs"],[331,"crates/ottospace/src/give_back.rs"],[329,"crates/ottospace-core/src/home.rs"],[328,"crates/ottospace-core/src/links.rs"],[327,"docs/ai/workbook.md"],[327,"crates/ottospace-core/src/model/remote_city.rs"],[324,"crates/ottospace-worker/src/home.rs"],[323,"docs/ai/attention/plan.md"],[323,"crates/ottospace-core/src/city_kinds.rs"],[322,"crates/ottospace/src/ui/dialog.rs"],[317,"crates/ottospace-core/src/calendar/reply/tests.rs"],[316,"crates/ottospace-core/src/later.rs"],[314,"crates/ottospace-core/src/model/talk_panes.rs"],[314,"crates/ottospace-core/src/model/remote_agents.rs"],[314,"crates/ottospace-core/src/act.rs"],[312,"crates/ottospace-core/src/speech.rs"],[311,"crates/ottospace/src/typing_log.rs"],[309,"crates/ottospace/src/city_replay.rs"],[308,"crates/ottospace/src/machines.rs"],[308,"crates/ottospace-mac/src/image.rs"],[308,"crates/ottospace-core/src/rank.rs"],[308,"crates/ottospace-core/src/model/remote_prs.rs"],[307,"sdk/test/client.test.ts"],[305,"docs/cheat-sheet.md"],[304,"crates/ottospace-link/src/noise.rs"],[301,"docs/ai/pick-and-app-profiles.md"],[301,"docs/ai/desktop-tools.md"],[301,"crates/ottospace/src/history.rs"],[299,"crates/ottospace-sessions/src/snapshot.rs"],[297,"crates/ottospace/src/listen_file.rs"],[295,"crates/ottospace/src/dictate_live.rs"],[294,"crates/ottospace-core/src/glance.rs"],[292,"crates/ottospace-remote/src/ws.rs"],[291,"crates/ottospace-core/src/clip.rs"],[289,"docs/ai/editor/brainstorm-astra.md"],[289,"crates/ottospace-core/src/city_colours.rs"],[287,"docs/ai/editor/brainstorm-opus.md"],[285,"crates/ottospace-routines/src/skills.rs"],[285,"crates/ottospace-core/src/ax_mode.rs"],[282,"crates/ottospace-sessions/src/jsonl.rs"],[279,"crates/ottospace/src/stall.rs"],[278,"docs/ai/remote-workers/plan.md"],[278,"crates/ottospace/src/viewer_picture.rs"],[276,"crates/ottospace-core/src/explorer.rs"],[274,"crates/ottospace/src/confirm.rs"],[274,"crates/ottospace/src/caps_return.rs"],[272,"docs/ai/pane-tabs.md"],[272,"crates/ottospace-mac/src/hotkey.rs"],[267,"crates/ottospace-remote/src/route.rs"],[266,"crates/ottospace/src/typing.rs"],[266,"crates/ottospace-link/src/limits.rs"],[266,"crates/ottospace-core/src/model/place_box.rs"],[265,"crates/ottospace/src/key_use.rs"],[264,"crates/ottospace/src/projects.rs"],[264,"crates/ottospace-core/src/calendar/reply.rs"],[262,"docs/ai/session-restore.md"],[262,"crates/ottospace-core/src/term_links.rs"],[262,"crates/ottospace-core/src/model/remote_changes.rs"],[260,"docs/ai/terminal-persistence.md"],[254,"crates/ottospace-core/src/city_filter.rs"],[254,".github/workflows/reliability.yml"],[252,"crates/ottospace-core/src/cell_art.rs"],[250,"crates/ottospace-core/src/model/caret.rs"]];
+const $=q=>document.querySelector(q), W=1160,H=652,MB=22,RW=52;
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// A made-up second repository, seeded so it is the same each time.
+const CANVAS=(()=>{let s=7,r=()=>(s=s*16807%2147483647)/2147483647,o=[];for(const d of ['src/canvas','src/store','src/nodes','src/panels','server/api','server/jobs','tests/e2e','docs'])for(let i=0,n=6+r()*14;i<n;i++)o.push([Math.round(30+r()*r()*1400),d+'/'+['view','state','edge','grid','zoom','drag','menu','sync','route','queue','cache','model'][i%12]+(i>11?i:'')+'.ts']);o.push([620,'src/canvas/zoomStore.ts']);return o})();
+const WS=[
+ {t:'Side rail for the second display',repo:'ottospace',dir:'snappy-dune',g:'Running',files:FILES,agent:'crates/ottospace-core/src/model/desktop.rs',lit:[['crates/ottospace-core/src/model/desktop.rs',64,8],['crates/ottospace-core/src/slot.rs',22,3],['crates/ottospace/src/main.rs',18,2],['docs/reference.md',12,0]]},
+ {t:'City label overlaps its beam',repo:'ottospace',dir:'calm-fern',g:'Needs you',files:FILES,agent:'crates/ottospace/src/city.rs',lit:[['crates/ottospace/src/city.rs',31,17],['crates/ottospace-core/src/scene.rs',9,4]]},
+ {t:'Zoom flicker on the canvas',repo:'canvas-app',dir:'canvas-app-2',g:'Running',files:CANVAS,agent:'src/canvas/zoomStore.ts',lit:[['src/canvas/zoomStore.ts',41,6],['src/canvas/view.ts',12,9]]}];
+const APPS={zoom:['Zoom','#2d6fe0'],slack:['Slack','#7a3f86'],outlook:['Outlook','#1f6fb2'],browser:['Browser','#c2603a'],calendar:['Calendar','#c23b4a'],notes:['Notes','#b58a1c'],music:['Music','#2f9e5b'],terminal:['Terminal','#4a4d55']};
+const PL={fill:['Fill',0,0,1,1],left:['Left half',0,0,.5,1],right:['Right half',.5,0,.5,1],l23:['Left ⅔',0,0,.667,1],r13:['Right ⅓',.667,0,.333,1],layout:['Layout',0,0,1,1]};
+const S={scene:'rest',ws:0,held:null,side:'L',pin:false,out:false,panel:null,view:'city',size:'side',sel:null,fly:null,btn:'pins',chat:true,people:true,phase:'talk',share:'main',place:{slack:'r13',outlook:'left',browser:'l23',zoom:'layout'},z:['outlook','slack','browser'],box:null,pick:false,q:''};
+const SC={
+ rest:['At rest',{},'Sliver, then rail','Push the pointer against the edge and wait a moment: the rail slides out in 140 ms, as the sidebar does today. Move away and it goes. The pin at its foot keeps it. It is always on the edge far from ottospace. Drag the rail by its grip onto ottospace’s display, or ottospace by its title bar onto this one: the two swap, and the rail takes the new far edge.','Only the rail and ottospace swap. Your other apps stay where they are, so ottospace may land on top of some; one goes to the rail’s new display when you next click it there.'],
+ city:['Code',{panel:'code',view:'city',size:'side'},'One Code cell: city, files, changes','The panel follows the workspace in front in ottospace. Click another task there: the same repository keeps its city and only the lit files move; another repository swaps the city. Hold stops it following. Click a building to read the file here; “Open in ottospace” sends it to a pane.','Following must be calm: flicking through workspaces should swap the city once, after you settle. A workspace with no folder keeps the last city and says so.'],
+ full:['Code, full',{panel:'code',view:'city',size:'full'},'The whole display as a map','For exploring, or when the second display is otherwise idle. Files and changes sit beside the city, and picking in one lights the other.','It covers the apps under it. Closing it uncovers them where they were; nothing was moved.'],
+ apps:['Apps',{out:true},'One click: the app, in its place','Click a pinned app: it opens if needed, comes to the front of this display and goes to the place you last gave it. Right click it to choose another place. The grid holds everything else. Try “One button” to compare: it is tidier, and costs a second click every time.','“Fill” is the display’s usable area, not macOS full screen, which is a Space of its own where ottospace cannot tile. Real windows jump to their place rather than glide.'],
+ zoom:['Zoom',{zoom:1},'Zoom’s windows, placed when you ask','Click Zoom: its open windows go to their places, once. After that they are ordinary windows: drag them anywhere and nothing pulls them back. Press ⌃⌥S again while they are in place to unsnap: each returns to where it was before. When Zoom opens another or you want order again, click Zoom or press ⌃⌥S. Right click Zoom to edit the places in a small map: drag a gap, or drag one place onto another. Snapshot saves the places from where the windows lie.',''],
+ shot:['Snapshot',{shot:{}},'Arrange by hand, then save it','Drag the windows roughly where you want them and take a snapshot. ottospace straightens them into splits and proposes a filter for each, so the same windows are found next time. Point at a row to see its window. Untick one to leave it out. Save snaps them.','The filters decide whether a layout still works next week. Zoom’s share and meeting windows have the same title, so title alone matches both; the proposed filter is always the tightest one that takes a single window. Each loosening shows what else it would take.'],
+ comment:['Comment',{pick:true},'Comment on anything here','This is comment mode as it is built (it already covers every display); the rail only gives it a button where you are looking. Hover a message or a row, click it.','Today the new-task box then opens in the main window. It should open here, beside what you picked.'],
+ task:['New task',{box:{}},'New task without looking away','The new-task box, opened beside the rail. Its repository is the front workspace’s. ↵ files it and the keyboard goes back to the app you were in.','The box must take the keyboard while another app is in front. Ask’s panel already does this and gives it back.']};
+const ZN={
+ before:['The meeting is about to start. Zoom has only its home window. The rail puts a dot on Zoom; nothing moves until you click it.'],
+ talk:['Nobody is sharing. Click Zoom or Snap: the meeting is large, chat and participants beside it.','Chat and participants are panels inside Zoom’s main window. They can only be placed apart once you pop them out. Popped-out participants has not been measured yet.'],
+ they:['Zoom opened the share where it liked. Nothing moves until you snap. With a share open the places are different, and remembered apart.','Zoom may refuse a small size. The narrowest meeting window seen is 696 points, more than a third of your display. A window that refuses keeps its size and may overlap its neighbour.'],
+ you:['You share ottospace’s display. The meeting window becomes a small one. Snap puts it, chat and participants on the right half here, off the display people see. Zoom’s floating controls are left alone.','If you share this display instead, people would see the rail and your city. The rail must hide itself there, sliver too. Try “This one”.']};
+const ic={city:'<path d="M3 17V9h5v8M8 17V3h5v14M13 17V7h4v10M2 17h16"/>',apps:'<rect x="3" y="3" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1"/>',comment:'<path d="M4 4h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/>',plus:'<path d="M10 4v12M4 10h12"/>',pin:'<path d="M7 3h6l-1 5 3 3H5l3-3zM10 11v6"/>'};
+const svg=n=>`<svg viewBox="0 0 20 20" aria-hidden="true">${ic[n]}</svg>`, app=a=>`<span class="app" style="background:${APPS[a][1]}">${APPS[a][0][0]}</span>`;
+const seg=(k,o,v)=>`<span class="seg">${Object.entries(o).map(([i,t])=>`<button data-set="${k}:${i}" aria-pressed="${v===i}">${t}</button>`).join('')}</span>`;
+const cur=()=>WS[S.held??S.ws];
+const sharedHere=()=>S.scene==='zoom'&&S.phase==='you'&&S.share==='this';
+
+function area(){const r=S.pin?RW:0;return{x:S.side==='L'?r:0,y:MB,w:W-r,h:H-MB}}
+function rect([x,y,w,h]){const a=area(),g=4;return `left:${a.x+x*a.w+g}px;top:${a.y+y*a.h+g}px;width:${w*a.w-2*g}px;height:${h*a.h-2*g}px`}
+const msg=(n,t,x)=>`<div class="msg blk"><b>${n}</b><small>${t}</small><div>${x}</div></div>`;
+const tile=(n,c)=>`<div class="tile"><em style="background:${c}">${n[0]}</em><span>${n}</span></div>`;
+const P=[['Ana','#b0563c'],['Ravi','#3c7ab0'],['Mei','#5b9a4a'],['Jonas','#8a5bb0'],['You','#5a5d66'],['Lena','#b08a3c']];
+const B={
+ browser:()=>`<div class="col"><h3 class="blk" style="margin:4px 0 10px;font-size:19px">Retry policy</h3><p class="blk">Requests that fail with 429 or 503 are retried up to three times. The wait doubles each time, from 200 ms.</p><p class="blk">If the reply carries Retry-After, that time is used instead of the computed one.</p><p class="blk"><b>Open question.</b> Should a retry storm from one tenant slow the others?</p></div>`,
+ slack:()=>`<div class="side"><b>Acme</b><br># general<br># canvas<br><b># releases</b><br># support</div><div class="col">${msg('Ana','10:02','The canvas flickers when I zoom past 200%. Only on the staging build.')}${msg('Ravi','10:05','Same here. It started with this morning’s build.')}${msg('Mei','10:11','Can someone check the retry change before 2 pm?')}</div>`,
+ outlook:()=>`<div style="width:46%;border-right:1px solid #e6e8eb">${[['Lena','Agenda for Thursday'],['Build','Nightly run passed'],['Jonas','Notes from the design review'],['Ravi','Access request']].map(m=>`<div class="li blk"><b>${m[0]}</b>${m[1]}</div>`).join('')}</div><div class="col"><h3 style="margin:0 0 8px">Agenda for Thursday</h3><p class="blk">Three topics: the release date, the retry policy, and who is on call over the break.</p></div>`,
+ zhome:()=>`<div class="col" style="text-align:center;padding-top:15%"><h2 style="margin:0">10:24</h2><p>Design review, 10:30</p></div>`,
+ zmain:(n,c)=>`<div style="flex:1;display:flex;flex-direction:column;min-width:0"><div class="tiles" style="grid-template-columns:repeat(${c},1fr)">${P.slice(0,n).map(p=>tile(...p)).join('')}</div><div class="ztool"><span>Mute</span><span>Video</span><span>Chat</span><span>Share</span><span class="x">Leave</span></div></div>`,
+ zshare:()=>`<div class="slide"><h3>Requests by region</h3><div class="bars">${[50,72,38,90,64].map(h=>`<div style="height:${h}%"></div>`).join('')}</div><p>Errors fell after the retry change in two of five regions.</p></div>`,
+ zchat:()=>`<div class="col">${msg('Jonas','10:33','Link to the numbers is in the doc.')}${msg('Mei','10:35','Can we see last week too?')}</div>`};
+const win=(t,body,r,k,id)=>`<div class="win ${k||''}" ${id?`data-wm="${id}"`:''} style="${rect(r)}"><div class="tb"><i></i><i></i><i></i><span>${t}</span></div><div class="wb">${body}</div></div>`;
+// Zoom's layout: a split tree, one kept for each set of windows open. Snapping places the windows once; then they are free.
+const NAME={share:'Share',meeting:'Meeting',chat:'Chat',people:'Participants'};
+const TREES={},sp=(a,r,x,y)=>({a,r,x,y});
+const START={they:()=>sp('h',.6375,'share',sp('v',.52,'meeting',sp('h',.5,'chat','people'))),talk:()=>sp('h',.667,'meeting',sp('v',.55,'chat','people')),you:()=>sp('v',.46,'meeting',sp('h',.5,'chat','people'))};
+const managed=()=>(S.scene==='zoom'||S.scene==='shot')&&!!START[S.phase]&&!sharedHere();
+const openSet=()=>['meeting',...S.phase==='they'?['share']:[],...S.chat?['chat']:[],...S.people?['people']:[]];
+const without=(n,id)=>{if(typeof n==='string')return n===id?null:n;const x=without(n.x,id),y=without(n.y,id);return x&&y?{...n,x,y}:x||y};
+const treeKey=()=>S.phase+':'+openSet().sort();
+function tree(){const k=treeKey();if(!TREES[k]){let n=START[S.phase]();for(const id of ['share','chat','people'])if(!openSet().includes(id))n=without(n,id)||n;TREES[k]=n}return TREES[k]}
+const region=()=>S.phase==='you'?[.5,0,.5,1]:[0,0,1,1];
+function lay(n,[x,y,w,h],o={l:[],d:[]}){if(typeof n==='string'){o.l.push([n,[x,y,w,h]]);return o}
+ const f=n.r;if(n.a==='h'){o.d.push([n,[x,y,w,h]]);lay(n.x,[x,y,w*f,h],o);lay(n.y,[x+w*f,y,w*(1-f),h],o)}else{o.d.push([n,[x,y,w,h]]);lay(n.x,[x,y,w,h*f],o);lay(n.y,[x,y+h*f,w,h*(1-f)],o)}return o}
+const names=n=>typeof n==='string'?[n]:[...names(n.x),...names(n.y)];
+const mapLeaf=(n,f)=>typeof n==='string'?f(n):{...n,x:mapLeaf(n.x,f),y:mapLeaf(n.y,f)};
+// Where each window is now, and where Zoom opens it by itself.
+let POS={},Z=[];
+const SPRAWL={meeting:[.2,.1,.5,.66],share:[.12,.16,.62,.72],chat:[.52,.3,.24,.5],people:[.64,.2,.22,.56]};
+function sync(){const o=managed()?openSet():[];for(const k of Object.keys(POS))if(!o.includes(k))delete POS[k];for(const k of o)if(!POS[k]){POS[k]=SPRAWL[k];Z=Z.filter(x=>x!==k).concat(k)}Z=Z.filter(k=>POS[k])}
+let PREV=null;
+const placed=()=>managed()&&lay(tree(),region()).l.every(([k,b])=>POS[k]&&POS[k].every((v,i)=>Math.abs(v-b[i])<.004));
+function unsnap(){if(PREV)for(const k in POS)if(PREV[k])POS[k]=PREV[k];PREV=null}
+function snap(){sync();if(!placed())PREV={...POS};for(const[k,b]of lay(tree(),region()).l)POS[k]=b}
+// The windows as they lie, as splits: cut where they overlap least, again in each half.
+function learn(l){if(l.length===1)return l[0][0];let best=null;for(const[a,i]of[['h',0],['v',1]]){const s=[...l].sort((p,q)=>p[1][i]+p[1][i+2]/2-q[1][i]-q[1][i+2]/2);for(let c=1;c<s.length;c++){const x=s.slice(0,c),y=s.slice(c),e=Math.max(...x.map(p=>p[1][i]+p[1][i+2])),b=Math.min(...y.map(p=>p[1][i])),lo=Math.min(...l.map(p=>p[1][i])),hi=Math.max(...l.map(p=>p[1][i]+p[1][i+2])),o=e-b;if(!best||o<best.o)best={o,a,x,y,r:Math.max(.15,Math.min(.85,((e+b)/2-lo)/(hi-lo)))}}}return sp(best.a,best.r,learn(best.x),learn(best.y))}
+let DV=[];
+function zoomWins(){
+ const d='dark';sync();
+ if(S.phase==='before')return base()+win('Zoom Workplace',B.zhome(),[.3,.14,.4,.68],d);
+ if(!managed())return base();
+ const body={share:B.zshare,chat:B.zchat,people:()=>`<div class="col">${P.map(q=>`<div class="msg">${q[0]}</div>`).join('')}</div>`},title={share:'Zoom Meeting (Ana’s screen)',meeting:'Zoom Meeting',chat:'Meeting chat',people:'Participants'};
+ return base()+Z.map(id=>{const b=POS[id];return win(title[id],id==='meeting'?B.zmain(b[2]*b[3]>.45?6:4,b[2]>.5?3:2):body[id](),b,d,id)}).join('')}
+function base(){return S.z.map(a=>{const p=PL[S.place[a]]||PL.fill;return a==='zoom'?win('Zoom Workplace',B.zhome(),p.slice(1),'dark'):win(APPS[a][0],(B[a]||(()=>`<div class="col">${APPS[a][0]}</div>`))(),p.slice(1))}).join('')}
+
+// The city: folders halved by weight as the real one's plan, drawn in isometric.
+const cache=new Map();
+function plan(files){if(cache.has(files))return cache.get(files);
+ const root={n:'',k:new Map(),w:0};
+ for(const[l,p]of files){let n=root;const ps=p.split('/');ps.forEach((s,i)=>{if(!n.k.has(s))n.k.set(s,{n:s,k:new Map(),w:0,p:ps.slice(0,i+1).join('/')});n=n.k.get(s)});n.l=l}
+ const weigh=n=>n.w=n.k.size?[...n.k.values()].reduce((a,c)=>a+weigh(c),0):Math.pow(n.l,.72)+14;weigh(root);
+ const out=[],fold=[];
+ (function lay(ns,x,y,w,h,d){if(ns.length===1){const n=ns[0];if(!n.k.size){const g=Math.min(w,h)*.12;out.push({p:n.p,l:n.l,x:x+g,y:y+g,w:w-2*g,h:h-2*g,z:.012+Math.pow(n.l,.5)*.0014,d});return}
+   let m=n;while(m.k.size===1&&[...m.k.values()][0].k.size)m=[...m.k.values()][0];
+   const g=Math.min(.006,w*.05,h*.05);fold.push({n:m.p,x:x+g,y:y+g,w:w-2*g,h:h-2*g,d});lay([...m.k.values()],x+2*g,y+2*g,w-4*g,h-4*g,d+1);return}
+  const t=ns.reduce((a,c)=>a+c.w,0);let a=0,i=0,best=1e9,at=1,bw=0;for(i=0;i<ns.length-1;i++){a+=ns[i].w;const e=Math.abs(a-t/2);if(e<best){best=e;at=i+1;bw=a}}
+  const f=bw/t;if(w>=h){lay(ns.slice(0,at),x,y,w*f,h,d);lay(ns.slice(at),x+w*f,y,w*(1-f),h,d)}else{lay(ns.slice(0,at),x,y,w,h*f,d);lay(ns.slice(at),x,y+h*f,w,h*(1-f),d)}
+ })([...root.k.values()],0,0,1,1,0);
+ out.sort((a,b)=>(a.x+a.w/2+a.y+a.h/2)-(b.x+b.w/2+b.y+b.h/2));
+ const r={b:out,f:fold};cache.set(files,r);return r}
+const HUE=[205,265,165,30,330,95,235,0];
+let hits=[],hover=null;
+function draw(){const c=$('#city');if(!c)return;const w=c.clientWidth,h=c.clientHeight,k=2;if(!w)return;c.width=w*k;c.height=h*k;const g=c.getContext('2d');g.scale(k,k);
+ const ws=cur(),{b,f}=plan(ws.files),lit=new Map(ws.lit.map(l=>[l[0],l])),s=Math.min(w/1.78,h/1.24),ox=w/2,oy=(h-s)/2+s*.06;
+ const q=(x,y,z=0)=>[ox+(x-y)*.866*s,oy+(x+y)*.5*s-z*s];
+ const poly=(ps,fill,st)=>{const p=new Path2D();ps.forEach((a,i)=>i?p.lineTo(...a):p.moveTo(...a));p.closePath();if(fill){g.fillStyle=fill;g.fill(p)}if(st){g.strokeStyle=st;g.stroke(p)}return p};
+ const tops=[...new Set(f.filter(x=>x.d===0).map(x=>x.n))],groups=[...new Set(ws.files.map(x=>x[1].split('/').slice(0,2).join('/')))];
+ const hue=p=>HUE[groups.indexOf(p.split('/').slice(0,2).join('/'))%8];
+ poly([q(-.02,-.02),q(1.02,-.02),q(1.02,1.02),q(-.02,1.02)],'#111216','#27272a');
+ for(const d of f)poly([q(d.x,d.y),q(d.x+d.w,d.y),q(d.x+d.w,d.y+d.h),q(d.x,d.y+d.h)],`hsla(220,8%,${9+d.d*2.2}%,1)`,'#2a2b31');
+ hits=[];
+ for(const o of b){const L=lit.has(o.p),on=S.sel===o.p||hover===o.p,u=hue(o.p),[x0,y0,x1,y1,z]=[o.x,o.y,o.x+o.w,o.y+o.h,o.z],sat=L?90:16,li=L?52:27;
+  const col=v=>on?`hsl(45,100%,${v+30}%)`:`hsl(${L?152:u},${sat}%,${v}%)`;
+  poly([q(x0,y1,z),q(x1,y1,z),q(x1,y1),q(x0,y1)],col(li-9));poly([q(x1,y0,z),q(x1,y1,z),q(x1,y1),q(x1,y0)],col(li-15));
+  poly([q(x0,y0,z),q(x1,y0,z),q(x1,y1,z),q(x0,y1,z)],col(li));
+  const p=new Path2D();[q(x0,y0,z),q(x1,y0,z),q(x1,y0),q(x1,y1),q(x0,y1),q(x0,y1,z)].forEach((a,i)=>i?p.lineTo(...a):p.moveTo(...a));p.closePath();hits.push([p,o])}
+ g.font='600 11px -apple-system,sans-serif';g.textAlign='center';
+ const tag=(t,x,y,bg,fg)=>{const m=g.measureText(t).width+12;x=Math.max(m/2+3,Math.min(w-m/2-3,x));g.fillStyle=bg;g.beginPath();g.roundRect(x-m/2,y-9,m,18,4);g.fill();g.fillStyle=fg;g.fillText(t,x,y+4)};
+ for(const o of b)if(lit.has(o.p)){const[x,y]=q(o.x+o.w/2,o.y+o.h/2,o.z),ag=o.p===ws.agent;g.strokeStyle='#00d492aa';g.lineWidth=1.5;g.beginPath();g.moveTo(x,y);g.lineTo(x,y-(ag?48:26));g.stroke();if(ag){g.fillStyle=ws.g==='Needs you'?'#ffb900':'#00b8db';g.beginPath();g.arc(x,y-54,9,0,7);g.fill();g.fillStyle='#09090b';g.fillText('✳',x,y-50)}else tag(o.p.split('/').pop(),x,y-32,'#0b2b22','#a6f4d6')}
+ // A folder's name at its near corner; `src` takes its parent's; one that would overlap is left out.
+ const put=[];for(const d of [...f].sort((a,b)=>b.w*b.h-a.w*a.h)){if(d.w*d.h<.05||d.n==='crates')continue;const ps=d.n.split('/'),t=ps.at(-1)==='src'&&ps.length>1?ps.at(-2):ps.at(-1),[x,y0]=q(d.x+d.w/2,d.y+d.h),y=Math.min(h-12,y0+4);if(put.some(o=>o[2]===t||Math.abs(o[0]-x)<90&&Math.abs(o[1]-y)<22))continue;put.push([x,y,t]);tag(t,x,y,'#09090bdd','#b4b4bd')}
+ const p=hover||S.sel;if(p){const o=b.find(o=>o.p===p);if(o){const[x,y]=q(o.x+o.w/2,o.y+o.h/2,o.z);tag(p.split('/').slice(-2).join('/')+'  '+o.l+' lines',x,y-14,'#ffb900','#09090b')}}}
+function hit(e){const c=$('#city'),r=c.getBoundingClientRect(),g=c.getContext('2d'),x=(e.clientX-r.left)/r.width*c.width,y=(e.clientY-r.top)/r.height*c.height;g.save();g.setTransform(1,0,0,1,0,0);let f=null;const m=[x/2,y/2];for(let i=hits.length-1;i>=0;i--)if(g.isPointInPath(hits[i][0],...m)){f=hits[i][1].p;break}g.restore();return f}
+
+const sizeW=()=>{const a=W-RW;return S.size==='side'?430:S.size==='half'?Math.round(a/2):a};
+function diff(p){const l=cur().lit.find(x=>x[0]===p);return l?`<pre><div>  let area = display.usable();</div><div class="d">- let frame = region_frame(area, region);</div><div class="a">+ // A pinned rail keeps its strip of the display.</div><div class="a">+ let area = self.beside_rail(area);</div><div class="a">+ let frame = region_frame(area, region);</div><div>  effects.push(Effect::Move(frame));</div></pre>`:`<pre><div>// ${esc(p.split('/').pop())}</div><div>// The file’s own text, coloured as in a viewer.</div></pre>`}
+function detail(){const ws=cur();let h='';
+ if(S.view==='files'){const m=ws.files.map(f=>f).filter(f=>f[1].toLowerCase().includes(S.q.toLowerCase())).sort((a,b)=>a[1]<b[1]?-1:1).slice(0,60);h+=`<input class="q" id="q" aria-label="Find a file" placeholder="Find a file" value="${esc(S.q)}"><div id="fl">${m.map(f=>row(f[1],`<span class="n">${f[0]}</span>`)).join('')}</div>`}
+ else h+=`<div class="who" style="padding-bottom:2px">${ws.lit.length} files changed</div>`+ws.lit.map(l=>row(l[0],`<span class="p">+${l[1]}</span><span class="m">−${l[2]}</span>`)).join('');
+ if(S.view==='changes')return h+ws.lit.map(l=>card(l[0])).join('');
+ return h+(S.sel?card(S.sel):'')}
+const row=(p,x)=>`<button class="row ${S.sel===p?'on':''}" data-file="${esc(p)}"><span>${esc(p)}</span>${x}</button>`;
+const card=p=>`<div class="fc"><div class="h"><code>${esc(p)}</code><button class="btn" data-main="1">Open in ottospace</button></div>${diff(p)}</div>`;
+function panel(){if(S.panel!=='code'||sharedHere())return'';const ws=cur(),w=sizeW(),v=S.size!=='full',city=S.view==='city'||!v;
+ return `<div id="panel" style="width:${w}px;${S.side==='L'?'left':'right'}:${RW}px"><div class="ph">${seg('view',{city:'City',files:'Files',changes:'Changes'},S.view)}<span class="g"></span>${seg('size',{side:'Side',half:'Half',full:'Full'},S.size)}<button class="btn" data-close="1" aria-label="Close">✕</button></div>
+ <div class="who"><span><b>${ws.repo}</b> · ${ws.dir} · ${ws.t}</span><button data-hold="1" aria-pressed="${S.held!=null}">${S.held!=null?'Held':'Hold'}</button></div>
+ <div class="pb ${v?'v':''}">${city?`<div class="city" style="${v?'height:'+(S.size==='half'?62:56)+'%':'width:66%'}"><canvas id="city" role="img" aria-label="Code city of ${ws.repo}"></canvas></div>`:''}<div class="det" style="flex:1">${detail()}</div></div></div>`}
+
+function railHTML(){const c=(k,i,l,on)=>`<button class="cell" data-cell="${k}" aria-label="${l}" aria-pressed="${!!on}">${i}</button>`;
+ const pins=S.btn==='pins'?['zoom','slack','outlook'].map(a=>c('app-'+a,app(a)+(a==='zoom'&&S.scene==='zoom'&&S.phase==='before'?'<i class="dot"></i>':''),APPS[a][0]+(a==='zoom'&&S.scene==='zoom'&&S.phase==='before'?': meeting at 10:30, click to lay it out':''),S.fly===a||a==='zoom'&&managed())).join(''):'';
+ return '<span class="grip" title="Drag to another display"></span>'+c('code',svg('city'),'Code of the front workspace',S.panel==='code')+'<hr>'+pins+c('grid',svg('apps'),S.btn==='pins'?'More apps':'Apps',S.fly==='grid')+'<hr>'+c('comment',svg('comment'),'Comment on something on screen',S.pick)+c('task',svg('plus'),'New task',S.box)+'<span class="sp"></span>'+c('pin',svg('pin'),S.pin?'Unpin the rail':'Keep the rail open',S.pin)}
+const near=n=>`${S.side==='L'?'left':'right'}:${RW+n}px`;
+// Each window's filters, tightest first: what it says, and how many of the windows open now it takes.
+const FILTERS={share:[['Title is “Zoom Meeting”, no window id',1],['Title is “Zoom Meeting”',2],['Any Zoom window',0]],meeting:[['Window id zm.meeting.window.main',1],['Title is “Zoom Meeting”',2],['Any Zoom window',0]],chat:[['Title is “Meeting chat”',1],['Title contains “chat”',1],['Any Zoom window',0]],people:[['Title contains “Participants”',1],['Any Zoom window',0]]};
+function shotHTML(){const all=Object.keys(POS),on=all.filter(k=>S.shot[k]?.on!==false),l=on.length?lay(learn(on.map(k=>[k,POS[k]])),[0,0,1,1]).l:[],p=v=>v*100+'%';
+ return `<div class="box shot" style="${near(14)};top:70px"><h4>Save this layout</h4><div class="map">${l.map(([n,b])=>`<div data-in="${n}" style="left:${p(b[0])};top:${p(b[1])};width:${p(b[2])};height:${p(b[3])}">${NAME[n]}</div>`).join('')}</div>${all.map(k=>{const s=S.shot[k]||{},i=s.f||0,f=FILTERS[k][i],o=s.on!==false,c=k==='share'&&i===1&&!POS.share?1:f[1]||all.length;return `<div class="fr" data-row="${k}"><label><input type="checkbox" data-on="${k}" ${o?'checked':''}> ${NAME[k]}</label><select data-f="${k}" aria-label="Which window is ${NAME[k]}" ${o?'':'disabled'}>${FILTERS[k].map((x,j)=>`<option value="${j}" ${j===i?'selected':''}>${x[0]}</option>`).join('')}</select><small class="${o&&c>1?'y':''}">${!o?'left alone':c>1?c+' match: the front one goes here':'1 match'}</small></div>`}).join('')}<div class="t"><button class="btn" style="margin:0 0 0 auto" data-unshot="1">Cancel</button><button class="btn pri" style="margin:0" data-keep="1">Save layout</button></div></div>`}
+function mapHTML(){const {l,d}=lay(tree(),[0,0,1,1]);DV=d;const p=v=>v*100+'%';return l.map(([n,b])=>`<div data-leaf="${n}" style="left:${p(b[0])};top:${p(b[1])};width:${p(b[2])};height:${p(b[3])}">${NAME[n]}</div>`).join('')+d.map(([n,b],i)=>`<i class="dv ${n.a}" data-dv="${i}" style="${n.a==='h'?`left:calc(${p(b[0]+b[2]*n.r)} - 5px);top:${p(b[1])};width:10px;height:${p(b[3])}`:`top:calc(${p(b[1]+b[3]*n.r)} - 5px);left:${p(b[0])};height:10px;width:${p(b[2])}`}"></i>`).join('')}
+function over(){let h='';if(sharedHere())return h;
+ if(S.fly==='grid')h+=`<div id="fly" style="${near(8)};top:${S.btn==='pins'?200:80}px"><div class="grid">${Object.keys(APPS).map(a=>`<button data-open="${a}">${app(a)}${APPS[a][0]}</button>`).join('')}</div></div>`;
+ else if(S.fly==='zoom'&&managed()){h+=`<div id="fly" style="${near(8)};top:90px"><h4>Places for ${openSet().map(k=>NAME[k].toLowerCase()).join(', ')}</h4><div class="map" id="map">${mapHTML()}</div><div><button class="btn" data-even="1">Even out</button><button class="btn" data-reset="1">Reset</button><button class="btn" data-learn="1">Snapshot…</button></div></div>`}
+ else if(S.fly){const a=S.fly;h+=`<div id="fly" style="${near(8)};top:90px"><h4>${APPS[a][0]} goes to</h4><div class="pls">${Object.entries(PL).filter(([k])=>k!=='layout'||a==='zoom').map(([k,p])=>`<button class="pl ${S.place[a]===k?'on':''}" data-place="${a}:${k}"><svg viewBox="0 0 68 39">${k==='layout'?'<rect x="3" y="3" width="39" height="33" rx="1"/><rect x="44" y="3" width="21" height="17" rx="1"/><rect x="44" y="22" width="21" height="14" rx="1"/>':`<rect x="${3+p[1]*62}" y="3" width="${p[3]*62-1}" height="33" rx="1"/>`}</svg>${k==='layout'?'By meeting':p[0]}</button>`).join('')}</div></div>`}
+ if(S.pick)h+=`<div class="hint">Comment · click a block · ↑↓ size · Esc</div>`;
+ if(S.box)h+=`<div class="box" style="${near(14)};top:210px">${S.box.pill?`<div class="pill">✎ <span>${esc(S.box.pill)}</span></div>`:''}<textarea aria-label="New task" placeholder="${S.box.pill?'What should the agent do with this?':'What needs doing?'}"></textarea><div class="t"><span>&gt; ${cur().repo}</span><span>@ claude</span><button class="btn pri" data-file-task="1">Start ↵</button></div></div>`;
+ if(S.shot&&managed())h+=shotHTML();
+ if(S.toast)h+=`<div class="toast" style="${near(14)}">${S.toast}</div>`;
+ return h}
+function mainHTML(){const by=g=>WS.map((w,i)=>w.g===g?`<button class="tk" data-ws="${i}" aria-current="${S.ws===i}">${w.t}<small>${w.repo} · ${w.dir}</small></button>`:'').join('');
+ return `<div class="menubar"><b>ottospace</b><span>File</span><span>Edit</span></div><div class="otto"><div class="top"><i></i><i></i><i></i><b>${WS[S.ws].t}</b></div><div class="tasks"><div class="hd y">Needs you</div>${by('Needs you')}<div class="hd">Running</div>${by('Running')}</div></div>`}
+function chrome(){const s=$('#second');$('#stage').classList.toggle('swapped',S.side==='R');s.className='disp '+S.side+(S.pick?' picking':'');const hid=sharedHere(),out=!hid&&(S.out||S.pin||S.panel||S.fly||S.box);$('#rail').className=out?'':'in';$('#rail').inert=!out;$('#sliver').style.opacity=hid||out?0:1}
+function render(){$('#wins').innerHTML=S.scene==='zoom'||S.scene==='shot'?zoomWins():base(); $('#scenes').innerHTML=seg('scene',Object.fromEntries(Object.entries(SC).map(([k,v])=>[k,v[0]])),S.scene);
+ $('#ctl').innerHTML=`<span><span class="lab">ottospace on</span>${seg('side',{R:'Left display',L:'Right display'},S.side)}</span>`+(S.scene==='apps'?`<span><span class="lab">Apps as</span>${seg('btn',{pins:'Pinned icons',one:'One button'},S.btn)}</span>`:'')+(S.scene==='zoom'?`<span><span class="lab">Meeting</span>${seg('phase',{before:'Before',talk:'Talking',they:'They share',you:'You share'},S.phase)}</span>`+(managed()?`<span><span class="lab">Popped out</span><span class="seg">${['chat','people'].map(k=>`<button data-tog="${k}" aria-pressed="${S[k]}">${NAME[k]}</button>`).join('')}</span></span><button class="btn" data-snap="1">${placed()&&PREV?'Unsnap':'Snap'} ⌃⌥S</button><button class="btn" data-shot="1">Snapshot…</button>`:'')+(S.phase==='you'?`<span><span class="lab">Sharing</span>${seg('share',{main:'ottospace’s',this:'This one'},S.share)}</span>`:''):'');
+ $('#mbapp').textContent=S.scene==='zoom'||S.scene==='shot'?'Zoom':APPS[S.z.at(-1)][0];
+ $('#panelhost').innerHTML=panel();$('#rail').innerHTML=railHTML();$('#over').innerHTML=over();$('#main').innerHTML=mainHTML();chrome();
+ const n=SC[S.scene],z=S.scene==='zoom'?ZN[S.phase]:null,c=z?z[1]:n[4];$('#note').innerHTML=`<h2>${n[2]}</h2><p>${n[3]}</p>${z?`<p>${z[0]}</p>`:''}${c?`<p class="c">${c}</p>`:''}`;draw()}
+function go(k){Object.assign(S,{scene:k,panel:null,fly:null,box:null,pick:false,out:k!=='rest',sel:null,toast:'',shot:null},SC[k][1]);if(k==='zoom'){S.phase='before';POS={}}if(k==='shot'){S.phase='they';S.chat=S.people=true;POS={share:[.02,.03,.55,.66],meeting:[.59,.03,.39,.45],chat:[.6,.5,.38,.46],people:[.03,.72,.53,.25]};Z=Object.keys(POS)}PREV=null;hover=null;render()}
+function openApp(a){S.fly=null;if(!S.place[a])S.place[a]='fill';S.z=S.z.filter(x=>x!==a).concat(a);if(a==='zoom'&&S.scene==='zoom'){if(!managed())S.phase='talk';snap()}S.panel=null;S.out=true;render()}
+document.addEventListener('click',e=>{const t=e.target.closest('button'),d=t&&t.dataset;
+ if(S.pick&&!t){const b=e.target.closest('#wins .blk');if(b){S.pick=false;S.box={pill:b.innerText.trim().replace(/\s+/g,' ')};render();$('.box textarea').focus();return}}
+ if(!t){if(S.fly&&!e.target.closest('#fly')){S.fly=null;render()}return}
+ if(d.set){const[k,v]=d.set.split(':');if(k==='scene')return go(v);S[k]=v;return render()}
+ if(d.tog){S[d.tog]=!S[d.tog];return render()}
+ if(d.even){(function e(n){if(typeof n==='string')return;const c=n=>typeof n==='string'?1:c(n.x)+c(n.y);n.r=c(n.x)/(c(n.x)+c(n.y));e(n.x);e(n.y)})(tree());snap();return render()}
+ if(d.snap){placed()&&PREV?unsnap():snap();return render()}
+ if(d.learn||d.shot){Object.assign(S,{fly:null,shot:{}});return render()}
+ if(d.unshot){S.shot=null;return render()}
+ if(d.keep){const l=Object.entries(POS).filter(([k])=>S.shot[k]?.on!==false);if(!l.length)return;TREES[treeKey()]=learn(l);S.shot=null;snap();S.toast='Layout saved. Click Zoom or press ⌃⌥S to use it.';render();setTimeout(()=>{S.toast='';render()},2600);return}
+ if(d.reset){delete TREES[treeKey()];snap();return render()}
+ if(d.ws){S.ws=+d.ws;if(S.held==null)S.sel=null;return render()}
+ if(d.hold){S.held=S.held==null?S.ws:null;return render()}
+ if(d.close){S.panel=null;return render()}
+ if(d.file){S.sel=d.file;return render()}
+ if(d.main){S.toast='Opened in a pane in ottospace.';render();setTimeout(()=>{S.toast='';render()},1800);return}
+ if(d.open)return openApp(d.open);
+ if(d.place){const[a,p]=d.place.split(':');S.place[a]=p;return openApp(a)}
+ if(d.fileTask){S.box=null;S.toast='Task filed.';render();setTimeout(()=>{S.toast='';render()},1800);return}
+ if(d.cell){const c=d.cell;if(c==='pin')S.pin=!S.pin;else if(c==='code')S.panel=S.panel?null:'code';else if(c==='grid')S.fly=S.fly==='grid'?null:'grid';else if(c==='comment'){S.pick=!S.pick;S.box=null}else if(c==='task')S.box=S.box?null:{};else return openApp(c.slice(4));render()}});
+document.addEventListener('contextmenu',e=>{const t=e.target.closest('[data-cell^=app-]');if(t){e.preventDefault();S.fly=t.dataset.cell.slice(4);render()}});
+document.addEventListener('keydown',e=>{if(e.ctrlKey&&e.altKey&&e.code==='KeyS'&&managed()){e.preventDefault();placed()&&PREV?unsnap():snap();return render()}if(e.key==='Escape'){Object.assign(S,{fly:null,box:null,pick:false,shot:null});render()}});
+document.addEventListener('change',e=>{const d=e.target.dataset,k=d.on||d.f;if(!k||!S.shot)return;const s=S.shot[k]=S.shot[k]||{};if(d.on)s.on=e.target.checked;else s.f=+e.target.value;render()});
+document.addEventListener('mouseover',e=>{const w=e.target.closest('[data-row]');document.querySelectorAll('.win.lit').forEach(x=>x.classList.remove('lit'));if(w)document.querySelector(`[data-wm=${w.dataset.row}]`)?.classList.add('lit')});
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;const at=e.target.selectionStart;render();$('#q').focus();$('#q').setSelectionRange(at,at)}});
+document.addEventListener('mousemove',e=>{if(e.target.id==='city'){const f=hit(e);if(f!==hover){hover=f;draw()}}else if(hover){hover=null;draw()}});
+document.addEventListener('mousedown',e=>{if(e.target.id==='city'){const f=hit(e);if(f){S.sel=f;if(S.view==='files'&&S.size!=='full')S.view='city';render()}}});
+// Out after a 150 ms rest on the edge; back 400 ms after the pointer leaves.
+let inT,outT;
+// The rail or ottospace dragged onto the other's display swaps the two, on release.
+let drag=null,wmDrag=null;
+// A window's title bar moves it freely. In the map a gap resizes both sides, and a place dropped on another's middle swaps, on its edge splits.
+const at=e=>{const b=$('#second').getBoundingClientRect(),k=b.width/W,a=area();return[((e.clientX-b.left)/k-a.x)/a.w,((e.clientY-b.top)/k-a.y)/a.h]};
+const inMap=e=>{const b=$('#map').getBoundingClientRect();return[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]};
+const zoneAt=e=>{const[x,y]=inMap(e),l=lay(tree(),[0,0,1,1]).l.find(([n,b])=>n!==wmDrag.id&&x>b[0]&&x<b[0]+b[2]&&y>b[1]&&y<b[1]+b[3]);if(!l)return null;const[n,b]=l,u=(x-b[0])/b[2],v=(y-b[1])/b[3],m=Math.min(u,1-u,v,1-v);
+ if(m>.27)return{n,k:'swap',b};if(m===u)return{n,k:'h0',b:[b[0],b[1],b[2]/2,b[3]]};if(m===1-u)return{n,k:'h1',b:[b[0]+b[2]/2,b[1],b[2]/2,b[3]]};if(m===v)return{n,k:'v0',b:[b[0],b[1],b[2],b[3]/2]};return{n,k:'v1',b:[b[0],b[1]+b[3]/2,b[2],b[3]/2]}};
+document.addEventListener('pointermove',e=>{const d=wmDrag;if(!d)return;
+ if(d.free){const p=at(e);POS[d.free]=[Math.max(-.3,Math.min(.95,d.from[0]+p[0]-d.p[0])),Math.max(0,Math.min(.95,d.from[1]+p[1]-d.p[1])),d.from[2],d.from[3]];d.el.style.cssText=rect(POS[d.free]);return}
+ if(d.n){const p=inMap(e),h=d.n.a==='h',i=h?0:1;d.r=Math.max(.15,Math.min(.85,(p[i]-d.b[i])/d.b[i+2]));d.el.style[h?'left':'top']=`calc(${(d.b[i]+d.b[i+2]*d.r)*100}% - 5px)`;return}
+ if(!d.g){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<4)return;d.g=document.createElement('div');d.g.id='ghost';d.g.textContent=NAME[d.id];document.body.append(d.g)}
+ d.g.style.left=e.clientX+12+'px';d.g.style.top=e.clientY+10+'px';let z=$('#zone');d.z=zoneAt(e);if(!d.z){z&&z.remove();return}if(!z){z=document.createElement('div');z.id='zone';$('#map').append(z)}const b=d.z.b.map(v=>v*100+'%');z.style.cssText=`left:${b[0]};top:${b[1]};width:${b[2]};height:${b[3]}`});
+const wmEnd=e=>{const d=wmDrag;if(!d)return;wmDrag=null;d.g&&d.g.remove();$('#zone')?.remove();if(e.type==='pointerup'&&!d.free&&(d.r||d.z)){if(d.n)d.n.r=d.r;else{const q=d.z;TREES[treeKey()]=q.k==='swap'?mapLeaf(tree(),n=>n===d.id?q.n:n===q.n?d.id:n):mapLeaf(without(tree(),d.id),n=>n===q.n?sp(q.k[0],.5,...(q.k[1]==='0'?[d.id,q.n]:[q.n,d.id])):n)}snap()}render()};
+document.addEventListener('pointerup',wmEnd);document.addEventListener('pointercancel',wmEnd);
+document.addEventListener('pointerdown',e=>{if(e.button||e.target.closest('button'))return;const dv=e.target.closest('[data-dv]'),leaf=e.target.closest('[data-leaf]'),wm=e.target.closest('[data-wm] .tb');
+ if(dv){const[n,b]=DV[+dv.dataset.dv];wmDrag={n,b,el:dv};dv.classList.add('on');e.preventDefault();return}
+ if(leaf){wmDrag={id:leaf.dataset.leaf,x:e.clientX,y:e.clientY};e.preventDefault();return}
+ if(wm){const id=wm.parentElement.dataset.wm;Z=Z.filter(x=>x!==id).concat(id);$('#wins').append(wm.parentElement);wmDrag={free:id,from:[...POS[id]],p:at(e),el:wm.parentElement};e.preventDefault();return}
+ const rail=e.target.closest('#rail'),otto=e.target.closest('.otto .top');if(rail||otto){drag={what:rail?'The rail':'ottospace',to:rail?'#main':'#second',x:e.clientX,y:e.clientY};e.preventDefault()}});
+const over_=e=>{const b=$(drag.to).getBoundingClientRect();return e.clientX>b.left&&e.clientX<b.right&&e.clientY>b.top&&e.clientY<b.bottom};
+document.addEventListener('pointermove',e=>{if(!drag)return;if(!drag.g){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.g=document.createElement('div');drag.g.id='ghost';drag.g.textContent=drag.what;document.body.append(drag.g)}
+ clearTimeout(outT);drag.g.style.left=e.clientX+12+'px';drag.g.style.top=e.clientY+10+'px';const d=$(drag.to);d.dataset.drop='Swap with '+(drag.to==='#main'?'ottospace':'the rail');d.classList.toggle('drop',over_(e))});
+const drop=e=>{if(!drag)return;const d=drag;drag=null;if(!d.g)return;d.g.remove();const hit=e.type==='pointerup'&&(drag=d,over_(e));drag=null;$(d.to).classList.remove('drop');if(hit){S.side=S.side==='L'?'R':'L';S.out=true;render()}};
+document.addEventListener('pointerup',drop);document.addEventListener('pointercancel',drop);
+$('#hot').addEventListener('mouseenter',()=>{clearTimeout(outT);inT=setTimeout(()=>{S.out=true;chrome()},150)});
+$('#hot').addEventListener('mouseleave',()=>clearTimeout(inT));
+$('#rail').addEventListener('mouseenter',()=>clearTimeout(outT));
+$('#rail').addEventListener('mouseleave',()=>{outT=setTimeout(()=>{if(!drag){S.out=false;chrome()}},400)});
+$('#rail').addEventListener('mouseover',e=>{const c=e.target.closest('.cell');document.querySelectorAll('.tip').forEach(x=>x.remove());if(!c||S.fly)return;const t=document.createElement('div');t.className='tip';t.textContent=c.getAttribute('aria-label');t.style.cssText=`${S.side==='L'?'left':'right'}:${RW+6}px;top:${c.offsetTop+MB+7}px`;$('#second').append(t)});
+$('#rail').addEventListener('mouseout',()=>document.querySelectorAll('.tip').forEach(x=>x.remove()));
+function fit(){const w=$('#wrap').clientWidth,k=Math.max(.6,Math.min(1.35,w/1474));$('#stage').style.transform=`scale(${k})`;$('#wrap').style.height=680*k+'px'}
+addEventListener('resize',fit);fit();go(SC[location.hash.slice(1)]?location.hash.slice(1):'rest');
+</script></body></html>

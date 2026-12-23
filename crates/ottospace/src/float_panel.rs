@@ -46,6 +46,8 @@ pub(crate) struct Panel {
     pub(crate) marks: Marks,
     /// One of the Curtain's (`ottospace_mac::window::curtain_panel`): else over a live app.
     pub(crate) cover: bool,
+    /// The side rail's (`ottospace_mac::window::rail_panel`): on every Space, over full screen too.
+    pub(crate) rail: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
     /// Every key pressed in it, caught before ottospace's bindings: ⌘Q meant for the app under it
@@ -142,7 +144,8 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         ..Default::default()
     };
     let view = ws.clone();
-    let (cover, keys) = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).keys)).unwrap_or((false, None));
+    let kind = ws.update(cx, |ws, _| (slot(ws, at).cover, slot(ws, at).rail, slot(ws, at).keys));
+    let (cover, rail, keys) = kind.unwrap_or((false, false, None));
     let opened = cx.open_window(options, move |_, cx| cx.new(|_| View { ws: view, draw, at }));
     let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
     let intercept = handle.zip(keys).map(|(handle, keys)| {
@@ -163,9 +166,10 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         let _ = handle.update(cx, |_, window, _| {
             if let Some(view) = ns_view(window) {
                 // SAFETY: GPUI's own view, on the main thread. Over other apps' windows, then placed.
-                match cover {
-                    true => unsafe { ottospace_mac::window::curtain_panel(view) },
-                    false => unsafe { ottospace_mac::window::float_panel(view) },
+                match (cover, rail) {
+                    (true, _) => unsafe { ottospace_mac::window::curtain_panel(view) },
+                    (_, true) => unsafe { ottospace_mac::window::rail_panel(view) },
+                    _ => unsafe { ottospace_mac::window::float_panel(view) },
                 }
             }
         });
