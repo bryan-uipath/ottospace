@@ -1218,6 +1218,8 @@ struct Workspace {
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
+    /// `quit_work` ran.
+    quit_done: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1860,49 +1862,7 @@ impl Workspace {
                 }
             }),
             cx.on_app_quit(|this, _| {
-                // A draft does not outlive the run: what was kept of it goes.
-                if let Some(draft) = this.model.capture.as_ref().map(|bar| bar.draft.clone()) {
-                    this.drop_capture(&draft, None);
-                }
-                // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
-                this.typing_log.borrow_mut().tick(Instant::now(), None, true);
-                event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
-                // The layout first, while its panes and terminals are all there.
-                this.store_layout(true);
-                this.unsaved_quit();
-                this.store_key_use(true);
-                // A transcript's file gets its end now: lines were written as they came.
-                this.listen_quit();
-                this.curtain_quit();
-                remote::quit();
-                // Its agents end with it: none is left on a session, to hold it from the next run.
-                this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
-                this.drawer.native.clear();
-                this.drawer.stopping.clear();
-                // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.kept());
-                // Accessibility modes off before the windows move back: Chrome's animate with it on.
-                this.ax_mode_quit();
-                this.hosted.drain().for_each(|(_, hosted)| {
-                    hosted.give_back();
-                });
-                if this.control.is_some() {
-                    // The socket and the lock file `control::serve` made beside it.
-                    let _ = std::fs::remove_file(control::path());
-                    let _ = std::fs::remove_file(control::path().with_extension("lock"));
-                    // Its agents' pass files: they end with it.
-                    pass::sweep(&pass::folder());
-                }
-                running::remove();
-                caps_return::quit();
-                dock::quit();
-                whisper::quit();
-                if !chat_trace::drain(Duration::from_millis(100)) {
-                    eprintln!("chat trace did not drain on quit");
-                }
-                if !event_log::drain() {
-                    eprintln!("event log did not drain on quit");
-                }
+                this.quit_work();
                 async {}
             }),
         ];
@@ -2308,6 +2268,7 @@ impl Workspace {
             viewers: HashMap::new(),
             saves: Vec::new(),
             web: web::Pages::default(),
+            quit_done: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
@@ -2572,6 +2533,10 @@ impl Workspace {
         // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
         this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
+            let (this, app) = (cx.weak_entity(), cx.to_async());
+            web::before_shutdown(move || {
+                let _ = this.update(&mut app.clone(), |this, _| this.quit_work());
+            });
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
                 loop {
@@ -2685,6 +2650,57 @@ impl Workspace {
             return cx.propagate();
         }
         self.dispatch(Action::SpaceHistory { steps }, self.input, window, cx);
+    }
+
+    /// What a quit does for ottospace itself, once: before Chromium's shutdown, which may end the app
+    /// (`web::before_shutdown`), else as GPUI quits.
+    fn quit_work(&mut self) {
+        if std::mem::replace(&mut self.quit_done, true) {
+            return;
+        }
+        // A draft does not outlive the run: what was kept of it goes.
+        if let Some(draft) = self.model.capture.as_ref().map(|bar| bar.draft.clone()) {
+            self.drop_capture(&draft, None);
+        }
+        // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
+        self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len() }));
+        // The layout first, while its panes and terminals are all there.
+        self.store_layout(true);
+        self.unsaved_quit();
+        self.store_key_use(true);
+        // A transcript's file gets its end now: lines were written as they came.
+        self.listen_quit();
+        self.curtain_quit();
+        remote::quit();
+        // Its agents end with it: none is left on a session, to hold it from the next run.
+        self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
+        self.drawer.native.clear();
+        self.drawer.stopping.clear();
+        // After them: none can write the armed routines after this.
+        self.routines.quit(&self.model.routines.kept());
+        // Accessibility modes off before the windows move back: Chrome's animate with it on.
+        self.ax_mode_quit();
+        self.hosted.drain().for_each(|(_, hosted)| {
+            hosted.give_back();
+        });
+        if self.control.is_some() {
+            // The socket and the lock file `control::serve` made beside it.
+            let _ = std::fs::remove_file(control::path());
+            let _ = std::fs::remove_file(control::path().with_extension("lock"));
+            // Its agents' pass files: they end with it.
+            pass::sweep(&pass::folder());
+        }
+        running::remove();
+        caps_return::quit();
+        dock::quit();
+        whisper::quit();
+        if !chat_trace::drain(Duration::from_millis(100)) {
+            eprintln!("chat trace did not drain on quit");
+        }
+        if !event_log::drain() {
+            eprintln!("event log did not drain on quit");
+        }
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {

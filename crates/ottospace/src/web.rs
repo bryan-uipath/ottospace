@@ -102,6 +102,9 @@ fn unavailable(why: &str, url: &str) -> AnyElement {
 }
 
 #[cfg(not(feature = "web"))]
+pub(crate) fn before_shutdown(_work: impl FnOnce() + 'static) {}
+
+#[cfg(not(feature = "web"))]
 #[derive(Default)]
 pub(crate) struct Pages;
 
@@ -281,7 +284,7 @@ impl Pages {
 }
 
 #[cfg(feature = "web")]
-pub(crate) use cef_pages::Pages;
+pub(crate) use cef_pages::{Pages, before_shutdown};
 
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
@@ -1410,6 +1413,8 @@ mod cef_pages {
         static QUIT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         /// Inside `do_message_loop_work`, from the timer.
         static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// ottospace's own quit, done before Chromium's shutdown (`before_shutdown`).
+        static BEFORE_SHUTDOWN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
         /// Chromium has shut down: a release of one of its objects would reach freed state.
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
@@ -3499,6 +3504,10 @@ mod cef_pages {
                         do_message_loop_work();
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }
+                    // It waits up to 10 s for its network process, then may end the app: ottospace's own quit first.
+                    if let Some(work) = BEFORE_SHUTDOWN.take() {
+                        work();
+                    }
                     shutdown();
                 }
                 // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
@@ -3513,6 +3522,11 @@ mod cef_pages {
         TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
         // Never released: another thread may still move it as it is invalidated (`schedule`).
         std::mem::forget(timer);
+    }
+
+    /// `work` runs once every page closed, outside GPUI's updates, before Chromium shuts down.
+    pub(crate) fn before_shutdown(work: impl FnOnce() + 'static) {
+        BEFORE_SHUTDOWN.set(Some(Box::new(work)));
     }
 
     /// Asked as the app quits (`ottospace_mac::quit::hold`): every browser closes, and the quit

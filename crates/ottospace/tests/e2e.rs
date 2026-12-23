@@ -16421,17 +16421,14 @@ fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf
 fn launch_web(bin: &Path, name: &str, env: &[(&str, &str)]) -> Otto {
     let socket = support::temp(&format!("ottospace-e2e-{name}-{}.sock", std::process::id()));
     let scrubbed = ["OTTOSPACE_HOST_ONLY", "OTTOSPACE_CAPTURE_KEY", "OTTOSPACE_REPOS", "OTTOSPACE_HOME"];
-    let scrubbed = scrubbed.into_iter().chain([
-        "OTTOSPACE_FEATURES",
-        "OTTOSPACE_SKILLS_HOME",
-        "OTTOSPACE_SHELL",
-        "OTTOSPACE_E2E_WEB",
-    ]);
+    let scrubbed = scrubbed.into_iter().chain(["OTTOSPACE_FEATURES", "OTTOSPACE_SKILLS_HOME", "OTTOSPACE_E2E_WEB"]);
     let mut command = Command::new(bin);
     command.env("OTTOSPACE_E2E", "1").env("OTTOSPACE_SOCKET", &socket);
     for name in scrubbed {
         command.env_remove(name);
     }
+    // Never the user's login shell: on a busy machine its start outlasts a wait.
+    command.env("OTTOSPACE_SHELL", "/bin/sh");
     let child = command.envs(env.iter().copied()).spawn().expect("launch the web bundle");
     support::launched(child.id(), &socket);
     let otto = Otto { child, socket };
@@ -18449,13 +18446,43 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     }
     // Quit and start again: the imported session cookie is still sent.
     otto.call(json!({"cmd": "quit"}));
-    exits(&mut otto);
+    // Chromium waits up to 10 s for its network process to write the cookies: a busy machine takes it.
+    exits_within(&mut otto, Duration::from_secs(30));
     let before = got("/x/").len();
     let otto = launch_web(&bin, "cookie-import", &env);
     open_page(&otto);
     let sent = otto.wait_for("the page after a restart", |_| got("/x/").get(before).cloned());
     assert!(sent.split("; ").any(|c| c == "tab=s"), "the session cookie lost over a quit: {sent}");
     drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Chromium's shutdown waits for its network process, and may end the app there: ottospace's own quit
+/// (the layout, hosted windows given back, its log's end) is done before it. That process held here, as
+/// a busy machine holds it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
+    let Some(bin) = web_bin() else { return };
+    let (port, seen) = page_server_seen("<h1>made-up page</h1>");
+    let home = user_folder("web-quit", "{}");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let mut otto = launch_web(&bin, "web-quit", &env);
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    otto.user_key(&format!("{} enter", keys.join(" ")));
+    otto.wait_for("the page asked for", |_| (!seen.lock().unwrap().is_empty()).then_some(()));
+    let of_app = ["-P", &otto.child.id().to_string(), "-f", "network.mojom.NetworkService"];
+    let found = Command::new("pgrep").args(of_app).output().unwrap();
+    let network = String::from_utf8(found.stdout).unwrap().trim().to_string();
+    assert!(network.parse::<u32>().is_ok(), "one network process: {network:?}");
+    let signal = |name: &str| Command::new("kill").args([name, &network]).output().unwrap();
+    assert!(signal("-STOP").status.success());
+    otto.call(json!({"cmd": "quit"}));
+    exits_within(&mut otto, Duration::from_secs(30));
+    signal("-KILL");
+    let log = std::fs::read_to_string(home.join("log")).unwrap();
+    assert!(log.lines().any(|line| line.contains("\"ev\":\"quit\"")), "its own quit was cut off: {log}");
     let _ = std::fs::remove_dir_all(&home);
 }
 
