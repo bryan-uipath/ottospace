@@ -1365,7 +1365,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
 - **Vim's keys** (`editor`, setting `editor.vim`; off by default): a file opens in Normal mode,
-  the caret a block. `h j k l`, `w b e`, `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
+  the caret a block. `h j k l`, `w b e`, `W B E` (words between blanks), `f F t T` and a character on the line (`;` again, `,` back), `{ }` (paragraphs), `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
   `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following. `gm`
   comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
   a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
