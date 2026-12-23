@@ -213,9 +213,11 @@ pub enum Event {
     Limit {
         resets: Option<u64>,
     },
-    /// The account's usage windows, read again. Empty: the agent, asked, cannot say.
+    /// The account's usage windows, read again. Whole and empty: the agent, asked, cannot say.
     Windows {
         windows: Vec<crate::limits::Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
     },
     TurnFinished {
         outcome: Outcome,
@@ -1606,7 +1608,6 @@ impl Transcript {
                 self.session = session.or(self.session.take());
                 self.model = model.or(self.model.take());
                 self.mode = mode.or(self.mode.take());
-                self.limits.started();
             }
             Event::TurnStarted => {
                 if self.turn.is_none() {
@@ -1806,7 +1807,7 @@ impl Transcript {
             }
             Event::Compaction => self.push(Entry::Notice(Notice::Compacted)),
             Event::Limit { resets } => self.limit_resets = resets,
-            Event::Windows { windows } => self.limits.read(windows, at),
+            Event::Windows { windows, whole } => self.limits.read(windows, whole, at),
             Event::TurnFinished { outcome } => {
                 self.settle();
                 self.end_calls(self.time(at));

@@ -7149,6 +7149,8 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// The conversation whose usage limits were on show at the last `LimitsAsk`.
+    pub(crate) limits_seen: Option<Subject>,
     /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
@@ -7561,6 +7563,7 @@ impl Default for Model {
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
+            limits_seen: None,
             curtain: None,
             curtain_noted: false,
             skills: crate::skills::Skills::default(),
@@ -18452,7 +18455,9 @@ mod tests {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
+                    cores: Vec::new(),
                     memory: 1,
+                    ram: None,
                     disk: None,
                     on_battery: false,
                     jobs: 0,

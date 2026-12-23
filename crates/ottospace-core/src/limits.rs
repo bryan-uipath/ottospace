@@ -10,6 +10,8 @@ use crate::transcript::View;
 
 /// A shown conversation's limits are read this often.
 pub const EVERY_MS: u64 = 2 * 60_000;
+/// One back on show is read again, unless it was this lately (tabs gone through).
+pub const AGAIN_MS: u64 = 15_000;
 /// A reading older than this is drawn dimmed.
 pub const STALE_MS: u64 = 10 * 60_000;
 /// Only ottospace's own clock asks an agent for its limits.
@@ -26,19 +28,22 @@ pub struct Window {
 }
 
 impl Window {
-    /// `used` in percent, as a runner says it: rounded, held in 0 to 100. None: not a number.
+    /// `used` in percent, as a runner says it: rounded, held in 0 to 100. None: not a number, or
+    /// longer than a year.
     pub fn new(mins: u64, used: f64, resets: Option<u64>) -> Option<Self> {
-        (mins > 0 && used.is_finite()).then(|| Self { mins, used: used.round().clamp(0., 100.) as u8, resets })
+        ((1..=527_040).contains(&mins) && used.is_finite()).then(|| Self {
+            mins,
+            used: used.round().clamp(0., 100.) as u8,
+            resets,
+        })
     }
 }
 
 /// What a conversation's agent process said of its account's limits.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Limits {
-    /// Shortest first.
-    windows: Vec<Window>,
-    /// When it was last read (ms since 1970).
-    at: Option<u64>,
+    /// Shortest first, each with when it was last read (ms since 1970).
+    windows: Vec<(Window, u64)>,
     /// When it was last asked for.
     asked: Option<u64>,
     /// Asked, it could not say (a token's account): not asked again. A turn may still say.
@@ -46,29 +51,20 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// A reading: each window said replaces its last one. None said: it cannot say.
-    pub fn read(&mut self, windows: Vec<Window>, now: u64) {
+    /// A reading: each window said replaces its last one; `whole`, all of them. A whole one of
+    /// none: it cannot say.
+    pub fn read(&mut self, windows: Vec<Window>, whole: bool, now: u64) {
         if windows.is_empty() {
-            self.untold = true;
+            self.untold |= whole;
             return;
         }
-        for window in windows {
-            self.windows.retain(|w| w.mins != window.mins);
-            self.windows.push(window);
-        }
-        self.windows.sort_by_key(|w| w.mins);
-        self.at = Some(now);
+        self.windows.retain(|(w, _)| !whole && windows.iter().all(|new| new.mins != w.mins));
+        self.windows.extend(windows.into_iter().map(|w| (w, now)));
+        self.windows.sort_by_key(|(w, _)| w.mins);
     }
 
-    /// Its session is known: one asked before it was ready is asked again.
-    pub fn started(&mut self) {
-        if self.at.is_none() {
-            self.asked = None;
-        }
-    }
-
-    fn wanted(&self, now: u64) -> bool {
-        !self.untold && self.asked.is_none_or(|at| now.saturating_sub(at) >= EVERY_MS)
+    fn wanted(&self, now: u64, every: u64) -> bool {
+        !self.untold && self.asked.is_none_or(|at| now.saturating_sub(at) >= every)
     }
 }
 
@@ -101,11 +97,7 @@ impl Bar {
 
     /// As the Mac's load: amber from 85%, red from 95%.
     pub fn level(&self) -> Level {
-        match self.used {
-            Some(95..) => Level::Red,
-            Some(85..) => Level::Amber,
-            _ => Level::Calm,
-        }
+        self.used.map_or(Level::Calm, crate::status_bar::load)
     }
 
     /// `38%`, `–` when not known.
@@ -135,6 +127,7 @@ pub struct Shown {
     /// `Claude Code`, `Codex`.
     pub runner: &'static str,
     pub bars: Vec<Bar>,
+    /// When its oldest window was read.
     pub at: Option<u64>,
     pub stale: bool,
 }
@@ -154,7 +147,9 @@ impl Model {
             crate::model::Kind::Conversation { subject } => Some(subject),
             _ => None,
         });
-        let open = || self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task);
+        // Behind another tab of its pane, it is not on show.
+        let front = |s: &Subject| self.talk_pane(s).is_none_or(|pane| self.shown_panes().contains(&pane));
+        let open = || self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task).filter(|s| front(s));
         let subject = focused.or_else(open)?;
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
         let here = live && self.talk_view(subject) == View::Native && !self.on_worker(subject);
@@ -167,24 +162,33 @@ impl Model {
         let limits = &self.chat(subject)?.transcript.limits;
         let bars = match limits.windows.is_empty() {
             true => vec![Bar::empty(300), Bar::empty(10_080)],
-            false => limits.windows.iter().map(|w| Bar::of(w, now)).collect(),
+            false => limits.windows.iter().map(|(w, _)| Bar::of(w, now)).collect(),
         };
-        let stale = limits.at.is_some_and(|at| now.saturating_sub(at) >= STALE_MS);
-        Some(Shown { runner: self.runner_of(subject)?.spec().display, bars, at: limits.at, stale })
+        let at = limits.windows.iter().map(|(_, at)| *at).min();
+        let stale = at.is_some_and(|at| now.saturating_sub(at) >= STALE_MS);
+        Some(Shown { runner: self.runner_of(subject)?.spec().display, bars, at, stale })
     }
 
     /// Whether the shown conversation's limits are due a read (`Action::LimitsAsk`): at once when
     /// it comes on show, then every `EVERY_MS`.
     pub fn limits_wanted(&self, now: u64) -> bool {
-        let limits = self.limits_subject().and_then(|s| self.chat(s)).map(|chat| &chat.transcript.limits);
-        limits.is_some_and(|limits| limits.wanted(now))
+        let subject = self.limits_subject();
+        let limits = subject.and_then(|s| self.chat(s)).map(|chat| &chat.transcript.limits);
+        let changed = subject != self.limits_seen.as_ref();
+        self.features.on(Feature::UsageLimits) && (changed || limits.is_some_and(|limits| limits.wanted(now, EVERY_MS)))
     }
 
     /// Marks the read asked for; whose it is, if one is due.
     pub(crate) fn limits_ask(&mut self, now: u64) -> Option<Subject> {
-        let subject = self.limits_subject().filter(|_| self.limits_wanted(now))?.clone();
-        self.chat_mut(&subject)?.transcript.limits.asked = Some(now);
-        Some(subject)
+        let subject = self.limits_subject().cloned();
+        let every = if subject == self.limits_seen { EVERY_MS } else { AGAIN_MS };
+        self.limits_seen = subject.clone();
+        let limits = &mut self.chat_mut(subject.as_ref()?)?.transcript.limits;
+        if !limits.wanted(now, every) {
+            return None;
+        }
+        limits.asked = Some(now);
+        subject
     }
 }
 
@@ -208,6 +212,7 @@ mod tests {
         let level = |used| Bar::of(&window(300, used, 75), NOW).level();
         assert_eq!([84., 85., 94., 95.].map(level), [Level::Calm, Level::Amber, Level::Amber, Level::Red]);
         assert_eq!(Window::new(300, f64::NAN, None), None);
+        assert_eq!(Window::new(u64::MAX, 1., None), None, "no such window");
         assert_eq!(Window::new(300, 130., None).map(|w| w.used), Some(100));
     }
 
@@ -220,14 +225,20 @@ mod tests {
     #[test]
     fn a_reading_keeps_the_windows_it_does_not_say_and_one_that_cannot_say_ends_the_asking() {
         let mut limits = Limits::default();
-        assert!(limits.wanted(NOW), "at once");
+        let said =
+            |limits: &Limits| limits.windows.iter().map(|(w, at)| (w.mins, w.used, at - NOW)).collect::<Vec<_>>();
+        assert!(limits.wanted(NOW, EVERY_MS), "at once");
         limits.asked = Some(NOW);
-        assert!(!limits.wanted(NOW + EVERY_MS - 1) && limits.wanted(NOW + EVERY_MS));
-        limits.read(vec![window(10_080, 71., 900), window(300, 38., 75)], NOW);
-        limits.read(vec![window(300, 40., 70)], NOW + 1);
-        assert_eq!(limits.windows.iter().map(|w| (w.mins, w.used)).collect::<Vec<_>>(), [(300, 40), (10_080, 71)]);
-        limits.read(Vec::new(), NOW + 2);
-        assert!(!limits.wanted(NOW + EVERY_MS) && limits.windows.len() == 2, "what a turn said is kept");
+        assert!(!limits.wanted(NOW + EVERY_MS - 1, EVERY_MS) && limits.wanted(NOW + EVERY_MS, EVERY_MS));
+        limits.read(vec![window(10_080, 71., 900), window(300, 38., 75)], true, NOW);
+        limits.read(vec![window(300, 40., 70)], false, NOW + 1);
+        assert_eq!(said(&limits), [(300, 40, 1), (10_080, 71, 0)], "each its own age");
+        limits.read(Vec::new(), false, NOW + 2);
+        assert!(limits.wanted(NOW + EVERY_MS, EVERY_MS));
+        limits.read(Vec::new(), true, NOW + 2);
+        assert!(!limits.wanted(NOW + EVERY_MS, EVERY_MS) && limits.windows.len() == 2, "what a turn said is kept");
+        limits.read(vec![window(10_080, 72., 900)], true, NOW + 3);
+        assert_eq!(said(&limits), [(10_080, 72, 3)], "a window its plan has no more");
     }
 
     #[test]

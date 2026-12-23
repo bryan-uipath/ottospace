@@ -22,6 +22,9 @@ with none.
 | The same, by a token | `rate_limits_available: false`: not asked again | as above |
 | Codex 0.179 | `account/rateLimits/read` | `account/rateLimits/updated` |
 
+A read that fails says nothing; the next asks again. One on show again is read again, unless read in
+the last 15 seconds. How much is used is in the state in a test run only.
+
 `get_usage` is in no public doc: if it goes, the turns' readings stay. Codex's windows go by
 `windowDurationMins`: this account's week comes alone, as `primary`.
 

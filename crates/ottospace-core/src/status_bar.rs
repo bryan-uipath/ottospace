@@ -205,19 +205,23 @@ impl Agents {
 
 /// The Mac's load as last sampled (`system_usage`): each share in whole percent, the startup
 /// disk's room in bytes. `None`: not read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(default)]
 pub struct Usage {
     pub cpu: Option<u8>,
+    /// Each core's share busy; empty: not read.
+    pub cores: Vec<u8>,
     pub gpu: Option<u8>,
     pub memory: Option<u8>,
+    /// Memory used and all there is, in bytes.
+    pub ram: Option<(u64, u64)>,
     /// Free for important use, as Finder says it, and the disk's size.
     pub disk: Option<(u64, u64)>,
 }
 
 /// How full a share `used` is, as a figure is coloured: calm, amber from 85% (a disk: under 15%
 /// free), red from 95% (under 5%).
-fn load(used: u8) -> Level {
+pub(crate) fn load(used: u8) -> Level {
     match used {
         95.. => Level::Red,
         85.. => Level::Amber,
@@ -236,7 +240,8 @@ pub fn bytes_text(bytes: u64) -> String {
 }
 
 impl Usage {
-    /// Its parts, each with its load: `CPU 23%`, `GPU 8%`, `Mem 61%`, `412 GB free`. A figure not read is left out.
+    /// Its parts, each with its load: `CPU 23%`, `GPU 8%`, `Mem 22.4/36 GB` (its size
+    /// not read: `Mem 61%`), `412 GB free`. A figure not read is left out.
     pub fn parts(&self) -> Vec<(String, Level)> {
         let share = |label: &str, used: Option<u8>| used.map(|n| (format!("{label} {n}%"), load(n)));
         let disk = self.disk.map(|(free, total)| {
@@ -244,13 +249,14 @@ impl Usage {
             let used = (u128::from(total - free.min(total)) * 100).checked_div(u128::from(total)).unwrap_or(100);
             (format!("{} free", bytes_text(free)), load(used as u8))
         });
-        [share("CPU", self.cpu), share("GPU", self.gpu), share("Mem", self.memory), disk]
-            .into_iter()
-            .flatten()
-            .collect()
+        let memory = match (self.memory, self.ram) {
+            (Some(n), Some(ram)) => Some((format!("Mem {}", crate::load::ram_text(ram)), load(n))),
+            (n, _) => share("Mem", n),
+        };
+        [share("CPU", self.cpu), share("GPU", self.gpu), memory, disk].into_iter().flatten().collect()
     }
 
-    /// The parts as one line: `CPU 23% · GPU 8% · Mem 61% · 412 GB free`. Nothing read: empty.
+    /// The parts as one line: `CPU 23% · GPU 8% · Mem 22.4/36 GB · 412 GB free`. Nothing read: empty.
     pub fn text(&self) -> String {
         self.parts().into_iter().map(|(text, _)| text).collect::<Vec<_>>().join(" · ")
     }
@@ -340,8 +346,10 @@ impl Model {
 pub struct Widths {
     /// A timed On's time left beside the ☕ (`awake`); the ☕ itself never goes.
     pub awake_left: f32,
-    /// The Mac's load (`Usage`), with its gap; it has no short form.
+    /// The Mac's load (`Usage`), with its gap, less its cores' dots.
     pub usage: f32,
+    /// The cores' dots beside the CPU's figure.
+    pub cores: f32,
     pub folder: f32,
     /// The folder's name alone, with its branch.
     pub folder_name: f32,
@@ -370,7 +378,9 @@ pub enum LimitsForm {
 pub struct Fit {
     /// The ☕'s time left is left out: the first to go.
     pub awake_left_hidden: bool,
-    /// The Mac's load is left out: next.
+    /// The cores' dots are left out: next.
+    pub cores_hidden: bool,
+    /// The Mac's load is left out: then.
     pub usage_hidden: bool,
     /// The usage limits' bars go next, then the emptier window.
     pub limits: LimitsForm,
@@ -381,21 +391,30 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 7.
+    /// How many steps it took: 0 (all whole) to 8.
     pub fn steps(&self) -> usize {
-        let steps =
-            [self.awake_left_hidden, self.usage_hidden, self.folder_name, self.meeting_short, self.agents_short];
+        let steps = [
+            self.awake_left_hidden,
+            self.cores_hidden,
+            self.usage_hidden,
+            self.folder_name,
+            self.meeting_short,
+            self.agents_short,
+        ];
         steps.iter().filter(|s| **s).count() + self.limits as usize
     }
 }
 
 /// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
-/// first, then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// first (its cores' dots before its figures), then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
     let whole = w.folder + w.meeting + w.agents + w.limits;
-    if w.awake_left > 0. && whole + w.usage + w.awake_left > room {
+    if w.awake_left > 0. && whole + w.usage + w.cores + w.awake_left > room {
         return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
+    }
+    if w.cores > 0. && whole + w.usage + w.cores > room {
+        return Fit { cores_hidden: true, ..fit(room, Widths { cores: 0., ..w }) };
     }
     if w.usage > 0. && whole + w.usage > room {
         return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
@@ -593,6 +612,7 @@ mod tests {
     const WIDE: Widths = Widths {
         awake_left: 0.,
         usage: 0.,
+        cores: 0.,
         folder: 200.,
         folder_name: 120.,
         meeting: 150.,
@@ -622,6 +642,7 @@ mod tests {
                 agents_short: true,
                 usage_hidden: false,
                 limits: LimitsForm::Bars,
+                cores_hidden: false,
                 awake_left_hidden: false
             }
         );
@@ -639,12 +660,21 @@ mod tests {
 
     #[test]
     fn the_macs_load_says_each_figure_read_and_colours_it_by_how_full() {
-        let usage =
-            Usage { cpu: Some(23), gpu: Some(8), memory: Some(61), disk: Some((412_300_000_000, 994_000_000_000)) };
+        let usage = Usage {
+            cpu: Some(23),
+            gpu: Some(8),
+            memory: Some(61),
+            disk: Some((412_300_000_000, 994_000_000_000)),
+            ..Usage::default()
+        };
         assert_eq!(usage.text(), "CPU 23% · GPU 8% · Mem 61% · 412 GB free");
         assert!(usage.parts().iter().all(|(_, load)| *load == Level::Calm));
-        let busy =
-            Usage { cpu: Some(85), gpu: None, memory: Some(95), disk: Some((40_000_000_000, 1_000_000_000_000)) };
+        let busy = Usage {
+            cpu: Some(85),
+            memory: Some(95),
+            disk: Some((40_000_000_000, 1_000_000_000_000)),
+            ..Usage::default()
+        };
         assert_eq!(busy.text(), "CPU 85% · Mem 95% · 40 GB free", "a GPU not read is left out");
         let loads: Vec<Level> = busy.parts().into_iter().map(|(_, load)| load).collect();
         assert_eq!(loads, [Level::Amber, Level::Red, Level::Red], "4% free is full");
@@ -653,6 +683,8 @@ mod tests {
         assert_eq!((at(151), at(150), at(51), at(50)), (Level::Calm, Level::Amber, Level::Amber, Level::Red));
         assert_eq!(Usage { disk: Some((u64::MAX, u64::MAX)), ..Usage::default() }.parts()[0].1, Level::Calm);
         assert_eq!(Usage::default().text(), "");
+        let sized = Usage { memory: Some(95), ram: Some((34 << 30, 36 << 30)), ..Usage::default() };
+        assert_eq!(sized.parts(), [("Mem 34.0/36 GB".to_string(), Level::Red)], "coloured by its share");
     }
 
     #[test]
@@ -737,6 +769,14 @@ mod tests {
         let folder = Fit { limits: LimitsForm::Fuller, folder_name: true, ..load };
         assert_eq!(fit(579., with), folder, "then the folder");
         assert_eq!(fit(0., with).steps(), 6);
+    }
+
+    #[test]
+    fn the_cores_dots_go_before_the_loads_figures() {
+        let with = Widths { cores: 60., usage: 100., ..WIDE };
+        assert_eq!(fit(690., with), Fit::default(), "all whole");
+        assert_eq!(fit(689., with), Fit { cores_hidden: true, ..Fit::default() });
+        assert_eq!(fit(629., with), Fit { cores_hidden: true, usage_hidden: true, ..Fit::default() });
     }
 
     #[test]

@@ -414,9 +414,9 @@ impl Claude {
             Some("rate_limit_event") => {
                 let info = &record["rate_limit_info"];
                 emit.push(Event::Limit { resets: limit_resets(info) });
-                let windows = windows(&info["unifiedWindows"]);
+                let windows = windows(&info["unifiedWindows"], 100.);
                 if !windows.is_empty() {
-                    emit.push(Event::Windows { windows });
+                    emit.push(Event::Windows { windows, whole: false });
                 }
             }
             Some("control_request") => self.control(record, out),
@@ -447,14 +447,19 @@ impl Claude {
         self.sides.iter().copied().find(|id| named == format!("{SIDE}{id}"))
     }
 
-    /// The answer to `ReadLimits`: its windows, none if refused or not the plan's to say (a token
-    /// of `claude setup-token`: `rate_limits_available` false). False: not one.
+    /// The answer to `ReadLimits`: its windows, or none if they are not its to say (a token of
+    /// `claude setup-token`: `rate_limits_available` false). One that failed says nothing: the
+    /// next read may not. False: not one.
     fn limits_read(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
         if self.limits.is_none() || response["request_id"].as_str() != self.limits.as_deref() {
             return false;
         }
         self.limits = None;
-        emit.push(Event::Windows { windows: windows(&response["response"]["rate_limits"]) });
+        let answer = &response["response"];
+        let windows = windows(&answer["rate_limits"], 1.);
+        if !windows.is_empty() || answer["rate_limits_available"] == false {
+            emit.push(Event::Windows { windows, whole: true });
+        }
         true
     }
 
@@ -636,15 +641,16 @@ fn limit_resets(info: &Value) -> Option<u64> {
 }
 
 /// The plan's windows, as a turn says them (`utilization` 0 to 1, `resetsAt` in seconds) or
-/// `get_usage` does (0 to 100, `resets_at` a UTC time). Seen in 2.1.356.
-fn windows(of: &Value) -> Vec<Window> {
+/// `get_usage` does (0 to 100, `resets_at` a UTC time); `scale` makes it percent. Seen in 2.1.356.
+fn windows(of: &Value, scale: f64) -> Vec<Window> {
     let window = |(key, mins): (&str, u64)| {
         let w = &of[key];
         let used = w["utilization"].as_f64()?;
-        match w["resetsAt"].as_u64() {
-            Some(at) => Window::new(mins, used * 100., at.checked_mul(1000)),
-            None => Window::new(mins, used, w["resets_at"].as_str().and_then(utc)),
-        }
+        let resets = match w["resetsAt"].as_u64() {
+            Some(at) => at.checked_mul(1000),
+            None => w["resets_at"].as_str().and_then(utc),
+        };
+        Window::new(mins, used * scale, resets)
     };
     [("five_hour", 300), ("seven_day", 10_080)].into_iter().filter_map(window).collect()
 }
@@ -1084,7 +1090,11 @@ mod tests {
             "seven_day": {"utilization": 0.77, "resetsAt": 1_798_326_000, "status": "allowed_warning"}}});
         let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
         let both = vec![window(300, 15, 1_798_050_600_000), window(10_080, 77, 1_798_326_000_000)];
-        assert_eq!(said, [Event::Limit { resets: None }, Event::Windows { windows: both }]);
+        assert_eq!(said, [Event::Limit { resets: None }, Event::Windows { windows: both, whole: false }]);
+        let info = json!({"unifiedWindows": {"five_hour": {"utilization": 0.92, "resetsAt": null}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let windows = vec![Window { mins: 300, used: 92, resets: None }];
+        assert_eq!(said[1], Event::Windows { windows, whole: false }, "its scale is not its reset's to say");
 
         let mut ask = |answer: Value| {
             let line: Value = serde_json::from_str(&claude.write(Input::ReadLimits).unwrap()[0]).unwrap();
@@ -1094,9 +1104,13 @@ mod tests {
         };
         let five = json!({"utilization": 10, "resets_at": "2026-12-23T18:30:00+00:00"});
         let windows = vec![window(300, 10, 1_798_050_600_000)];
-        assert_eq!(ask(json!({"rate_limits": {"five_hour": five, "seven_day": null}})), [Event::Windows { windows }]);
+        assert_eq!(
+            ask(json!({"rate_limits": {"five_hour": five, "seven_day": null}})),
+            [Event::Windows { windows, whole: true }]
+        );
+        assert_eq!(ask(json!({"rate_limits_available": true, "rate_limits": null})), [], "it failed: read again");
         let none = json!({"rate_limits_available": false, "rate_limits": null});
-        assert_eq!(ask(none), [Event::Windows { windows: Vec::new() }]);
+        assert_eq!(ask(none), [Event::Windows { windows: Vec::new(), whole: true }]);
     }
 
     /// A `rate_limit_event` says when the window that refuses resets; one that allows, none.

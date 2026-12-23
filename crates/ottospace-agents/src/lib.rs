@@ -398,10 +398,12 @@ pub enum Event {
     Limit {
         resets: Option<u64>,
     },
-    /// The account's usage windows as last read, those it says. Empty: asked (`Input::ReadLimits`),
-    /// it cannot say.
+    /// The account's usage windows as last read. Whole and empty: asked (`Input::ReadLimits`), it
+    /// cannot say; a read that failed says nothing.
     Windows {
         windows: Vec<Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
     },
     TurnFinished {
         outcome: Outcome,

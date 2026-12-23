@@ -586,7 +586,10 @@ impl Gen<'_> {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
             let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
-            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let ram = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let cores = vec![cpu; self.rng.pick(&[0, 1, 300])];
+            let jobs = self.rng.pick(&[0, 1, u32::MAX]);
+            WorkerSays::Vitals(Vitals { cpu, cores, memory, ram, disk, on_battery, jobs, at })
         }
     }
 
@@ -750,6 +753,7 @@ impl Gen<'_> {
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
             11 if self.rng.coin() => Said::Windows {
                 windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
+                whole: self.rng.coin(),
             },
             11 => Said::Limit { resets: self.rng.coin().then(|| self.rng.below(100_000) as u64) },
             _ => Said::Exited { code: None, signal: None, details: self.rng.coin() },
@@ -1781,6 +1785,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
@@ -4357,8 +4362,16 @@ fn check_workers(m: &Model) -> Result<(), String> {
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
         // A disk said has a size and no more free than it.
-        let disk = w.vitals.and_then(|v| v.disk);
+        let disk = w.vitals.as_ref().and_then(|v| v.disk);
         ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
+        let ram = w.vitals.as_ref().and_then(|v| v.ram);
+        ensure!(ram.is_none_or(|(used, total)| total > 0 && used <= total), "worker {:?}'s memory {ram:?}", w.id);
+        let cores = w.vitals.as_ref().map_or(&[][..], |v| &v.cores);
+        ensure!(
+            cores.len() <= crate::load::MAX_CORES && cores.iter().all(|c| *c <= 100),
+            "worker {:?}'s cores {cores:?}",
+            w.id
+        );
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
@@ -10405,11 +10418,14 @@ fn event_code(event: &Said) -> String {
         ),
         Said::Compaction => "Said::Compaction".into(),
         Said::Limit { resets } => format!("Said::Limit {{ resets: {resets:?} }}"),
-        Said::Windows { windows } => {
+        Said::Windows { windows, whole } => {
             let of = |w: &crate::limits::Window| {
                 format!("crate::limits::Window {{ mins: {}, used: {}, resets: {:?} }}", w.mins, w.used, w.resets)
             };
-            format!("Said::Windows {{ windows: vec![{}] }}", windows.iter().map(of).collect::<Vec<_>>().join(", "))
+            format!(
+                "Said::Windows {{ windows: vec![{}], whole: {whole} }}",
+                windows.iter().map(of).collect::<Vec<_>>().join(", ")
+            )
         }
         Said::TurnFinished { outcome } => {
             let outcome = match outcome {
@@ -15424,7 +15440,6 @@ fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
     assert!(m.talk.as_ref().is_some_and(|talk| talk.keys) && m.inspector.as_ref().is_some_and(|i| !i.filtering));
 }
 
-/// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.
 /// A slot's pane behind the inspector's, which then closes: the slot offers its window at once.
 #[test]
 fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
@@ -15443,6 +15458,7 @@ fn seed_1510_a_slot_behind_the_inspectors_pane_offers_once_it_closes() {
     .unwrap();
 }
 
+/// Seed 1159: a run folded away proposes a setting: ⌘J goes to it, folded or not.
 #[test]
 fn seed_1159_cmd_j_goes_to_a_folded_run_that_asks() {
     let run = |id| {
