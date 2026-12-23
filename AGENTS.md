@@ -323,7 +323,7 @@ Design note: `docs/ai/attention/plan.md`.
     client's way to type.
   - State field `clip_lights`: what a copy or paste lights while its notice shows (the pulse is its first
     600 ms): the copied `cells` (row, first column, last column) or the pane's border (`ring`). `counts.clip_frames` counts the frames its pulse asked for. Null outside a test run.
-  - State field `status_bar.limits`: the usage limits drawn (`text`, `bars`: their bars too, `stale`: dimmed, `rect`).
+  - State field `status_bar.limits`: the usage limits drawn (`text`, `machine`: the worker's name drawn first, `bars`: their bars too, `stale`: dimmed, `rect`).
     Null outside a test run: how much of the user's plan is used is theirs.
   - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
     fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
