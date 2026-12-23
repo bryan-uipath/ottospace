@@ -76,8 +76,6 @@ pub struct Drawer {
     pub details: HashMap<Subject, String>,
     /// The user's editor on a draft (⌃G), while it runs (`editor`).
     pub editor: Option<crate::editor::Editor>,
-    /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
-    pub texts: crate::chat_select::Texts,
     /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
@@ -448,8 +446,8 @@ impl Workspace {
             }
             return true;
         }
-        // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -464,9 +462,18 @@ impl Workspace {
                             self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                         }
                     }
-                    "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
+            }
+            return true;
+        }
+        if kind == "chat-picture" {
+            let mut parts = name.rsplitn(3, ':');
+            let (n, id) = (parts.next().and_then(|n| n.parse().ok()), parts.next().and_then(|id| id.parse().ok()));
+            if let (Some(subject), Some(n), Some(id)) = (&shown, n, id)
+                && parts.next() == Some(self::key(subject).as_str())
+            {
+                self.reply_picture(subject, id, n, false, window, cx);
             }
             return true;
         }

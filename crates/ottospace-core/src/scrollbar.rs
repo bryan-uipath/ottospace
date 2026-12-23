@@ -15,8 +15,6 @@ pub const IDLE_MS: u64 = 1000;
 pub const FADE_MS: u64 = 200;
 /// How deep an edge fade reaches into the area, at most a quarter of it.
 pub const EDGE_FADE: f32 = 20.;
-/// Within this of its end a chat is on its latest: it follows, shows no Jump and no fade there.
-pub const LATEST: f32 = 4.;
 
 /// A scroll area along one axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,10 +198,10 @@ mod tests {
         for ((viewport, content, offset), edges) in cases {
             assert_eq!(extent(viewport, content, offset).beyond(0.), edges, "{viewport} {content} {offset}");
         }
-        // A chat within `LATEST` of its end is on its latest: no fade at its foot.
-        assert_eq!(extent(100., 400., 297.).beyond(LATEST), (true, false));
-        assert_eq!(extent(100., 400., 295.).beyond(LATEST), (true, true));
-        assert_eq!(extent(100., 102., 0.).beyond(LATEST), (false, false));
+        // Within `within` of its end: no fade at its foot.
+        assert_eq!(extent(100., 400., 297.).beyond(4.), (true, false));
+        assert_eq!(extent(100., 400., 295.).beyond(4.), (true, true));
+        assert_eq!(extent(100., 102., 0.).beyond(4.), (false, false));
     }
 
     #[test]
@@ -211,7 +209,7 @@ mod tests {
         assert_eq!(extent(100., 400., 0.).faded(0.), (0., 1.));
         assert_eq!(extent(100., 400., 1.).faded(0.), (0.05, 1.), "a point's bounce barely shows");
         assert_eq!(extent(100., 400., 290.).faded(0.), (1., 0.5));
-        assert_eq!(extent(100., 400., 296.).faded(LATEST), (1., 0.), "from its threshold");
+        assert_eq!(extent(100., 400., 296.).faded(4.), (1., 0.), "from its threshold");
         assert_eq!(extent(100., 40., 0.).faded(0.), (0., 0.));
     }
 

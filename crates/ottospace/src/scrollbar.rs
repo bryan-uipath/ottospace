@@ -142,22 +142,6 @@ impl Bars {
         div().relative().flex_shrink().min_w_0().h_full().flex().child(row).child(bar).on_scroll_wheel(wheeled)
     }
 
-    /// The bar and fades of a list under `handle`, alone, over its parent. `pinned`: the list
-    /// keeps to its end (a chat on its latest), so growing there is no scroll that shows the bar.
-    /// `moved`: after the bar scrolled it (a drag, a page).
-    pub fn follow(
-        &self,
-        id: &str,
-        axis: Axis,
-        handle: &ScrollHandle,
-        fade: Fade,
-        pinned: bool,
-        moved: impl Fn(&mut App) + 'static,
-    ) -> AnyElement {
-        let by = move |extent: Extent| if pinned { extent.offset - extent.max_offset() } else { extent.offset };
-        self.bar_of(id, axis, handle, fade, true, by, moved)
-    }
-
     /// The bar of a list under `handle`: `by`, the number whose change shows it.
     #[allow(clippy::too_many_arguments)] // Each is one area's own; a struct would only rename them.
     fn bar_of(

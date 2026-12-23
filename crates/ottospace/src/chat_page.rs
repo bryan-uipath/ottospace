@@ -495,6 +495,25 @@ impl Workspace {
         page_notice("Chromium is not running".into(), [summary], why.to_string(), relaunch).into_any_element()
     }
 
+    /// Picture `n` of reply `id`, as its click (its sneak label `chat-picture:<key>:<id>:<n>`).
+    pub(crate) fn reply_picture(
+        &mut self,
+        subject: &Subject,
+        id: u64,
+        n: usize,
+        cmd: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
+        let mut all = Vec::new();
+        crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
+        let pictures = self.shown_pictures(&blocks);
+        if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
+            self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, cmd, window, cx);
+        }
+    }
+
     /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {
@@ -1904,13 +1923,7 @@ impl Workspace {
                 if let Some(images) = self.message_images_of(subject, id) {
                     return self.open_message_image(&images, n, window, cx);
                 }
-                let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
-                let mut all = Vec::new();
-                crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
-                let pictures = self.shown_pictures(&blocks);
-                if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
-                    self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, cmd, window, cx);
-                }
+                self.reply_picture(subject, id, n, cmd, window, cx);
             }
             Ask::DiffPath { id, file, cmd } => {
                 let repo = self.repo_of(subject);

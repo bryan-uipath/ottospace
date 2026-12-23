@@ -2800,12 +2800,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
+                // picture alike, `chat-picture:…`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
                 let place = |rest: &str| -> Option<(u64, String)> {
                     let (id, last) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     Some((id.parse().ok()?, last.to_string()))
                 };
-                if let Some(rest) = name.strip_prefix("chat-code-copy:") {
+                if let Some(rest) = name.strip_prefix("chat-code-copy:").or_else(|| name.strip_prefix("chat-picture:"))
+                {
                     let (id, n) = place(rest)?;
                     return (n.parse::<usize>().is_ok() && says().any(|(of, _)| of == id)).then_some(());
                 }
