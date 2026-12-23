@@ -234,38 +234,48 @@ fn add(
 }
 
 /// The commit a worktree from the checkout at `from` starts at: its HEAD, or one commit over it with
-/// its uncommitted tracked changes, staged or not. That checkout, its index and the stash list stay
-/// as they are (`git stash create` stores a commit no ref names). Untracked files are left out.
+/// its uncommitted tracked changes, staged or not, as `git commit -a` would (`evidence::tree`, in a
+/// copy of its index: the checkout is only read). Untracked files are left out.
 fn tip(repo: &Path, from: &Path) -> Result<String, String> {
-    let said = |dir: &Path, args: &[&str]| {
-        let mut command = crate::child::git(dir);
-        command.args(args);
-        let said = crate::child::run(command, TIMEOUT, MAX_OUTPUT)?;
-        if said.ok { Ok(said.out.trim().to_string()) } else { Err(git_said(&said.err)) }
-    };
     let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    if said(repo, &common)? != said(from, &common)? {
+    if git_out(repo, &common)? != git_out(from, &common)? {
         return Err(format!("{} is no checkout of {}", from.display(), repo.display()));
     }
-    let head = said(from, &["rev-parse", "--verify", "HEAD"])?;
-    let work = said(from, &["stash", "create"])?;
-    if work.is_empty() {
-        return Ok(head);
+    // `add` would take the conflict's markers as its answer.
+    if !git_out(from, &["ls-files", "--unmerged"])?.is_empty() {
+        return Err(format!("{} has conflicts to resolve", from.display()));
     }
-    // The stash's own commit is a merge of the index: its tree alone, as one plain commit.
-    said(from, &["commit-tree", &format!("{work}^{{tree}}"), "-p", &head, "-m", "Uncommitted work"])
+    // An agent may commit there meanwhile: its commit's work is then not uncommitted. Read again.
+    for _ in 0..3 {
+        let head = git_out(from, &["rev-parse", "--verify", "HEAD"])?;
+        let tree = crate::evidence::tree(from).ok_or_else(|| format!("Could not read {}'s changes", from.display()))?;
+        if git_out(from, &["rev-parse", "--verify", "HEAD"])? != head {
+            continue;
+        }
+        if git_out(from, &["rev-parse", &format!("{head}^{{tree}}")])? == tree {
+            return Ok(head);
+        }
+        return git_out(from, &["commit-tree", &tree, "-p", &head, "-m", "Uncommitted work"]);
+    }
+    Err(format!("{} is being committed to: try again", from.display()))
+}
+
+/// What git says there, its last newline off, or why it could not.
+fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = crate::child::git(dir);
+    command.args(args);
+    let said = crate::child::run(command, TIMEOUT, MAX_OUTPUT)?;
+    if !said.ok {
+        return Err(git_said(&said.err));
+    }
+    Ok(said.out.strip_suffix('\n').unwrap_or(&said.out).to_string())
 }
 
 /// The remotes' branches of that name (`origin/feat/map`, from `refs/remotes/*/<branch>`).
 fn remote_refs(repo: &Path, branch: &str) -> Result<Vec<String>, String> {
     let pattern = format!("refs/remotes/*/{branch}");
-    let mut command = crate::child::git(repo);
-    command.args(["for-each-ref", "--format=%(refname)", &pattern]);
-    let said = crate::child::run(command, TIMEOUT, MAX_OUTPUT)?;
-    if !said.ok {
-        return Err(git_said(&said.err));
-    }
-    Ok(said.out.lines().filter_map(|line| line.strip_prefix("refs/remotes/")).map(String::from).collect())
+    let said = git_out(repo, &["for-each-ref", "--format=%(refname)", &pattern])?;
+    Ok(said.lines().filter_map(|line| line.strip_prefix("refs/remotes/")).map(String::from).collect())
 }
 
 /// The one remote's branch of that name (`origin/feat/map`), if exactly one remote has it.
@@ -593,13 +603,6 @@ mod tests {
         assert!(git_remove(&repo, &repo, Some("main")).is_err() && repo.join(".git").is_dir());
     }
 
-    /// What git says there, trimmed.
-    fn git_out(dir: &Path, args: &[&str]) -> String {
-        let mut git = Command::new("git");
-        git.arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
-        String::from_utf8(git.stdin(Stdio::null()).output().unwrap().stdout).unwrap().trim().into()
-    }
-
     #[test]
     fn a_worktree_from_a_checkout_has_its_uncommitted_work_in_one_commit_and_leaves_it_alone() {
         let scratch = Scratch::dir(&format!("ottospace-worktree-from-{}", std::process::id()));
@@ -607,7 +610,7 @@ mod tests {
         repository(&repo);
         git_in(&repo, &["config", "user.name", "t"]);
         git_in(&repo, &["config", "user.email", "t@t"]);
-        for file in ["staged", "unstaged", "both", "gone"] {
+        for file in ["staged", "unstaged", "both", "gone", "secret"] {
             fs::write(repo.join(file), "one\n").unwrap();
         }
         git_in(&repo, &["add", "."]);
@@ -618,13 +621,18 @@ mod tests {
         // From a linked worktree, a commit ahead of the repository's HEAD.
         let from = add(&repo, "task", &root.join("app/task"), &root, true, false, None).unwrap();
         git_in(&from, &["commit", "-q", "--allow-empty", "-m", "three"]);
-        let tip = |dir: &Path| git_out(dir, &["rev-parse", "HEAD"]);
+        let tip = |dir: &Path| git_out(dir, &["rev-parse", "HEAD"]).unwrap();
         let make = |branch: &str| {
             let path = root.join(format!("app/{branch}"));
             add(&repo, branch, &path, &root, true, false, Some(from.to_str().unwrap()))
         };
-        // Clean: its HEAD, no commit of ours.
+        // Clean: its HEAD, no commit of ours; its files only written again too.
         assert_eq!(tip(&make("clean").unwrap()), tip(&from));
+        fs::write(from.join("staged"), "one\n").unwrap();
+        let index = || fs::read(repo.join(".git/worktrees/task/index")).unwrap();
+        let held = index();
+        assert_eq!(tip(&make("touched").unwrap()), tip(&from));
+        assert!(index() == held, "its index is not written");
 
         fs::write(from.join("staged"), "two\n").unwrap();
         fs::write(from.join("both"), "two\n").unwrap();
@@ -634,21 +642,33 @@ mod tests {
         fs::write(from.join("unstaged"), "two\n").unwrap();
         fs::remove_file(from.join("gone")).unwrap();
         fs::write(from.join("untracked"), "x").unwrap();
+        // Tracked no more, kept on disk; added, then deleted; to be added, by its name alone.
+        git_in(&from, &["rm", "-q", "--cached", "secret"]);
+        fs::write(from.join("secret"), "key\n").unwrap();
+        fs::write(from.join("brief"), "x").unwrap();
+        git_in(&from, &["add", "brief"]);
+        fs::remove_file(from.join("brief")).unwrap();
+        fs::write(from.join("meant"), "x").unwrap();
+        git_in(&from, &["add", "-N", "meant"]);
         let state = |dir: &Path| {
             let asked: [&[&str]; 4] =
                 [&["status", "--porcelain"], &["diff"], &["diff", "--cached"], &["stash", "list"]];
-            asked.map(|args| git_out(dir, args))
+            asked.map(|args| git_out(dir, args).unwrap())
         };
-        let before = state(&from);
+        let (before, held) = (state(&from), index());
         let made = make("dirty").unwrap();
-        assert_eq!(state(&from), before, "the checkout, its index and the stash list are as they were");
+        assert!(index() == held && state(&from) == before, "the checkout, its index and the stash list changed");
         let read = |file: &str| fs::read_to_string(made.join(file)).ok();
         let two = Some("two\n".to_string());
         assert_eq!([read("staged"), read("unstaged"), read("new")], [two.clone(), two.clone(), two]);
         assert_eq!(read("both"), Some("three\n".into()), "as it is on disk, not as staged");
-        assert_eq!([read("gone"), read("untracked")], [None, None]);
-        assert_eq!(git_out(&made, &["status", "--porcelain"]), "", "committed, nothing left over");
-        assert_eq!(git_out(&made, &["log", "-1", "--format=%P %s"]), format!("{} Uncommitted work", tip(&from)));
+        assert_eq!(["gone", "untracked", "secret", "brief"].map(read), [None, None, None, None]);
+        assert_eq!(read("meant"), Some("x".into()), "git add -N tracks it");
+        assert_eq!(git_out(&made, &["status", "--porcelain"]).unwrap(), "", "committed, nothing left over");
+        assert_eq!(
+            git_out(&made, &["log", "-1", "--format=%P %s"]).unwrap(),
+            format!("{} Uncommitted work", tip(&from))
+        );
 
         // A branch there already, and another repository's checkout: nothing made.
         assert_eq!(make("dirty").unwrap_err(), taken_said("dirty"));
@@ -657,14 +677,14 @@ mod tests {
         let path = root.join("app/x");
         let err = add(&repo, "x", &path, &root, true, false, Some(other.to_str().unwrap())).unwrap_err();
         assert!(err.contains("is no checkout of") && !path.exists(), "{err}");
-        // A merge it is in the middle of: git's why, nothing made.
+        // A merge with conflicts: nothing made.
         git_in(&from, &["add", "."]);
         git_in(&from, &["commit", "-q", "-m", "four"]);
         git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "side"]);
         fs::write(repo.join("both"), "side\n").unwrap();
         git_in(&repo, &["commit", "-qam", "side"]);
-        git_out(&from, &["merge", "main"]);
+        assert!(git_out(&from, &["merge", "-q", "main"]).is_err());
         let err = make("mid-merge").unwrap_err();
-        assert!(!err.is_empty() && !root.join("app/mid-merge").exists(), "{err}");
+        assert!(err.ends_with("has conflicts to resolve") && !root.join("app/mid-merge").exists(), "{err}");
     }
 }

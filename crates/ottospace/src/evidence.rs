@@ -452,7 +452,7 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// committed or not (verified, then committed: still current). Built in a copy of the index, so the
 /// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
 /// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
-fn tree(checkout: &Path) -> Option<String> {
+pub(crate) fn tree(checkout: &Path) -> Option<String> {
     /// Past any real index (a million files is ~100 MB).
     const MAX_INDEX: u64 = 512 << 20;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
