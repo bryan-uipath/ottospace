@@ -130,6 +130,7 @@ pub mod typing;
 pub mod viewer;
 pub mod vim;
 pub mod vim_edit;
+pub mod web_steps;
 pub mod workbook;
 pub mod workers;
 pub mod working;

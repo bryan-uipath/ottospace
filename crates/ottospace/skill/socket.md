@@ -949,7 +949,7 @@ ottospace ctl '{"cmd":"web_go","pane":4,"url":"https://example.com/"}'
 ```
 
 `web_click` clicks the middle of node `ref`, scrolled into view; `web_type` focuses field `ref`
-and types (at most 4000 characters; a password field is refused: ask the user to type it);
+and types (at most 4000 characters; `"replace":true`, in place of what it holds, empty to clear it; a password field is refused: ask the user to type it);
 `web_key` presses `enter`, `tab`, `escape`, `backspace`, `delete`, `space` (these three only in a text field), an arrow, `home`,
 `end`, `pageup` or `pagedown`; `web_scroll` scrolls by `dy` points (down positive, at most
 5000); `web_go` sends the page to an `http` or `https` address as far as its profile's `reach`
@@ -1040,6 +1040,36 @@ counts, nor a request in flight 5 s after the wait first saw it (a long poll); W
 A page polling every few seconds goes quiet between polls. It sees requests made since your task
 held the page, not a cross-site frame's or worker's. `timeout_ms` is at most 60000 (default
 10000); past it, an error (`quiet`: how many are still in flight; `web_network` lists them).
+
+With the same flag, a task runs a whole sequence in one call: open a menu, click its item, wait
+for the dialog, close it. Prefer it to single calls when you know the next steps:
+
+```sh
+ottospace ctl '{"cmd":"web_steps","pane":4,"steps":[{"do":"click","target":{"role":"button","name":"Run"}},{"do":"click","target":{"role":"menuitem","name":"Debug","exact":true}},{"do":"wait","target":{"role":"dialog"}},{"do":"click","target":{"role":"button","name":"Cancel","within":{"role":"dialog"}}},{"do":"wait","target":{"role":"dialog"},"gone":true}]}'
+ottospace ctl '{"cmd":"web_steps","pane":4,"steps":[{"do":"type","target":{"role":"textbox","name":"Name"},"text":"made-up","replace":true},{"do":"key","key":"enter"},{"do":"snapshot"},{"do":"requests","pattern":"/api/"},{"do":"read","target":{"role":"main"}}],"timeout_ms":20000}'
+```
+
+Each of its 1 to 20 `steps` is allowed as its single tool is (a click needs See and act), all of
+them checked before the first runs:
+
+- `click`, `type` (`text`, `replace`), `key` (`key`): as `web_click`, `web_type`, `web_key`.
+- `wait`: until its target shows, or with `"gone":true` until none does.
+- `read`: its target's subtree, or the page's; 500 nodes at most over all the reads.
+- `snapshot`: a picture, as `app_look` (5 at most). `requests` (`pattern`): as `web_network`, never a `body`.
+
+A `target` is looked for as its step runs, never before: `role` and `name` as `app_read` gives them
+(`title` is the name; a part of it in any case, or with `"exact":true` all of it as written), under
+a node `within` names (a target too), or a `ref`. A click or a type waits until exactly one node fits, enabled
+and with nothing over it; a target that fits two is never guessed at (a code editor's field is under its lines: `click` the editor first). Each waits 5 s, or its
+`timeout_ms`; the whole list 30 s, or its own (at most 60000). No wait is needed between steps, or
+between the list and a call before it.
+
+It replies `{"ok":true,"pane":4,"task":7,"captured":{"untrusted":true,"warning":"..","steps":[{"do":"click","ref":12,"role":"button","title":"Run","ms":240}]}}`:
+what each step did (`gone`, a read's `tree`, a snapshot's `path`, `requests`). It stops at the first
+step that fails: `failed` says which (`step`, the first is 1; `do`) and `why`, and `captured` adds the page's `tree` then
+(of `within`'s node, if there; 200 nodes at most) and `matches` when more than one node fits. The steps before it
+are done: go on from there, never from the start. It also stops when the user stops your turn or
+lowers the pane's grant: then an error alone, saying how many ran. One list at a time in a page.
 
 With the same flag, your task opens its own page rather than borrowing the user's:
 

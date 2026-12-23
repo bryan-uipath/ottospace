@@ -179,6 +179,7 @@ web_click {"pane":4,"ref":12}
 web_type {"pane":4,"ref":13,"text":"made-up words"}
 web_key {"pane":4,"key":"enter"}
 web_scroll {"pane":4,"dy":600}
+web_steps {"pane":4,"steps":[{"do":"click","target":{"role":"button","name":"Run"}},{"do":"wait","target":{"role":"dialog"}}]}
 web_wait {"pane":4,"query":"Saved"}
 web_wait {"pane":4,"root":12,"gone":true,"timeout_ms":30000}
 web_wait {"pane":4,"quiet":true,"requests":"/api/"}
@@ -200,11 +201,14 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`
   says why. Ask the user to open it, or to widen the reach.
+- `web_steps` when you know the next steps: up to 20 in one call (`click`, `type`, `key`, `wait`, `read`,
+  `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
+  stops at the first that fails and says which and why: go on from there, never from the start.
 - `web_wait` instead of sleeping: until a node shows, is `gone`, or the page's requests go `quiet`
   (`requests`: only those whose address has it).
 - `web_console`: errors and warnings since the page loaded. `web_network`: the requests made while your
   task held the page; `web_go` loads it again if you missed the first load. Never headers or a
-  response's body. These, `web_open`, `web_wait` and `web_eval` need the `web_devtools` flag.
+  response's body. These, `web_open`, `web_steps`, `web_wait` and `web_eval` need the `web_devtools` flag.
 - `web_eval` (Develop: See and act, and the profile's `devtools` for that address) runs script once, at
   most 5 s, its result as JSON. An error may come after it ran: check the page before running again
   one that sends or changes something.

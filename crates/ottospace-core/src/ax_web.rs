@@ -139,13 +139,16 @@ pub fn tree(nodes: Vec<CdpNode>, limits: Limits, secret: &[u64]) -> Tree {
         parents.push(parent);
     }
     for at in (1..count).rev() {
-        if let (Some(parent), Some(node)) = (parents[at], slots[at].take())
+        if let (Some(parent), Some(mut node)) = (parents[at], slots[at].take())
             && let Some(Some(parent)) = slots.get_mut(parent)
         {
-            parent.children.insert(0, node);
+            // Last first, turned round once whole: a page of many siblings stays linear.
+            node.children.reverse();
+            parent.children.push(node);
         }
     }
-    let root = slots.into_iter().next().flatten().unwrap_or_default();
+    let mut root = slots.into_iter().next().flatten().unwrap_or_default();
+    root.children.reverse();
     Tree { root, count, truncated }
 }
 
@@ -243,6 +246,16 @@ pub fn key(name: &str) -> Option<Key> {
         "pagedown" => key("PageDown", "PageDown", 34, None),
         _ => return None,
     })
+}
+
+/// Whether a task types `text` at once.
+pub fn typed(text: &str) -> Result<(), String> {
+    (text.chars().count() <= MAX_TYPED).then_some(()).ok_or_else(|| format!("at most {MAX_TYPED} characters at once"))
+}
+
+/// Why `name` is no key a task presses.
+pub fn no_key(name: &str) -> String {
+    format!("no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown")
 }
 
 /// Whether a node a task types into is a text field, by `DOM.describeNode`'s `nodeName` and

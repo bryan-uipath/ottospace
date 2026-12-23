@@ -17537,6 +17537,129 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle, with `web_devtools`: one `web_steps` opens a menu, clicks its item (not the
+/// toolbar's button of the same name), waits for the dialog and clicks Cancel, each once it is there,
+/// enabled and uncovered; a step that fails says which and why; typing replaces; Off stops it midway.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_run_in_order_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    // The menu opens late, its item is enabled later still; the dialog is short-lived but for Cancel.
+    let port = page_server(
+        "<title>Debug made-up</title><button id=bar>Debug</button><button id=run>Run</button><button id=load>Load</button><div id=menu></div>\
+         <input aria-label='Made-up name' value='old words'><textarea id=note aria-label='Made-up note'>old note</textarea>\
+         <div role=textbox aria-label='Made-up rich' contenteditable>old <b>rich</b></div>\
+         <input type=password aria-label='Made-up secret' value=hunter2><p id=log>log:</p>\
+         <div id=cover style='position:fixed;inset:0;background:#0008;display:none'></div><script>\
+         const at = id => document.getElementById(id), log = t => at('log').textContent += ' ' + t;\
+         at('bar').onclick = () => log('bar');\
+         at('note').onkeydown = e => { if (e.metaKey && e.key === 'a') at('note').title = 'made-up all'; };\
+         at('load').onclick = () => { const c = document.createElement('div'); c.style = 'position:fixed;inset:0;z-index:3';\
+         document.body.append(c); setTimeout(() => c.remove(), 900); };\
+         at('run').onclick = () => { log('run'); setTimeout(() => { at('menu').innerHTML =\
+         '<div role=menu aria-label=Run><button role=menuitem disabled id=i>Debug</button><button role=menuitem>Debug step</button></div>';\
+         setTimeout(() => { at('i').disabled = false; }, 400);\
+         at('i').onclick = () => { log('item'); at('menu').innerHTML = ''; setTimeout(() => {\
+         document.body.insertAdjacentHTML('beforeend', '<div role=dialog aria-label=Confirm style=\"position:fixed;top:200px;left:20px;z-index:1\"><button id=c>Cancel</button></div>');\
+         at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => at('cover').remove(), 600);\
+         at('c').onclick = () => { log('cancel'); at('c').parentNode.remove(); }; }, 300); }; }, 300); };</script>",
+    );
+    let (root, record, mut env) = native_setup("web-steps", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-steps", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let page = otto.call(json!({"cmd": "web_open", "pass": pass, "url": url}))["pane"].as_u64().unwrap();
+    // One call right after another: the list has no second to wait out.
+    let run = |steps: Value, timeout: u64| {
+        let line = json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps, "timeout_ms": timeout});
+        otto.raw(&line.to_string())
+    };
+    let node = |role: &str, name: &str| json!({"role": role, "name": name});
+    let log = json!({"do": "read", "target": {"name": "log:"}});
+    let ran = run(
+        json!([
+            {"do": "click", "target": node("button", "Run"), "timeout_ms": 20000},
+            {"do": "click", "target": {"role": "menuitem", "name": "Debug", "exact": true}},
+            {"do": "wait", "target": {"role": "dialog"}},
+            {"do": "click", "target": {"name": "Cancel", "within": node("dialog", "confirm")}},
+            {"do": "wait", "target": {"role": "dialog"}, "gone": true},
+            log, {"do": "snapshot"}, {"do": "requests", "pattern": "127.0.0.1"},
+        ]),
+        40000,
+    );
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let steps = ran["captured"]["steps"].as_array().unwrap();
+    let words: Vec<&str> = steps.iter().filter_map(|step| step["do"].as_str()).collect();
+    assert_eq!(words, ["click", "click", "wait", "click", "wait", "read", "snapshot", "requests"]);
+    assert_eq!(steps[1]["role"], "menuitem", "{ran}");
+    assert!(steps[3]["ms"].as_u64().is_some_and(|ms| ms >= 300), "it waited for the cover to go: {ran}");
+    assert!(steps[5]["tree"].to_string().contains("log: run item cancel"), "each once, in order: {ran}");
+    assert!(steps[6]["path"].as_str().is_some_and(|path| Path::new(path).exists()), "{ran}");
+    assert_eq!(ran["captured"]["untrusted"], true);
+    // In place of what each field holds; an empty text clears it.
+    let into = |role: &str, name: &str, text: &str| json!({"do": "type", "target": node(role, name), "text": text, "replace": true});
+    let typed = run(
+        json!([
+            into("textbox", "Made-up name", "new words"), into("textbox", "Made-up note", ""),
+            into("textbox", "Made-up rich", "new rich"), {"do": "click", "target": node("button", "Load")},
+            into("textbox", "Made-up name", "newer words"), {"do": "read"},
+        ]),
+        20000,
+    );
+    let read = typed["captured"]["steps"][5]["tree"].to_string();
+    assert!(read.contains("newer words") && read.contains("new rich"), "{typed}");
+    assert!(!read.contains("old") && !read.contains("hunter2"), "{typed}");
+    assert!(read.contains("made-up all"), "an editor hears the select all: {typed}");
+    let ms = typed["captured"]["steps"][4]["ms"].as_u64();
+    assert!(ms.is_some_and(|ms| ms >= 500), "a covered field waits for its cover to go: {typed}");
+    // A failure: which step, why, what is there; the steps after it never run.
+    let failed = |steps: Value, at: u64, why: &str| {
+        let reply = run(steps, 20000);
+        assert_eq!((&reply["ok"], &reply["failed"]["step"]), (&json!(true), &json!(at)), "{reply}");
+        assert!(reply["failed"]["why"].as_str().is_some_and(|said| said.contains(why)), "{why}: {reply}");
+        assert_eq!(reply["captured"]["steps"].as_array().map(Vec::len), Some(at as usize - 1), "{reply}");
+        assert!(reply["captured"]["tree"].to_string().contains("Made-up name"), "the page: {reply}");
+        reply
+    };
+    let missing = json!({"do": "wait", "target": {"role": "dialog"}, "timeout_ms": 600});
+    let after = json!({"do": "click", "target": node("button", "Debug")});
+    failed(json!([{"do": "read"}, missing, after]), 2, "no node fits its target");
+    let two = failed(json!([{"do": "click", "target": {"role": "button"}, "timeout_ms": 600}]), 1, "3 nodes fit");
+    assert_eq!(two["captured"]["matches"][0]["title"], "Debug", "{two}");
+    let secret = failed(json!([into("textbox", "Made-up secret", "x")]), 1, "never a password");
+    assert!(!secret.to_string().contains("hunter2"), "{secret}");
+    let still = run(json!([log]), 20000);
+    assert!(still["captured"]["steps"][0]["tree"].to_string().contains("log: run item cancel\""), "{still}");
+    // Refused whole before any step runs.
+    let refused = run(json!([after, {"do": "key", "key": "q"}]), 20000);
+    assert!(refused["error"].as_str().is_some_and(|why| why.starts_with("step 2 (key): no key")), "{refused}");
+    // The user's Off midway stops it; nothing read is given.
+    let stopped = std::thread::scope(|scope| {
+        let long = json!([log, {"do": "wait", "target": {"role": "dialog"}, "timeout_ms": 30000}, after]);
+        let list = scope.spawn(|| run(long, 40000));
+        std::thread::sleep(Duration::from_millis(1500));
+        let again = run(json!([log]), 1000);
+        assert!(again["error"].as_str().is_some_and(|why| why.contains("already run")), "{again}");
+        otto.user_click(at(otto.control(&format!("agent:{page}")), 0.3, 0.5));
+        otto.user_click(at(otto.control("agent-item:0"), 0.5, 0.5));
+        list.join().unwrap()
+    });
+    let why = stopped["error"].as_str().unwrap_or_default();
+    assert!(why.starts_with("stopped after 1 of 3 steps") && !why.contains("log:"), "{stopped}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle, with `web_devtools`: a task's agent's `web_open` splits its page into its own
 /// workspace on show, the user's focus where it was, and `app_read` reads it. A profile kept from agents, the local network and a file are refused.
 #[test]
