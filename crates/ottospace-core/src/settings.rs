@@ -1478,9 +1478,10 @@ pub fn value_of(text: &str, key: &str) -> Option<String> {
 }
 
 /// Keys never given to a client: a feed's link holds a secret, the address is the user's, a
-/// command may name one, a profile at `off` is named (`workspace` lists the others).
-pub const WITHHELD: [&str; 6] =
-    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers"];
+/// command may name one, a profile at `off` is named (`workspace` lists the others), a layout holds
+/// windows' titles.
+pub const WITHHELD: [&str; 7] =
+    ["calendar_ics", "calendar_email", "agent_commands", "account_switch", "web_profiles", "workers", "window_layouts"];
 
 /// Describe every key, even when unset. Hide private values in both the file and its errors.
 pub fn for_clients(text: &str) -> serde_json::Value {
@@ -1644,6 +1645,13 @@ mod tests {
         let empty =
             serde_json::json!({ "values": {}, "withheld": [], "wrong": [], "descriptions": seen["descriptions"] });
         assert_eq!(for_clients(""), empty, "no file: the defaults");
+        // A layout names windows by their titles: never given, nor in what is wrong with it.
+        for at in ["[0, 0, 1, 1]", "[\"Offer letter\"]"] {
+            let layout = format!(r#"{{"window_layouts": {{"Notes": [[{{"title": "Offer letter", "at": {at}}}]]}}}}"#);
+            let seen = for_clients(&layout);
+            assert_eq!(seen["withheld"], serde_json::json!(["window_layouts"]));
+            assert!(!seen.to_string().contains("Offer letter"), "{seen}");
+        }
         assert_eq!(for_clients("[1]")["wrong"], serde_json::json!(["the file must be a JSON object: { ... }"]));
     }
 
