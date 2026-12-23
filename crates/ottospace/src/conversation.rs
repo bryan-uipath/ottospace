@@ -2850,10 +2850,18 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
+    /// The turn over, a background task running: what it waits on, still.
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
-        let turn = chat.transcript.turn.as_ref()?;
         let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let said: gpui::SharedString = working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()).into();
+        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.transcript.waiting()) {
+            (Some(turn), _) => (
+                working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()),
+                working::clock(turn.since, now, turn.tokens),
+            ),
+            (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
+            (None, None) => return None,
+        };
+        let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
             div()
@@ -2868,7 +2876,7 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(working::clock(turn.since, now, turn.tokens)))
+                .child(div().flex_1().child(clock))
                 .children(next),
         )
     }

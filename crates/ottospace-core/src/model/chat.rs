@@ -1571,6 +1571,8 @@ impl Model {
         // Its transcript says it while it is fed: drawn natively, or watched.
         let fed = chat.filter(|chat| chat.transcript.live || chat.transcript.watched);
         let pulse = match fed {
+            // Its turn over, a background task runs: not idle.
+            Some(chat) if chat.transcript.waiting().is_some() => Pulse::Running,
             Some(chat) => chat.transcript.pulse(),
             None if self.talk_working(subject) => Pulse::Running,
             None if self.agent_runs(subject) => Pulse::Idle,
@@ -3471,12 +3473,17 @@ pub(in crate::model) mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
+        // Its row says why, still; the task's own words are not in it.
+        let row = |m: &Model| m.task_sections(9).into_iter().flat_map(|s| s.rows).find(|r| Some(r.id) == one.task());
+        let said = |m: &Model| row(m).map(|r| (r.live, r.shimmer));
+        assert_eq!(said(&m), Some((Some("waiting on a background task".into()), false)));
         // Still at work: the header's Done stops it.
         assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);
         assert_eq!(state(&m), Some(State::NeedsYou));
+        assert_eq!(said(&m), Some((None, false)));
         // One its process never ended ends with it: a resumed agent does not wait on it.
         events(&mut m, &one, vec![Event::TurnStarted, started, over]);
         events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);

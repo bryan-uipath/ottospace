@@ -16656,6 +16656,44 @@ fn streamed_turn(steps: usize, pause: f64) -> String {
     turn.join("\n")
 }
 
+/// A turn over while a background task it started runs does not look at rest: the page says it
+/// waits, as its row does, never the task's words in the state. Once it ends: how long ago it spoke.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_over_with_a_background_task_running_says_it_waits() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let turn = [
+        format!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default",{S}}}"#),
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_use","id":"toolu_k","name":"Bash","input":{{"command":"made-up","run_in_background":true}}}}]}}}}"#
+        ),
+        format!(
+            r#"{{"type":"system","subtype":"task_started","task_id":"k","tool_use_id":"toolu_k","description":"Zebra run","task_type":"local_bash",{S}}}"#
+        ),
+        format!(
+            r#"{{"type":"user","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_k","content":"ok","is_error":false}}]}}}}"#
+        ),
+        format!(
+            r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"text","text":"It runs."}}]}}}}"#
+        ),
+        format!(r#"{{"type":"result","subtype":"success","is_error":false,{S}}}"#),
+        r#"{"_sleep":10}"#.to_string(),
+        format!(
+            r#"{{"type":"system","subtype":"task_notification","task_id":"k","tool_use_id":"toolu_k","status":"completed","summary":"done",{S}}}"#
+        ),
+    ];
+    let (otto, root, _) = web_started("page-waits", true, &[("turn1.jsonl", turn.join("\n"))], "", &[]);
+    let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+    let waits = otto.wait_for("the wait", |o| Some(rows(o)).filter(|r| r["waiting"] == true));
+    assert_eq!((&waits["working"], &waits["said"]), (&json!(false), &json!(false)), "{waits}");
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(state.contains("waiting on a background task"), "its row says so");
+    assert!(!state.contains("Zebra"), "the task's words are not in the state");
+    otto.wait_for("the task's end", |o| Some(rows(o)).filter(|r| r["waiting"] == false && r["said"] == true));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The page sticks to the bottom while a turn streams and it is there: each new call's row is drawn
 /// whole over the composer. Scrolled up by the user's wheel, what shows stays put as rows come; back
 /// at the bottom, it sticks again. After, a group or a row the user opens stays where it was: its
