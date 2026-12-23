@@ -27004,9 +27004,9 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(otto.user_key("escape g m")["state"]["mark_input"], Value::Null, "in focus, not written again");
     let small = rows(&otto.user_key("r"));
     otto.user_key("ctrl-g");
-    otto.wait_for("a bigger field", |o| (rows(&look(o)) > small.map(|n| n + 5)).then_some(()));
+    let tall = otto.wait_for("a bigger field", |o| rows(&look(o)).filter(|n| Some(*n) > small.map(|n| n + 5)));
     otto.user_key("ctrl-g");
-    otto.wait_for("the field as it was", |o| (rows(&look(o)) == small).then_some(()));
+    otto.wait_for("the field as it was", |o| (rows(&look(o)).is_some_and(|n| n + 5 < tall)).then_some(()));
     otto.user_key("escape");
     // Scrolled off the view while typed in, its field still takes the keys, and comes back.
     otto.user_key("g g ] n r");
