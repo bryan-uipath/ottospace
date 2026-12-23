@@ -20935,6 +20935,49 @@ fn the_composers_comment_sends_the_block_with_its_picture_and_note() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task filed from a capture: its first message shows the marked picture, which the user's click
+/// opens in Quick Look; also once started. Its file's name is never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_first_message_shows_what_it_was_filed_with() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let lines = [
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#),
+        format!(
+            r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Seen."}}]}}}}"#
+        ),
+        r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+    ];
+    let (root, _record, env) = native_setup("captured-shown", &[("turn1.jsonl", lines.join("\n"))], &WEB);
+    let otto = launch_env("captured-shown", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "type", "pane": 1, "text": "echo marker-$((40+2))\r"}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^marker-42$", "timeout_ms": 40000}));
+    otto.call(json!({"cmd": "capture_start"}));
+    pictured(&otto);
+    otto.user_key("enter");
+    otto.user_key("f i x space i t");
+    // ↵ files it and starts its agent, in the home folder.
+    let filed = otto.user_key("enter");
+    assert_eq!(filed["state"]["capture"], Value::Null, "filed: {filed}");
+    let thumb = otto.wait_for("its capture under the first message", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        let entries = chat["transcript"]["entries"].as_array()?;
+        let first = entries.iter().find(|entry| entry["kind"] == "user")?;
+        let replied = chat["replies"].as_array()?.len() == 1;
+        (replied && first["images"] == 1 && first["images_read"] == 1).then_some(())?;
+        o.controls().into_iter().find(|(id, _)| id.starts_with("chat-image:1:") && id.ends_with(":0"))
+    });
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("annotated.png"), "its file's name: {state}");
+    otto.user_click(at(thumb.1, 0.5, 0.5));
+    otto.wait_for("it opens", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["quick_look"] == json!({"at": 0, "of": 1})).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// ottospace's shared folder: made at start, private, a new file kept. A reply's
 /// picture there is drawn by its full path and opens in Quick Look; one elsewhere on the disk is
 /// text.
@@ -31283,7 +31326,7 @@ fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
 
 /// Each sub-agent an agent runs is a small icon of its own, tied to it: one reading a file over
 /// that file's building, one running a shell line in the row under its agent, each with its
-/// station.
+/// station. Rows of code on the roof of a file read or edited, an edit's green and red.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agents_sub_agents_each_float_where_their_own_call_is() {
@@ -31294,7 +31337,9 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
     git(&app, &["init", "-q"]);
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(app.join("src/main.rs"), "x".repeat(3000)).unwrap();
+    std::fs::write(app.join("src/edit.rs"), "x".repeat(3000)).unwrap();
     let app = app.canonicalize().unwrap();
+    let edited = app.join("src/edit.rs");
     let tool = |parent: Option<&str>, id: &str, name: &str, input: Value| {
         let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
         let parent = parent.map_or("null".to_string(), |p| format!("\"{p}\""));
@@ -31306,6 +31351,8 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
         tool(None, "b", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
         tool(Some("a"), "a1", "Read", json!({"file_path": app.join("src/main.rs")})),
         tool(Some("b"), "b1", "Bash", json!({"command": "cargo test"})),
+        tool(None, "c", "Agent", json!({"subagent_type": "Explore", "prompt": "made-up"})),
+        tool(Some("c"), "c1", "Edit", json!({"file_path": edited, "old_string": "a", "new_string": "b\nc"})),
         r#"{"_sleep":60}"#.into(),
     ];
     std::fs::write(root.join("fixtures/turn1.jsonl"), lines.join("\n") + "\n").unwrap();
@@ -31314,13 +31361,16 @@ fn an_agents_sub_agents_each_float_where_their_own_call_is() {
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
-    otto.wait_for("two sub-agents, each where its call is", |o| {
+    otto.wait_for("three sub-agents, each where its call is", |o| {
         let subs = o.call(json!({"cmd": "state"}))["city"]["agents"][0]["subs"].as_array()?.clone();
         // Both calls started (an earlier frame has the two with none): the reader over its
         // building, the shell's in the row under its agent.
         let is =
             |station: &str, cone: bool| subs.iter().any(|s| s["station"] == json!(station) && s["cone"] == json!(cone));
-        (subs.len() == 2 && is("files", true) && is("shell", false)).then_some(())
+        // Green and red rows: none for the read, one each for an edit of 2 lines for 1.
+        let rows = |n: [u32; 2]| subs.iter().any(|s| s["rows"] == json!(n));
+        let placed = subs.len() == 3 && is("files", true) && is("shell", false);
+        (placed && rows([0, 0]) && rows([1, 1])).then_some(())
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
