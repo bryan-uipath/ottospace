@@ -204,7 +204,8 @@ A small script printed the variable and tried to connect.
   (`theme::focus_line`'s) in the level's colour at See and at Act. A click, ⌘⌃V, the palette (Agent Mode…, Agent Mode: Off / See / See and Act) or a label
   (`agent:<pane>`, `agent-item:<n>`). See and act's item says what it adds: "A task may also press its
   controls and set its text fields" (stage (c)). Every use and refusal is a row in the task's conversation (`Notice::AppUsed`) and a
-  use of the dial's twelfth station, Apps. Not yet: the pulse while a read runs, the tip's "read 4 s
+  use of the dial's twelfth station, Apps. A look's row shows its picture small (`Action::AppPictured`; a click shows it
+  big): a copy for the user in `~/.ottospace/images`, never in the state. Not yet: the pulse while a read runs, the tip's "read 4 s
   ago", a row for a terminal-view conversation (it has no transcript).
 - **Flag.** `agent_mode` (Experimental, off): off, no robot, no key, and every read of an app pane by
   a client is refused, `ax_tree` too. The grants are kept, and kept true, while it is off: a
@@ -217,7 +218,8 @@ A small script printed the variable and tried to connect.
 - **Limits, honest.** A look's picture is 0600 in a 0700 folder: another same-user process (another
   task's agent included) can still list and read it while it is there, as it could read the
   agent's environment; the folder goes below See, at most 10 are kept, and a start sweeps a gone
-  run's. A refused read is a row too, not limited: an agent floods only its own conversation. Not
+  run's. The conversation's copy outlives the grant: it stays, below See too, while the conversation shows it (its
+  newest 20), and goes at the next start at the latest. A refused read is a row too, not limited: an agent floods only its own conversation. Not
   verified: whether macOS counts an agent ottospace started as ottospace's (its responsible
   process), so that its own AX or ScreenCaptureKit calls would use ottospace's grants and pass by
   agent mode altogether. A probe before stage (c): a program in a pane calls
@@ -297,7 +299,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   one still loading) without its query or fragment (a
   sign-in link's token): to the asking task, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
-  refused while the page is not on show (a hidden page paints nothing). A restored page, from
+  a page not on show is made live first ("Live behind", below). A restored page, from
   `layout.json`, a tab mark or a workbook, is at the default. Unanswered DevTools
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
@@ -312,6 +314,16 @@ default ("keep default the permissions to see + act like we added to agent mode"
   300 ms); the shell checks the grant again before each DevTools step. Every act is an
   `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
   (`MCP_ACTS`), so the CLI asks the user per its own mode; each tool's definition is at most 800 bytes.
+- **Live behind.** Chromium's hidden page takes no input, paints nothing and slows its timers, so
+  a task's agent stopped when the user went to another task. Each use served (`PageUsed`, See or
+  more, its page open) makes the page live (`AgentMode::using`, by page and task, `Effect::WebPaints`,
+  before the use reaches the page) and keeps it so off show: a use in a turn, until that turn
+  (and the background tasks it left) ends or 5 minutes pass with no other; a use outside one (an agent whose turns are not seen), 1 minute, the longest `web_wait`.
+  Off ends it at once. A page no task uses is hidden as before, and one never on show is not
+  opened. Its paints draw no frame of the window (`Frame::behind`). Cost, a page animating all of
+  1200x900: 6% of a core in Chromium's GPU process and 3% in its renderer (a dev build), so no cap
+  and no lower frame rate. The keyboard and what is on show never move: behind, a
+  page's file picker is cancelled (`Files`). The status bar says `1 page behind`.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

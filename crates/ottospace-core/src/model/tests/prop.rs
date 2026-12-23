@@ -2073,10 +2073,23 @@ const MAKERS: &[Make] = &[
         result: if g.rng.coin() { Ok(g.hosts()) } else { Err("no".into()) },
     },
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
-    |g| Action::HostSignIn { host: g.host_id() },
+    |g| Action::HostSignIn {
+        host: g.host_id(),
+        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+    },
     |g| Action::HostClone { host: g.host_id() },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
-    |g| Action::HostSigned { host: g.host_id(), ask: g.m.hosts.sign_asks, signed: g.rng.coin().then(|| g.rng.coin()) },
+    |g| Action::HostSigned {
+        host: g.host_id(),
+        ask: g.m.hosts.sign_asks,
+        claude: g.rng.coin().then(|| g.rng.coin()),
+        github: g.rng.pick(&[
+            None,
+            Some(crate::hosts::Gh::In),
+            Some(crate::hosts::Gh::Out),
+            Some(crate::hosts::Gh::Absent),
+        ]),
+    },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
     |g| Action::HostStepped { host: g.host_id(), step: g.host_step() },
@@ -3653,6 +3666,14 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::AppPictured {
+        task: g.task(),
+        pane: g.app_pane(),
+        at: g.time(),
+        id: g.rng.pick(&["0000000000000001", "0000000000000002", "../x"]).into(),
+        kind: g.rng.pick(&["png", "exe"]).into(),
+    },
+    |g| Action::PageUsed { task: g.task(), pane: g.app_pane(), at: g.time() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -4446,6 +4467,18 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A page a task uses is a web page at See or more, its use not over.
+fn check_page_uses(m: &Model) -> Result<(), String> {
+    for ((pane, _), last) in &m.agent.using {
+        let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+        ensure!(web && !m.shows_no_web_page(*pane), "a use of {pane}, no web page");
+        ensure!(m.agent.level(*pane) >= crate::agent_mode::Level::See, "a use of {pane}, off");
+        ensure!(m.now < last.at.saturating_add(crate::agent_mode::LIVE_TURN_MS), "a use of {pane} long over");
+        ensure!(m.web_paints(*pane), "{pane} is used and hidden");
+    }
+    Ok(())
+}
+
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
 /// either way of motion, is somewhere real, and marks only at rest.
 fn check_acts(m: &Model) -> Result<(), String> {
@@ -4500,6 +4533,7 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -8097,7 +8131,7 @@ impl Run {
                         && matches!(action, Action::HostDone { .. } | Action::HostsSaid { .. });
                     ensure!((asked || made) && reading && known, "{origin:?} listed {provider}'s hosts")
                 }
-                Effect::HostSignIn { pane, host } => {
+                Effect::HostSignIn { pane, host, .. } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
@@ -8985,6 +9019,8 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // Its pane may have closed; the shell asks `web_paints` (`check_page_uses`).
+                Effect::WebPaints { .. } => {}
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
@@ -10145,6 +10181,8 @@ fn code(sent: &Envelope) -> String {
         ("area", "crate::changes::Area"),
         ("trigger", "Trigger"),
         ("ask", "crate::hosts::Ask"),
+        ("login", "crate::hosts::Login"),
+        ("github", "crate::hosts::Gh"),
         ("by", "crate::settings"),
         ("fields", "crate::settings"),
         ("os", "Os"),

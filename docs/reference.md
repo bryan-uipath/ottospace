@@ -475,7 +475,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
    `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
-   task is done), then removed; copies from session files go at the next start too. Stop sits in the header, in
+   task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`)
+   shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
+   the pane is Off. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
@@ -1719,6 +1721,8 @@ Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, gr
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off and See. See shows agents its windows' titles in `windows`; Off hides them. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
+`1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns ottospace does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
+
 ## Settings
 
 ottospace keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
@@ -2181,6 +2185,11 @@ Claude is signed in once a machine, not once a task. A machine where it is not s
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
+
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
+page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
+still counts as one: `gh auth login` there.
 
 **Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
 it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,

@@ -96,17 +96,11 @@ impl Workspace {
         if let Err(why) = self.model.pane_record_check(pane, task) {
             return control::error(&why);
         }
-        // A page not on show paints nothing: its video would hold one frame.
+        // Off show it is made live, then recorded as if on show.
         if self.model.pane(pane).is_some_and(|p| matches!(p.kind, ottospace_core::Kind::Web { .. })) {
-            // On show by the model too: a tab switched in this batch is not yet hidden to Chromium.
-            let shown = self.model.shown_panes().contains(&pane);
-            match (shown && !self.web.hidden(pane), self.web.latest(pane)) {
-                (true, Some(_)) => {}
-                _ => {
-                    return control::error(
-                        "the page is not on show, or has painted nothing yet: no frames until it is",
-                    );
-                }
+            self.page_used(pane, task, window, cx);
+            if self.web.latest(pane).is_none() {
+                return control::error("the page has painted nothing yet: no frames until it has been on show");
             }
         }
         // Its last still being written: one at a time, so each stop hears its own.
