@@ -73,7 +73,7 @@ impl Model {
         let blank = report.blanked();
         effects.push(Effect::BugFiled { word: report.word, dir, blank, brief: Box::new(brief) });
         let Some(root) = root.filter(|_| !later) else {
-            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            if let Some(task) = self.tasks.get_mut(id) {
                 task.bug_saved = true;
             }
             return effects.push(Effect::Notice { text: bug::SAVED.into() });

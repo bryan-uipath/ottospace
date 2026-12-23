@@ -240,15 +240,6 @@ impl Held {
 /// How long the toast takes to come in or go, in milliseconds.
 pub const OPEN_MS: f32 = 180.;
 
-/// How far the toast is in (0: gone, 1: at rest) `elapsed` ms after it began to move from
-/// `from`: eased out. With reduced motion it is there at once. It takes no room either way.
-pub fn shown_in(from: f32, open: bool, elapsed: f32, reduced: bool) -> f32 {
-    let to = if open { 1. } else { 0. };
-    let t = if reduced { 1. } else { (elapsed / OPEN_MS).clamp(0., 1.) };
-    let eased = 1. - (1. - t).powi(3);
-    from + (to - from) * eased
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -431,18 +422,5 @@ mod tests {
         ] {
             assert_eq!(replaces(by, over), may, "{by:?} over {over:?}");
         }
-    }
-
-    #[test]
-    fn the_toast_eases_in_and_out_and_is_there_at_once_with_reduced_motion() {
-        assert_eq!(shown_in(0., true, 0., false), 0.);
-        assert_eq!(shown_in(0., true, OPEN_MS, false), 1.);
-        assert_eq!(shown_in(0., true, 9_999., false), 1.);
-        let half = shown_in(0., true, OPEN_MS / 2., false);
-        assert!(half > 0.5 && half < 1., "eased out: {half}");
-        assert_eq!(shown_in(1., false, OPEN_MS, false), 0.);
-        // From where it was, if it turns back half way.
-        assert_eq!(shown_in(0.4, false, 0., false), 0.4);
-        assert_eq!((shown_in(0., true, 0., true), shown_in(1., false, 0., true)), (1., 0.));
     }
 }

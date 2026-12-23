@@ -343,7 +343,7 @@ impl Model {
     /// each one's `Start` goes out again, or it is followed again, under the same job id. One the
     /// user stopped is not: its worker's lease ends it.
     fn resume_jobs(&mut self, effects: &mut Vec<Effect>) {
-        let kept: Vec<TaskId> = (self.tasks.list.iter())
+        let kept: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.undone() && t.job.as_ref().is_some_and(crate::workers::Job::resumes))
             .filter(|t| t.machine.is_some_and(|m| self.workers.iter().any(|w| w.id == m)))
             .map(|t| t.id)
@@ -516,7 +516,8 @@ impl Model {
             if w.offline_limit > 0 && self.now >= since.saturating_add(w.offline_limit));
         let job = |t: &crate::tasks::Task| t.job.as_ref().is_some_and(workers::Job::resumes);
         let unsent = |t: &crate::tasks::Task| job(t) && t.job.as_ref().is_some_and(|j| j.stage.not_there());
-        let tasks = self.worker_tasks(w.id);
+        // A call's members too: what they do there would be lost.
+        let tasks: Vec<_> = self.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).collect();
         let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
         tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
     }
@@ -610,7 +611,7 @@ impl Model {
         }
         self.workers.retain(|w| w.id != worker);
         self.machines_open.retain(|w| *w != worker);
-        let unstarted: Vec<TaskId> = (self.tasks.list.iter())
+        let unstarted: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.machine == Some(worker))
             .map(|t| t.id)
             .filter(|id| !self.task_started(*id))
@@ -1405,6 +1406,9 @@ mod tests {
         assert!(may(&m), "its lease ended it");
         m.tasks.list.iter_mut().filter_map(|t| t.job.as_mut()).for_each(|j| j.stage = workers::JobState::Unsent);
         assert!(!may(&m), "it goes out once the link is back");
+        m.tasks.members = std::mem::take(&mut m.tasks.list);
+        assert!(!may(&m), "a call's member there too");
+        m.tasks.list = std::mem::take(&mut m.tasks.members);
         m.workers[0].link = Link::Up;
         m.tasks.set_job(task, None);
         m.agents.clear();

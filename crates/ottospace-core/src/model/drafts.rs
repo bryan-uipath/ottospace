@@ -33,7 +33,7 @@ pub enum Way {
 impl Model {
     /// Every task's drafts, by sender.
     pub fn every_draft(&self) -> impl Iterator<Item = &Draft> {
-        self.tasks.list.iter().flat_map(|task| &task.drafts)
+        self.tasks.all().flat_map(|task| &task.drafts)
     }
 
     pub fn message_draft(&self, id: u64) -> Option<&Draft> {
@@ -60,7 +60,7 @@ impl Model {
         };
         let own = self.tasks.get(from).filter(|task| has(task));
         let linked = || self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone());
-        let earlier = || self.tasks.list.iter().find(|task| task.undone() && has(task));
+        let earlier = || self.tasks.all().find(|task| task.undone() && has(task));
         own.or_else(linked).or_else(earlier).map(|task| Subject::Task(task.id)).unwrap_or(to)
     }
 
@@ -210,7 +210,7 @@ impl Model {
         let owed = self.message_draft(id).is_some_and(|d| {
             d.given.to.task().and_then(|to| self.tasks.get(to)).is_some_and(|task| task.to_answer.contains(&d.from))
         });
-        let Some(task) = self.tasks.list.iter_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
+        let Some(task) = self.tasks.all_mut().find(|task| task.drafts.iter().any(|d| d.id == id)) else { return };
         let Some(at) = task.drafts.iter().position(|d| d.id == id && d.status != status) else { return };
         let mut was = task.drafts.remove(at);
         if status == Status::Delivered {
@@ -223,7 +223,7 @@ impl Model {
         crate::drafts::trim(&mut task.drafts);
         // Delivered: its recipient's next to the sender is the reply. Failed after that: as before it.
         if let Some(to) = to.task().filter(|_| failed || status == Status::Delivered) {
-            for task in &mut self.tasks.list {
+            for task in self.tasks.all_mut() {
                 let (other, owes) = match task.id {
                     id if id == to => (from, !failed || again),
                     id if id == from => (to, failed && answers.is_some()),
@@ -246,15 +246,15 @@ impl Model {
                     return;
                 };
                 // As the card shows it whole: one short line, each character one that shows.
-                let name = shown(&self.row_named(&Subject::Task(from)));
+                let name = shown(&self.row_named(&Subject::Task(self.tasks.host(from))));
                 let title = title.as_deref().map(shown);
                 let owes = |to: &TaskId| self.tasks.get(from).is_some_and(|task| task.to_answer.contains(to));
                 let answers = given.to.task().filter(owes);
-                let queued = self.tasks.list.iter().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
+                let queued = self.tasks.all().flat_map(|task| task.queued.iter().filter_map(|q| q.draft));
                 let used = self.every_draft().map(|d| d.id).chain(queued).filter(|id| *id < MAX_ID).max().unwrap_or(0);
                 let id = self.draft_next.max(used + 1);
                 self.draft_next = id + 1;
-                if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == from) {
+                if let Some(task) = self.tasks.get_mut(from) {
                     task.drafts.push(Draft {
                         id,
                         from,
@@ -320,7 +320,7 @@ impl Model {
             .collect();
         for (id, from, to) in held {
             let dirs = self.draft_dirs(from, to).filter(|_| from != to);
-            let draft = self.tasks.list.iter_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
+            let draft = self.tasks.all_mut().flat_map(|task| &mut task.drafts).find(|d| d.id == id);
             let Some(draft) = draft else { continue };
             match dirs {
                 // One of the two folders the shell checked.
@@ -345,7 +345,7 @@ impl Model {
             })
             .map(|d| d.id)
             .collect();
-        for task in self.tasks.list.iter_mut().filter(|_| !moved.is_empty()) {
+        for task in self.tasks.all_mut().filter(|_| !moved.is_empty()) {
             task.queued.retain(|q| q.draft.is_none_or(|id| !moved.contains(&id)));
         }
         let stands = |d: &Draft| {

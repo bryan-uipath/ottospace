@@ -559,8 +559,8 @@ impl Model {
             width: self.talk_width,
             wide: self.talk_wide,
             // Of live tasks only, as a restore keeps them: a dismissed task's pick goes with it.
-            views: self.saved_views().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
-            dials: self.saved_dials().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
+            views: self.saved_views().into_iter().filter(|(task, _)| self.tasks.there(*task).is_some()).collect(),
+            dials: self.saved_dials().into_iter().filter(|(task, _)| self.tasks.there(*task).is_some()).collect(),
             // Not a snoozed one: its agent ends with the app, so it is back on the rail.
             away: (self.finish.away.iter().copied())
                 .filter(|task| self.tasks.live(*task).is_some() && !self.snoozed(*task))
@@ -852,12 +852,14 @@ impl Model {
         self.sidebar_pinned = layout.sidebar_pinned;
         self.talk_wide = layout.drawer.wide;
         let live = |task: &TaskId| self.tasks.live(*task).is_some();
-        let views = layout.drawer.views.iter().filter(|(task, _)| live(task)).map(|(task, view)| (*task, *view));
+        // A member's too: its agent goes on after a restart.
+        let there = |task: &TaskId| self.tasks.there(*task).is_some();
+        let views = layout.drawer.views.iter().filter(|(task, _)| there(task)).map(|(task, view)| (*task, *view));
         let views: Vec<_> = views.collect();
-        let dials = layout.drawer.dials.iter().filter(|(task, _)| live(task)).map(|(task, c)| (*task, *c));
+        let dials = layout.drawer.dials.iter().filter(|(task, _)| there(task)).map(|(task, c)| (*task, *c));
         let dials: Vec<_> = dials.collect();
         let away: Vec<TaskId> = layout.drawer.away.iter().copied().filter(live).collect();
-        let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(live).collect();
+        let running: Vec<TaskId> = layout.drawer.running.iter().copied().filter(there).collect();
         let snoozed: Vec<(TaskId, u64)> =
             layout.drawer.snoozed.iter().copied().filter(|(task, _)| live(task)).collect();
         self.restore_views(views);

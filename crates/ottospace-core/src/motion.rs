@@ -34,6 +34,10 @@ pub enum Anim {
     DrawerWidth,
     /// Zoom-out, both ways.
     Zoom,
+    /// Done's ✓ and confetti.
+    Done,
+    /// The notices' toast, in and out.
+    Toast,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

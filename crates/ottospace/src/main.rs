@@ -3568,7 +3568,7 @@ impl Workspace {
 
     /// The tasks as they are kept on disk.
     fn kept_tasks(&self) -> Vec<Task> {
-        self.model.tasks.list.clone()
+        self.model.tasks.all().cloned().collect()
     }
 
     /// Writes the tasks that changed since the last write, one file each. A task that could not

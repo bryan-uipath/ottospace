@@ -1,10 +1,11 @@
 //! The seal in the shell: the user's Done (`Effect::Seal`), drawn over what is on show now. Where each part is at a moment is the core's (`ottospace_core::seal::frame`);
 //! this keeps the clock, draws, and asks for frames only while it plays. It takes no click.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, fill, point, prelude::*, px};
 use ottospace_core::model::Owner;
+use ottospace_core::motion::{Anim, Why};
 use ottospace_core::seal::{self, Frame};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::theme;
@@ -13,6 +14,7 @@ use crate::Workspace;
 use crate::city::fill_face;
 use crate::dial::{arc, colour, disc, stroke};
 use crate::finish::DONE;
+use crate::motion::Clock;
 
 /// The ring's radius at rest, and the dark disc under it that keeps the ✓ clear of what it is over.
 const RING: f32 = 28.;
@@ -20,11 +22,12 @@ const GROUND: f32 = 44.;
 /// A piece of confetti, in points.
 const PIECE: (f32, f32) = (7., 4.);
 
-/// One playing: the task done, since its first frame, where, and the
-/// workspace it is over: another shown, it ends.
+/// One playing: the task done, how long it lasts (ms) and its clock from its first frame, where,
+/// and the workspace it is over: another shown, it ends.
 struct Sealing {
     task: TaskId,
-    since: Option<Instant>,
+    lasts: f32,
+    clock: Clock,
     at: Bounds<Pixels>,
     over: Owner,
 }
@@ -44,18 +47,29 @@ impl Workspace {
         let at = if closed { Some(self.zooming.area.get()) } else { self.controls.bounds("talk") };
         let over = self.model.space().clone();
         let Some(at) = at else { return };
-        self.seals.now = Some(Sealing { task, since: None, at, over });
+        let lasts = seal::lasts(crate::dial::calm());
+        let clock = Clock::new(Anim::Done, None, Duration::from_secs_f32(lasts / 1000.)).fades();
+        self.seals.now = Some(Sealing { task, lasts, clock, at, over });
     }
 
     /// The seal's frame now, over everything; none at rest. Asks for the next while it plays.
     pub(crate) fn render_seal(&mut self, window: &mut Window) -> Option<AnyElement> {
         let sealing = self.seals.now.as_mut()?;
         // Its clock starts at its first frame: a slow one (a workspace closing) uses up none of it.
-        let t = sealing.since.get_or_insert_with(Instant::now).elapsed().as_secs_f32() * 1000.;
+        if !sealing.clock.playing() {
+            sealing.clock.begin(Instant::now());
+        }
         let at = sealing.at;
         // Undone, opened again (`Model::seal_plays`), or another workspace shown: it stops at once.
         let plays = sealing.over == *self.model.space() && self.model.seal_plays(sealing.task);
-        let Some(frame) = seal::frame(t, crate::dial::calm()).filter(|_| plays) else {
+        let share = if plays { sealing.clock.frame(window) } else { None };
+        let Some(share) = share else {
+            self.seals.now = None;
+            return None;
+        };
+        let Some(frame) = seal::frame(share * sealing.lasts, crate::dial::calm()) else {
+            // Reduce Motion turned on past its shorter end.
+            sealing.clock.stop(Why::ReduceMotion);
             self.seals.now = None;
             return None;
         };
@@ -64,7 +78,6 @@ impl Workspace {
         let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             paint_seal(&frame, bounds, window)
         };
-        window.request_animation_frame();
         let layer = div().absolute().left(at.origin.x).top(at.origin.y).w(at.size.width).h(at.size.height);
         Some(layer.child(canvas(|_, _, _| {}, paint).absolute().size_full()).into_any_element())
     }

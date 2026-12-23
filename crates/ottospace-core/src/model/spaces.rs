@@ -332,8 +332,9 @@ impl Model {
         set.filter(|id| members.contains(id) && !away(id)).or(members.into_iter().find(|id| !away(id)))
     }
 
-    /// The space a task is in: the one it joined, else its own.
+    /// The space a task is in: the one it joined, else its own. A member's: its task's.
     pub fn task_space(&self, task: TaskId) -> Owner {
+        let task = self.tasks.host(task);
         let joined = self.spaces.iter().find(|space| space.joined.contains(&task));
         joined.map_or(Owner::Task { id: task }, |space| space.of.clone())
     }
