@@ -1299,8 +1299,7 @@ pub fn held_at_foot(m: &crate::model::Model, subject: &crate::talk::Subject, ite
     let Some(task) = subject.task().filter(|_| m.foot_drawn(subject)) else { return false };
     let Entry::Tool { tool, state: Call::Done, output, .. } = &item.entry else { return false };
     if tool == crate::drafts::TOOL {
-        let draft = output.as_ref().and_then(|output| crate::drafts::reply_id(output.text()));
-        let draft = draft.and_then(|id| m.message_draft(id)).filter(|draft| draft.from == task);
+        let draft = output.as_ref().and_then(|output| drafted(m, subject, output));
         return draft.is_some_and(|draft| m.draft_asks(draft).is_some());
     }
     matches!(crate::model::call_rows::go(item), Some(crate::model::call_rows::Go::Setting { key, value })

@@ -1451,7 +1451,7 @@ pub enum Action {
         pane: Option<PaneId>,
         browser: bool,
     },
-    /// The user's click on a call's row that leads somewhere (`call_rows::go`).
+    /// The user's click on a call's row or a message's heading that leads somewhere (`call_rows::Go`).
     CallGo {
         go: call_rows::Go,
     },

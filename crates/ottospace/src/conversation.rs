@@ -2507,10 +2507,12 @@ impl Workspace {
         });
         let Some(mut go) = to else { return false };
         // A client's is refused below, before any file is read.
-        if let Go::Sender { name, msg } = &go
-            && self.input == Origin::User
+        let known = |runner: &str, id: &str| self.model.session_task(runner, id).is_some();
+        if self.input == Origin::User
+            && (matches!(go, Go::Sender { .. })
+                || matches!(&go, Go::Session { runner, id, found: None } if !known(runner, id)))
         {
-            self.seek_sender(name.clone(), msg.clone());
+            self.seek_session(go);
             return true;
         }
         // No pane left on it: the file is read again.

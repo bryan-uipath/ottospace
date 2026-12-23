@@ -19,9 +19,6 @@ use ottospace_core::activity::Station;
 /// The most bytes a process or sub-agent record (`*.json`) is read with.
 const RECORD_MOST: u64 = 65_536;
 
-/// The most bytes read for a message's sender.
-const SENDER_MOST: u64 = 4 << 30;
-
 /// The values of an API-error record's `error` field. Seen in transcripts: the first five.
 /// The rest are the API's other error types. Anything else is shown as `api_error`.
 const ERRORS: &[&str] = &[
@@ -218,25 +215,16 @@ impl SessionReader for Claude {
             }
         }
         files.sort_by(|(a, _), (b, _)| b.cmp(a));
-        let mut budget = SENDER_MOST;
-        for (_, path) in files {
+        files.into_iter().find_map(|(_, path)| {
+            let id = path.file_stem()?.to_str().filter(|id| station::is_name(id))?;
             let mut sent = false;
-            let read = jsonl::open(&path).and_then(|file| {
-                jsonl::lines(file, 0, budget, &mut false, |line| {
-                    sent = line.contains(msg)
-                        && serde_json::from_str::<Value>(line).is_ok_and(|r| r["toolUseResult"]["msg_id"] == msg);
-                    sent
-                })
+            let _ = jsonl::lines(jsonl::open(&path).ok()?, 0, u64::MAX, &mut false, |line| {
+                sent = line.contains(msg)
+                    && serde_json::from_str::<Value>(line).is_ok_and(|r| r["toolUseResult"]["msg_id"] == msg);
+                sent
             });
-            if sent {
-                return path.file_stem()?.to_str().filter(|id| station::is_name(id)).map(str::to_string);
-            }
-            budget = budget.saturating_sub(read.map_or(0, |(offset, _)| offset));
-            if budget == 0 {
-                break;
-            }
-        }
-        None
+            sent.then(|| id.to_string())
+        })
     }
 
     /// The name the user gave the session (`custom-title`), else the one Claude Code's own model
@@ -886,6 +874,7 @@ mod tests {
             |msg: &str| serde_json::json!({ "type": "user", "toolUseResult": { "success": true, "msg_id": msg } });
         write("-w-calm-oak", "sender", sent("m-1"));
         write("-w-other", "renamed", sent("m-2"));
+        write("-w-calm-oak", "a copy", sent("m-1"));
         write(
             "-w-calm-oak",
             "got",

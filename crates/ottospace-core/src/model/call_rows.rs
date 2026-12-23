@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use super::{Effect, Kind, Model, PaneId, web};
+use super::{Action, Effect, Kind, Model, PaneId, web};
 use crate::ax_web::same_address;
 use crate::layout::Axis;
 use crate::sessions::Found;
@@ -47,7 +47,7 @@ pub fn special(tool: &str) -> Option<&'static Special> {
     SPECIAL.iter().find(|special| special.tool == tool)
 }
 
-/// Where a click on a call's row goes.
+/// Where a click on a call's row, or on a message's heading, goes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Go {
     /// The pane it opened: focused while it is there, else opened again.
@@ -173,11 +173,11 @@ impl Model {
         })
     }
 
-    /// `CallGo`: the user's click on a call's row.
+    /// `CallGo`: the user's click on a call's row or a message's heading.
     pub(super) fn call_go(&mut self, go: Go, effects: &mut Vec<Effect>) {
         match go {
             Go::Pane(opened) => self.reopen(opened, effects),
-            Go::Task(id) if self.tasks.live(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
+            Go::Task(id) if self.tasks.there(id).is_some() => self.talk_to(Subject::Task(id), false, effects),
             Go::Session { runner, id, found } => self.session_go(runner, id, found, effects),
             Go::Task(_) | Go::Setting { .. } | Go::Sender { .. } => {}
         }
@@ -186,7 +186,7 @@ impl Model {
     /// Where a click on a message between agents goes: who sent it, or in its sender's
     /// conversation, whom it is to. `None`: no message, or one that leads nowhere.
     pub fn message_go(&self, subject: &Subject, item: &Item) -> Option<Go> {
-        let task = |id: TaskId| self.tasks.live(id).map(|task| Go::Task(task.id));
+        let task = |id: TaskId| self.tasks.there(id).map(|task| Go::Task(task.id));
         match &item.entry {
             Entry::User { text, .. } => task(crate::drafts::received(text.text())?.from),
             Entry::Peer { name, msg, .. } => Some(Go::Sender { name: name.text().into(), msg: msg.clone()? }),
@@ -204,23 +204,23 @@ impl Model {
 
     /// The conversation of session `id`: its task's, if one has it.
     fn session_go(&mut self, runner: String, id: String, found: Option<Box<Found>>, effects: &mut Vec<Effect>) {
-        if let Some(task) = self.tasks.adopter(&runner, &id).map(|task| task.id) {
+        if let Some(task) = self.session_task(&runner, &id) {
             return self.talk_to(Subject::Task(task), false, effects);
         }
-        // The Tasks section was never open, or the session is new: listed from now on.
-        if let Some(found) = found.filter(|found| (&found.runner, &found.id) == (&runner, &id))
-            && !self.found.iter().any(|s| (&s.runner, &s.id) == (&runner, &id))
-        {
-            let found = self.found.drain(..).chain([*found]).collect();
-            self.found = crate::sessions::kept(found);
-        }
         let subject = Subject::Session { runner: runner.clone(), id: id.clone() };
-        self.act(super::Action::SessionOpen { runner, id }, effects);
+        // As the shell read it: no list may have it. In use, it is watched; ended, its past is read
+        // as History's look.
+        let ended = found.as_ref().is_some_and(|found| !self.in_use(found));
+        if let Some(found) = found {
+            let list = if ended { &mut self.history.listed } else { &mut self.found };
+            *list = crate::sessions::kept(list.drain(..).chain([*found]).collect());
+        }
+        let open = if ended { Action::HistoryOpen { runner, id } } else { Action::SessionOpen { runner, id } };
+        self.act(open, effects);
         if self.talk.as_ref().is_none_or(|talk| talk.task != subject) {
             effects.push(Effect::Notice { text: NOT_HERE.into() });
         }
     }
-
     /// The pane showing `opened`, one on show first; not a closing workspace's, nor a file's diff.
     pub fn opened_pane(&self, opened: &Opened) -> Option<PaneId> {
         self.pane_where(|pane| match (opened, &pane.kind) {
@@ -262,7 +262,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Action, Origin};
+    use crate::model::Origin;
     use crate::transcript::Text;
 
     fn file(path: &str) -> Opened {
@@ -426,9 +426,24 @@ mod tests {
         let nowhere = Effect::Notice { text: NOT_HERE.into() };
         assert!(m.update(to("s-own", None)).contains(&nowhere));
         assert_eq!(on_show(&m), Some(Subject::Task(sender)));
-        let found = crate::model::tests::session("claude", "s-own", "/code/app", false, 1);
-        assert!(!m.update(to("s-own", Some(found))).contains(&nowhere));
-        assert_eq!(on_show(&m), Some(Subject::Session { runner: "claude".into(), id: "s-own".into() }));
+        let read =
+            |id: &str, held| Some(Found { held, ..crate::model::tests::session("claude", id, "/code/app", false, 1) });
+        let own = |id: &str| Some(Subject::Session { runner: "claude".into(), id: id.into() });
+        // In use or ended, its words are read.
+        for (id, held) in [("s-own", true), ("s-ended", false)] {
+            assert!(!m.update(to(id, read(id, held))).contains(&nowhere));
+            assert_eq!(on_show(&m), own(id));
+            assert_eq!(m.watch_target().map(|(watched, ..)| watched), own(id), "{id}");
+        }
+        // A session its task ran before is the task's; a dismissed task's is no task's.
+        let work = crate::progress::Work { runner: "claude".into(), session: "s-old".into(), ..Default::default() };
+        m.tasks.get_mut(sender).expect("the task").work.push(work);
+        m.update(to("s-old", None));
+        assert_eq!(on_show(&m), Some(Subject::Task(sender)));
+        m.update(Action::TaskTalk { id: of });
+        m.update(Action::TaskDismiss { id: sender });
+        assert!(m.update(to("s-task", None)).contains(&nowhere));
+        assert_eq!(on_show(&m), Some(Subject::Task(of)), "where the user was");
     }
 
     /// While it waits, its question is at the foot, not at its place; answered, a row says settled.

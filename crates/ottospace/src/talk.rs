@@ -26,6 +26,9 @@ use crate::overlays::Kept;
 use crate::terminal::{self, Terminal};
 use crate::{Tooltip, Workspace, collect, home, ui};
 
+/// The conversation, tab, pane and list row the user is on, and whether the new-task box is open.
+type Standing = (Option<talk::Talk>, usize, Option<ottospace_core::PaneId>, Option<usize>, bool);
+
 /// A task's agent, running in a terminal of the drawer's or ended there.
 pub struct Agent {
     pub terminal: Terminal,
@@ -57,9 +60,8 @@ pub struct Drawer {
     reading: Option<std::sync::mpsc::Receiver<Vec<agents::Started>>>,
     /// Reads of one session each under way, for resumes that wait on them (`SessionRead`).
     session_reads: Vec<(String, String, std::sync::mpsc::Receiver<Action>)>,
-    /// The session that sent a message the user clicked, being looked for; and the conversation
-    /// and tab on show then. A newer click replaces it.
-    sender: Option<(Option<Subject>, usize, std::sync::mpsc::Receiver<Option<Go>>)>,
+    /// The session a message the user clicked is from or to, being read, and where they were. A newer click replaces it.
+    sought: Option<(Standing, std::sync::mpsc::Receiver<Option<Go>>)>,
     /// Native conversations' agents, and what the drawer keeps of each one's look (`conversation`).
     pub native: HashMap<Subject, crate::conversation::Native>,
     pub looks: HashMap<Subject, crate::conversation::Look>,
@@ -332,36 +334,40 @@ impl Workspace {
         None
     }
 
-    /// Looks on a thread of its own for the session that sent message `msg`: `sync_sender` goes there.
-    pub(crate) fn seek_sender(&mut self, name: String, msg: String) {
-        let links = self.model.tasks.list.iter().filter_map(|task| task.session.as_ref());
-        let ours: Vec<_> = links.map(|link| (link.runner.clone(), link.id.clone())).collect();
+    /// Reads, on a thread of its own, the session a message is from or to: `sync_sought` goes there.
+    pub(crate) fn seek_session(&mut self, go: Go) {
         let (send, found) = std::sync::mpsc::channel();
-        let talk = self.model.talk.as_ref().map(|talk| talk.task.clone());
-        self.drawer.sender = Some((talk, self.model.active, found));
+        self.drawer.sought = Some((self.standing(), found));
         std::thread::spawn(move || {
-            let go = crate::sessions::sender(&name, &msg).map(|(runner, id)| {
-                // A task's needs no listing.
-                let ours = ours.contains(&(runner.clone(), id.clone()));
-                let found = (!ours).then(|| crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0);
-                Go::Session { runner, id, found: found.flatten().map(Box::new) }
-            });
-            let _ = send.send(go);
+            let of = match go {
+                Go::Sender { name, msg } => crate::sessions::sender(&name, &msg),
+                Go::Session { runner, id, .. } => Some((runner, id)),
+                _ => None,
+            };
+            let _ = send.send(of.map(|(runner, id)| {
+                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                Go::Session { runner, id, found }
+            }));
             ottospace_mac::wake::post();
         });
     }
 
-    /// The end of the user's click on a message: its sender's conversation, unless they went on meanwhile.
-    fn sync_sender(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Where the user is: a session sought opens only if this is as it was at their click.
+    fn standing(&self) -> Standing {
+        let m = &self.model;
+        (m.talk.clone(), m.active, m.focused, m.list, m.compose.is_some())
+    }
+
+    /// The end of the user's click on a message: its other end's conversation, unless they went on meanwhile.
+    fn sync_sought(&mut self, window: &Window, cx: &mut Context<Self>) {
         use std::sync::mpsc::TryRecvError;
-        let Some((talk, tab, found)) = &self.drawer.sender else { return };
+        let Some((_, found)) = &self.drawer.sought else { return };
         let go = match found.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => None,
             Ok(go) => go,
         };
-        let here = *tab == self.model.active && *talk == self.model.talk.as_ref().map(|talk| talk.task.clone());
-        self.drawer.sender = None;
+        let here = self.drawer.sought.take().is_some_and(|(at, _)| at == self.standing());
         match go {
             _ if !here => {}
             Some(go) => drop(self.dispatch(Action::CallGo { go }, Origin::User, window, cx)),
@@ -449,7 +455,7 @@ impl Workspace {
         for action in read {
             self.dispatch(action, Origin::System, window, cx);
         }
-        self.sync_sender(window, cx);
+        self.sync_sought(window, cx);
         self.sync_native(window, cx);
         self.sync_editor(window, cx);
         if redraw {
