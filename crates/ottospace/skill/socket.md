@@ -626,8 +626,9 @@ ottospace ctl '{"cmd":"mark_remove","name":"journal"}'
   (`unfilled`), and going to the open tab again tries those panes again. It changes what the
   user sees, and for an app it moves a real window: send it only when asked. It fails, with
   the reason, for a mark that is not `available`, when a window cannot be hosted (in a test
-  run, hosting is off), and when the picker, the new-task box, the key reference or visual
-  mode has the keyboard ("the picker is open"): nothing moved.
+  run, hosting is off), for a closed tab with a web page in it (only the user's go opens it),
+  and when the picker, the new-task box, the key reference or visual mode has the keyboard
+  ("the picker is open"): nothing moved.
 - A terminal's mark is of that pane while the pane lives, whatever directory its shell is in
   by then. An app's mark is of the pane that holds a window of that app with that title.
 - `mark_remove` and `mark_rename` take the mark's `name` or its `key`. Removing a mark closes

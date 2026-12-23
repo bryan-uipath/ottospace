@@ -2203,6 +2203,9 @@ pub(super) mod tests {
             root: "/code".into(),
             seed: 0,
             refused: Vec::new(),
+            from: None,
+            tail: String::new(),
+            why: None,
         };
         m.making.push(making);
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
