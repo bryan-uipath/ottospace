@@ -294,6 +294,20 @@
     return d;
   }
 
+  // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
+  // the pane; refused, why.
+  function uses(r) {
+    const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
+    d.appendChild(icon("robot", "ic"));
+    d.appendChild(el("span", "app", r.app));
+    const steps = el("span", "steps");
+    for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
+    d.appendChild(steps);
+    d.appendChild(el("span", "pane", "pane " + r.pane));
+    if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
+    return d;
+  }
+
   // A message's images under its words, by place: a thumbnail once read, else its number.
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
@@ -308,15 +322,37 @@
     return s;
   }
 
+  // A waiting draft's question under its words: why, what its button does, Send (or Copy) and Decline.
+  function draftAsks(a) {
+    const box = el("div", "amsg-q");
+    box.appendChild(el("div", null, "Why: “" + a.why + "”"));
+    box.appendChild(el("div", null, a.advice));
+    const acts = el("div", "amsg-a");
+    const button = (act, cls, label) => {
+      const b = ctl(el("button", "c8-btn " + cls, label), "chat-draft:" + key + ":" + a.draft + ":" + act);
+      b.addEventListener("mousedown", e => { if (e.button === 0) e.preventDefault(); });
+      b.addEventListener("click", () => post({ t: "draft", id: a.draft, do: act }));
+      acts.appendChild(b);
+      return b;
+    };
+    // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
+    if (a.act) button(a.act, "prim", a.act === "copy" ? "Copy" : "Send");
+    else { const b = el("button", "c8-btn", "Send"); b.disabled = true; b.style.opacity = ".5"; acts.appendChild(b); }
+    button("decline", "deny", "Decline");
+    box.appendChild(acts);
+    return box;
+  }
+
   function row(r) {
     switch (r.kind) {
       case "you": { const d = el("div", "you"); d.appendChild(el("span", "lbl", "You")); d.appendChild(document.createTextNode(r.text)); if (r.pics) d.appendChild(shots(r)); copies(d, r.id); return d; }
-      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); d.appendChild(b); return d; }
+      case "message": { const d = ctl(el("div", "amsg"), "chat-message:" + key + ":" + r.id); const ic = icon("robot", "ic"); ic.style.color = r.colour; d.appendChild(ic); const b = el("div", "amsg-b"); const h = el("div", "amsg-h"); h.appendChild(el("span", "amsg-w", r.who)); if (r.status) h.appendChild(el("span", "amsg-s", r.status)); b.appendChild(h); if (r.reply) b.appendChild(el("div", "amsg-h", r.reply)); b.appendChild(el("div", null, r.text)); if (r.asks) b.appendChild(draftAsks(r.asks)); d.appendChild(b); return d; }
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
+      case "uses": return uses(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
     }
@@ -766,7 +802,7 @@
     const meta = el("span", "meta");
     const time = el("span", "elapsed");
     meta.appendChild(time);
-    if (w.tokens) meta.appendChild(el("span", null, w.tokens));
+    meta.appendChild(el("span", "tokens", w.tokens));
     const stop = el("span");
     stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
     meta.appendChild(stop);
@@ -1690,7 +1726,7 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.tokens === working.tokens;
+    const same = workingEl && patch.working && working && patch.working.label === working.label;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
@@ -1700,6 +1736,8 @@
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
       const g = workingEl.querySelector(".glyph"), now = spun("think");
       if (g.textContent !== now) g.textContent = now;
+      const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
+      if (n.textContent !== count) n.textContent = count;
     }
     if (workingEl) tick();
     // While idle, how long ago the last message came (`View::said`), under the last row.

@@ -1595,13 +1595,29 @@ pub enum Action {
         by: Box<crate::settings::Provider>,
         result: Result<Vec<crate::hosts::Host>, String>,
     },
-    /// The user's Connect… on a listed machine: its row asks to confirm; `None`: Cancel.
+    /// The user's Connect…, New… or ⋯ (Delete): it asks to confirm; `None`: Cancel.
     HostAsk {
-        host: Option<crate::hosts::HostId>,
+        ask: Option<crate::hosts::Ask>,
     },
-    /// The user's Connect, confirmed: `ottospace-worker` installed there over SSH, paired and started.
-    HostConnect {
+    /// The user's yes to the confirm on show: `ottospace-worker` installed over SSH, paired and
+    /// started; a machine made; or one deleted.
+    HostDo {
+        ask: crate::hosts::Ask,
+    },
+    /// The user's Sign in to Claude…: a terminal at the sign-in on that machine, over its SSH.
+    HostSignIn {
         host: crate::hosts::HostId,
+    },
+    /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
+    HostSigned {
+        host: crate::hosts::HostId,
+        ask: u64,
+        signed: Option<bool>,
+    },
+    /// How a making or a deletion ended. The shell's alone.
+    HostDone {
+        ask: crate::hosts::Ask,
+        result: Result<(), String>,
     },
     /// How that goes (`hosts::Step`). The shell's alone.
     HostStepped {
@@ -2070,7 +2086,7 @@ pub enum Action {
     /// picture of its own window, to file it as a task in a new worktree of its repository. The
     /// shell took the picture first (`picture`: there is one). `size`: the window's, in points;
     /// `controls` and `panes`: what the shell drew where, in points. `word`: letters and digits
-    /// the shell made up for its folder and fence. Only the user starts one, and only while
+    /// the shell made up for its folder and fence. `motion`: the animations just before. Only the user starts one, and only while
     /// `developer.ottospace_repo` is a checkout.
     BugStart {
         word: String,
@@ -2078,6 +2094,7 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        motion: Vec<crate::motion::Moment>,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -2757,7 +2774,7 @@ pub enum Action {
         title: Option<String>,
         at: u64,
     },
-    /// ↵, N or C on draft `draft`'s card. Only the user's.
+    /// Send, Decline or Copy on draft `draft`'s row or card. Only the user's.
     SessionSendDecide {
         draft: u64,
         choice: crate::drafts::Choice,
@@ -3954,6 +3971,7 @@ impl Action {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::ViewerTab { .. }
@@ -4363,7 +4381,10 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -4670,6 +4691,8 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            // A command begun ends, the flag on or off.
+            Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4684,7 +4707,9 @@ impl Action {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostDo { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -5413,6 +5438,27 @@ pub enum Effect {
     /// The user's Connect: set this one up as a worker over SSH (`Action::HostStepped`).
     HostConnect {
         host: crate::hosts::Host,
+    },
+    /// The user's Sign in to Claude…: `pane`'s terminal runs the worker's `login claude` there, not a
+    /// shell. In one step with the pane's `Opened`, as `EditSettings`.
+    HostSignIn {
+        pane: PaneId,
+        host: crate::hosts::HostId,
+    },
+    /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
+    HostSignCheck {
+        host: crate::hosts::HostId,
+        ask: u64,
+    },
+    /// The user's Create: the provider's `create` run (`Action::HostDone`).
+    HostCreate {
+        provider: String,
+        by: Box<crate::settings::Provider>,
+    },
+    /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
+    HostDelete {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
     },
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
@@ -8547,7 +8593,8 @@ impl Model {
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
-            | Action::EditSettings => Some(true),
+            | Action::EditSettings
+            | Action::HostSignIn { .. } => Some(true),
             _ => None,
         }
     }
@@ -8670,6 +8717,7 @@ impl Model {
         self.settle_one_layout(&mut effects);
         self.settle_selected();
         self.settle_zoom();
+        self.settle_sign_in(&mut effects);
         // Once the tab on show is known, before what the box's opening changes is settled.
         let placed = self.settle_place_box(origin, false, &mut effects);
         // A terminal opened now, wherever its tab went (Home's go to a workspace), starts in its tab's checkout, else its space's default.
@@ -8976,6 +9024,7 @@ impl Model {
                 | Action::NewTab
                 | Action::NewEmptyTab
                 | Action::EditSettings
+                | Action::HostSignIn { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -11147,8 +11196,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture } => {
-                self.bug_start(word, size, (controls, panes), picture, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion } => {
+                self.bug_start(word, size, (controls, panes), picture, motion, effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -11731,7 +11780,10 @@ impl Model {
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
-            | Action::HostConnect { .. }
+            | Action::HostSignIn { .. }
+            | Action::HostDo { .. }
+            | Action::HostDone { .. }
+            | Action::HostSigned { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
             | Action::TaskJob { .. }
@@ -11921,7 +11973,11 @@ impl Model {
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
-            self.hosts = Default::default();
+            // A making or a deletion goes on: its end is still told.
+            let was = std::mem::take(&mut self.hosts);
+            (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
+            // An open sign-in's terminal stays: its text is still in no file.
+            (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
         }
         if !editor && self.features.on(Feature::Editor) {
             self.editor_on(effects);
@@ -12002,6 +12058,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its machine is being deleted: no task starts there.
+            Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
             // here runs it again, the flag on or off. Its kept job is taken up again (after a quit):
             // the same job, which the worker's journal runs once.
@@ -15922,15 +15980,21 @@ impl Model {
         if let Some(id) = open {
             return self.focus(id, effects);
         }
+        let id = self.home_terminal("Settings", effects);
+        self.settings_pane = Some(id);
+        effects.push(Effect::EditSettings { pane: id });
+    }
+
+    /// A new tab `title` with a terminal, for a program of ours to run in.
+    pub(crate) fn home_terminal(&mut self, title: &str, effects: &mut Vec<Effect>) -> PaneId {
         self.leave(effects);
         self.park_active();
         self.push_tab_of(Owner::Home);
         let id = self.open(Kind::Terminal, Axis::Right, None, effects);
         if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.title = "Settings".into();
+            tab.title = title.into();
         }
-        self.settings_pane = Some(id);
-        effects.push(Effect::EditSettings { pane: id });
+        id
     }
 
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
@@ -17380,7 +17444,10 @@ mod tests {
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
-        Action::HostConnect { .. },
+        Action::HostSignIn { .. },
+        Action::HostDo { .. },
+        Action::HostDone { .. },
+        Action::HostSigned { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
         Action::TaskJob { .. },
@@ -17851,6 +17918,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                motion: Vec::new(),
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -18078,8 +18146,11 @@ mod tests {
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
-            Action::HostAsk { host: None },
-            Action::HostConnect { host: host.clone() },
+            Action::HostAsk { ask: None },
+            Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
+            Action::HostSignIn { host: host.clone() },
+            Action::HostSigned { host: host.clone(), ask: 1, signed: Some(true) },
+            Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
             Action::TaskJob { task: 1, job: None },
@@ -18871,13 +18942,16 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
@@ -29447,13 +29521,16 @@ mod tests {
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
-                    | Action::HostConnect { .. }
+                    | Action::HostSignIn { .. }
+                    | Action::HostDo { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::PAIRS_ALONE)
                     }
                     Action::MachinesPairing { .. }
                     | Action::HostsSaid { .. }
+                    | Action::HostDone { .. }
+                    | Action::HostSigned { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
                     | Action::TaskJob { .. }
