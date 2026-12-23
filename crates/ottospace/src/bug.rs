@@ -10,13 +10,14 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, CursorStyle, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit,
-    SharedString, Stateful, Window, div, img, prelude::*, px, relative, rgb, rgba,
+    SharedString, Stateful, Window, div, img, prelude::*, px, relative, rgba,
 };
 use ottospace_core::bug::{self as core_bug, Brief, Mark, RepoFacts, Report};
 use ottospace_core::capture::Shape;
 use ottospace_core::settings::{Settings, expand_home};
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, collect, config, dialog, ns_view, rect, sneak, ui};
 
 /// A comment's card, in points.
@@ -55,7 +56,7 @@ fn os_version() -> String {
 /// `rgba`, `w` pixels wide, with each of `blank` (window points, `scale` pixels a point) filled.
 fn blanked(mut rgba: Vec<u8>, w: usize, scale: f64, blank: &[[f64; 4]]) -> Vec<u8> {
     let h = rgba.len() / (w * 4).max(1);
-    let fill = theme::WELL.to_be_bytes();
+    let fill = crate::look::hex(theme::WELL).to_be_bytes();
     for [x, y, bw, bh] in blank {
         let px = |v: f64, most: usize| ((v * scale).round().max(0.0) as usize).min(most);
         let (x0, x1, y0, y1) = (px(*x, w), px(x + bw, w), px(*y, h), px(y + bh, h));
@@ -211,7 +212,8 @@ impl Workspace {
             let scale = w as f64 / pictured.captured.content.window[0].max(1.0);
             let rgba = blanked(shot.rgba, w, scale, &blank);
             let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
-            let drawn = ottospace_mac::image::annotate(&png, &shapes(&pictured), theme::SNEAK, scale)?;
+            let drawn =
+                ottospace_mac::image::annotate(&png, &shapes(&pictured), crate::look::hex(theme::SNEAK), scale)?;
             let taken = config::write_private(&dir, "report.png", &png);
             taken.and_then(|()| config::write_private(&dir, "report.annotated.png", &drawn)).ok()
         });

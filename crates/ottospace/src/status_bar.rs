@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, rgb, svg};
+use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::awake::{Hold, Mode};
 use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
@@ -14,6 +14,7 @@ use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, Meeting, Part
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
+use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, cut_text, mark, now_ms};
 
 /// How long `git status` may take.

@@ -6,11 +6,12 @@
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list};
+use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
 use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Status, commit_id, parse_change, ref_name};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// How long git may take over a change, and how much of what it says is read.
 const DIFF_TIME: Duration = Duration::from_secs(10);

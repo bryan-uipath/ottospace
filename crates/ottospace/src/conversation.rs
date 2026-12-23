@@ -16,7 +16,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, ScrollWheelEvent, StrikethroughStyle,
-    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
+    UnderlineStyle, Window, div, img, prelude::*, px,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
@@ -36,6 +36,7 @@ use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS,
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
+use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::{Axis, Fade, extent};
 use crate::text_runs::Runs;
@@ -182,7 +183,7 @@ fn message_card(
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -3129,7 +3130,7 @@ impl Workspace {
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>, gone: bool| {
+        let face = |n: u32, caption: &str, glyph: Option<(String, theme::Token)>, gone: bool| {
             let picture = match glyph {
                 Some((glyph, color)) => div()
                     .h(px(56.))

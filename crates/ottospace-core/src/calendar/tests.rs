@@ -355,7 +355,7 @@ fn colours_by_kind_and_by_rule_and_strength_by_status_and_stage() {
     // (what, event, stage, colour, name, strength)
     let focus = titled("Focus time", block(3, NINE, 30));
     let lit = |show: Show| Event { show, ..focus.clone() };
-    let table: [(&str, Event, Stage, u32, &str, f32); 16] = [
+    let table: [(&str, Event, Stage, theme::Token, &str, f32); 16] = [
         ("a call", call.clone(), Stage::Running, theme::MEETING, "meeting", 1.),
         ("a block", block(1, NINE, 30), Stage::Running, theme::MEETING_BLOCK, "block", 1.),
         ("away", away.clone(), Stage::Running, theme::MEETING_AWAY, "away", 1.),

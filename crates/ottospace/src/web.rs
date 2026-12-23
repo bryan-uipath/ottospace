@@ -2,7 +2,7 @@
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 #[cfg(not(feature = "web"))]
 use gpui::{Keystroke, Modifiers, Pixels, Point};
 use ottospace_core::model::PaneId;
@@ -10,6 +10,7 @@ use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalAnswer;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
 
 /// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:

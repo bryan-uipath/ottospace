@@ -1,9 +1,10 @@
 //! The words at the end of a list row (Open, Adopt, Snooze, Pin, Rename…), shown on hover or
 //! while list mode selects the row.
 
-use gpui::{AnyView, Context, Div, ElementId, Stateful, Svg, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyView, Context, Div, ElementId, Stateful, Svg, Window, div, prelude::*, px, svg};
 use ottospace_core::theme;
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace};
 
 /// Where the words sit: over the end of the row, on the row's own colour, so hidden they take no

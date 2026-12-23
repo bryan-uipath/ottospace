@@ -275,7 +275,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 "#;
 
 pub(crate) fn rgb(hex: u32) -> [f32; 3] {
-    let c = gpui::rgb(hex);
+    let c = crate::look::rgb(hex);
     [c.r, c.g, c.b]
 }
 
@@ -542,7 +542,7 @@ impl Gpu {
                     .replace("{APPEAR}", &format!("{:?}", ottospace_core::scene::APPEAR))
                     .replace("{CELL}", &format!("{CELL:?}"))
                     .replace("{GRID}", &{
-                        let [r, g, b] = rgb(theme::PRIMARY);
+                        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
                         format!("{r:?}, {g:?}, {b:?}, {GRID_ALPHA:?}")
                     })
                     .into(),
@@ -945,7 +945,7 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { 0x000000 } else { theme::BACKGROUND });
+        let bg = rgb(if synthwave { 0x000000 } else { crate::look::hex(theme::BACKGROUND) });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);

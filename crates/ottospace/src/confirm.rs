@@ -1,11 +1,12 @@
 //! The quit question: ⌘Q asks before it ends a running program or agent, or loses a draft. And
 //! the other questions the dialog asks (dismiss, unlist, close, delete a worktree).
 
-use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px};
 use ottospace_core::keys::Mods;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
 use ottospace_core::{Action, Kind, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, ui};
 
 impl Workspace {

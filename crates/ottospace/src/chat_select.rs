@@ -10,13 +10,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, DispatchPhase, HighlightStyle, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, Window, canvas, div, prelude::*,
-    rgb,
 };
 use ottospace_core::selection::{self, Selection};
 use ottospace_core::talk::Subject;
 use ottospace_core::{Origin, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// Why a client's ⌘C or Copy in a conversation puts nothing on the clipboard.
 pub(crate) const USERS_COPY: &str = "only the user copies from a conversation";

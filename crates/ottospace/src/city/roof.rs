@@ -31,7 +31,7 @@ struct Source {
 
 struct Part {
     label: String,
-    color: u32,
+    color: theme::Token,
     depth: usize,
     start: usize,
     end: usize,

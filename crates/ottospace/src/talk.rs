@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Bounds, Context, CursorStyle, Div, EmptyView, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
+    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::repo_dots::Activity;
@@ -19,6 +19,7 @@ use ottospace_core::talk::{self, Subject};
 use ottospace_core::tasks::{Glyph, Group, Task, TaskId, TaskRow};
 use ottospace_core::{Action, Axis, Kind, Mode, Origin, theme};
 
+use crate::look::rgb;
 use crate::overlays::Kept;
 use crate::terminal::{self, Terminal};
 use crate::{Tooltip, Workspace, collect, home, ui};
@@ -762,12 +763,12 @@ impl Workspace {
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
 /// its corner. A task's look in the drawer; the top row, its row and Repos draw where it works (`where_icon`).
-pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
+pub(crate) fn badge(mono: &str, colour: theme::Token, state: Option<theme::Token>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }
 
 /// `badge`, its border any colour: a working one's breathes.
-fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_in(mono: &str, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
     badge_with(text.into_any_element(), border, state, size)
 }
@@ -789,7 +790,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()

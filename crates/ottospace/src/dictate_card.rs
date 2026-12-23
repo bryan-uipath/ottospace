@@ -8,12 +8,13 @@ use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Stateful, Window, div, prelude::*};
 use ottospace_core::agents::OneShot;
 use ottospace_core::dictation::{Card, Proposal, Risk, Stage};
 use ottospace_core::model::PaneId;
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Mark, Workspace, config, mark};
 
 /// The translator gets this long to answer.
@@ -211,7 +212,7 @@ impl Drop for Fresh {
 }
 
 /// The badge's colour and word.
-fn badge(risk: Risk) -> (u32, &'static str) {
+fn badge(risk: Risk) -> (theme::Token, &'static str) {
     match risk {
         Risk::Read => (theme::PICK, "reads"),
         Risk::Change => (theme::SNEAK, "changes"),

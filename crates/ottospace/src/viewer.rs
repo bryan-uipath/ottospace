@@ -17,8 +17,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     AnyElement, Bounds, Context, ElementId, HighlightStyle, ImageSource, KeyDownEvent, Pixels, Point, ScrollHandle,
-    SharedString, StyledText, UniformListScrollHandle, Window, canvas, div, img, point, prelude::*, px, rgb,
-    uniform_list,
+    SharedString, StyledText, UniformListScrollHandle, Window, canvas, div, img, point, prelude::*, px, uniform_list,
 };
 use ottospace_core::buffer::Buffer;
 use ottospace_core::caret::{Caret, Pointer};
@@ -37,6 +36,7 @@ use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 use crate::Workspace;
 use crate::conversation::Links;
 use crate::highlight::{self, Mark};
+use crate::look::rgb;
 use crate::markdown::{self, Block};
 use crate::recolour::{Base, Live};
 use crate::syntax::{self, Colours};
@@ -216,7 +216,7 @@ struct Said {
     at: [f32; 2],
     /// Its lines' numbers.
     lines: SharedString,
-    colour: u32,
+    colour: theme::Token,
     label: Label,
     parts: Vec<Part>,
     foot: Option<Foot>,
@@ -2610,7 +2610,7 @@ const END_ROWS: usize = 2;
 struct RowNotes {
     picked: Option<[u32; 2]>,
     /// Each thread's lines, in its colour.
-    noted: Rc<Vec<([u32; 2], u32)>>,
+    noted: Rc<Vec<([u32; 2], theme::Token)>>,
     edge: f32,
 }
 
@@ -2649,7 +2649,7 @@ const NUMBERS_GAP: f32 = 12.;
 /// An inset's floor: a step over the page, less than `RAISED`, so its shadows stay soft.
 const FLOOR: u32 = 0x131316;
 /// The colour of a thread the user alone sees.
-const ONLY_ME: u32 = 0xe0b040;
+const ONLY_ME: theme::Token = theme::Token::OnlyMe;
 /// Between a thread's words and the next's, or its box; beside a box's words; in a label.
 const BETWEEN: f32 = 6.;
 const BOX_SIDE: f32 = 7.;
@@ -2718,86 +2718,87 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     };
     let focus = model.focused_thread(id).map(|c| c.id);
     let writes = |id: u32| model.diff_comments.iter().find(|c| c.id == id).is_none_or(|c| model.writes(c));
-    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, on: Option<&DiffComment>| {
-        let by = on.and_then(|c| c.github.as_ref());
-        let agents = on.map_or(&[][..], |c| &c.agents);
-        // Who wrote each: the user, their agent, or a pull request's by their logins.
-        let who = |n: usize| -> SharedString {
-            if agents.contains(&n) {
-                return AGENT.into();
-            }
-            let Some(by) = by else { return "You".into() };
-            match by.by.get(n) {
-                Some(by) => by.clone().unwrap_or("ghost".into()).into(),
-                // The user's answer, not posted.
-                None => "You".into(),
-            }
-        };
-        let widest = (0..said.len())
-            .filter(|n| by.is_some() || agents.contains(n))
-            .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
-        let names = widest.fold(WHO, f32::max).min(NAMES);
-        // After who wrote them; in a narrow pane, from the bracket on.
-        let wide = SIDE + gutter.text + names;
-        let named = width - SIDE - wide >= NARROW;
-        let left = if named { wide } else { SIDE + gutter.edge + BRACKET + 4. };
-        let room = (width - SIDE - left).max(LINE);
-        let typed = typed.filter(|typed| typed.id == id);
-        // The last words written again are in the field.
-        let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
-        let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
-        let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
-            let tall = rows(words, room) as f32 * LINE;
-            *y += tall;
-            Part { y: *y - tall, who, words: words.to_string().into() }
-        };
-        for (n, words) in said.iter().enumerate() {
-            // With no room for names, another's are before their words.
-            let words = &if (by.is_some() || !agents.is_empty()) && !named {
-                format!("{}: {words}", who(n))
-            } else {
-                words.clone()
+    let open =
+        |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: theme::Token, on: Option<&DiffComment>| {
+            let by = on.and_then(|c| c.github.as_ref());
+            let agents = on.map_or(&[][..], |c| &c.agents);
+            // Who wrote each: the user, their agent, or a pull request's by their logins.
+            let who = |n: usize| -> SharedString {
+                if agents.contains(&n) {
+                    return AGENT.into();
+                }
+                let Some(by) = by else { return "You".into() };
+                match by.by.get(n) {
+                    Some(by) => by.clone().unwrap_or("ghost".into()).into(),
+                    // The user's answer, not posted.
+                    None => "You".into(),
+                }
             };
-            let said_by = named.then(|| who(n));
-            // The first words' first line leaves who sees it its room; the lines under it are whole.
-            let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
-            let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
-            let first = shaped(words, Some(short.max(LINE)));
-            let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
-                Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
-                None => line.len(),
-            });
-            let (head, rest) = words.split_at(at);
-            if n > 0 || rest.trim().is_empty() {
-                parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
-            } else {
-                parts.push(part(&mut y, said_by, head.trim_end(), short));
-                parts.push(part(&mut y, None, rest.trim_start(), room));
+            let widest = (0..said.len())
+                .filter(|n| by.is_some() || agents.contains(n))
+                .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
+            let names = widest.fold(WHO, f32::max).min(NAMES);
+            // After who wrote them; in a narrow pane, from the bracket on.
+            let wide = SIDE + gutter.text + names;
+            let named = width - SIDE - wide >= NARROW;
+            let left = if named { wide } else { SIDE + gutter.edge + BRACKET + 4. };
+            let room = (width - SIDE - left).max(LINE);
+            let typed = typed.filter(|typed| typed.id == id);
+            // The last words written again are in the field.
+            let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
+            let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
+            let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
+                let tall = rows(words, room) as f32 * LINE;
+                *y += tall;
+                Part { y: *y - tall, who, words: words.to_string().into() }
+            };
+            for (n, words) in said.iter().enumerate() {
+                // With no room for names, another's are before their words.
+                let words = &if (by.is_some() || !agents.is_empty()) && !named {
+                    format!("{}: {words}", who(n))
+                } else {
+                    words.clone()
+                };
+                let said_by = named.then(|| who(n));
+                // The first words' first line leaves who sees it its room; the lines under it are whole.
+                let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
+                let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
+                let first = shaped(words, Some(short.max(LINE)));
+                let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
+                    Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
+                    None => line.len(),
+                });
+                let (head, rest) = words.split_at(at);
+                if n > 0 || rest.trim().is_empty() {
+                    parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
+                } else {
+                    parts.push(part(&mut y, said_by, head.trim_end(), short));
+                    parts.push(part(&mut y, None, rest.trim_start(), room));
+                }
+                y += if n + 1 < said.len() { BETWEEN } else { 0. };
             }
-            y += if n + 1 < said.len() { BETWEEN } else { 0. };
-        }
-        let foot = (typed.is_some() || focus == Some(id)).then(|| {
-            let at = y + if parts.is_empty() { 0. } else { BETWEEN };
-            let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
-                let [least, most] = comment_rows(model);
-                rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
+            let foot = (typed.is_some() || focus == Some(id)).then(|| {
+                let at = y + if parts.is_empty() { 0. } else { BETWEEN };
+                let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
+                    let [least, most] = comment_rows(model);
+                    rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
+                });
+                // The box, and under a field who sees it.
+                // Not the user's to write in: no box.
+                let least = if writes(id) { REPLY_ROWS } else { 1 };
+                y = at + field.unwrap_or(least) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
+                Foot { y: at, typed }
             });
-            // The box, and under a field who sees it.
-            // Not the user's to write in: no box.
-            let least = if writes(id) { REPLY_ROWS } else { 1 };
-            y = at + field.unwrap_or(least) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
-            Foot { y: at, typed }
-        });
-        // Whole rows, what is left over half above and half below.
-        let tall = ((y + LINE * 0.9) / LINE).ceil().max(2.);
-        let pad = (tall * LINE - y) / 2.;
-        for part in &mut parts {
-            part.y += pad;
-        }
-        let foot = foot.map(|foot| Foot { y: foot.y + pad, ..foot });
-        let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
-        Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
-    };
+            // Whole rows, what is left over half above and half below.
+            let tall = ((y + LINE * 0.9) / LINE).ceil().max(2.);
+            let pad = (tall * LINE - y) / 2.;
+            for part in &mut parts {
+                part.y += pad;
+            }
+            let foot = foot.map(|foot| Foot { y: foot.y + pad, ..foot });
+            let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
+            Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
+        };
     let new = new.map(|t| open(t.id, t.rows, &[], Label::default(), colour(t.to), None));
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
@@ -2817,7 +2818,7 @@ pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
 }
 
 /// A thread's colour: who sees it.
-fn colour(to: Audience) -> u32 {
+fn colour(to: Audience) -> theme::Token {
     match to {
         Audience::Agent => theme::PRIMARY,
         Audience::Me => ONLY_ME,
@@ -2865,7 +2866,7 @@ impl Label {
         if self.to.is_empty() { 0. } else { (of(&self.to) + gap + of(&self.state)).ceil() + 2. }
     }
 
-    fn drawn(&self, colour: u32) -> gpui::Div {
+    fn drawn(&self, colour: theme::Token) -> gpui::Div {
         div()
             .flex()
             .whitespace_nowrap()
@@ -3076,7 +3077,7 @@ struct ThreadsOver {
     pane: PaneId,
     insets: Rc<InsetsDrawn>,
     /// Each folded: its id, its last line, how many words it has, its label and colour.
-    chips: Vec<(u32, u32, usize, Label, u32)>,
+    chips: Vec<(u32, u32, usize, Label, theme::Token)>,
 }
 
 impl gpui::UniformListDecoration for ThreadsOver {

@@ -2,13 +2,14 @@
 //! conversation, inside the drawer, and the composer's "btw" control. Answers are what a model
 //! wrote: drawn as a reply is, never in the state. The core decides; this draws.
 
-use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px};
 use ottospace_core::model::btw::{Btw, Reply};
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
 use crate::conversation::Links;
+use crate::look::rgb;
 use crate::markdown;
 
 /// The column's width: the drawer widens by it while it shows.

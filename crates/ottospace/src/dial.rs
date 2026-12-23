@@ -8,13 +8,14 @@ use std::f32::consts::{PI, TAU};
 
 use gpui::{
     AnyView, Bounds, Context, Div, Hsla, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, point,
-    prelude::*, px, relative, rgb, size,
+    prelude::*, px, relative, size,
 };
 use ottospace_core::activity::{Dial, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
 use ottospace_core::transcript::{FACES, Face};
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace};
 
 /// The marker's side.
@@ -59,8 +60,8 @@ fn at(centre: Point<Pixels>, r: f32, angle: f32) -> Point<Pixels> {
     centre + point(px(r * angle.sin()), px(-r * angle.cos()))
 }
 
-pub(crate) fn colour(rgb_: u32) -> Hsla {
-    Hsla::from(rgb(rgb_))
+pub(crate) fn colour(ink: impl crate::look::Ink) -> Hsla {
+    Hsla::from(rgb(ink))
 }
 
 /// An arc as a polyline, `sweep` radians clockwise from `from`.

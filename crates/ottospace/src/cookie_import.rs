@@ -12,12 +12,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Window, div};
-use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px, rgb};
+use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px};
 use ottospace_core::cookie_import::{Browser, CHROME, Dialog, Failure, Row, SameSite, SourceProfile, Stage, Write};
 use ottospace_core::{Action, Kind, Origin, theme};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
+use crate::look::rgb;
 use crate::web::CookieOut;
 use crate::{Workspace, ui};
 

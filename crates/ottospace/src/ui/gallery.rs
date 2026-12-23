@@ -1,11 +1,13 @@
 //! Every component in every state, for a test run only (`ui_gallery`, `control::test_refusal`):
 //! `scripts/shot ui-gallery` pictures it, so `scripts/shot --compare` shows any change to one.
 
-use gpui::{AnyElement, Div, ElementId, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Div, ElementId, SharedString, div, prelude::*, px};
 use ottospace_core::features::Stage;
 use ottospace_core::{Mode, notice, theme};
 
 use super::{Button, Face, Pill, Row, Side, State, Tip, dialog};
+
+use crate::look::rgb;
 
 /// A component's name over its row of cases.
 fn group(name: &'static str, cases: impl IntoIterator<Item = AnyElement>) -> Div {

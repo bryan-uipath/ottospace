@@ -1,13 +1,14 @@
 //! The Machines section (`workers` flag; `docs/ai/remote-workers/plan.md` §7): paired worker
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 use ottospace_core::hosts::{Ask, Login};
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
 use ottospace_core::{Action, Origin, progress, theme};
 use ottospace_worker_core::policy::folds;
 
+use crate::look::rgb;
 use crate::skills::sub_heading;
 use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
 
@@ -48,7 +49,7 @@ fn machine_kind(os: Os) -> &'static str {
 }
 
 /// A worker's dot: green up, amber connecting or back soon, grey offline. Its word says it too.
-fn state_colour(worker: &Worker, now: u64) -> u32 {
+fn state_colour(worker: &Worker, now: u64) -> theme::Token {
     match worker.state(now) {
         State::Online | State::Busy => theme::PICK,
         State::Connecting | State::Reconnecting => theme::SNEAK,
@@ -194,7 +195,7 @@ impl Workspace {
     /// What Allow there grants: a grant to run or write (or a line not known) always; the rest
     /// behind the disclosure.
     fn pair_allows(&self, peer: &Peer, cx: &mut Context<Self>) -> gpui::Div {
-        let line = |text: &String, colour: u32| {
+        let line = |text: &String, colour: theme::Token| {
             div().text_size(px(theme::TEXT_XS)).text_color(rgb(colour)).child(text.clone())
         };
         let kept = peer.policy.iter().filter(|l| !folds(l));
