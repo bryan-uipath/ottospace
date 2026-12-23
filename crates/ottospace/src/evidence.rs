@@ -464,10 +464,14 @@ pub(crate) fn tree(checkout: &Path) -> Option<String> {
             let _ = std::fs::remove_file(self.0.with_extension("lock"));
         }
     }
-    // The user's own config and attributes, as their commit would use: only no fsmonitor started.
+    // The user's own config and attributes, as their commit would use: only no fsmonitor or hook started, and
+    // no warning a file (line endings), which past the output's cap would end git.
     let git = |args: &[&str], index: Option<&Path>| {
         let mut git = child::git(checkout);
-        git.args(["-c", "core.fsmonitor=false", "--no-optional-locks"]).args(args);
+        for setting in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.safecrlf=false"] {
+            git.args(["-c", setting]);
+        }
+        git.arg("--no-optional-locks").args(args);
         if let Some(index) = index {
             git.env("GIT_INDEX_FILE", index);
         }

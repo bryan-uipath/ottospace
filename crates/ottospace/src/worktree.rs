@@ -241,14 +241,14 @@ fn tip(repo: &Path, from: &Path) -> Result<String, String> {
     if git_out(repo, &common)? != git_out(from, &common)? {
         return Err(format!("{} is no checkout of {}", from.display(), repo.display()));
     }
-    // `add` would take the conflict's markers as its answer.
-    if !git_out(from, &["ls-files", "--unmerged"])?.is_empty() {
-        return Err(format!("{} has conflicts to resolve", from.display()));
-    }
     // An agent may commit there meanwhile: its commit's work is then not uncommitted. Read again.
     for _ in 0..3 {
         let head = git_out(from, &["rev-parse", "--verify", "HEAD"])?;
         let tree = crate::evidence::tree(from).ok_or_else(|| format!("Could not read {}'s changes", from.display()))?;
+        // Asked after: a merge begun meanwhile too. The tree took a conflict's markers as its answer.
+        if !git_out(from, &["ls-files", "--unmerged"])?.is_empty() {
+            return Err(format!("{} has conflicts to resolve", from.display()));
+        }
         if git_out(from, &["rev-parse", "--verify", "HEAD"])? != head {
             continue;
         }
@@ -656,7 +656,16 @@ mod tests {
             asked.map(|args| git_out(dir, args).unwrap())
         };
         let (before, held) = (state(&from), index());
+        // Nor does a hook of the user's run there.
+        let hook = repo.join(".git/hooks/post-index-change");
+        fs::create_dir_all(repo.join(".git/hooks")).unwrap();
+        fs::write(&hook, "#!/bin/sh\ntouch hooked\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let made = make("dirty").unwrap();
+        fs::remove_file(&hook).unwrap();
+        assert!(!from.join("hooked").exists(), "a hook ran");
+        // `git worktree add` runs the user's hooks in the new one, as ever.
+        let _ = fs::remove_file(made.join("hooked"));
         assert!(index() == held && state(&from) == before, "the checkout, its index and the stash list changed");
         let read = |file: &str| fs::read_to_string(made.join(file)).ok();
         let two = Some("two\n".to_string());
@@ -686,5 +695,22 @@ mod tests {
         assert!(git_out(&from, &["merge", "-q", "main"]).is_err());
         let err = make("mid-merge").unwrap_err();
         assert!(err.ends_with("has conflicts to resolve") && !root.join("app/mid-merge").exists(), "{err}");
+    }
+
+    #[test]
+    fn a_checkout_of_many_line_endings_git_warns_of_is_read_whole() {
+        let scratch = Scratch::dir(&format!("ottospace-worktree-crlf-{}", std::process::id()));
+        let (repo, root) = (scratch.join("app"), scratch.join("w"));
+        repository(&repo);
+        for (key, value) in [("user.name", "t"), ("user.email", "t@t"), ("core.autocrlf", "input")] {
+            git_in(&repo, &["config", key, value]);
+        }
+        let write = |text: &str| (0..80).for_each(|n| fs::write(repo.join(format!("file-{n}")), text).unwrap());
+        write("one\n");
+        git_in(&repo, &["add", "."]);
+        git_in(&repo, &["commit", "-q", "-m", "two"]);
+        write("two\r\n");
+        let made = add(&repo, "x", &root.join("app/x"), &root, true, false, Some(repo.to_str().unwrap())).unwrap();
+        assert_eq!(fs::read_to_string(made.join("file-79")).unwrap(), "two\n");
     }
 }
