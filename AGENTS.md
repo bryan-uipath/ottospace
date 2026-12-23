@@ -45,8 +45,8 @@ Goals, which the rules below serve:
   the agents are doing and to digest the decisions that are yours.
 - **Flow and joy.** The loop is now delegate, wait, decide, verify: ottospace gives quick wins,
   shows progress, and makes the right things satisfying to do. Small wins keep the person in flow,
-  almost as a video game does: a dopamine hit each time an outcome lands, a moment of delight now
-  and then in how the app looks and moves.
+  almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
+  delight now and then in how the app looks and moves.
 
 Design rules for every feature. Each change answers to all four.
 
