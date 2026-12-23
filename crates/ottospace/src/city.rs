@@ -2993,7 +2993,7 @@ impl Workspace {
     }
 
     /// For the state of a test run: the city of the first empty place on show that draws one
-    /// (the tab, else its empty panes by id, else the side rail's code panel); null with none.
+    /// (the tab, else its empty panes by id, else the side rail's code backdrop); null with none.
     pub(crate) fn city_snapshot(&self) -> serde_json::Value {
         let mut floors: Vec<(Floor, At)> = (self.city_places().into_iter())
             .filter(|at| self.city_for(*at).is_some_and(|city| self.city.held.contains_key(city.dir)))

@@ -14,5 +14,7 @@
 {"settle":300}
 {"shot":"menu"}
 {"click":"side-rail:menu-keep"}
-{"settle":500}
+{"settle":160}
+{"shot":"surge"}
+{"settle":1200}
 {"shot":"saved"}

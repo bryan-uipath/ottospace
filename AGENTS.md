@@ -287,7 +287,7 @@ Design note: `docs/ai/attention/plan.md`.
     rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
     panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
     `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code panel is, `frame`) is null outside a
+    window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
     test run and with no rail. Outside a test run only the user's own hand calls or moves it.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
@@ -392,7 +392,7 @@ Design note: `docs/ai/attention/plan.md`.
     the focused viewer (`reply`, `collapse`, `close`; `agent`, `only_me` while it is typed in), and each
     folded one's chip by its id (`chips`); never its words. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
-    `on` (`"tab"`, `{"pane": id}` or `"rail"`, the side rail's code panel), `pictures` (kept, one per folder, lit files and
+    `on` (`"tab"`, `{"pane": id}` or `"rail"`, the side rail's code backdrop), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
     `picture` (its size in pixels), `bounds` and `scale` (where it was painted), `lit` (each lit
     building's rect), `lit_tops` (the middle of each one's top), `labels`, `failed` (why there is

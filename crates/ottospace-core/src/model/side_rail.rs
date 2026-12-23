@@ -32,9 +32,6 @@ pub const GRID_CELL: (f64, f64) = (76., 72.);
 pub const GRID_PAD: f64 = 8.;
 /// A heading of it: `Recent`, `All apps`.
 pub const GRID_HEAD: f64 = 24.;
-/// The code panel beside the rail: its share of the display's width, and its least and most.
-const CODE_SHARE: f64 = 0.36;
-const CODE_WIDTH: (f64, f64) = (320., 760.);
 const GRID_OFF: f64 = 8.;
 const GRID_DOWN: f64 = 24.;
 const GRID_MOST: f64 = 0.7;
@@ -88,7 +85,8 @@ pub enum Act {
         /// The apps last used, by path, the last one first.
         recent: Vec<String>,
     },
-    /// The code panel (the front workspace's city and changes) opens beside the rail, or closes. The user's.
+    /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
+    /// opens, comes over the apps on it, or closes. The user's.
     Code,
     /// `app` pinned to the rail, or unpinned. The user's.
     PinApp { app: String },
@@ -115,8 +113,9 @@ pub struct SideRail {
     /// The grid is open, and its apps.
     grid: bool,
     listed: Vec<(Installed, bool)>,
-    /// The code panel is open.
+    /// The code backdrop is open, and over the apps on its display.
     code: bool,
+    code_front: bool,
     /// A pinned app's menu is open.
     menu: Option<Menu>,
     /// Where each app's windows go (`window_layouts`).
@@ -163,8 +162,9 @@ pub struct Shown {
     pub grid: bool,
     /// A pinned app's menu is open beside it, as the grid.
     pub menu: bool,
-    /// The code panel is open beside it: it stays out.
+    /// The code backdrop is open, and over the apps on its display.
     pub code: bool,
+    pub code_front: bool,
     /// Where it is while out.
     pub frame: Frame,
 }
@@ -172,7 +172,7 @@ pub struct Shown {
 impl Shown {
     /// It comes and goes with the pointer.
     fn follows(&self) -> bool {
-        !self.boxed && (!(self.pinned || self.code) || self.grid || self.menu)
+        !self.boxed && (!self.pinned || self.grid || self.menu)
     }
 }
 
@@ -209,7 +209,7 @@ fn carried(window: Frame, from: Frame, to: Frame) -> Frame {
 }
 
 impl SideRail {
-    /// What is open beside it by a click, but the code panel, closes.
+    /// What is open beside it by a click closes.
     fn shut(&mut self) {
         (self.grid, self.menu) = (false, None);
     }
@@ -315,12 +315,11 @@ impl Model {
         self.desktop_window(app, None).is_none()
     }
 
-    /// Where an app fills the rail's display: beside the rail while that is pinned, and the code panel.
+    /// Where an app fills the rail's display: beside the rail while that is pinned.
     pub(super) fn side_rail_fill(&self) -> Option<Frame> {
         let rail = self.side_rail()?;
         let area = self.side_rail_area(rail.display);
-        let code = self.side_rail_code_frame().map(|code| WIDTH + code.w);
-        let inset = code.unwrap_or(if rail.pinned { WIDTH } else { 0. });
+        let inset = if rail.pinned { WIDTH } else { 0. };
         let x = area.x + if rail.side == Side::Left { inset } else { 0. };
         Some(Frame { x, w: area.w - inset, ..area })
     }
@@ -349,16 +348,17 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, grid, code, ref menu, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, code, code_front, ref menu, .. } = self.side_rail;
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
-        let out = self.side_rail.out || boxed || code;
+        let out = self.side_rail.out || boxed;
         let area = self.side_rail_area(display);
         let x = match side {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
         };
         let (grid, menu) = (grid && out && !boxed, menu.is_some() && out && !boxed);
-        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, frame: Frame { x, w: WIDTH, ..area } })
+        let (code_front, frame) = (code && code_front, Frame { x, w: WIDTH, ..area });
+        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, frame })
     }
 
     /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
@@ -405,12 +405,19 @@ impl Model {
         Some(Frame::new(x, at.y + GRID_DOWN, w, h))
     }
 
-    /// Where the code panel is, while it is open: beside the rail, as tall.
+    /// Where the code backdrop is, while it is open: where an app fills the display.
     pub fn side_rail_code_frame(&self) -> Option<Frame> {
-        let rail = self.side_rail().filter(|rail| rail.code)?;
-        let (at, area) = (rail.frame, self.side_rail_area(rail.display));
-        let w = (area.w * CODE_SHARE).clamp(CODE_WIDTH.0, CODE_WIDTH.1).min(area.w - WIDTH).floor();
-        Some(Frame { x: if rail.side == Side::Left { at.x + at.w } else { at.x - w }, w, ..at })
+        self.side_rail().filter(|rail| rail.code)?;
+        self.side_rail_fill()
+    }
+
+    /// The desktop was read; the user was in window `was`. In another now, on the rail's display: that is over
+    /// the code backdrop, which stays under every app from then on.
+    pub(super) fn side_rail_fronted(&mut self, was: Option<u32>) {
+        let now = self.desktop.windows.iter().find(|w| w.front && Some(w.id) != was);
+        if now.is_some_and(|w| self.side_rail_display().is_some_and(|at| self.display_under(w.frame) == Some(at))) {
+            self.side_rail.code_front = false;
+        }
     }
 
     /// The new-task box is drawn on the rail's display, not in ottospace's window. The rail gone (one display,
@@ -510,7 +517,12 @@ impl Model {
             }
             Act::Code => {
                 if self.side_rail().is_some() {
-                    self.side_rail.code = !self.side_rail.code;
+                    // Under an app it comes over it; closed only while it is what the user sees.
+                    let on = self.side_rail_display();
+                    let mut windows = self.desktop.windows.iter();
+                    let under = !self.side_rail.code_front && windows.any(|w| self.display_under(w.frame) == on);
+                    self.side_rail.code = !self.side_rail.code || under;
+                    self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
@@ -518,6 +530,7 @@ impl Model {
             Act::App { app, bundle } => {
                 if self.side_rail().is_some() && super::desktop::app_named(&app) {
                     self.side_rail.shut();
+                    self.side_rail.code_front = false;
                     self.app_to_rail(app, bundle, effects);
                 }
             }
@@ -526,6 +539,7 @@ impl Model {
                     return;
                 }
                 self.side_rail.shut();
+                self.side_rail.code_front = false;
                 let to = self.side_rail_given(&app, bundle.as_deref(), &look);
                 // No window of it yet, or no layout by now: opened, its first fills the display. One the window
                 // rules leave alone stays where it is.
@@ -551,6 +565,7 @@ impl Model {
                 let Some(rail) = self.side_rail() else { return };
                 let all = self.side_rail_windows(&look);
                 let lying: Vec<&Seen> = all.iter().filter(|seen| self.side_rail_lies(seen)).copied().collect();
+                let saved = lying.iter().map(|seen| seen.frame).collect();
                 let layout = window_layout::take(&lying, &all, self.side_rail_area(rail.display));
                 if layout.places.is_empty() || !super::desktop::app_named(&app) {
                     return;
@@ -562,6 +577,7 @@ impl Model {
                 let layouts = self.side_rail.layouts.entry(key.clone()).or_default();
                 window_layout::keep(layouts, layout);
                 effects.push(Effect::SaveWindowLayouts { app: key, layouts: layouts.clone() });
+                effects.push(Effect::Surge { over: self.displays[rail.display].frame, windows: saved });
             }
             Act::Back { app, bundle } => {
                 // Its row goes with it: a second click is not the next row's.
@@ -988,7 +1004,10 @@ mod tests {
         assert_eq!(rows(&m), (2, false, vec![MenuRow::Keep, MenuRow::Unpin]));
         assert_eq!(m.side_rail_menu_frame().map(|f| (f.x, f.y)), Some((-1920. + WIDTH + GRID_OFF, 130.)));
         let saved = user(&mut m, Act::Keep { app: app(), bundle: bundle.clone(), look: lies });
-        let [Effect::SaveWindowLayouts { app: of, layouts }] = &saved[..] else { panic!("{saved:?}") };
+        let [Effect::SaveWindowLayouts { app: of, layouts }, Effect::Surge { windows: lit, .. }] = &saved[..] else {
+            panic!("{saved:?}")
+        };
+        assert_eq!(lit[..], [left, right]);
         assert_eq!(
             layouts[0].places.iter().map(|p| p.at).collect::<Vec<_>>(),
             [[0., 0., 0.6667, 1.], [0.6667, 0., 0.3333, 1.]]
@@ -1075,15 +1094,44 @@ mod tests {
     }
 
     #[test]
-    fn the_code_panel_keeps_the_rail_out_and_an_app_fills_what_it_leaves() {
+    fn the_code_backdrop_fills_the_display_under_the_apps_on_it() {
         let (mut m, displays) = two();
+        let all = Frame::new(-1920., 30., 1920., 1050.);
+        let front = |m: &Model| m.side_rail().map(|rail| (rail.code, rail.code_front));
+        let read = |m: &mut Model, x: f64, front: bool| {
+            let mut mail = window(3, "Mail");
+            (mail.frame.x, mail.front) = (x, front);
+            windows(m, vec![mail]);
+        };
+        read(&mut m, 100., true);
         user(&mut m, Act::Code);
-        let code = m.side_rail_code_frame().unwrap();
-        assert_eq!(code, Frame::new(-1920. + WIDTH, 30., 691., 1050.));
-        assert!(at(&mut m, -500., 0) && at(&mut m, -500., 5000));
-        windows(&mut m, vec![window(3, "Mail")]);
-        let from = code.x + code.w;
-        assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, Frame::new(from, 30., -from, 1050.))]);
+        assert_eq!((m.side_rail_code_frame(), front(&m)), (Some(all), Some((true, true))));
+        // The rail comes and goes over it.
+        assert!(at(&mut m, -500., 0) && !at(&mut m, -500., 5000));
+        // The user in an app on ottospace's display: nothing covers it. An app brought here does.
+        read(&mut m, 200., false);
+        read(&mut m, 200., true);
+        assert_eq!(front(&m), Some((true, true)));
+        assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, all)]);
+        assert_eq!(front(&m), Some((true, false)));
+        // Its button brings it over that, then closes it.
+        read(&mut m, -1000., true);
+        user(&mut m, Act::Code);
+        assert_eq!(front(&m), Some((true, true)));
+        // The same app still in front is under it; the user back in it is over it.
+        read(&mut m, -900., true);
+        assert_eq!(front(&m), Some((true, true)));
+        read(&mut m, -900., false);
+        read(&mut m, -900., true);
+        assert_eq!(front(&m), Some((true, false)));
+        // With no app there it is what the user sees: closed.
+        windows(&mut m, Vec::new());
+        user(&mut m, Act::Code);
+        assert_eq!(front(&m), Some((false, false)));
+        user(&mut m, Act::Code);
+        user(&mut m, Act::Pin);
+        assert_eq!(m.side_rail_code_frame(), Some(Frame::new(-1920. + WIDTH, 30., 1920. - WIDTH, 1050.)));
+        user(&mut m, Act::Pin);
         // Its city is the front workspace's: a place on show, while there is a rail.
         assert!(m.empty_places().contains(&At::Rail));
         on(&mut m, &displays[1..], "b");
@@ -1091,7 +1139,6 @@ mod tests {
         on(&mut m, &displays, "b");
         user(&mut m, Act::Code);
         assert_eq!(m.side_rail_code_frame(), None);
-        assert!(at(&mut m, -500., 6000) && !at(&mut m, -500., 6000 + LEAVE_MS));
     }
 
     #[test]

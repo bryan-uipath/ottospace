@@ -407,7 +407,9 @@ impl Model {
             Action::DesktopWindows { mut windows } => {
                 // A window a pane took meanwhile is the pane's.
                 windows.retain(|w| !self.holds(w.id));
+                let was = self.desktop.windows.iter().find(|w| w.front).map(|w| w.id);
                 self.desktop.windows = windows;
+                self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
             // Its level already: nothing written.

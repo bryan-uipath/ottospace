@@ -22835,7 +22835,7 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
 /// files of its change; a click on one opens its diff, and the city follows to another checkout.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files() {
+fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_files() {
     let root = support::temp("side-rail-code");
     let repo = |name: &str| {
         let at = root.join(name);
@@ -22879,11 +22879,12 @@ fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files(
     let before = panes(&otto);
     press("side-rail:code");
     let lit = |modified: u64, added: u64| {
-        otto.wait_for("the city beside the rail, its change lit", |o| {
+        otto.wait_for("the city under the rail, its change lit", |o| {
             let s = o.call(json!({"cmd": "state"}));
             let (city, code) = (&s["city"], &s["side_rail"]["code"]);
             let lit = &city["changes"]["listed"];
             (code == true
+                && s["side_rail"]["code_front"] == true
                 && city["on"] == "rail"
                 && lit["modified"] == modified
                 && lit["added"] == added
@@ -22906,7 +22907,7 @@ fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files(
     otto.call(json!({"cmd": "open_repo", "path": web}));
     lit(1, 1);
     press("side-rail:code");
-    otto.wait_for("the panel closed", |o| {
+    otto.wait_for("the backdrop closed", |o| {
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
 }
@@ -23059,6 +23060,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
         let layout = &settings["window_layouts"]["com.example.editor"][0]["places"];
         (layout[0]["title"] == "Text" && layout[1]["title"] == "Preview").then_some(())
     });
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["surges"], 1, "a save shows");
     let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
     put(away);
     press("side-rail:app-0");

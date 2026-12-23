@@ -5646,6 +5646,11 @@ pub enum Effect {
         app: String,
         layouts: Vec<crate::window_layout::Layout>,
     },
+    /// A layout of these windows was saved: a surge of light round each, over display `over`.
+    Surge {
+        over: crate::ax::Frame,
+        windows: Vec<crate::ax::Frame>,
+    },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
         apps: Vec<String>,

@@ -17,7 +17,7 @@ each slice here must earn the next.
 |---|---|
 | Sliver | 5 pt, on a display ottospace's window is not on. Lets clicks through. The pointer resting 150 ms at the edge slides the rail out; 400 ms after it leaves, back |
 | Rail | Code, pinned apps, app grid, Comment, New task; pin at the foot |
-| Code panel | City, files, changes of the front workspace. Side, half or full. Hold stops following |
+| Code backdrop | City, files, changes of the front workspace, the whole display, under every app; its button brings it over them. Hold stops following |
 | Apps | Click: open if needed, front, to its place. Right click: choose the place |
 | Layout | Several windows of an app, each with a place. Zoom's is built in |
 
@@ -135,8 +135,9 @@ Each a pull request of its own.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
-   (below). Built: the Code button, a panel of 36% of the display's width, city over changed files; no Hold, no file list, no larger sizes.
-6. **Files and changes** in the panel, and its half and full sizes.
+   (below). Built: the Code button, a backdrop: the city fills the display under every app (Bryan, 2026-12-23: "i
+   expected code city to take the full screen and switching apps to go on top of that"), its changed files in a card. No Hold, no file list.
+6. **Files and navigation** on the backdrop.
 7. **App panes and slots retired** (below).
 
 After 2, a week's use: stop there if the rail goes unused.

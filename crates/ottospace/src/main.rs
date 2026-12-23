@@ -191,6 +191,7 @@ mod speech_helper;
 mod stall;
 mod status_bar;
 mod strays;
+mod surge;
 mod syntax;
 mod tags;
 mod talk;
@@ -3150,6 +3151,7 @@ impl Workspace {
                 Effect::SaveWindowLayouts { app, layouts } => {
                     self.save_list(|| config::save_window_layouts(app, layouts));
                 }
+                Effect::Surge { over, windows } => self.side_rail_surge(*over, windows, cx),
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -6439,6 +6441,7 @@ impl Workspace {
                 "curtain_frames": self.curtain.frames,
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),

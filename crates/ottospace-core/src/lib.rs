@@ -121,6 +121,7 @@ pub mod stats;
 pub mod status_bar;
 pub mod strata;
 pub mod summary;
+pub mod surge;
 pub mod talk;
 pub mod tasks;
 pub mod term_links;
