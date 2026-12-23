@@ -7182,10 +7182,16 @@ fn a_pane_opened_or_closed_slides_its_edge_once() {
             (o.motions("pane_slide").iter().filter(|phase| *phase == "end").count() == times).then_some(())
         });
     };
-    let wide = |reply: &Value| reply["terminals"]["1"]["cols"].as_u64();
-    let whole = wide(&otto.call(json!({"cmd": "split"})));
+    // A terminal takes its columns as it is painted: the state says them a frame later.
+    let wide = |o: &Otto| {
+        o.drawn();
+        o.call(json!({"cmd": "state"}))["terminals"]["1"]["cols"].as_u64()
+    };
+    otto.call(json!({"cmd": "split"}));
+    let whole = wide(&otto);
     assert_eq!(otto.motions("pane_slide"), Vec::<String>::new(), "a tab's first pane has no edge to slide");
-    let half = wide(&otto.call(json!({"cmd": "split", "axis": "right"})));
+    otto.call(json!({"cmd": "split", "axis": "right"}));
+    let half = wide(&otto);
     assert!(half < whole, "wrapped at its new width at once: {half:?} of {whole:?}");
     ended(&otto, 1);
     otto.call(json!({"cmd": "split", "axis": "down"}));
