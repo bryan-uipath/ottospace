@@ -321,6 +321,9 @@ pub struct CallRow {
     pub sub: bool,
     pub added: usize,
     pub removed: usize,
+    /// `words` is a file a click opens beside (`Gist::file`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
     pub open: bool,
     /// How long it took, or running its clock (`transcript::call_time`); none while it runs and the
     /// glyphs are still: a frozen clock would lie.
@@ -440,6 +443,8 @@ pub struct Look<'a> {
     pub repo: Option<&'a str>,
     /// The repository a memory row names (`Model::memory_place`).
     pub place: Option<&'a str>,
+    /// It runs on a worker (`Model::on_worker`): its calls' files are not this Mac's.
+    pub elsewhere: bool,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -1130,6 +1135,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         sub: parent.is_some(),
         added: shape.as_ref().map_or(0, |shape| shape.added),
         removed: shape.as_ref().map_or(0, |shape| shape.removed),
+        file: !look.elsewhere && gist.as_ref().is_some_and(|gist| gist.file(look.repo).is_some()),
         open,
         time: item.entry.took(look.now).filter(|(_, running)| !running || !look.still).map(transcript::call_time),
         input,
@@ -2275,7 +2281,13 @@ pub enum Ask {
         n: usize,
         rev: u64,
         cmd: bool,
+        /// The right button's: its menu.
+        menu: bool,
     },
+    /// The file call `id` names, as its path's click: opened beside.
+    CallFile(u64),
+    /// The user's last press was in the transcript (⌘A is its), or elsewhere on the page.
+    Pressed(bool),
     /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
     /// clicks find them. Each id is one the native drawer gives the same control.
     Controls(Vec<(String, [f32; 4])>),
@@ -2490,6 +2502,7 @@ impl Ask {
             | Ask::Controls(_)
             | Ask::Caret { .. }
             | Ask::Selection(_)
+            | Ask::Pressed(_)
             | Ask::Copied { .. }
             | Ask::Drew(_)
             | Ask::Moving(_)
@@ -2499,6 +2512,7 @@ impl Ask {
             | Ask::Row(_)
             | Ask::Proof(_)
             | Ask::Link { .. }
+            | Ask::CallFile(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
             | Ask::Copy { .. } => Reach::Read,
@@ -2609,8 +2623,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
             let rev = value["rev"].as_u64().unwrap_or_default();
-            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd: value["cmd"] == true })
+            let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd, menu })
         }
+        Some("call_file") => {
+            let id = id()?;
+            drawn(calls().collect(), id)?;
+            filed(view, id).then_some(Ask::CallFile(id)).ok_or_else(|| "no file".into())
+        }
+        Some("pressed") => Ok(Ask::Pressed(value["in"] == true)),
         Some("press" | "drag") => {
             let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
             let len = draft.text.encode_utf16().count();
@@ -2963,6 +2984,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-file" => filed(view, n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),
                     "chat-message" => {
                         view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
@@ -2988,6 +3010,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         }
         _ => Err("not a message the page may send".into()),
     }
+}
+
+/// Call `id`'s row, on show, names a file its click opens.
+fn filed(view: &View, id: u64) -> bool {
+    shown_call(view, id).is_some_and(|call| call.file)
 }
 
 /// `[x, y, w, h]`, finite, never negative in size.
@@ -3159,7 +3186,7 @@ mod tests {
         for told in [Ask::Ready, Ask::Selection(true), Ask::Drew(3), Ask::Frame, Ask::Controls(vec![])] {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
-        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false };
+        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
         for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
@@ -3194,6 +3221,7 @@ mod tests {
             drilled: None,
             repo: Some("/r"),
             place: Some("r"),
+            elsewhere: false,
             now: 61_000,
             calm: false,
             still: false,
@@ -3411,6 +3439,10 @@ mod tests {
         let edit = &calls[1];
         assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
         assert_eq!(edit.words, "src/a.rs");
+        assert!(edit.file, "its path opens it");
+        let far = super::view(&t, &Look { elsewhere: true, ..look(&|id| id == first, &|_| false) });
+        let Row::Group { calls: far, .. } = &far.rows[1] else { panic!("{:?}", far.rows[1]) };
+        assert!(far.iter().all(|call| !call.file), "a worker's file is not this Mac's");
         assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
     }
 
@@ -3648,7 +3680,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
         assert_eq!(
             asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
-            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
+            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true, menu: false })
         );
         // A row inside a closed group is in the view, not on show; a group's id is not a row's; a
         // call has no links.
@@ -3700,6 +3732,11 @@ mod tests {
         let open = view(&t, &look(&|_| false, &|_| true));
         assert_eq!(asked(&open, input), Ok(Ask::Copy { id: lone, of: CopyOf::Input, rev: open.revision }));
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
+        // A command names no file to open.
+        assert!(asked(&open, json!({"t": "call_file", "id": lone})).is_err());
+        let menu = asked(&open, json!({"t": "link", "id": say, "n": 0, "menu": true}));
+        assert_eq!(menu, Ok(Ask::Link { id: say, n: 0, rev: open.revision, cmd: false, menu: true }));
+        assert_eq!(asked(&open, json!({"t": "pressed", "in": true})), Ok(Ask::Pressed(true)));
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
         for name in [
@@ -4021,7 +4058,7 @@ mod tests {
         assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
         assert!(click(json!({"t": "group", "id": group}), drawn.revision, &replaced).is_err());
         let link = click(json!({"t": "link", "id": say, "n": 0}), replaced.revision, &replaced);
-        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false }));
+        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false, menu: false }));
     }
 
     #[test]

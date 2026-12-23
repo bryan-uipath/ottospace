@@ -2771,6 +2771,10 @@ impl Workspace {
         }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
+        // Pasted or dictated into the composer: ⌘A is its.
+        if origin == Origin::User && matches!(action, Action::FieldEdit { .. }) {
+            self.chat_page_unpress();
+        }
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -7493,6 +7497,10 @@ impl Workspace {
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
         }
+        // A watched session's transcript, selected: Esc clears it, never the focused terminal's.
+        if self.chat_page_key(&key.key, crate::mods(key.modifiers)) {
+            return cx.stop_propagation();
+        }
         if self.model.keyboard_explorer().is_some() && self.explorer_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -7588,6 +7596,9 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User {
+            self.chat_page_unpress();
+        }
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -8163,9 +8174,9 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // The conversation page's selection, unless the composer has one (`chat_page`).
+        // The conversation page's selection, unless the composer has one and was used last (`chat_page`).
         if self.web_edit(web::WebEdit::Copy)
-            || (!self.field_selected() && self.chat_page_copy())
+            || ((self.chat_page_pressed() || !self.field_selected()) && self.chat_page_copy())
             || self.field_copy(false, window, cx)
             || self.viewer_copy(cx)
         {
@@ -12494,7 +12505,10 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.web_edit(web::WebEdit::SelectAll) && !this.viewer_select_all(window, cx) {
+                if !this.web_edit(web::WebEdit::SelectAll)
+                    && !this.viewer_select_all(window, cx)
+                    && !this.chat_page_select_all()
+                {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

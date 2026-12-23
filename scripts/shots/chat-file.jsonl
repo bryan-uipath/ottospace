@@ -1,0 +1,15 @@
+# A Read call's row in a conversation: the user's click on its path opens the file in a viewer beside
+# it (before: the click only opened the row's input). The stand-in `claude` replays chat-file/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"check the retry >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"shot":"row"}
+# On the path's words: the same point in either build.
+{"click":"chat-row:1:2","at":[0.15,0.5]}
+{"settle":1500}
+{"shot":"clicked"}
