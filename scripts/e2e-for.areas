@@ -128,7 +128,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # Never in a test run (OTTOSPACE_E2E): unit tests only.
 /src/(.*/)?(caps_return|dock)(\.rs|/)                                             -
 /src/(.*/)?scrollbar(\.rs|/)                                                 scrollbar|scrolls|fades|long_list|wheel
-/src/(.*/)?(status_bar|limits|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block|usage_limits
+/src/(.*/)?(status_bar|load|limits|calendar|ics)(\.rs|/)                                 calendar|timeline|meeting|feed|band|status_bar|busy_day|focus_block|usage_limits
 /src/(.*/)?(listen|listen_file|listen_live|listen_meter|speech_helper|transcribe|transcript)(\.rs|/)   transcript|hears|lost_stream|speaks|heard
 /src/model/call_rows\.rs                                                    a_pane_a_call_opened|a_task_a_call_filed
 ^crates/ottospace-core/src/transcript\.rs$                                   conversation|tool_rows|its_group|closed_group
