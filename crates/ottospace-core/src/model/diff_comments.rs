@@ -15,6 +15,7 @@ use crate::marks::MarkInput;
 use crate::pr_threads::Lines;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
+use crate::transcript::clean;
 use crate::viewer::Viewer;
 use crate::vim::{self, Press};
 
@@ -161,6 +162,11 @@ fn from(base: Option<&str>) -> String {
     }
 }
 
+/// A comment's number, as the message says it.
+fn number(id: u32) -> String {
+    format!("[comment {id}]")
+}
+
 /// The one message `comments` go as: each its place, its quoted rows and its words. To a task's
 /// agent (`answers`), its number too, for `comment_reply`.
 pub(crate) fn message(comments: &[&DiffComment], answers: bool) -> String {
@@ -182,7 +188,7 @@ pub(crate) fn message(comments: &[&DiffComment], answers: bool) -> String {
             said.push("outdated: these lines changed since".into());
         }
         let said = if said.is_empty() { String::new() } else { format!(" ({})", said.join(", ")) };
-        let number = if answers { format!(" [comment {}]", c.id) } else { String::new() };
+        let number = if answers { format!(" {}", number(c.id)) } else { String::new() };
         text += &format!("\n\n{}. {}{lines}{number}{said}", n + 1, c.shown);
         for row in &c.quote {
             text += &format!("\n> {row}");
@@ -192,7 +198,7 @@ pub(crate) fn message(comments: &[&DiffComment], answers: bool) -> String {
         }
     }
     if answers {
-        text += "\n\nAnswer each in its thread: comment_reply with its number.";
+        text += "\n\nIf you have comment_reply, answer each in its thread with it, by its number.";
     }
     text
 }
@@ -215,7 +221,10 @@ impl DiffComment {
 
     /// The words `was` had that it has not, after its own: unsent, as they were.
     fn take_back(&mut self, was: DiffComment) {
-        let same = self.said.iter().zip(&was.said).take_while(|(now, was)| now == was).count();
+        // The agent's words since, the same as the user's taken back, are not theirs.
+        let by = |c: &DiffComment, n: usize| c.agents.contains(&n);
+        let words = self.said.iter().zip(&was.said).enumerate();
+        let same = words.take_while(|(n, (now, then))| now == then && by(self, *n) == by(&was, *n)).count();
         self.said.extend(was.said.into_iter().skip(same));
     }
 
@@ -658,11 +667,13 @@ impl Model {
             return;
         }
         let agent = self.comments_agent();
-        let answers = agent.as_ref().is_none_or(|to| to.task().is_some());
-        let (text, n) = (message(&comments, answers), comments.len());
-        let space = self.space().clone();
         // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
         let draft = self.comments_agent_file(&comments);
+        // A session's agent, and a worker's, has no `comment_reply`.
+        let has = |to: &Subject| to.task().is_some() && !self.on_worker(to);
+        let answers = draft.is_some() || agent.as_ref().is_none_or(has);
+        let (text, n) = (message(&comments, answers), comments.len());
+        let space = self.space().clone();
         let asked = agent.as_ref().and_then(Subject::task);
         match agent.filter(|_| draft.is_none()) {
             Some(subject) => {
@@ -698,7 +709,7 @@ impl Model {
     /// `comment_reply` from task `task`'s agent: why comment `id` takes no `words` of its, if it does not.
     pub fn comment_unanswerable(&self, task: TaskId, id: u32, words: &str) -> Option<&'static str> {
         let on = self.diff_comments.iter().any(|c| c.id == id && c.asked == Some(task) && c.sent > 0);
-        match words.trim() {
+        match clean(words).trim() {
             _ if !on => Some(NOT_ASKED),
             "" => Some("a reply needs its text"),
             words if words.chars().count() > MAX_COMMENT => Some("a reply is at most 4000 characters"),
@@ -712,11 +723,13 @@ impl Model {
             return;
         }
         let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { return };
-        c.said.insert(c.sent, words.trim().into());
+        c.said.insert(c.sent, clean(words).trim().into());
         c.agents.push(c.sent);
         c.sent += 1;
-        // The new-task box counts the words it holds.
-        self.compose_comments.iter_mut().filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
+        // The new-task box counts the words it holds, put aside or not.
+        let kept = self.compose_kept.iter_mut().flat_map(|kept| &mut kept.comments);
+        let boxed = self.compose_comments.iter_mut().chain(kept);
+        boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
     }
 
     /// The box holding `boxed` was submitted with `line`: those whose words it still has are sent.
@@ -730,7 +743,8 @@ impl Model {
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { continue };
             let said = said.min(c.said.len());
             if said > c.sent && c.said[c.sent..said].iter().all(|words| line.contains(words.as_str())) {
-                (c.to, c.sent, c.asked) = (Audience::Agent, said, task);
+                // Its number cut from the line, no one can answer it.
+                (c.to, c.sent, c.asked) = (Audience::Agent, said, task.filter(|_| line.contains(&number(id))));
             }
         }
     }
@@ -1247,6 +1261,14 @@ mod tests {
         answer(&mut m, task, "done");
         let c = &m.diff_comments[0];
         assert_eq!((c.said.len(), c.agents.clone(), c.answered_by_agent()), (4, vec![1, 3], true));
+        // As drawn: nothing hidden in it. Discarded words like it are still the user's to take back.
+        m.diff_comments[0].said.push("ok".into());
+        m.update(Action::DiffCommentsDiscard);
+        answer(&mut m, task, "o\u{1b}[31mk\u{7}");
+        m.update(Action::DiffCommentsUndo);
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said[4..].join("|"), c.sent, c.waits()), ("ok|ok".into(), 5, true));
+        assert!(m.comment_unanswerable(task, 1, "\u{7} ").is_some(), "nothing shows");
         m.diff_comments.clear();
         assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "closed");
     }

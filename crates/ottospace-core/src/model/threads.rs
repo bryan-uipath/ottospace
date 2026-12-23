@@ -549,6 +549,23 @@ mod tests {
         // The task it filed is whose agent answers.
         let task = m.tasks.all().map(|task| task.id).max().unwrap();
         assert_eq!(m.comment_unanswerable(task, 1, "done"), None);
+        // More words in a box put aside, answered meanwhile: sent once it is back, to the new task.
+        m.diff_comments[0].said.push("and this".into());
+        m.update(Action::DiffCommentsSend);
+        m.put_compose_aside();
+        m.update(Action::CommentReply { task, comment: 1, text: "done".into() }.sent_by(Origin::Socket));
+        m.update(Action::OpenCompose { text: String::new() });
+        m.update(Action::ComposeSubmit { open: false });
+        let next = m.tasks.all().map(|task| task.id).max().unwrap();
+        assert!(next > task && !m.diff_comments[0].waits());
+        assert_eq!(m.comment_unanswerable(next, 1, "done"), None);
+        // Its number taken from the line: sent, with no one to answer.
+        let mut m = boxed();
+        let line = m.compose.as_ref().unwrap().text().replace("[comment 1]", "");
+        m.update(Action::FieldEdit { edit: Edit::SelectAll });
+        m.update(Action::FieldEdit { edit: Edit::Insert(line) });
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!((sent(&m), m.diff_comments[0].asked), (1, None));
     }
 
     #[test]
