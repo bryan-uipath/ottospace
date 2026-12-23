@@ -4,6 +4,7 @@
 
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::features::Feature;
+use crate::insets::{Inset, Insets};
 use crate::layout::Axis;
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
@@ -408,7 +409,8 @@ impl Model {
                 // The next hunk below the top, or the last above it, at the top.
                 (Some(forward), "c") if view.diff => {
                     let at = match &view.read {
-                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.top, forward),
+                        Read::Diff { hunks, .. } => crate::review::step(hunks, view.insets.row(view.top), forward)
+                            .map(|at| view.insets.shown(at)),
                         _ => None,
                     };
                     if let Some(at) =
@@ -458,8 +460,17 @@ impl Model {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
                 let (was, page) = (view.top, view.page);
-                let top = vim::moved(motion, count, view.top, view.most.unwrap_or(lines), view.page);
-                let top = last.map_or(top, |last| top.min((last as u32).max(view.top)));
+                let most = view.most.unwrap_or(lines);
+                let top = match (motion, count) {
+                    // `50G`: the file's line, wherever it shows.
+                    (vim::Motion::Top | vim::Motion::Bottom, Some(n)) => {
+                        view.insets.shown(n.saturating_sub(1)).min(most)
+                    }
+                    _ => vim::moved(motion, count, view.top, most, view.page),
+                };
+                // The last row the text and its insets take.
+                let end = |last: usize| (last as u32).saturating_add(view.insets.rows());
+                let top = last.map_or(top, |last| top.min(end(last).max(view.top)));
                 if top != view.top {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
@@ -468,15 +479,22 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
-                    let line = doc.buffer.line_of(caret.head) as i64 + top as i64 - was as i64;
-                    let last = (top + page.max(1) - 1).min(doc.buffer.lines() as u32 - 1);
-                    let line = line.clamp(top.min(last) as i64, last as i64) as usize;
+                    // By rows on show; in an inset, the nearest line on show the way it goes.
+                    let end = doc.buffer.lines() as u32 - 1;
+                    let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
+                    let was_at = view.insets.shown(doc.buffer.line_of(caret.head) as u32);
+                    let at = was_at as i64 + top as i64 - was as i64;
+                    let at = at.clamp(rows[0] as i64, rows[1] as i64) as u32;
+                    let near = view.insets.line_near(at, rows, end, top >= was);
+                    // Only an inset's words show: the caret waits at the line over them.
+                    let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {
                         view.caret = Some(caret.paged(&doc.buffer, line));
                     }
                     // Paged onto the last line: the room under it on show too.
-                    let end = doc.buffer.lines() as u32 - 1;
-                    if let Some(top) = view.follow_to_end(line as u32, end) {
+                    if near.is_some()
+                        && let Some(top) = view.follow_to_end(line as u32, end)
+                    {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }
@@ -489,10 +507,33 @@ impl Model {
     }
 
     /// The shell drew viewer `pane`: where it is, and how far it goes.
-    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32) {
-        if let Some(view) = self.viewers.get_mut(&pane) {
-            (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+    pub(super) fn viewer_scrolled(&mut self, pane: PaneId, top: u32, most: u32, page: u32, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+        // A comment just kept, its inset laid out: its words on show, the view moving as little as
+        // it can; one taller than the view, from its line.
+        let Some([first, last]) = view.reveal.and_then(|id| view.insets.span(id)) else { return };
+        if last >= most.saturating_add(page) {
+            return;
         }
+        view.reveal = None;
+        let to = (last + 1).saturating_sub(view.clear()).min(first - 1).min(most);
+        if to > view.top {
+            view.top = to;
+            effects.push(Effect::ViewerScroll { pane, top: to });
+        }
+    }
+
+    /// What opens between viewer `pane`'s lines now, as the shell measured it: what is at the
+    /// top stays there.
+    pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let insets = Insets::new(insets, view.rows());
+        let was = view.insets.rows();
+        view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
+        view.top = view.insets.moved(view.top, &insets);
+        view.top = view.most.map_or(view.top, |most| view.top.min(most));
+        view.insets = insets;
     }
 
     /// What the shell read of `path`, if viewer `pane` still shows it.
@@ -523,7 +564,7 @@ impl Model {
             if let (Some(row), Read::Diff { hunks, .. }) = (view.start_hunk.take(), &read)
                 && hunks.contains(&row)
             {
-                view.top = row;
+                view.top = view.insets.shown(row);
             }
             view.read = read;
         }
