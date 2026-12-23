@@ -5546,6 +5546,11 @@ pub enum Effect {
     CopyText {
         text: String,
     },
+    /// Vim's `y` in viewer `pane`: `text` on the clipboard, told as ⌘C's is.
+    Yanked {
+        pane: PaneId,
+        text: String,
+    },
     /// Type the paths the user dropped on terminal `pane` (`Action::PaneDrop`), as a paste: bracketed
     /// when its program asked.
     TypeDrop {
@@ -7184,6 +7189,9 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
+    #[serde(skip)]
+    pub(crate) register: crate::vim_op::Register,
     /// The threads of each pull request a viewer shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
@@ -7555,6 +7563,7 @@ impl Default for Model {
             resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
+            register: Default::default(),
             comment_quote: None,
             comments_discarded: Vec::new(),
             explorers: Default::default(),

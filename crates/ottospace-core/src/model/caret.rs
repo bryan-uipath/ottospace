@@ -67,6 +67,9 @@ impl Model {
             return false;
         }
         let Some(was) = view.caret.clone() else { return false };
+        if let Some(vim) = view.vim.as_mut() {
+            vim.clear();
+        }
         let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
         let mut now = match caret::key_move(key) {
             // In Visual every move grows the selection.
@@ -97,6 +100,10 @@ impl Model {
         let Some((view, doc)) = self.view_doc(pane) else { return };
         doc.after = None;
         let (Some(was), buffer) = (&view.caret, &doc.buffer) else { return };
+        // An operator waiting takes no selection made meanwhile (`d`, a double click, `d`).
+        if let Some(vim) = view.vim.as_mut() {
+            vim.clear();
+        }
         // A click ends Visual mode; a drag from it selects again (`settle_vim`).
         if let (Pointer::Down { shift: false, .. }, Some(vim)) = (pointer, view.vim.as_mut())
             && vim.mode.visual()

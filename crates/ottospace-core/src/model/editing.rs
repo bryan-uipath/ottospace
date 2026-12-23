@@ -30,13 +30,15 @@ pub(crate) const PAUSE_MS: u64 = 1000;
 /// What a run of edits is, for undo's steps: typing joins typing (without a pause), deleting
 /// joins deleting; anything else is a step of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Run {
+pub(super) enum Run {
     #[default]
     Alone,
     Typing {
         at: u64,
     },
     Deleting,
+    /// Vim's `c`: every edit until Esc, a caret move or an undo is its step's too.
+    Change,
 }
 
 /// A file's text and what editing it keeps, shared by every viewer pane on the file (`editor`):
@@ -279,14 +281,20 @@ impl Model {
             EditKey::Cut => {}
             // The file's history: the last step, whichever pane made it.
             EditKey::Undo | EditKey::Redo => {
-                let back = if key == EditKey::Undo { doc.buffer.undo() } else { doc.buffer.redo() };
-                let Some(back) = back else { return };
-                doc.run = Run::Alone;
-                doc.after = None;
-                self.caret_after(id, Caret::at(back.end), effects);
+                self.viewer_history(id, key == EditKey::Redo, false, effects);
             }
             EditKey::Save => self.save(id, false, effects),
         }
+    }
+
+    /// The file's last step undone in viewer `id`, or done again (`redo`): the caret at the end
+    /// of what changed, or its `start` (vim's). False: none left.
+    pub(super) fn viewer_history(&mut self, id: PaneId, redo: bool, start: bool, effects: &mut Vec<Effect>) -> bool {
+        let Some((_, doc)) = self.view_doc(id) else { return false };
+        let Some(back) = (if redo { doc.buffer.redo() } else { doc.buffer.undo() }) else { return false };
+        (doc.run, doc.after) = (Run::Alone, None);
+        self.caret_after(id, Caret::at(if start { back.start } else { back.end }), effects);
+        true
     }
 
     /// Replace `over` in viewer `id`'s text with `text`, one undo step of its own.
@@ -296,18 +304,27 @@ impl Model {
 
     /// `over` replaced by `text` in viewer `id`, joining the open undo step if `run` goes on
     /// from it; the caret after it (`mark`: what landed is the input method's, marked).
-    fn change(&mut self, id: PaneId, over: Range<usize>, text: &str, run: Run, mark: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn change(
+        &mut self,
+        id: PaneId,
+        over: Range<usize>,
+        text: &str,
+        run: Run,
+        mark: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some((view, doc)) = self.view_doc(id) else { return };
         let head = view.caret.as_ref().map(|c| c.head);
         let joins = doc.after == head
             && match (doc.run, run) {
                 (Run::Typing { at: was }, Run::Typing { at }) => at.saturating_sub(was) < PAUSE_MS,
-                (Run::Deleting, Run::Deleting) => true,
+                (Run::Deleting, Run::Deleting) | (Run::Change, _) => true,
                 _ => false,
             };
         if !joins {
             doc.buffer.seal();
         }
+        let run = if joins && doc.run == Run::Change { Run::Change } else { run };
         let landed = doc.buffer.replace(over, text);
         if run == Run::Alone {
             doc.buffer.seal();
@@ -316,6 +333,13 @@ impl Model {
         now.marked = Some(landed).filter(|landed| mark && !landed.is_empty());
         (doc.run, doc.after) = (run, Some(now.head));
         self.caret_after(id, now, effects);
+    }
+
+    /// Viewer `id`'s `c` that took nothing out: what is typed next is one step all the same.
+    pub(super) fn change_starts(&mut self, id: PaneId) {
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        doc.buffer.seal();
+        (doc.run, doc.after) = (Run::Change, view.caret.as_ref().map(|c| c.head));
     }
 
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
@@ -337,6 +361,8 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
+            // The next `x` is the text's, though the caret is still on a thread's byte.
+            view.thread = None;
             // An edit ends Visual mode (a cut, a paste over its selection).
             if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
                 vim.mode = crate::vim_edit::Mode::Normal;

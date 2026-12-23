@@ -11,6 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret::Caret;
 use crate::vim::MAX_COUNT;
+use crate::vim_op::{Op, Over};
 
 /// Who has the keys: Normal's commands, typing, or a selection grown by motions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -115,6 +116,24 @@ pub enum Command {
         forward: bool,
         count: Option<u32>,
     },
+    /// `d`, `c` or `y` over what follows it, or over Visual's selection.
+    Operate {
+        op: Op,
+        over: Over,
+        count: Option<u32>,
+    },
+    /// `p`, `P`: what was taken last, after the caret or before it.
+    Put {
+        before: bool,
+        count: Option<u32>,
+    },
+    /// `u`, ⌃R.
+    Undo {
+        redo: bool,
+        count: Option<u32>,
+    },
+    /// Visual's `o`: its other end moves next.
+    OtherEnd,
     /// `gm`: a comment on the caret's line, or Visual's.
     Comment,
     /// `]n`, `[n`: the caret to the next comment, or the one before.
@@ -133,7 +152,11 @@ pub enum Command {
 pub struct Vim {
     pub mode: Mode,
     count: Option<u32>,
+    /// An operator typed, and the count before it: the next motion is what it takes.
+    op: Option<(Op, Option<u32>)>,
     g: bool,
+    /// `i` or `a` typed after an operator or in Visual: a text object's, whose name is next.
+    object: Option<char>,
     /// `]` (true) or `[` typed: `n` is next.
     bracket: Option<bool>,
     /// `z` typed: `a`, `M` or `R` folds.
@@ -148,12 +171,14 @@ pub struct Vim {
     last: Option<(String, bool)>,
 }
 
-/// In the state: its `mode`, and whether a search is being typed (never its words).
+/// In the state: its `mode`, whether a search is being typed (never its words), and whether an
+/// operator waits (`operating`).
 impl Serialize for Vim {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = s.serialize_map(None)?;
         map.serialize_entry("mode", &self.mode)?;
+        map.serialize_entry("operating", &self.operating())?;
         map.serialize_entry("searching", &self.typing.is_some())?;
         map.end()
     }
@@ -162,6 +187,93 @@ impl Serialize for Vim {
 impl Vim {
     /// A key in Normal or Visual mode, named as the shell names it (`j`, `G`, `$`, `escape`).
     pub fn press(&mut self, key: &str) -> Command {
+        // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
+        let free = !self.g && !self.z && self.find.is_none() && self.bracket.is_none() && self.typing.is_none();
+        // Text objects are not built yet: `dap` does nothing, never a `p`.
+        if self.object.take().is_some() {
+            (self.op, self.count) = (None, None);
+            return if key == "escape" { Command::Cleared } else { Command::Unbound };
+        }
+        if free && matches!(key, "i" | "a") && (self.op.is_some() || self.mode.visual()) {
+            self.object = key.chars().next();
+            return Command::Pending;
+        }
+        if self.op.is_none() && free {
+            if let Some(command) = self.operates(key) {
+                return command;
+            }
+        }
+        let Some((op, before)) = self.op else { return self.keyed(key) };
+        // `2d3w`: six words.
+        let times = |after: Option<u32>| match (before, after) {
+            (None, after) => after,
+            (before, None) => before,
+            (Some(a), Some(b)) => Some(a.saturating_mul(b).min(MAX_COUNT)),
+        };
+        if free && Op::of(key) == Some(op) {
+            self.op = None;
+            return Command::Operate { op, over: Over::Lines, count: times(self.count.take()) };
+        }
+        let command = match self.keyed(key) {
+            Command::Pending => return Command::Pending,
+            Command::Move { motion, count } => Command::Operate { op, over: Over::Motion(motion), count: times(count) },
+            Command::Search { text, forward, count } => {
+                Command::Operate { op, over: Over::Search { text, forward }, count: times(count) }
+            }
+            Command::Cleared => Command::Cleared,
+            _ if key == "escape" => Command::Cleared,
+            _ => Command::Unbound,
+        };
+        self.op = None;
+        command
+    }
+
+    /// `key` as an operator, or one with its motion in it (`x`, `D`); `p`, `u`.
+    fn operates(&mut self, key: &str) -> Option<Command> {
+        let count = self.count;
+        let motion = |op, motion| Command::Operate { op, over: Over::Motion(motion), count };
+        let command = if self.mode.visual() {
+            let selection = |op, lines| Command::Operate { op, over: Over::Selection { lines }, count };
+            match key {
+                "d" | "x" => selection(Op::Delete, false),
+                "D" | "X" => selection(Op::Delete, true),
+                "c" | "s" => selection(Op::Change, false),
+                "C" | "S" | "R" => selection(Op::Change, true),
+                "y" => selection(Op::Yank, false),
+                "Y" => selection(Op::Yank, true),
+                "o" => Command::OtherEnd,
+                "p" | "P" => Command::Put { before: key == "P", count },
+                _ => return None,
+            }
+        } else {
+            match key {
+                "x" => motion(Op::Delete, Motion::Right),
+                "X" => motion(Op::Delete, Motion::Left),
+                "D" => motion(Op::Delete, Motion::LineEnd),
+                "C" => motion(Op::Change, Motion::LineEnd),
+                "s" => motion(Op::Change, Motion::Right),
+                "S" => Command::Operate { op: Op::Change, over: Over::Lines, count },
+                "Y" => Command::Operate { op: Op::Yank, over: Over::Lines, count },
+                "p" | "P" => Command::Put { before: key == "P", count },
+                "u" => Command::Undo { redo: false, count },
+                "ctrl-r" => Command::Undo { redo: true, count },
+                _ => {
+                    self.op = Some((Op::of(key)?, self.count.take()));
+                    return Some(Command::Pending);
+                }
+            }
+        };
+        self.count = None;
+        Some(command)
+    }
+
+    /// An operator waits for what it is over.
+    pub fn operating(&self) -> bool {
+        self.op.is_some()
+    }
+
+    /// A key as a motion or a command of its own.
+    fn keyed(&mut self, key: &str) -> Command {
         if let Some((forward, text)) = &mut self.typing {
             match key {
                 "escape" => {
@@ -303,16 +415,18 @@ impl Vim {
     /// Drops what is typed of a command (another pane took the keys).
     pub fn clear(&mut self) {
         (self.count, self.g, self.bracket, self.z, self.typing) = (None, false, None, false, None);
-        self.find = None;
+        (self.find, self.op, self.object) = (None, None, None);
     }
 
-    /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`, `2f`.
+    /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`, `2f`, `2d3`.
     pub fn pending(&self) -> Option<String> {
         let count = self.count.map(|n| n.to_string()).unwrap_or_default();
         let bracket = self.bracket.map_or("", |forward| if forward { "]" } else { "[" });
-        let find = self.find.map(String::from).unwrap_or_default();
+        let find = self.find.or(self.object).map(String::from).unwrap_or_default();
+        let op = self.op.map(|(op, n)| format!("{}{}", n.map_or(String::new(), |n| n.to_string()), op.key()));
         let shown = format!(
-            "{count}{}{bracket}{find}",
+            "{}{count}{}{bracket}{find}",
+            op.unwrap_or_default(),
             if self.g {
                 "g"
             } else if self.z {
@@ -378,11 +492,14 @@ pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Rang
     }
 }
 
+/// How many bytes of `text` are the spaces and tabs it starts with.
+pub fn blanks(text: &str) -> usize {
+    text.len() - text.trim_start_matches([' ', '\t']).len()
+}
+
 /// Line `line`'s first character that is no space or tab; on a blank line, its last.
 pub fn first_non_blank(buffer: &Buffer, line: usize) -> usize {
-    let text = buffer.line(line);
-    let blank = text.len() - text.trim_start_matches([' ', '\t']).len();
-    normal_at(buffer, buffer.line_start(line) + blank)
+    normal_at(buffer, buffer.line_start(line) + blanks(buffer.line(line)))
 }
 
 /// Where `motion` takes the caret at `at`, repeated `count` times (or naming a line, `5G`): its
@@ -474,7 +591,7 @@ pub fn moved(
 
 /// The bracket that pairs with the first of `()[]{}` from `at` to its line's end, by nesting
 /// alone (one in a string counts). `None`: no bracket there, or no pair.
-fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
+pub(crate) fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
     const PAIRS: [(u8, u8); 3] = [(b'(', b')'), (b'[', b']'), (b'{', b'}')];
     let text = buffer.text().as_bytes();
     let line = buffer.line_of(at);
@@ -497,7 +614,15 @@ fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
 
 /// The `times`th `to` on `at`'s line after it, or before it; `till`, the character short of it.
 /// `skip`: the character next to `at` is not looked at.
-fn found(buffer: &Buffer, at: usize, to: char, forward: bool, till: bool, times: usize, skip: bool) -> Option<usize> {
+pub(crate) fn found(
+    buffer: &Buffer,
+    at: usize,
+    to: char,
+    forward: bool,
+    till: bool,
+    times: usize,
+    skip: bool,
+) -> Option<usize> {
     let line = buffer.line_of(at);
     let start = buffer.line_start(line);
     // Read only as far as the hit: a line may be megabytes. `é` typed as two is an `e`, as in vim.
@@ -523,7 +648,7 @@ fn found(buffer: &Buffer, at: usize, to: char, forward: bool, till: bool, times:
 
 /// The line `times` paragraphs on from `line`: an empty one past a line that is not, or the text's
 /// first or last. `None`: fewer are left (vim then stays).
-fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool, times: usize) -> Option<usize> {
+pub(crate) fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool, times: usize) -> Option<usize> {
     let mut at = line.min(last);
     for left in (0..times).rev() {
         let mut text = !buffer.line(at).is_empty();
@@ -551,13 +676,13 @@ fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool, times: us
 type Kinds = fn(&str) -> u8;
 
 /// `W`'s: blank or not.
-fn big_kind(g: &str) -> u8 {
+pub(crate) fn big_kind(g: &str) -> u8 {
     kind(g).min(1)
 }
 
 /// A character's kind for word motions, by its first `char`: 0 blank, 1 punctuation, 2 a word's
 /// (letters, digits, `_`).
-fn kind(g: &str) -> u8 {
+pub(crate) fn kind(g: &str) -> u8 {
     match g.chars().next().unwrap_or(' ') {
         // A form feed is no blank to vim.
         c if c.is_whitespace() && !matches!(c, '\u{b}' | '\u{c}') => 0,
@@ -566,10 +691,22 @@ fn kind(g: &str) -> u8 {
     }
 }
 
+/// The kind of the character at `at`, for `W` if `big`.
+pub(crate) fn kind_at(buffer: &Buffer, at: usize, big: bool) -> u8 {
+    let g = buffer.text().get(at..).and_then(|rest| rest.graphemes(true).next()).unwrap_or(" ");
+    if big { big_kind(g) } else { kind(g) }
+}
+
 /// True if a line with nothing on it starts at `i` (`\n` or `\r\n` there, a break or the text's
 /// start before it).
 fn empty_line(text: &str, i: usize) -> bool {
     (text[i..].starts_with('\n') || text[i..].starts_with("\r\n")) && (i == 0 || text.as_bytes()[i - 1] == b'\n')
+}
+
+/// The next word's start after `at` (`W`'s if `big`), or an empty line's. `None`: none left.
+pub(crate) fn next_word(buffer: &Buffer, at: usize, big: bool) -> Option<usize> {
+    let to = word_start(buffer.text(), at, if big { big_kind } else { kind });
+    Some(to).filter(|to| *to < buffer.text().len())
 }
 
 /// `w`: the next word's start, or an empty line's; none left, the text's end.
@@ -613,7 +750,7 @@ fn word_back(text: &str, at: usize, kind: Kinds) -> usize {
 
 /// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end);
 /// none left, the text's end.
-fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
+pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     let graphemes = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g));
     let mut chars = graphemes.skip(1).skip_while(|(_, g)| kind(g) == 0);
     let Some((mut end, g)) = chars.next() else { return text.len() };
@@ -804,7 +941,7 @@ mod tests {
         assert_eq!(press(&mut vim, &["/", "a", "escape"])[2], Command::Cleared);
         assert_eq!(vim.press("n"), Command::Search { text: "fo".into(), forward: false, count: None });
         let json = serde_json::to_value(&vim).unwrap();
-        assert_eq!(json, serde_json::json!({"mode": "normal", "searching": false}));
+        assert_eq!(json, serde_json::json!({"mode": "normal", "operating": false, "searching": false}));
     }
 
     #[test]

@@ -28,6 +28,8 @@ read and posted, with back-and-forth navigation.
   agent's late answer cannot reach another comment.
 - **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
   back, and pressed twice would change what others see.
+- **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
+  replaces what was copied elsewhere (⌘V pastes that).
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
   `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
 - **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull
