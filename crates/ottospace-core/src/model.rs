@@ -3660,6 +3660,12 @@ pub enum Action {
         refused: Option<String>,
         at: u64,
     },
+    /// The shell's: `task`'s agent starts to use `pane`'s open page at `at`, before the use reaches it.
+    PageUsed {
+        task: TaskId,
+        pane: PaneId,
+        at: u64,
+    },
     /// The shell's (`ghost_cursor`): `task`'s act number `act` on `pane` was sent at `at`, aimed at
     /// `target` in the pane's points (none: nothing to aim at). It replaces an older one
     /// (`crate::act`).
@@ -4539,6 +4545,7 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::PageUsed { .. }
             | Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -4954,6 +4961,7 @@ impl Action {
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
             | Action::AppUsed { .. }
+            | Action::PageUsed { .. }
             | Action::SlotMake { .. }
             | Action::SlotDialogOpen { .. }
             | Action::SlotDialogSet { .. }
@@ -5611,6 +5619,11 @@ pub enum Effect {
     PaneRecord {
         pane: PaneId,
         task: TaskId,
+    },
+    /// A task's use of web pane `pane` began, went on or ended: its page is live or hidden as
+    /// `Model::web_paints` says, now, not at the next frame (none comes while no one sees the window).
+    WebPaints {
+        pane: PaneId,
     },
     /// `pane`'s recording stopped: finish its mp4.
     PaneRecordEnd {
@@ -7646,7 +7659,9 @@ impl Model {
             _ if self.opens_in_closing(action, origin) => Some(workbook::CLOSING_OPENS),
             // Only ottospace records what a task did in an app: no client forges or hides a row.
             // The user's is ignored (`app_used`): the shell sends it as its own.
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::PageUsed { .. } if origin == Origin::Socket => {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
@@ -8806,6 +8821,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_page_uses(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -11961,7 +11977,8 @@ impl Model {
             | Action::AgentMenuMove { .. }
             | Action::AgentMenuChoose { .. }
             | Action::AgentMenuClose
-            | Action::AppUsed { .. }) => self.agent_act(action, effects),
+            | Action::AppUsed { .. }
+            | Action::PageUsed { .. }) => self.agent_act(action, effects),
             action @ (Action::AxFacts { .. }
             | Action::AxModeChecked { .. }
             | Action::AxModeFilled { .. }
@@ -14235,6 +14252,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.page_use_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14262,6 +14280,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let page_use = self.page_use_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -14283,6 +14302,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            page_use,
             self.resume_next(),
         ]
         .into_iter()
@@ -17635,6 +17655,7 @@ mod tests {
         Action::AgentMenuChoose { .. },
         Action::AgentMenuClose,
         Action::AppUsed { .. },
+        Action::PageUsed { .. },
         Action::AxFacts { .. },
         Action::AxModeChecked { .. },
         Action::AxModeFilled { .. },
@@ -18345,6 +18366,7 @@ mod tests {
             Action::AgentMenuChoose { index: None },
             Action::AgentMenuClose,
             Action::AppUsed { task: 1, pane: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::PageUsed { task: 1, pane: 1, at: 0 },
             Action::AxFacts { pane: 1, pid: 1, frameworks: Vec::new() },
             Action::AxModeChecked { pid: 1, check: 1, already: false },
             Action::AxModeFilled { pid: 1, filled: false },
@@ -18468,7 +18490,9 @@ mod tests {
             {
                 Some(crate::agent_mode::USERS_ALONE)
             }
-            Action::AppUsed { .. } if origin == Origin::Socket => Some(crate::agent_mode::SHELLS_ALONE),
+            Action::AppUsed { .. } | Action::PageUsed { .. } if origin == Origin::Socket => {
+                Some(crate::agent_mode::SHELLS_ALONE)
+            }
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
             }

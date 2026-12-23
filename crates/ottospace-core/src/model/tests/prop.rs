@@ -3616,6 +3616,7 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::PageUsed { task: g.task(), pane: g.app_pane(), at: g.time() },
     |g| Action::AppUsed {
         task: g.task(),
         pane: g.app_pane(),
@@ -4409,6 +4410,18 @@ fn check_recordings(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A page a task uses is a web page at See or more, its use not over.
+fn check_page_uses(m: &Model) -> Result<(), String> {
+    for ((pane, _), last) in &m.agent.using {
+        let web = matches!(m.pane(*pane).map(|p| &p.kind), Some(Kind::Web { .. }));
+        ensure!(web && !m.shows_no_web_page(*pane), "a use of {pane}, no web page");
+        ensure!(m.agent.level(*pane) >= crate::agent_mode::Level::See, "a use of {pane}, off");
+        ensure!(m.now < last.at.saturating_add(crate::agent_mode::LIVE_TURN_MS), "a use of {pane} long over");
+        ensure!(m.web_paints(*pane), "{pane} is used and hidden");
+    }
+    Ok(())
+}
+
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
 /// either way of motion, is somewhere real, and marks only at rest.
 fn check_acts(m: &Model) -> Result<(), String> {
@@ -4463,6 +4476,7 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -8926,6 +8940,8 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
+                // Its pane may have closed; the shell asks `web_paints` (`check_page_uses`).
+                Effect::WebPaints { .. } => {}
                 // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
