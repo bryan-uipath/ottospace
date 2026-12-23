@@ -44,12 +44,30 @@ pub struct Patch {
     pub head: Option<String>,
 }
 
+/// The fewest unchanged rows worth folding into one.
+const MIN_FOLD: u32 = 4;
+
 impl Patch {
     /// The first row of each change (lines added or removed in a row), in order: what `]c` and `[c`
     /// step between.
     pub fn hunks(&self) -> Vec<u32> {
         let starts = |n: &usize| self.rows[*n].changed() && !n.checked_sub(1).is_some_and(|n| self.rows[n].changed());
         (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
+    }
+
+    /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
+    /// `CONTEXT` rows beside a change.
+    pub fn stretches(&self) -> Vec<[u32; 2]> {
+        let (context, end) = (crate::viewer::CONTEXT, self.rows.len() as u32);
+        let mut at = 0;
+        let runs = self.rows.chunk_by(|a, b| a.changed() == b.changed()).map(|run| {
+            let [first, next] = [at, at + run.len() as u32];
+            at = next;
+            let first = if first == 0 { 0 } else { first + context };
+            let next = if next == end { end } else { next.saturating_sub(context) };
+            (!run[0].changed() && next >= first + MIN_FOLD).then(|| [first, next - 1])
+        });
+        runs.flatten().collect()
     }
 
     /// Read with every line of the file, one hunk from its first: no row says where it starts.
@@ -258,6 +276,10 @@ pub struct File {
     /// Non-merge commits touching this path in the comparison range. Zero when unavailable.
     #[serde(default)]
     pub commits: u32,
+    /// Git's raw record of it (modes, both sides' blob ids, status) and its old path: another once the
+    /// change is. What the user's tick is of (`changes::Done`).
+    #[serde(default)]
+    pub seen: String,
 }
 
 impl File {
@@ -296,7 +318,17 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 _ => Status::Modified,
             };
             let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
-            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, commits: 0, binary: false });
+            let seen = format!("{raw} {}", from.as_deref().unwrap_or_default());
+            files.push(File {
+                path: path.to_string(),
+                from,
+                status,
+                added: 0,
+                removed: 0,
+                commits: 0,
+                seen,
+                binary: false,
+            });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
             let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
@@ -534,8 +566,6 @@ impl Change {
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
-    /// The files whose diff was opened from the list: ticked.
-    pub read: std::collections::BTreeSet<String>,
     /// The generated files shown.
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
@@ -544,7 +574,7 @@ pub struct Review {
 
 impl Default for Review {
     fn default() -> Self {
-        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
+        Review { change: Default::default(), selected: None, open: false, bracket: None }
     }
 }
 
@@ -676,6 +706,15 @@ index 1111111..2222222 100644
     }
 
     #[test]
+    fn unchanged_stretches_keep_three_rows_beside_each_change() {
+        let same = |n: usize| " a\n".repeat(n);
+        let of = |a, b, c| parse(&format!("@@ -1,99 +1,99 @@\n{}+x\n{}-y\n{}", same(a), same(b), same(c))).whole();
+        assert_eq!(of(7, 10, 8).stretches(), [[0, 3], [11, 14], [22, 26]]);
+        assert!(of(6, 9, 6).stretches().is_empty(), "too few rows to fold");
+        assert_eq!(parse(&format!("@@ -1,9 +1,9 @@\n{}", same(9))).whole().stretches(), [[0, 8]]);
+    }
+
+    #[test]
     fn the_hunk_steps_go_down_and_up_and_stop_at_the_ends() {
         let hunks = [0, 6, 30];
         assert_eq!((step(&hunks, 0, true), step(&hunks, 6, true), step(&hunks, 30, true)), (Some(6), Some(30), None));
@@ -722,6 +761,7 @@ index 1111111..2222222 100644
             added: size,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         }
     }

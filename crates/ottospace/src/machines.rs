@@ -1,12 +1,13 @@
 //! The Machines section (`workers` flag; `docs/ai/remote-workers/plan.md` §7): paired worker
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, prelude::*, px};
 use ottospace_core::hosts::{Ask, Login};
 use ottospace_core::load::{cores_text, ram_text};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
-use ottospace_core::{Action, Origin, progress, theme};
+use ottospace_core::{Action, progress, theme};
 use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
@@ -552,26 +553,19 @@ impl Workspace {
             let ending = hosts.asked.as_ref() == Some(&delete);
             let going = hosts.deleting.as_ref() == Some(&host.id);
             let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
-            let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
-                ui::button((kind, at), look, ui::State::Rest)
-                    .child(self.controls.mark(format!("{kind}:{at}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        drop(this.dispatch(action.clone(), this.input, window, cx));
-                    }))
-                    .into_any_element()
-            };
+            let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
             let login = self.model.host_login(&host.id);
             let unsigned = hosts.signed.get(&host.id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
             let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
-            // ⋯, then Delete to confirm, as a worker's Remove.
-            let more = self.model.host_may(&delete);
-            let more = more.then(|| button("host-more", ghost_label("⋯"), ask(delete.clone()), cx));
+            // Its menu's Delete… asks, as a worker's Remove….
+            let menu = MenuOf::Host(host.id.clone());
+            let more = self.model.host_may(&delete).then(|| {
+                self.row_dots(("host-more", at), format!("host-more:{at}"), menu.clone(), cx).into_any_element()
+            });
             let mut ends = match (under, asked) {
                 (Some(_), _) => Vec::new(),
                 _ if going => Vec::new(),
                 _ if ending => vec![
-                    // Keep where ⋯ was: a double-click on ⋯ deletes nothing.
                     button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
                     button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
                 ],
@@ -591,7 +585,14 @@ impl Workspace {
                 .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
                 .when(status, |r| r.child(row_meta(host.status.clone())))
-                .children(ends);
+                .children(ends)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_row_menu_at(menu.clone(), e.position, window, cx);
+                    }),
+                );
             rows.push(row.into_any_element());
             let said = match (under, asked) {
                 (Some(stage), _) => Some(stage.words().to_string()),
@@ -653,6 +654,24 @@ impl Workspace {
         children.extend(well(rows, 0.));
     }
 
+    /// A machine row's button: its act alone, never the row's click too.
+    fn machine_act(
+        &self,
+        kind: &'static str,
+        at: usize,
+        look: ui::Button,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        ui::button((kind, at), look, ui::State::Rest)
+            .child(self.controls.mark(format!("{kind}:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                drop(this.dispatch(action.clone(), this.input, window, cx));
+            }))
+            .into_any_element()
+    }
+
     /// Workers, then remote UIs, then trusted networks, each under its heading.
     pub(crate) fn render_machines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -660,40 +679,24 @@ impl Workspace {
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for (at, worker) in workers.iter().enumerate() {
             let id = worker.id;
-            // ⋯, then Remove to confirm (or Keep): never removed by one stray click.
-            let ghost = |label: &'static str| ui::Button::Ghost(ui::Face::Label(label.into()));
-            let removing = self.workers.removing == Some(id);
-            let ends: Vec<gpui::AnyElement> = match removing {
-                false => vec![
-                    ui::button(("machine-more", at), ghost("⋯"), ui::State::Rest)
-                        .child(self.controls.mark(format!("machine-more:{at}")))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if this.input == Origin::User {
-                                this.workers.removing = Some(id);
-                                cx.notify();
-                            }
-                        }))
-                        .into_any_element(),
-                ],
-                true => vec![
-                    ui::button(("machine-keep", at), ghost("Keep"), ui::State::Rest)
-                        .child(self.controls.mark(format!("machine-keep:{at}")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.workers.removing = None;
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                    ui::button(("machine-remove", at), ui::Button::Danger("Remove".into()), ui::State::Rest)
-                        .child(self.controls.mark(format!("machine-remove:{at}")))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.workers.removing = None;
-                            drop(this.dispatch(Action::WorkerRemove { worker: id }, this.input, window, cx));
-                        }))
-                        .into_any_element(),
-                ],
+            // Its menu's Remove… asks here: Remove, or Keep.
+            let ask = Some(Ask::Remove(id));
+            let removing = self.model.hosts.asked == ask;
+            let menu = MenuOf::Machine(id);
+            let ends: Vec<gpui::AnyElement> = if removing {
+                vec![
+                    self.machine_act("machine-keep", at, ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
+                    self.machine_act(
+                        "machine-remove",
+                        at,
+                        ui::Button::Danger("Remove".into()),
+                        Action::HostDo { ask: Ask::Remove(id) },
+                        cx,
+                    ),
+                ]
+            } else {
+                let dots = self.row_dots(("machine-more", at), format!("machine-more:{at}"), menu.clone(), cx);
+                vec![dots.into_any_element()]
             };
             // A click opens its tasks under it, or closes them.
             let row = sidebar_row(("machine", at), false)
@@ -703,6 +706,13 @@ impl Workspace {
                 // Confirming, the state gives way so the name and both buttons fit.
                 .when(!removing, |r| r.child(row_meta(state_text(worker, now))))
                 .children(ends)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_row_menu_at(menu.clone(), e.position, window, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));

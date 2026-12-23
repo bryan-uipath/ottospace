@@ -608,6 +608,9 @@ impl Workspace {
                 if let Some(err) = failed {
                     this.error = Some(format!("capture: could not keep the brief: {err}"));
                 }
+                if let Some(dir) = task_dir(task, &name) {
+                    this.captures_written(&dir);
+                }
                 // The brief as it was written: a picture that could not be is out of it.
                 if let Some(shown) = this.briefs.get_mut(&task).filter(|shown| shown.name == name) {
                     shown.brief = Filed::Capture(brief);

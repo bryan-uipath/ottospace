@@ -43,6 +43,8 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
+    /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
+    Remove(crate::workers::WorkerId),
 }
 
 /// Setting one up, step by step.
@@ -152,6 +154,11 @@ pub struct Hosts {
 }
 
 impl Hosts {
+    /// Whether machine `id`'s row shows a question: Connect or Delete.
+    pub(crate) fn asks_of(&self, id: &HostId) -> bool {
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of)) if of == id)
+    }
+
     /// Every machine listed, provider by provider: a row's number is its place here.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())
@@ -181,6 +188,8 @@ impl Hosts {
         self.asked = self.asked.take().filter(|ask| match ask {
             Ask::Connect(id) | Ask::Delete(id) => self.find(id).is_some(),
             Ask::Create(provider) => self.of.contains_key(provider),
+            // Its worker is the model's to look for (`remove_worker`).
+            Ask::Remove(_) => true,
         });
     }
 }

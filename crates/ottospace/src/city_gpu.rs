@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use ottospace_core::scene::{Block, Camera, Kind, Layer, Scene};
+use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme;
 
 use crate::city_text::{self, Label, Text};
@@ -992,8 +992,9 @@ impl Gpu {
             }
             one
         };
-        // The agents' places, solid, after the solid boxes: a beam and a glowing roof each.
+        // The agents' places, solid, after the solid boxes: a beam and a glowing roof or a page of code each.
         let mut perches = perches(scene);
+        perches.extend(worked(scene));
         perches.extend(boxes.insets.iter().filter_map(|&(i, mut inset)| {
             let block = &scene.blocks[i];
             if !scene.is_shown(i) {
@@ -1208,17 +1209,14 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
         seen.push(i);
         let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
         let top = roof_top(b);
-        let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
-        let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
-        let edge = ottospace_core::palette::dim(bright, 0xffffff);
-        out.push(instance(
-            &Block { kind: Kind::Lit(colour), ..roof },
-            -1.,
-            Some((bright, edge)),
-            1.,
-            roof.min[1],
-            None,
-        ));
+        // A page of code is its slab (`worked`).
+        if scene.page(i).is_none() {
+            let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
+            let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
+            let edge = ottospace_core::palette::dim(bright, 0xffffff);
+            let lit = Block { kind: Kind::Lit(colour), ..roof };
+            out.push(instance(&lit, -1., Some((bright, edge)), 1., roof.min[1], None));
+        }
         let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
         let (x, z, w) = ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2.);
         let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
@@ -1227,6 +1225,44 @@ fn perches(scene: &Scene) -> Vec<[f32; 21]> {
     }
     out
 }
+
+/// The rows of code on worked block `i`'s roof (`Scene::roof_rows`), low blocks on its glowing slab.
+pub(crate) fn row_blocks(scene: &Scene, i: usize) -> Option<[(Block, RowOf); ROWS]> {
+    let (rows, b) = (scene.roof_rows(i)?, scene.blocks.get(i)?);
+    let block = |row: Row| {
+        let tall = (row.max[1] - row.min[1]).min(row.max[0] - row.min[0]) * ROW_TALL;
+        let (min, max) = ([row.min[0], roof_top(b), row.min[1]], [row.max[0], roof_top(b) + tall, row.max[1]]);
+        (Block { min, max, ..*b }, row.of)
+    };
+    Some(rows.map(block))
+}
+
+/// Every worked roof's page, a dark slab edged in its light's colour (amber: one there needs the
+/// person), and its rows: code in that colour, dimmer beside an edit's red and green.
+fn worked(scene: &Scene) -> Vec<[f32; 21]> {
+    let mut out = Vec::new();
+    for &(i, colour, _) in &scene.worked {
+        let Some(([lo, hi], rows)) = scene.page(i).zip(row_blocks(scene, i)) else { continue };
+        let b = &scene.blocks[i];
+        let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
+        let dark = (0..4).fold(colour, |c, _| ottospace_core::palette::dim(c, PAGE));
+        let (min, max) = ([lo[0], b.max[1], lo[1]], [hi[0], roof_top(b), hi[1]]);
+        let slab = Block { min, max, kind: Kind::Lit(colour), ..*b };
+        out.push(instance(&slab, -1., Some((dark, colour)), 1., min[1], None));
+        let edits = rows.iter().any(|(_, of)| of.is_some());
+        let code = ottospace_core::palette::dim(colour, if edits { PAGE } else { 0xffffff });
+        for (block, of) in rows {
+            let colour = of.map_or(code, |of| of.colour());
+            let lit = Block { kind: Kind::Lit(colour), ..block };
+            out.push(instance(&lit, -1., Some((colour, colour)), 1., block.min[1], None));
+        }
+    }
+    out
+}
+
+/// The dark a worked roof goes toward, and its rows' height, a share of their depth.
+const PAGE: u32 = 0x12141c;
+const ROW_TALL: f32 = 0.4;
 
 /// The top of a perched building's glowing slab: where its radar lies (`city::radar`).
 pub(crate) fn roof_top(b: &Block) -> f32 {
@@ -1296,6 +1332,7 @@ pub(crate) mod tests {
             added: 25,
             removed: 0,
             commits: 1,
+            seen: String::new(),
             binary: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
