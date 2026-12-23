@@ -18037,7 +18037,7 @@ mod tests {
         Action::OfferGone { .. }
     );
 
-    fn sample_worker() -> crate::workers::Worker {
+    pub(crate) fn sample_worker() -> crate::workers::Worker {
         crate::workers::Worker {
             id: crate::workers::WorkerId(1),
             name: "atlas".into(),
@@ -18050,6 +18050,7 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: None,
         }
     }

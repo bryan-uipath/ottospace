@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use ottospace_agents::{Answer, Event, Input, MAX_DETAIL, MAX_TEXT, Process, Ticket, Untrusted};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Question};
+use ottospace_core::limits::Window;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_core::workers::{Job as Kept, JobState, WorkerId};
@@ -52,6 +53,7 @@ impl Process for Remote {
                 self.to(ToWorker::Send { job, op: self.op.fetch_add(1, Ordering::Relaxed), text })
             }
             Input::Interrupt => self.to(ToWorker::Interrupt { job }),
+            Input::ReadLimits => self.to(ToWorker::ReadLimits { job }),
             Input::Answer { ticket, answer } => {
                 let n = ticket.relayed_id().ok_or_else(|| io::Error::other("not a worker's request"))?;
                 self.ask(Asked::Answer(n, reply_of(answer)))
@@ -145,6 +147,8 @@ impl Default for Jobs {
 /// The worker's job lists in a row that may lack a job it ran before this Mac asks it again: the
 /// first after a connection may come before what it replays.
 const MISSES: u8 = 2;
+/// The most usage windows taken of a worker's reading.
+const MAX_WINDOWS: usize = 4;
 
 /// Its record's state now; a change is the task's to keep.
 fn set(j: &mut Job, state: JobState, changes: &mut Vec<(TaskId, Option<Kept>)>) {
@@ -280,7 +284,8 @@ impl Jobs {
         let mut out = Vec::new();
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
-        let older = self.versions.get(&worker).is_none_or(|v| *v < msg::TELLS);
+        let version = self.versions.get(&worker).copied().unwrap_or(0);
+        let older = version < msg::TELLS;
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -316,6 +321,10 @@ impl Jobs {
                 }
             }
             for msg in j.queued.drain(..) {
+                // An older worker would end the session at it.
+                if matches!(msg, ToWorker::ReadLimits { .. }) && version < msg::LIMITS {
+                    continue;
+                }
                 if matches!(msg, ToWorker::Send { .. }) {
                     j.kept.push(msg.clone());
                 }
@@ -350,9 +359,11 @@ impl Jobs {
         use msg::ToMain as M;
         let job = match &msg {
             M::Accepted { job } | M::Rejected { job, .. } | M::Ev { job, .. } | M::Exited { job, .. } => job.clone(),
-            M::Pending { job, .. } | M::Snapshot { job, .. } | M::Gap { job, .. } | M::Survivors { job, .. } => {
-                job.clone()
-            }
+            M::Pending { job, .. }
+            | M::Snapshot { job, .. }
+            | M::Gap { job, .. }
+            | M::Survivors { job, .. }
+            | M::Limits { job, .. } => job.clone(),
             M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
@@ -394,6 +405,11 @@ impl Jobs {
             M::Survivors { pids, .. } => {
                 let text = format!("{} of its processes outlived it on the worker.", pids.len());
                 say(j, Event::Note { text: note(&text) });
+            }
+            M::Limits { windows, whole, .. } => {
+                let window = |w: msg::Window| Window::new(w.mins, w.used.into(), w.resets);
+                let windows = windows.into_iter().take(MAX_WINDOWS).filter_map(window).collect();
+                say(j, Event::Windows { windows, whole });
             }
             M::Exited { code, signal, .. } => {
                 j.answered = true;
@@ -721,6 +737,35 @@ mod tests {
             assert_eq!(remote.events.try_iter().count(), usize::from(sent), "said");
             jobs.hello(WorkerId(1), 1, msg::TELLS);
             assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
+        }
+    }
+
+    #[test]
+    fn a_limits_read_goes_to_a_worker_that_knows_it_and_its_answer_to_the_conversation() {
+        for (version, sent) in [(msg::LIMITS - 1, 0), (msg::LIMITS, 1)] {
+            let mut jobs = Jobs::default();
+            let job = JobId("a".into());
+            let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Running));
+            jobs.hello(WorkerId(1), 1, version);
+            on_disk(&mut jobs);
+            remote.send(Input::ReadLimits).unwrap();
+            jobs.take_asked();
+            let out = jobs.outgoing(WorkerId(1), true);
+            assert_eq!(
+                out.iter().filter(|m| **m == ToWorker::ReadLimits { job: job.clone() }).count(),
+                sent,
+                "{out:?}"
+            );
+            assert_eq!(jobs.outgoing(WorkerId(1), true), [], "not said again");
+            let windows = vec![
+                msg::Window { mins: 300, used: 255, resets: Some(9) },
+                msg::Window { mins: 0, used: 1, resets: None },
+            ];
+            let said = ToMain::Limits { job, windows, whole: true };
+            assert_eq!(jobs.heard(WorkerId(2), said.clone()), [], "another worker's");
+            assert_eq!(jobs.heard(WorkerId(1), said), [], "no event of the job's: no ack");
+            let windows = vec![Window { mins: 300, used: 100, resets: Some(9) }];
+            assert_eq!(remote.events.try_iter().collect::<Vec<_>>(), [Event::Windows { windows, whole: true }]);
         }
     }
 

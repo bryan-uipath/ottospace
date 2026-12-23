@@ -79,6 +79,12 @@ fn claude() -> i32 {
             replay(&format!("turn{turn}-denied.jsonl"));
         } else if line.contains(r#""subtype":"interrupt""#) {
             replay("turn2-interrupted.jsonl");
+        } else if line.contains(r#""subtype":"get_usage""#) && exists("usage.jsonl") {
+            // Its answer names the request: `{ID}`.
+            let id = line.split(r#""request_id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("");
+            let fixture = std::path::Path::new(&var("FAKE_FIXTURES")).join("usage.jsonl");
+            print!("{}", std::fs::read_to_string(fixture).unwrap().replace("{ID}", id));
+            std::io::stdout().flush().unwrap();
         }
     });
     eprintln!("fake claude: stdin closed");

@@ -116,6 +116,8 @@ struct Conn {
     link: u64,
     session: Session,
     stream: TcpStream,
+    /// It asked for usage limits: it knows `ToMain::Limits`.
+    limits: bool,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -505,7 +507,7 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) = self.conns.insert(main, Conn { link, session, stream }) {
+                if let Some(old) = self.conns.insert(main, Conn { link, session, stream, limits: false }) {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
                 self.connected(main);
@@ -636,6 +638,12 @@ impl Worker<'_> {
                 }
             }
             ToWorker::Answer(answer) => self.answer(main, answer),
+            ToWorker::ReadLimits { job } => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.limits = true;
+                }
+                self.input(main, &job, Input::ReadLimits);
+            }
             ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
             ToWorker::Stop { job } => {
                 self.stop(main, &job);
@@ -917,6 +925,11 @@ impl Worker<'_> {
         match convert::carry(event) {
             Carried::Ev(ev) => self.emit(main, &job, ev),
             Carried::Dropped => {}
+            Carried::Limits { windows, whole } => {
+                if self.conns.get(&main).is_some_and(|conn| conn.limits) {
+                    self.send(main, &ToMain::Limits { job, windows, whole });
+                }
+            }
             Carried::Ask { ticket, tool, station, label, detail, questions } => {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }

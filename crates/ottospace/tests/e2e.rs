@@ -34117,13 +34117,18 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
+        Self::with(name, fixtures, json!({"workers": true}))
+    }
+
+    fn with(name: &str, fixtures: &[(&str, Vec<String>)], features: Value) -> Self {
         use std::process::Stdio;
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // This Mac's `app` too: Run here runs there, never in the home folder.
         let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
         fake_repo(&app);
         let app = app.canonicalize().unwrap();
-        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
+        let settings =
+            json!({"features": features, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
         // A saved agent, and two skills: a page, and one with more files.
         let skills = home.join("made-up/.claude/skills");
@@ -34322,6 +34327,25 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// A worker's conversation says its own account's usage limits in the status bar, the machine's name
+/// first, read over the link with no turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_conversation_shows_its_usage_limits_by_its_machines_name() {
+    let usage = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "{ID}", "response": {
+        "rate_limits_available": true, "rate_limits": {"five_hour": {"utilization": 43}, "seven_day": {"utilization": 5}}}}});
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let fixtures = [("turn1.jsonl", turn), ("usage.jsonl", vec![usage.to_string()])];
+    let rig = Rig::with("machines-limits", &fixtures, json!({"workers": true, "usage_limits": true}));
+    let task = rig.file("s a y space h i space % a t l a s space > a p p");
+    assert!(task["machine"].is_u64(), "{task}");
+    let limits = rig.otto().wait_for("its limits", |o| {
+        Some(o.drawn()["status_bar"]["limits"].clone()).filter(|l| l["text"] == "5h 43% · wk 5%")
+    });
+    assert_eq!((&limits["machine"], &limits["bars"]), (&json!("atlas"), &json!(true)), "{limits}");
+    assert_eq!(rig.stdin().matches("get_usage").count(), 1, "once, not each tick");
 }
 
 /// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker

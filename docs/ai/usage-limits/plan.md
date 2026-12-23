@@ -29,10 +29,18 @@ the last 15 seconds. How much is used is in the state in a test run only.
 `get_usage` is in no public doc: if it goes, the turns' readings stay. Codex's windows go by
 `windowDurationMins`: this account's week comes alone, as `primary`.
 
+## Remote workers
+
+- The machine's name before the bars; a narrow bar leaves it to the hover.
+- `ReadLimits` goes to a worker of version 3 or later (`msg::LIMITS`), its link up. An older one ends
+  the session at a message it does not know: it is not asked, and the hover says to update it.
+- The worker says `Limits` only to a main that asked on that connection: it is not told a main's
+  version, and an older one would end the session. Never in the job's ring, so never replayed.
+- Probed on a Janus VM signed in to Claude there (2.1.355): `get_usage` answers with both windows.
+
 ## Slices
 
 1. Built, behind `usage_limits`: Claude Code and Codex conversations drawn natively.
-2. Remote workers: the worker carries `Windows` (it drops it today) and takes `ReadLimits`; the
-   machine's name before the bars.
+2. Built: remote workers, below.
 3. The account's name in the hover, where known; readings shared between tasks of one known account.
 4. Terminals: Codex's from its session file; Claude Code's has no source ottospace reads.
