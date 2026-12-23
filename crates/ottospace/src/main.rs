@@ -11651,6 +11651,8 @@ Open the conversation (⌘⇧R)"
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            // Its conversation's usage limits.
+            .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
             .child(
                 div()
@@ -11682,7 +11684,6 @@ Open the conversation (⌘⇧R)"
                     .children(clip.map(|clip| div().flex_none().text_color(rgb(theme::PRIMARY)).child(clip))),
             )
             // The Mac's load, what's next, and who's working.
-            .children(segments.limits)
             .children(segments.usage)
             .children(segments.meeting)
             .children(segments.pages)

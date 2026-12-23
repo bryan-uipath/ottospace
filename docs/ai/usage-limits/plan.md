@@ -5,6 +5,7 @@ ahead of its time. Mockup: `mockup.html` (style A, side by side: chosen by the o
 
 ## Decided (the owner, 2026-12-23)
 
+- At the bar's left, after the mode and the folder.
 - Side by side, always visible while a conversation is focused, read periodically.
 - A remote worker's limits carry its machine's name.
 

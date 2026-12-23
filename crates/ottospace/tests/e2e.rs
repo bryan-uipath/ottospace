@@ -24105,7 +24105,9 @@ fn the_status_bar_shows_the_shown_conversations_usage_limits() {
     let shown = otto.wait_for("the limits", |o| Some(bar(o)).filter(|b| b["limits"]["text"] == "5h 38% · wk 71%"));
     assert_eq!((&shown["limits"]["bars"], &shown["limits"]["stale"]), (&json!(true), &json!(false)), "{shown}");
     let (limits, load) = (rect(&shown["limits"]["rect"]), rect(&shown["usage"]["rect"]));
-    assert!(limits[0] + limits[2] <= load[0], "left of the Mac's load: {shown}");
+    let mode = rect(&shown["resting"]);
+    let (before, after) = (limits[0] - (mode[0] + mode[2]), load[0] - (limits[0] + limits[2]));
+    assert!(before >= 0. && before < after, "at the bar's left, after the mode: {shown}");
     let asked = std::fs::read_to_string(record.join("stdin")).unwrap_or_default().matches("get_usage").count();
     assert_eq!(asked, 1, "once, not each tick");
     otto.call(json!({"cmd": "window_width", "width": 340}));
