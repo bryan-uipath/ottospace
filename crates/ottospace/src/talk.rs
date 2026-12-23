@@ -486,6 +486,10 @@ impl Workspace {
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
             }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())
@@ -1385,7 +1389,7 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
+        // The page draws it (`chat_page_heads`), or its cover while it loads (`chat_cover`).
         let header = match self.chat_page_heads(&talk.task) {
             true => None,
             false => Some(self.talk_header(&talk.task, cx)?),
@@ -1440,9 +1444,8 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
-            // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)))
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
@@ -1460,7 +1463,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {

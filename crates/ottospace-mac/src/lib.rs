@@ -15,6 +15,7 @@ pub mod icon;
 pub mod image;
 pub mod input;
 pub mod live_layer;
+pub mod motion_layer;
 pub mod locale;
 pub mod magnify;
 pub mod meeting;

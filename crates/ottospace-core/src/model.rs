@@ -73,9 +73,9 @@ pub enum Kind {
     /// A checkout's change from its base, as a list (`review`): its rows are the model's
     /// `reviews`, by pane.
     Review { root: String },
-    /// A web page (`web_panes`), drawn by Chromium in a build with the shell's `web`
-    /// feature. Never made from an action's kind: only the user's ⌘-click on a link. Its URL is
-    /// never in the state (it may carry a token): `{"type":"web"}`.
+    /// A web page (`web_panes`), drawn by Chromium. Never made from an action's kind: only the
+    /// user's ⌘-click on a link. Its URL is never in the state (it may carry a token):
+    /// `{"type":"web"}`.
     Web {
         #[serde(skip_serializing)]
         url: String,
@@ -432,6 +432,8 @@ struct KeptDraft {
 pub(crate) struct Picked {
     pub(crate) project: Option<String>,
     pub(crate) repo: Option<String>,
+    /// The paired worker it runs on: `None`, this Mac.
+    pub(crate) machine: Option<String>,
     pub(crate) agent: Option<String>,
     /// The effort's picker's level: `None`, the agent's own.
     pub(crate) effort: Option<String>,
@@ -439,6 +441,8 @@ pub(crate) struct Picked {
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
     pub(crate) when: crate::later::Clock,
+    /// A client made one of them: none goes to a worker so (`box_refused`).
+    pub(crate) theirs: bool,
 }
 
 /// A folder the user took from a path's dropdown.
@@ -468,11 +472,21 @@ pub const PICKS: usize = 4;
 
 /// What a line in the new-task box may hold, shown under it while the box is open.
 pub const TAG_HINT: &str = "#project · >repo · @agent · /path · $skill · ^open · p1–p9";
+/// With a worker paired.
+const TAG_HINT_MACHINE: &str = "#project · >repo · @agent · %machine · /path · $skill · ^open · p1–p9";
 
 /// The same, as the shell draws it: each key's cap and its word. A one-character key is a mark
 /// a click types (`ComposeTag`).
-pub const TAG_KEYS: [(&str, &str); 7] =
-    [("#", "project"), (">", "repo"), ("@", "agent"), ("/", "path"), ("$", "skill"), ("^", "open"), ("p1", "priority")];
+pub const TAG_KEYS: [(&str, &str); 8] = [
+    ("#", "project"),
+    (">", "repo"),
+    ("@", "agent"),
+    ("%", "machine"),
+    ("/", "path"),
+    ("$", "skill"),
+    ("^", "open"),
+    ("p1", "priority"),
+];
 
 /// The new-task line's one-click picks: repository names (WHERE) and agent names (WHO).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1612,6 +1626,11 @@ pub enum Action {
         power: crate::awake::Power,
         battery: Option<u8>,
     },
+    /// The shown conversation's usage limits are due a read (`Model::limits_wanted`), and the
+    /// window is in front (`usage_limits` flag): the shell's alone.
+    LimitsAsk {
+        now: u64,
+    },
     /// The user paired a worker (`workers` flag): it joins the list, its link up.
     WorkerPaired {
         worker: crate::workers::Worker,
@@ -1787,7 +1806,7 @@ pub enum Action {
     /// "?" under the box, or ⌘/ while its line has the keyboard: the sheet of the tags a line
     /// may hold shows, or goes.
     ComposeSheet,
-    /// A click on a picker in the box's edge (`#`, `>`, `@`): its list opens, or closes if open.
+    /// A click on a picker in the box's edge (`#`, `>`, `%`, `@`): its list opens, or closes if open.
     /// `None` closes any.
     ComposePicker {
         mark: Option<char>,
@@ -2348,7 +2367,7 @@ pub enum Action {
     },
     /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
-    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    /// The shell's answer to a client's `open_file` of an `.html` file, while Chromium runs.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
@@ -3157,6 +3176,8 @@ pub enum Action {
         displays: Vec<displays::Display>,
         main: Option<String>,
     },
+    /// The side rail: the pointer near it, its pin, a drop (`side_rail`).
+    SideRail(side_rail::Act),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -3346,7 +3367,7 @@ pub enum Action {
         scope: crate::skills::Scope,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
-    /// shell's answer to their ▤, in a build that draws pages).
+    /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
         page: web::Page,
     },
@@ -4443,6 +4464,7 @@ impl Action {
             | Action::CurtainAnswer { .. }
             | Action::CurtainFrontLost
             | Action::SetPower { .. }
+            | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -4504,6 +4526,7 @@ impl Action {
             | Action::FillDisplay
             | Action::FillEnded
             | Action::SetDisplays { .. }
+            | Action::SideRail(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
@@ -4762,7 +4785,9 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::SideRail(_) => Some(Feature::SideRail),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
@@ -5853,6 +5878,10 @@ pub enum Effect {
         path: String,
         sets: Vec<(crate::front::Field, Option<String>)>,
     },
+    /// Diff view `pane`'s change read again, its line at the top kept there (`gw`).
+    DiffAgain {
+        pane: PaneId,
+    },
     /// Read the file viewer `pane` shows (its `Kind::File`), and watch it: `ViewerRead` with what
     /// was found, again when it changes. Its last file is no longer watched.
     ViewFile {
@@ -6058,6 +6087,10 @@ pub enum Effect {
         path: String,
         axis: Axis,
         new_tab: bool,
+    },
+    /// Move ottospace's main window: it swaps displays with the side rail.
+    MoveMain {
+        to: crate::ax::Frame,
     },
     /// Move and size each desktop window, never raising it.
     MoveWindows {
@@ -6326,6 +6359,10 @@ pub enum Effect {
         task: Subject,
         model: String,
     },
+    /// Ask its agent for its account's usage limits, with no turn: answered by `Event::Windows`.
+    AgentReadLimits {
+        task: Subject,
+    },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
     OpenEditor {
@@ -6419,6 +6456,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod side_rail;
 mod space_history;
 pub mod spaces;
 pub mod stacks;
@@ -6514,6 +6552,9 @@ pub struct Model {
     /// The displays, in screen order (`displays`). Not in the state: uids name hardware.
     #[serde(skip)]
     pub(crate) displays: Vec<displays::Display>,
+    /// The rail on a display ottospace is not on (`side_rail`). Not in the state: a uid is in it.
+    #[serde(skip)]
+    pub(crate) side_rail: side_rail::SideRail,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -7146,6 +7187,8 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// The conversation whose usage limits were on show at the last `LimitsAsk`.
+    pub(crate) limits_seen: Option<Subject>,
     /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
     pub curtain: Option<crate::curtain::Curtain>,
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
@@ -7203,6 +7246,11 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
+    /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
+    #[serde(skip)]
+    pub(crate) ignore_whitespace: bool,
+    #[serde(skip)]
+    pub(crate) whitespace_turned: Option<bool>,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7342,6 +7390,7 @@ impl Default for Model {
             fill_display: false,
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
+            side_rail: side_rail::SideRail::default(),
             ask_bar: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
@@ -7558,6 +7607,7 @@ impl Default for Model {
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
             awake: crate::awake::Awake::default(),
+            limits_seen: None,
             curtain: None,
             curtain_noted: false,
             skills: crate::skills::Skills::default(),
@@ -7580,6 +7630,8 @@ impl Default for Model {
             buffers: Default::default(),
             vim: false,
             relative_numbers: false,
+            ignore_whitespace: false,
+            whitespace_turned: None,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -8043,6 +8095,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
             }
@@ -8489,11 +8542,17 @@ impl Model {
             {
                 None
             }
+            Action::CityCamera { at, step: city::CameraStep::Ask { caller, .. } }
+                if origin == Origin::Socket && self.may_guide(*at, *caller) =>
+            {
+                None
+            }
             Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+            Action::SideRail(act) => self.side_rail_refusal(*act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
             Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -9417,7 +9476,12 @@ impl Model {
         if let Some(inspector) = self.inspector.as_mut().filter(|_| self.live.is_some()) {
             inspector.filtering = false;
         }
+        let shown = self.layout.as_ref().map(Node::leaves);
         self.settle_inspector_pane(&mut effects);
+        // Its pane closed over a slot's, now on show: once more (seed 1510).
+        if self.layout.as_ref().map(Node::leaves) != shown {
+            self.settle_slots(&mut effects);
+        }
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
@@ -10233,6 +10297,11 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
+                // The machine named cannot take it: said, the line kept. Never run here instead.
+                if let Some(why) = self.box_refused() {
+                    self.compose_note = Some(why);
+                    return;
+                }
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10297,7 +10366,7 @@ impl Model {
             Action::ComposeAttach { .. } | Action::ComposeRef { .. } | Action::ComposePick { .. }
                 if !self.composing() => {}
             Action::ComposeTag { .. } if !self.composing() => {}
-            Action::ComposeTag { mark } if TAG_KEYS.iter().any(|(key, _)| key.chars().eq([mark])) => {
+            Action::ComposeTag { mark } if self.tag_keys().any(|(key, _)| key.chars().eq([mark])) => {
                 // A mark typed: its dropdown, not a picker's list.
                 self.compose_picker = None;
                 // In place of the selection, spaced from the words either side: `fix|bug` becomes
@@ -11917,6 +11986,7 @@ impl Model {
             Action::FillDisplay => self.fill_window(effects),
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
+            Action::SideRail(act) => self.side_rail_act(act, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
@@ -12021,6 +12091,10 @@ impl Model {
                 self.awake.battery = battery;
             }
             Action::SetPower { .. } => {}
+            Action::LimitsAsk { now } if !self.by_user => {
+                effects.extend(self.limits_ask(now).map(|task| Effect::AgentReadLimits { task }));
+            }
+            Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
             | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
@@ -13093,11 +13167,19 @@ impl Model {
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
     fn with_picks(&self, draft: &mut Draft) {
-        let Picked { project, repo, agent, effort, .. } = &self.compose_picked;
+        let Picked { project, repo, machine, agent, effort, .. } = &self.compose_picked;
         draft.project = draft.project.take().or_else(|| project.clone());
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
+        // A routine's or an agent's file is written here.
+        let here = self.compose_routine || self.compose_agent.is_some();
+        draft.machine = draft.machine.take().or_else(|| machine.clone()).filter(|_| !here);
+        // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
+        let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
+        if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+        }
     }
 
     /// What `line` would file, given what was read for it. `captures`: the line is the box's
@@ -13173,7 +13255,8 @@ impl Model {
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
         // are centred too.
-        self.compose_host() == Some(Host::Drawer) && !self.pen_marking()
+        // Nor beside the side rail, on the other display.
+        self.compose_host() == Some(Host::Drawer) && !self.pen_marking() && !self.side_rail_box()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -13195,6 +13278,7 @@ impl Model {
         self.compose_routine = false;
         self.compose_agent = None;
         self.compose_comments.clear();
+        self.side_rail.boxed = false;
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -13205,12 +13289,16 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
+        let taken = self.taken_named()?;
+        (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
+    }
+
+    /// The folder taken, while the line names it, whichever repository a `./` one is in.
+    fn taken_named(&self) -> Option<&Taken> {
         let (taken, line) = (self.compose_folder.as_ref()?, self.compose_line()?);
         let folder = taken.typed.as_str();
         let bare = folder.strip_suffix('/').unwrap_or(folder);
-        let named = compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare);
-        let same = !compose::relative(folder) || self.compose_repo() == taken.repo;
-        (named && same).then_some(taken)
+        compose::path_words(line).into_iter().flatten().any(|path| path == folder || path == bare).then_some(taken)
     }
 
     /// What the shell's listing for `folder` in `line` is good for: the folder, and the
@@ -13383,7 +13471,11 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+            return;
+        }
+        // Only the user sends work to another machine, and says which folder, agent and effort it has there.
+        if !self.by_user && (mark == '%' || self.box_sends()) {
             return;
         }
         // Only a name its picker lists.
@@ -13392,13 +13484,14 @@ impl Model {
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
         }
-        self.compose_picker = None;
+        (self.compose_picker, self.compose_note) = (None, None);
         // The clock's choice is no tag: nothing in the line changes.
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
             self.compose_picked.when = clock.unwrap_or_default();
             return;
         }
+        self.compose_picked.theirs |= !self.by_user;
         // The default agent is no choice: none is kept for it.
         let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
         // The quick note keeps its project as its own (its pill's × too).
@@ -13417,6 +13510,22 @@ impl Model {
                 }
             }
             ('!', _) => self.compose_picked.effort = name,
+            ('%', _) => {
+                // What a client picked is not sent there: chosen again.
+                if name.is_some() && std::mem::take(&mut self.compose_picked.theirs) {
+                    let picked = &mut self.compose_picked;
+                    (picked.repo, picked.agent, picked.effort) = (None, None, None);
+                }
+                // A folder picked for the machine before, not on this one: chosen again.
+                let has = |repo: &String| match name.as_deref().and_then(|name| self.worker_named(name)) {
+                    Some(worker) => worker.shares(self.alias_there(worker, repo)),
+                    None => self.repo_named(repo).is_some(),
+                };
+                if !self.compose_picked.repo.as_ref().is_none_or(has) {
+                    self.compose_picked.repo = None;
+                }
+                self.compose_picked.machine = name;
+            }
             _ => self.compose_picked.agent = name,
         }
         // The choice is the picker's: a tag of its mark typed in the line goes, or it would win.
@@ -13435,7 +13544,9 @@ impl Model {
         let (line, mut text, mut at) = (field.text(), String::new(), 0);
         let tag = |word: &str| {
             let word = word.trim_end_matches(compose::clause_end);
-            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest))
+            // A `%PATH%` that names no worker is the user's text.
+            let named = |rest: &str| mark != '%' || self.worker_named(rest).is_some();
+            word.strip_prefix(mark).is_some_and(|rest| compose::taggable(mark, rest) && named(rest))
         };
         // An effort is in the agent's tag: `@claude@high` keeps `@claude`.
         let level = |word: &str| {
@@ -13480,6 +13591,10 @@ impl Model {
         // The quick note box's ↵ files it: nothing starts.
         let starts = self.quick.is_none()
             && agents::launch(Some(&agent), default, &self.models, &self.saved_agents, String::new()).is_some();
+        // On a worker: the folder it shares, by name.
+        if draft.machine.is_some() {
+            return Some(Plan { agent, starts, dir: draft.repo, branch: None });
+        }
         if let Some(folder) = self.compose_folder() {
             return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
         }
@@ -13563,10 +13678,17 @@ impl Model {
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
+    /// The tags the box's line may hold: `%machine` once a worker is paired.
+    pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let machines = self.box_machines();
+        TAG_KEYS.into_iter().filter(move |(key, _)| *key != "%" || machines)
+    }
+
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
     /// dropdown teaches the rest.
     pub fn compose_hint(&self) -> Option<&'static str> {
-        self.compose_line().filter(|_| self.compose_sheet).map(|_| TAG_HINT)
+        let hint = if self.box_machines() { TAG_HINT_MACHINE } else { TAG_HINT };
+        self.compose_line().filter(|_| self.compose_sheet).map(|_| hint)
     }
 
     /// The folder the shell lists next, as typed (`~/`, `./src/`): that of the path at the
@@ -13598,6 +13720,10 @@ impl Model {
         }
         let before = &field.text()[..field.cursor()];
         let (mark, typed) = compose::completing(before)?;
+        // With no worker paired a `%` is the user's text.
+        if mark == '%' && !self.box_machines() {
+            return None;
+        }
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
@@ -13618,6 +13744,11 @@ impl Model {
                 projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
                 let detail = |n: usize| format!("{n} task{}", if n == 1 { "" } else { "s" });
                 projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
+            }
+            '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
+            // On a worker: the folders it shares.
+            '>' if let Some(worker) = self.compose_draft().as_ref().and_then(|draft| self.box_machine(draft)) => {
+                worker.aliases.iter().map(|alias| of("repo", alias, format!("on {}", worker.name))).collect()
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
@@ -13895,7 +14026,10 @@ impl Model {
         // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
         // its routing checked: a worktree's `>name` is its repository's (`machine_for`).
         let alias = match machine {
-            Some(_) => draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name).to_string()),
+            Some(id) => {
+                let worker = self.workers.iter().find(|w| w.id == id);
+                worker.zip(draft.repo.as_deref()).map(|(w, name)| self.alias_there(w, name).to_string())
+            }
             None => draft.repo.clone().filter(|_| path.is_none()),
         };
         self.tasks.set_alias(id, alias);
@@ -14731,13 +14865,18 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        self.joins().filter(|_| !(self.compose_worktree && self.compose_where().is_some()))
+        // A worker's task gets its own: this workspace's folder is not where it runs.
+        self.joins().filter(|_| !self.box_sends() && !(self.compose_worktree && self.compose_where().is_some()))
     }
 
     /// The box's choice of where its task goes, as its toggle names it: a new worktree or this
     /// checkout; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
+        // On a worker it runs in the folder shared there.
+        if self.box_sends() {
+            return None;
+        }
         if let Some(choice) = self.compose_worktree() {
             return Some(if choice.new { "new worktree" } else { "this checkout" });
         }
@@ -16281,6 +16420,7 @@ impl Model {
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
+            self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16317,6 +16457,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
+        self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -17665,6 +17806,7 @@ mod tests {
         Action::FillDisplay,
         Action::FillEnded,
         Action::SetDisplays { .. },
+        Action::SideRail(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
@@ -17721,6 +17863,7 @@ mod tests {
         Action::CurtainAnswer { .. },
         Action::CurtainFrontLost,
         Action::SetPower { .. },
+        Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
         Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
@@ -18384,6 +18527,7 @@ mod tests {
             Action::FillDisplay,
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
+            Action::SideRail(side_rail::Act::Pin),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
@@ -18438,13 +18582,16 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
                     cpu: 1,
+                    cores: Vec::new(),
                     memory: 1,
+                    ram: None,
                     disk: None,
                     on_battery: false,
                     jobs: 0,
@@ -19336,6 +19483,7 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
@@ -19413,6 +19561,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }
@@ -24832,7 +24981,7 @@ mod tests {
         assert_eq!((m.compose_hint(), m.keys), (None, true));
         m.update(Action::CloseKeys);
         // Each key of the hint is in its text.
-        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT.contains(&format!("{key}{word}")) || *key == "p1"));
+        assert!(TAG_KEYS.iter().all(|(key, word)| TAG_HINT_MACHINE.contains(&format!("{key}{word}")) || *key == "p1"));
         // A row to take: ↵ takes it, and the line says so.
         keys(&mut m, "fix zoom >");
         assert_eq!(m.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
@@ -29932,6 +30081,7 @@ mod tests {
                     Action::TalkDrill { .. } | Action::TalkBack | Action::TalkFaces { .. } => Some(chat::DRILL_USERS),
                     Action::FillDisplay => Some(crate::fill::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
+                    Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
@@ -30009,6 +30159,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
                     }

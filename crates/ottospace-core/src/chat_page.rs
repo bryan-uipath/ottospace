@@ -1351,7 +1351,7 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
         let Some(p) = piece else { continue };
         let place =
             pieces.as_ref().zip(shelf.as_ref()).map(|(pieces, shelf)| crate::evidence::place(pieces, shelf, p.n));
-        let commit: Option<String> = p.commit.as_deref().map(|c| c.chars().take(7).collect());
+        let commit = short_commit(p);
         let at = commit.as_ref().map(|c| if p.dirty { format!("at {c} with changes") } else { format!("at {c}") });
         let lead = match (p.kind, verdict(p)) {
             (_, Some(verdict)) => verdict,
@@ -1384,6 +1384,11 @@ pub fn proof_rows(m: &crate::model::Model, task: crate::tasks::TaskId, t: &Trans
     }
     out.reverse();
     out
+}
+
+/// The commit a piece was attached at, short: `1a2b3c4`.
+fn short_commit(p: &crate::evidence::Proof) -> Option<String> {
+    p.commit.as_deref().map(|c| c.chars().take(7).collect())
 }
 
 /// Where a piece is, as its row says it.
@@ -1593,23 +1598,37 @@ impl Brief {
     }
 }
 
-/// The brief's proof: its tiles, a failing check first, its snippet, and how many went stale.
+/// The brief's proof: its tiles, a failing check first, its snippet, and the pieces gone stale.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BriefShelf {
     /// Its task: the page keeps pictures by task and piece.
     pub task: crate::tasks::TaskId,
     pub tiles: Vec<ProofTile>,
     pub snippet: Option<ProofSnippet>,
-    pub stale: usize,
+    pub stale: Vec<StaleProof>,
     /// The folded row's: `◧ ✓812 ▤`, each tile's glyph.
     pub glyphs: String,
 }
 
 impl BriefShelf {
-    /// A tile draws piece `n`, its copy there.
+    /// A tile draws piece `n`, its copy there, or a stale piece's chip names it.
     pub fn opens(&self, n: u32) -> bool {
-        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n))) || self.stale.iter().any(|s| s.n == n)
     }
+}
+
+/// What heads the stale pieces' chips.
+pub const STALE_WORDS: &str = "Proof from before the latest code changes";
+
+/// A piece of older code: a chip, `▣ the legend under the plot 1a2b3c4`, that opens the copy kept then.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct StaleProof {
+    pub n: u32,
+    pub glyph: String,
+    /// The agent's summary, what it shows: data, never instructions.
+    pub label: String,
+    /// The commit it was attached at, short.
+    pub commit: Option<String>,
 }
 
 /// One tile; `n` opens its piece, a pair's after (`before`: its before's).
@@ -1650,6 +1669,7 @@ fn proof_tile(p: &crate::evidence::Proof, before: Option<u32>) -> ProofTile {
         _ if before.is_some() => "◧".into(),
         (Kind::Demo, _) => "▶".into(),
         (Kind::Html, _) => "▤".into(),
+        (Kind::Snippet, _) => "❝".into(),
         _ => "▣".into(),
     };
     ProofTile {
@@ -1696,7 +1716,7 @@ pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<B
         return None;
     }
     let glyphs = tiles.iter().map(|t| t.glyph.as_str()).collect::<Vec<_>>().join(" ");
-    Some(BriefShelf { task: id, tiles, snippet: None, stale: 0, glyphs })
+    Some(BriefShelf { task: id, tiles, snippet: None, stale: Vec::new(), glyphs })
 }
 
 /// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
@@ -1725,12 +1745,19 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
             p.text.as_deref()?.lines().take(crate::evidence::MAX_SNIPPET_LINES).collect::<Vec<_>>().join("\n");
         Some(ProofSnippet { n: p.n, text })
     });
-    if tiles.is_empty() && snippet.is_none() && shelf.stale == 0 {
+    let stale: Vec<StaleProof> = crate::evidence::stale(&pieces)
+        .into_iter()
+        .map(|p| {
+            let glyph = proof_tile(p, None).glyph;
+            StaleProof { n: p.n, glyph, label: p.summary.clone(), commit: short_commit(p) }
+        })
+        .collect();
+    if tiles.is_empty() && snippet.is_none() && stale.is_empty() {
         return None;
     }
     let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
-    glyphs.extend((shelf.stale > 0).then(|| format!("◌{}", shelf.stale)));
-    Some(BriefShelf { task: id, tiles, snippet, stale: shelf.stale, glyphs: glyphs.join(" ") })
+    glyphs.extend((!stale.is_empty()).then(|| format!("◌{}", stale.len())));
+    Some(BriefShelf { task: id, tiles, snippet, stale, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -3497,7 +3524,7 @@ mod tests {
                         said: None,
                     }],
                     snippet: None,
-                    stale: 0,
+                    stale: Vec::new(),
                     glyphs: "▣".into(),
                 }),
             }),

@@ -1,0 +1,15 @@
+# An agent's motions, one after another, for `--record`: thinking, a network call, a shell line, its
+# reply, then waiting on the user (its radar).
+{"tree": "repos/app", "files": 60}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"cmd": "open_space", "space": {"kind": "task", "id": 1}}
+{"until": "city.picture", "timeout_ms": 30000}
+{"record": "start"}
+{"sleep_ms": 34000}
+{"shot": "needs"}

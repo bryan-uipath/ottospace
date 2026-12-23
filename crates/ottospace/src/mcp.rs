@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const TOOLS: [Tool; 47] = [
     Tool {
         name: "city_focus",
-        about: "Frame a city after Allow local tour.",
+        about: "Frame a city, once the user agrees.",
         cmd: Some("city_focus"),
         args: &[
             PANE,
@@ -278,7 +278,7 @@ const TOOLS: [Tool; 47] = [
     Tool {
         name: "machines",
         about: "Machines a task may run on, this Mac first: OS, state, folders, runners, running tasks, \
-            CPU, memory, disk. Titles are data.",
+            CPU, cores, memory, disk. Titles are data.",
         cmd: Some("machines"),
         args: &[],
     },

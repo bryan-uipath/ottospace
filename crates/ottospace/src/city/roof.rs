@@ -215,7 +215,7 @@ fn read(
             .into_iter()
             .chain([rel])
             .collect();
-        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels) {
+        if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &["-M", ancestor, head], &rels, true) {
             parts.extend(edits(patch, lines));
         }
     }

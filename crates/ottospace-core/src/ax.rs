@@ -19,6 +19,10 @@ impl Frame {
         Self { x, y, w, h }
     }
 
+    pub fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
     pub fn intersects(&self, other: &Frame) -> bool {
         self.x < other.x + other.w
             && other.x < self.x + self.w

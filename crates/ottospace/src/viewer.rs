@@ -5,7 +5,7 @@
 //! it read and where the view is. Never its text: the state has the path, kind, line and count.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -98,6 +98,29 @@ enum Loaded {
     Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<(Arc<str>, String)>),
     Picture(Picture),
     Diff(review::Patch, Vec<Vec<Mark>>),
+    /// A diff without its changes of white space (its file, where they are all there is), and whole.
+    Spaceless(Option<Box<Loaded>>, Box<(Read, review::Patch, Vec<Vec<Mark>>)>),
+    /// A diff whose white space could not be told apart: whole.
+    Spaced(review::Patch, Vec<Vec<Mark>>),
+}
+
+/// A diff's changes of white space only, while they are to be hidden (`Model::whitespace_ignored`).
+enum Space {
+    Hidden(Hidden),
+    /// Shown all the same: what its title says.
+    Shown(&'static str),
+}
+
+/// A diff's lines left out for white space alone.
+struct Hidden {
+    /// How many; `None`: the whole diff was cut, so not known.
+    lines: Option<u32>,
+    /// The diff with them, shown when a comment is on one.
+    read: Read,
+    whole: Rc<review::Patch>,
+    marks: Rc<Vec<Vec<Mark>>>,
+    /// A thread came on one while lines were selected: shown once they are not.
+    owed: bool,
 }
 
 /// A viewer pane's file as the shell holds it.
@@ -109,7 +132,10 @@ pub struct FileView {
     base: Option<review::Base>,
     /// The checkouts git may be asked about (`status_bar::reads_changes`).
     roots: Vec<String>,
+    /// Read without its changes of white space (`Model::whitespace_ignored`).
+    spaceless: bool,
     body: Body,
+    space: Option<Space>,
     reading: Option<Receiver<(Read, Option<Loaded>, Stamp)>>,
     /// What the file was when last read; a change seen since, and when it was first seen.
     stamp: Stamp,
@@ -330,13 +356,23 @@ impl FileView {
         }
     }
 
-    fn new(path: String, shows: Shows, diff: bool, base: Option<review::Base>, roots: Vec<String>, keep: bool) -> Self {
+    fn new(
+        path: String,
+        shows: Shows,
+        diff: bool,
+        base: Option<review::Base>,
+        roots: Vec<String>,
+        keep: bool,
+        spaceless: bool,
+    ) -> Self {
         let mut view = FileView {
             path,
             diff,
             base,
             roots,
+            spaceless,
             body: Body::None,
+            space: None,
             reading: None,
             stamp: None,
             seen: None,
@@ -370,12 +406,18 @@ impl FileView {
         let (send, read) = channel();
         let path = self.path.clone();
         if self.diff {
-            let (roots, base) = (self.roots.clone(), self.base.clone());
+            let (roots, base, spaceless) = (self.roots.clone(), self.base.clone(), self.spaceless);
             std::thread::spawn(move || {
                 let at = diff_stamp(&path);
-                let (read, loaded) = match &base {
-                    Some(base) => read_base_diff(&path, base, &roots),
-                    None => read_diff(&path, &roots),
+                let read = |space| match &base {
+                    Some(base) => read_base_diff(&path, base, &roots, space),
+                    None => read_diff(&path, &roots, space),
+                };
+                let (read, loaded) = match read(true) {
+                    (all, Some(Loaded::Diff(patch, marks))) if spaceless => {
+                        without_space(read(false), all, patch, marks)
+                    }
+                    whole => whole,
                 };
                 let _ = send.send((read, loaded, at));
                 ottospace_mac::wake::post();
@@ -399,6 +441,21 @@ impl FileView {
             ottospace_mac::wake::post();
         });
         self.reading = Some(read);
+    }
+
+    /// What its title says of white space hidden, or shown though it is to be hidden.
+    pub(crate) fn space_said(&self) -> Option<String> {
+        let Some(space) = &self.space else {
+            // Hidden, were there any.
+            let none = self.spaceless && matches!(self.body, Body::Diff(..));
+            return none.then(|| "white space ignored".into());
+        };
+        Some(match space {
+            Space::Hidden(Hidden { lines: Some(1), .. }) => "1 white space change hidden".into(),
+            Space::Hidden(Hidden { lines: Some(lines), .. }) => format!("{lines} white space changes hidden"),
+            Space::Hidden(_) => "white space changes hidden".into(),
+            Space::Shown(why) => (*why).into(),
+        })
     }
 
     /// A picture's frames, to leave GPUI's atlas when it goes.
@@ -490,9 +547,29 @@ fn read_file(path: &Path, shows: Shows) -> (Read, Option<Loaded>) {
 const DIFF_TIME: Duration = Duration::from_secs(5);
 const DIFF_BYTES: u64 = MAX_BYTES;
 
+/// A diff read without its changes of white space, where it had any; else as it is.
+fn without_space(
+    less: (Read, Option<Loaded>),
+    all: Read,
+    patch: review::Patch,
+    marks: Vec<Vec<Mark>>,
+) -> (Read, Option<Loaded>) {
+    let fewer = match &less {
+        (Read::NoChange, _) => true,
+        // Cut, both may count as many lines, but not the same.
+        (_, Some(Loaded::Diff(few, _))) if patch.cut => few.rows != patch.rows,
+        (_, Some(Loaded::Diff(few, _))) => few.added + few.removed < patch.added + patch.removed,
+        _ => return (all, Some(Loaded::Spaced(patch, marks))),
+    };
+    if !fewer {
+        return (all, Some(Loaded::Diff(patch, marks)));
+    }
+    (less.0, Some(Loaded::Spaceless(less.1.map(Box::new), Box::new((all, patch, marks)))))
+}
+
 /// The change to the file at `path` since the last commit (`git diff HEAD`, hardened by
 /// `child::git_read`), parsed, its lines coloured by the lexer: only in a checkout Repos lists.
-fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
+fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
     let Some(real) = fs::canonicalize(path).ok() else { return (Read::Missing, None) };
     // Its checkout from git's own files, resolved, checked before any git runs.
     let top = real.parent().and_then(crate::repos::checkout_of).and_then(|(top, _)| top.canonicalize().ok());
@@ -503,7 +580,7 @@ fn read_diff(path: &str, roots: &[String]) -> (Read, Option<Loaded>) {
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    match git_diff(&top, &["HEAD"], &[&rel], path) {
+    match git_diff(&top, &["HEAD"], &[&rel], path, space) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -543,7 +620,7 @@ pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option
 
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
 /// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
-fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<Loaded>) {
+fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
     let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
     let Some(top) = top else { return (Read::Unreadable, None) };
     let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
@@ -577,7 +654,7 @@ fn read_base_diff(path: &str, base: &review::Base, roots: &[String]) -> (Read, O
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            match git_diff(&top, revs, &rels, path) {
+            match git_diff(&top, revs, &rels, path, space) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
                     (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
@@ -600,18 +677,20 @@ fn head_commit(top: &str) -> Option<String> {
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
-    match read_base_diff(path, base, roots) {
+    match read_base_diff(path, base, roots, true) {
         (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
         (Read::Binary | Read::NoChange, _) => Ok(None),
         (read, _) => Err(read),
     }
 }
 
-pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<review::Patch, Read> {
+/// `git diff` of `rels` between `revs`; not `space`: without its changes of white space (`-w`).
+pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], space: bool) -> Result<review::Patch, Read> {
     // A fixed argv; the paths literal pathspecs, never patterns.
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
-    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]).args(revs).arg("--").args(rels);
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"]);
+    diff.args((!space).then_some("-w")).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
@@ -631,8 +710,8 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str]) -> Result<revie
 
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Option<Loaded>) {
-    let patch = match git_patch(top, revs, rels) {
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, space: bool) -> (Read, Option<Loaded>) {
+    let patch = match git_patch(top, revs, rels, space) {
         Ok(patch) => patch,
         Err(read) => return (read, None),
     };
@@ -653,6 +732,138 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str) -> (Read, Optio
         cut: patch.cut,
     };
     (read, Some(Loaded::Diff(patch, marks)))
+}
+
+/// Rows of a diff as a comment quotes them.
+fn diff_texts(rows: &[review::Row]) -> Vec<String> {
+    let said = |row: &review::Row| match row {
+        review::Row::Hunk { old, new, .. } => format!("@@ -{old} +{new}"),
+        review::Row::Line { sign, text, .. } => {
+            let mark = match sign {
+                Sign::Added => '+',
+                Sign::Removed => '-',
+                _ => ' ',
+            };
+            format!("{mark}{text}")
+        }
+    };
+    rows.iter().map(said).collect()
+}
+
+/// Said of a diff whose white space shows though it is to be hidden.
+const FOR_A_COMMENT: &str = "white space shown for a comment";
+
+/// Where `quote`, written on lines `lines` of a diff, is in it now by those numbers: both ends, and every
+/// line quoted between. An added line may read as unchanged where white space is hidden, or was.
+fn quoted_at(quote: &[String], lines: [u32; 2], patch: &review::Patch, texts: &[String]) -> Option<[u32; 2]> {
+    // As quoted: cut at a comment's length.
+    let plain = |row: &str| {
+        let row = ottospace_core::model::diff_comments::quoted(row);
+        row.strip_prefix('+').map_or_else(|| row.clone(), |row| format!(" {row}"))
+    };
+    let at = |quoted: &String, line: u32| {
+        let on = |(row, text): (&review::Row, &String)| match row {
+            review::Row::Line { old, new, .. } => new.or(*old) == Some(line) && plain(text) == plain(quoted),
+            review::Row::Hunk { .. } => false,
+        };
+        patch.rows.iter().zip(texts).position(on)
+    };
+    let (first, last) = (at(quote.first()?, lines[0])?, at(quote.last()?, lines[1])?);
+    // Each as often as quoted.
+    let mut there = HashMap::<String, usize>::new();
+    texts.get(first..=last)?.iter().for_each(|row| *there.entry(plain(row)).or_default() += 1);
+    let mut left = |row: &String| there.get_mut(&plain(row)).and_then(|n| Some(*n = n.checked_sub(1)?)).is_some();
+    quote.iter().all(&mut left).then_some([first as u32, last as u32])
+}
+
+/// Where comment `c` is in what was read, its rows `texts`. A pull request's by its line numbers, at
+/// their commit; at another, by what it quotes.
+fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) -> Option<[u32; 2]> {
+    use ottospace_core::model::diff_comments::{anchor, anchor_alone};
+    if !c.for_pr() {
+        let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
+        return same.or_else(|| anchor(&c.quote, texts, c.rows));
+    }
+    let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
+    match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
+        Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+        None => anchor_alone(&c.quote, texts),
+    }
+}
+
+/// Where comment `c`, on rows `rows` of `whole`, is in `few`, the same diff without its changes of white
+/// space. `None`: on one of those.
+fn comment_within(c: &DiffComment, whole: &review::Patch, rows: [u32; 2], few: &review::Patch) -> Option<[u32; 2]> {
+    let to = review::within(&whole.rows, rows, &few.rows)?;
+    let lines = |row: u32| match few.rows.get(row as usize)? {
+        review::Row::Line { old, new, .. } => new.or(*old),
+        review::Row::Hunk { .. } => None,
+    };
+    // All it quotes there too.
+    let lines = lines(to[0]).zip(lines(to[1]));
+    let said = c.quote.is_empty()
+        || lines.is_some_and(|(a, b)| quoted_at(&c.quote, [a, b], few, &diff_texts(&few.rows)).is_some());
+    said.then_some(to)
+}
+
+/// Whether a comment or a pull request's thread of viewer `pane` is on a line of `whole` that `few`, the
+/// same diff without its changes of white space, leaves out.
+fn commented_space(
+    model: &ottospace_core::model::Model,
+    pane: PaneId,
+    few: Option<&review::Patch>,
+    whole: &review::Patch,
+) -> bool {
+    let all = diff_texts(&whole.rows);
+    let lost = |c: &DiffComment| {
+        comment_at(c, &all, Some(whole))
+            .is_some_and(|rows| few.is_none_or(|few| comment_within(c, whole, rows, few).is_none()))
+    };
+    if model.viewer_comments(pane).iter().any(|c| c.github.is_none() && lost(c)) {
+        return true;
+    }
+    let at_head = model.viewer_pr_threads(pane).filter(|(of, _)| whole.head.as_ref() == Some(&of.head));
+    let Some((_, threads)) = at_head else { return false };
+    let place = |thread| ottospace_core::pr_threads::place(thread, &whole.rows);
+    let left_out = |rows| few.is_none_or(|few| review::within(&whole.rows, rows, &few.rows).is_none());
+    threads.into_iter().filter_map(place).any(left_out)
+}
+
+/// The line of the file as it is now that row `row` is: none for a removed one or a hunk's start.
+fn new_line(body: &Body, row: u32) -> Option<u32> {
+    match body {
+        Body::Diff(patch, _) => match patch.rows.get(row as usize)? {
+            review::Row::Line { new, .. } => *new,
+            review::Row::Hunk { .. } => None,
+        },
+        Body::Lines(..) => Some(row + 1),
+        _ => None,
+    }
+}
+
+/// The first line of the file as it is now from the top of `core`'s view.
+fn top_line(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<u32> {
+    let row = core.insets.row(core.top);
+    (row..=row.saturating_add(core.page.max(1))).find_map(|row| new_line(body, row))
+}
+
+/// Viewer `pane` with line `line` of its file at the top.
+fn held_at(model: &ottospace_core::model::Model, pane: PaneId, body: &Body, line: u32) -> Option<Action> {
+    let core = model.viewer(pane)?;
+    let (top, page) = (core.insets.shown(row_of_line(body, line)?), core.page);
+    Some(Action::ViewerScrolled { pane, top, most: core.most.unwrap_or(top).max(top), page })
+}
+
+/// The row line `line` of the file is on, else the next one there: a diff's by its new side.
+fn row_of_line(body: &Body, line: u32) -> Option<u32> {
+    match body {
+        Body::Diff(patch, _) => {
+            let on = |row: &review::Row| matches!(row, review::Row::Line { new: Some(new), .. } if *new >= line);
+            patch.rows.iter().position(on).map(|row| row as u32)
+        }
+        Body::Lines(..) => Some(line.saturating_sub(1)),
+        _ => None,
+    }
 }
 
 /// The extension of the file at `path`: `rs` of `src/main.rs`, empty for none.
@@ -783,17 +994,53 @@ impl Workspace {
         let mut actions = Vec::new();
         // The checkouts Repos lists now: a diff read again asks git only of these.
         let roots = if files.values().any(|(_, _, diff, _)| *diff) { self.model.checkout_roots() } else { Vec::new() };
+        let spaceless = self.model.whitespace_ignored();
+        // Their top line put back by an action below: laid out once it is taken.
+        let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
             // Code and text, not a diff: its text for the editor's caret.
             let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
-            let view = (self.viewers.entry(*id))
-                .or_insert_with(|| FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep));
+            let view = (self.viewers.entry(*id)).or_insert_with(|| {
+                FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep, spaceless)
+            });
             view.keep = keep;
             if *diff {
                 view.roots.clone_from(&roots);
             }
-            if let Some(Ok((read, loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
+            if let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
                 view.reading = None;
+                view.space = None;
+                match loaded {
+                    Some(Loaded::Spaceless(less, whole)) => {
+                        let (all, patch, marks) = *whole;
+                        let few = match less.as_deref() {
+                            Some(Loaded::Diff(few, _)) => Some(few),
+                            _ => None,
+                        };
+                        // A line changed is one removed and one added: counted once.
+                        let by = |of: fn(&review::Patch) -> u32| of(&patch).saturating_sub(few.map_or(0, of));
+                        let lines = (!patch.cut).then(|| by(|p| p.added).max(by(|p| p.removed)));
+                        // A hunk picked in the city is a row of the whole diff.
+                        let asked = self.model.viewer(*id).is_some_and(|core| core.start_hunk.is_some());
+                        let why = match asked {
+                            true => Some("white space shown"),
+                            false => commented_space(&self.model, *id, few, &patch).then_some(FOR_A_COMMENT),
+                        };
+                        if let Some(why) = why {
+                            view.space = Some(Space::Shown(why));
+                            (read, loaded) = (all, Some(Loaded::Diff(patch, marks)));
+                        } else {
+                            let (whole, marks) = (Rc::new(patch), Rc::new(marks));
+                            view.space = Some(Space::Hidden(Hidden { lines, read: all, whole, marks, owed: false }));
+                            loaded = less.map(|less| *less);
+                        }
+                    }
+                    Some(Loaded::Spaced(patch, marks)) => {
+                        view.space = Some(Space::Shown("white space not hidden"));
+                        loaded = Some(Loaded::Diff(patch, marks));
+                    }
+                    other => loaded = other,
+                }
                 view.stamp = at;
                 let (_, dir) = name_and_dir(path);
                 // The frames it drew before leave GPUI's atlas, whatever comes in their place.
@@ -814,8 +1061,8 @@ impl Workspace {
                         Body::Picture(Rc::new(picture))
                     }
                     Some(Loaded::Diff(patch, marks)) => Body::Diff(Rc::new(patch), Rc::new(marks)),
-                    // The read thread made any text lines or markdown.
-                    Some(Loaded::Text(_)) | None => Body::None,
+                    // The read thread made any text lines or markdown; a spaceless diff is one of these by now.
+                    Some(Loaded::Text(_) | Loaded::Spaceless(..) | Loaded::Spaced(..)) | None => Body::None,
                 };
                 if let Body::Markdown(blocks) = &view.body {
                     // Each picture once, however often it is named: one read thread each.
@@ -829,6 +1076,12 @@ impl Workspace {
                 }
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
+                // Read again by `gw`: the line that was at the top is there still.
+                let line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
+                if let Some(action) = line.and_then(|(_, line)| held_at(&self.model, *id, &view.body, line)) {
+                    held.insert(*id);
+                    actions.push(action);
+                }
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -871,12 +1124,33 @@ impl Workspace {
                 }
             }
         }
+        // Owed since lines were selected: shown now that none are.
+        let owed = |(id, view): (&PaneId, &FileView)| match &view.space {
+            Some(Space::Hidden(hidden)) if hidden.owed => Some(*id),
+            _ => None,
+        };
+        for id in self.viewers.iter().filter_map(owed).collect::<Vec<_>>() {
+            held.insert(id);
+            actions.extend(self.space_shown(id));
+        }
+        // Turned while a comment was typed there: read again now that none is.
+        let turned = |(id, view): (&PaneId, &FileView)| {
+            (view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none()).then_some(*id)
+        };
+        for id in self.viewers.iter().filter_map(turned).collect::<Vec<_>>() {
+            self.diff_again(id);
+            cx.notify();
+        }
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let drawn = self.model.shown_panes();
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
-            if core.start_hunk.is_some() || view.reading.is_some() || matches!(view.body, Body::None) {
+            if core.start_hunk.is_some()
+                || view.reading.is_some()
+                || matches!(view.body, Body::None)
+                || held.contains(&id)
+            {
                 continue;
             }
             let handle = view.handle();
@@ -2063,24 +2337,7 @@ impl Workspace {
                 (range.end <= buffer.lines()).then(|| range.map(|n| buffer.line(n).to_string()).collect())
             }
             Body::Lines(lines, ..) => lines.get(range(lines.len())).map(<[String]>::to_vec),
-            Body::Diff(patch, _) => Some(
-                patch
-                    .rows
-                    .get(range(patch.rows.len()))?
-                    .iter()
-                    .map(|row| match row {
-                        review::Row::Hunk { old, new, .. } => format!("@@ -{old} +{new}"),
-                        review::Row::Line { sign, text, .. } => {
-                            let mark = match sign {
-                                Sign::Added => '+',
-                                Sign::Removed => '-',
-                                _ => ' ',
-                            };
-                            format!("{mark}{text}")
-                        }
-                    })
-                    .collect(),
-            ),
+            Body::Diff(patch, _) => Some(diff_texts(patch.rows.get(range(patch.rows.len()))?)),
             _ => None,
         }
     }
@@ -2145,8 +2402,35 @@ impl Workspace {
 
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
     /// in what it read.
-    pub(crate) fn comments_anchor(&self, pane: PaneId) -> Vec<Action> {
+    pub(crate) fn comments_anchor(&mut self, pane: PaneId) -> Vec<Action> {
+        let shown = self.space_shown(pane);
+        if !shown.is_empty() {
+            return shown;
+        }
         self.own_anchor(pane).into_iter().chain(self.threads_place(pane)).collect()
+    }
+
+    /// A comment or thread come since is on a line viewer `pane` hides as white space: its diff whole,
+    /// its top line held. Once no lines are selected: they are other lines then.
+    fn space_shown(&mut self, pane: PaneId) -> Vec<Action> {
+        let (Some(view), Some(core)) = (self.viewers.get_mut(&pane), self.model.viewer(pane)) else {
+            return Vec::new();
+        };
+        let Some(Space::Hidden(hidden)) = &mut view.space else { return Vec::new() };
+        let few = match &view.body {
+            Body::Diff(few, _) => Some(&**few),
+            _ => None,
+        };
+        hidden.owed = commented_space(&self.model, pane, few, &hidden.whole);
+        if !hidden.owed || core.select.is_some() {
+            return Vec::new();
+        }
+        let (read, body) = (hidden.read.clone(), Body::Diff(hidden.whole.clone(), hidden.marks.clone()));
+        let line = top_line(core, &view.body);
+        (view.body, view.space, view.place) = (body, Some(Space::Shown(FOR_A_COMMENT)), true);
+        let read = Action::ViewerRead { pane, path: view.path.clone(), read };
+        let held = line.and_then(|line| held_at(&self.model, pane, &view.body, line));
+        [read].into_iter().chain(held).collect()
     }
 
     /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
@@ -2166,25 +2450,24 @@ impl Workspace {
     /// Where the comments written here are, by what they quote.
     fn own_anchor(&self, pane: PaneId) -> Option<Action> {
         let texts = self.row_texts(pane, None)?;
-        let patch = match &self.viewers.get(&pane)?.body {
+        let view = self.viewers.get(&pane)?;
+        let patch = match &view.body {
             Body::Diff(patch, _) => Some(patch),
             _ => None,
-        };
-        // A pull request's by its line numbers, at their commit; at another, by what it quotes.
-        let at = |c: &DiffComment| {
-            if !c.for_pr() {
-                return ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
-            }
-            let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
-            match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
-                Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
-                None => ottospace_core::model::diff_comments::anchor_alone(&c.quote, &texts),
-            }
         };
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
             .filter(|c| c.github.is_none())
             .map(|c| {
-                let rows = at(c);
+                // White space hidden: where the whole diff has it, as `commented_space` looks.
+                let rows = match (&view.space, patch) {
+                    (Some(Space::Hidden(hidden)), Some(few)) => {
+                        comment_at(c, &diff_texts(&hidden.whole.rows), Some(&hidden.whole)).map_or_else(
+                            || comment_at(c, &texts, Some(few)),
+                            |rows| comment_within(c, &hidden.whole, rows, few),
+                        )
+                    }
+                    _ => comment_at(c, &texts, patch.map(|patch| &**patch)),
+                };
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
                 let on = rows.and_then(|rows| self.rows_on(pane, rows));
                 ottospace_core::model::diff_comments::Anchored { id: c.id, rows, lines, on }
@@ -2321,6 +2604,10 @@ impl Workspace {
                 "hunks": patch.hunks().len(),
                 "added": patch.added,
                 "removed": patch.removed,
+                "space_hidden": match self.viewers.get(&id).and_then(|view| view.space.as_ref()) {
+                    Some(Space::Hidden(hidden)) => hidden.lines,
+                    _ => Some(0),
+                },
             }),
             // `frame`: the frame on show (an animation's), never its pixels.
             Body::Picture(picture) => serde_json::json!({
@@ -3300,6 +3587,18 @@ impl Workspace {
         if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() }
     }
 
+    /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
+    pub(crate) fn diff_again(&mut self, id: PaneId) {
+        let line = self
+            .viewers
+            .get(&id)
+            .zip(self.model.viewer(id))
+            .and_then(|(view, core)| Some((view.path.clone(), top_line(core, &view.body)?)));
+        self.forget_viewer(id);
+        // Still being read since the last one: what that held stays.
+        self.diffs_held.extend(line.map(|line| (id, line)));
+    }
+
     /// A viewer pane closed or reused: its view goes, its picture's frames with the next tick.
     pub(crate) fn forget_viewer(&mut self, id: PaneId) {
         if let Some(view) = self.viewers.remove(&id) {
@@ -3584,9 +3883,64 @@ mod tests {
         let roots = vec![root.clone()];
         let base = |name: &str| review::Base { root: root.clone(), base: name.into(), ..Default::default() };
         let path = format!("{root}/c.rs");
-        assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots).0, Read::NoChange, "combined: no rows");
-        let read = read_base_diff(&path, &base(review::CONFLICTED), &roots).0;
+        assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots, true).0, Read::NoChange, "combined: no rows");
+        let read = read_base_diff(&path, &base(review::CONFLICTED), &roots, true).0;
         assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+    }
+
+    /// A diff read without its changes of white space: fewer lines, and the whole beside them; with no
+    /// other change, the file. None hidden: the diff alone.
+    #[test]
+    fn a_diff_leaves_out_white_space_and_keeps_the_whole() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
+        for name in ["both.rs", "space.rs", "words.rs"] {
+            write(name, "one\ntwo\nthree\n");
+        }
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        write("both.rs", "one\n    two\n3\n");
+        write("space.rs", "one\n    two\nthree\n");
+        write("words.rs", "one\n2\nthree\n");
+        let roots = vec![top.to_string_lossy().into_owned()];
+        let read = |name: &str| {
+            let path = format!("{}/{name}", roots[0]);
+            match read_diff(&path, &roots, true) {
+                (all, Some(Loaded::Diff(patch, marks))) => {
+                    without_space(read_diff(&path, &roots, false), all, patch, marks)
+                }
+                read => panic!("{:?}", read.0),
+            }
+        };
+        let (few, both) = read("both.rs");
+        assert!(matches!(few, Read::Diff { added: 1, removed: 1, .. }), "{few:?}");
+        let Some(Loaded::Spaceless(Some(less), whole)) = both else { panic!("its white space hidden") };
+        assert!(matches!(*less, Loaded::Diff(..)) && (whole.1.added, whole.1.removed) == (2, 2));
+        // An added line reads as unchanged there: a comment on it is found in either.
+        let Loaded::Diff(few, _) = *less else { panic!("a diff") };
+        // An added line reads as unchanged there: found in either by its number, never another like it.
+        let on = |quote: &str, line, patch: &review::Patch| {
+            quoted_at(&[quote.to_string()], [line, line], patch, &diff_texts(&patch.rows)).is_some()
+        };
+        assert!(on("+    two", 2, &few) && on("     two", 2, &whole.1) && !on("+    two", 3, &few));
+        assert!(on("-two", 2, &whole.1) && !on("-two", 2, &few), "a line left out");
+        let twice = ["-two".to_string(), "-two".into(), "+    two".into()];
+        let texts = diff_texts(&whole.1.rows);
+        assert_eq!(quoted_at(&twice, [2, 2], &whole.1, &texts), None, "quoted twice, there once");
+        let (same, space) = read("space.rs");
+        assert!(
+            same == Read::NoChange
+                && matches!(space, Some(Loaded::Spaceless(Some(file), _)) if matches!(*file, Loaded::Lines(..)))
+        );
+        assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
     }
 
     #[test]
@@ -3630,11 +3984,15 @@ mod tests {
             Read::Diff { added, removed, .. } => Some((added, removed)),
             _ => None,
         };
-        let renamed = read_base_diff(&format!("{root}/new.rs"), &base(Some("old.rs")), &roots).0;
+        let renamed = read_base_diff(&format!("{root}/new.rs"), &base(Some("old.rs")), &roots, true).0;
         assert_eq!(counts(renamed), Some((1, 1)));
-        let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots).0;
+        let gone = read_base_diff(&format!("{root}/gone.rs"), &base(None), &roots, true).0;
         assert_eq!(counts(gone), Some((0, 2)));
-        assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &base(None), &[]).0, Read::Unreadable, "not listed");
+        assert_eq!(
+            read_base_diff(&format!("{root}/gone.rs"), &base(None), &[], true).0,
+            Read::Unreadable,
+            "not listed"
+        );
         // Another pull request's commit, not checked out: its file's change all the same.
         let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&top).output();
         let feature = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
@@ -3643,9 +4001,9 @@ mod tests {
         assert_eq!(read.and_then(|patch| patch.head), Some(feature.clone()));
         git(&["checkout", "-q", "main"]);
         let other = review::Base { head: Some(feature.clone()), ..base(Some("old.rs")) };
-        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots).0), Some((1, 1)));
+        assert_eq!(counts(read_base_diff(&format!("{root}/new.rs"), &other, &roots, true).0), Some((1, 1)));
         let named = review::Base { head: Some("feature".into()), ..base(None) };
-        assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &named, &roots).0, Read::Unreadable, "an id only");
+        assert_eq!(read_base_diff(&format!("{root}/gone.rs"), &named, &roots, true).0, Read::Unreadable, "an id only");
         git(&["checkout", "-q", "feature"]);
         // Staged and unstaged apart: a file removed since, a rename staged as it was, a file staged
         // and changed again.
@@ -3653,7 +4011,7 @@ mod tests {
         git(&["mv", "main/x", "main/y"]);
         let at = |name: &'static str| move |from: Option<&str>| review::Base { base: name.into(), ..base(from) };
         let (staged, unstaged) = (at(review::STAGED), at(review::UNSTAGED));
-        let read = |path: &str, base: review::Base| read_base_diff(&format!("{root}/{path}"), &base, &roots).0;
+        let read = |path: &str, base: review::Base| read_base_diff(&format!("{root}/{path}"), &base, &roots, true).0;
         assert_eq!(counts(read("new.rs", unstaged(None))), Some((0, 30)));
         assert_eq!(read("new.rs", staged(None)), Read::NoChange, "nothing of it staged");
         assert_eq!(read("main/y", staged(Some("main/x"))), Read::NoChange);
@@ -3673,7 +4031,7 @@ mod tests {
         fs::set_permissions(top.join("d.rs"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).expect("a mode");
         git(&["add", "d.rs"]);
         fs::write(top.join("d.rs"), "unstaged\n").expect("an edit");
-        let shown = |base: review::Base| match read_base_diff(&format!("{root}/d.rs"), &base, &roots) {
+        let shown = |base: review::Base| match read_base_diff(&format!("{root}/d.rs"), &base, &roots, true) {
             (Read::NoChange, Some(Loaded::Lines(lines, ..))) => Some(lines),
             _ => None,
         };
