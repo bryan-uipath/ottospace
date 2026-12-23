@@ -85,7 +85,6 @@ mod calendar;
 mod caps_return;
 mod changes;
 mod chat_page;
-mod chat_select;
 mod chat_trace;
 mod child;
 mod city;
@@ -807,6 +806,8 @@ const HEADER_TITLE_MIN: f32 = 72.;
 /// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
 const HEADER_NARROW: f32 = 240.;
 const HEADER_NARROW_TITLE_MIN: f32 = 40.;
+/// A diff's header narrower than this has no Before and After: `gb` still turns it.
+const HEADER_SIDES: f32 = 340.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -1237,6 +1238,8 @@ struct Workspace {
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
     diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
+    /// Lines to be at the top of their views once their new rows are taken.
+    lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1564,8 +1567,6 @@ struct Workspace {
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
-    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
-    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -2309,6 +2310,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2465,7 +2467,6 @@ impl Workspace {
             city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
-            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -3447,6 +3448,7 @@ impl Workspace {
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
@@ -6384,7 +6386,6 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
-                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
@@ -7985,6 +7986,18 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Space on a changed file: done, or not.
+        if key.key == "space"
+            && !event.is_held
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && self.model.sidebar() == Some(Section::Changes)
+            && self.model.rail_focus.is_none()
+            && let Some(row) = self.model.list
+        {
+            self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
+            return cx.notify();
+        }
         // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
         let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
         if let Some(key) = vim
@@ -8126,8 +8139,7 @@ impl Workspace {
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
         // The conversation page's selection, unless the composer has one (`chat_page`).
-        if self.transcript_copy(cx)
-            || self.web_edit(web::WebEdit::Copy)
+        if self.web_edit(web::WebEdit::Copy)
             || (!self.field_selected() && self.chat_page_copy())
             || self.field_copy(false, window, cx)
             || self.viewer_copy(cx)
@@ -10238,8 +10250,12 @@ impl Workspace {
 
     /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
     pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        self.header_under(pane, HEADER_NARROW)
+    }
+
+    fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
-        width > 1. && width < HEADER_NARROW
+        width > 1. && width < least
     }
 
     /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
@@ -10305,22 +10321,45 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
+        // A word of the header that does `action`: `on`, lit as what shows now.
+        let word_for = |id_of: &'static str, word: &'static str, on: bool, mark: String, action: Action| {
             div()
-                .id(("edit", id))
+                .id((id_of, id))
                 .flex_none()
                 .relative()
                 .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child("Edit")
-                .child(self.controls.mark(format!("viewer-edit:{id}")))
+                .child(word)
+                .child(self.controls.mark(mark))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
+                    drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
+        };
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
+            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        });
+        // A diff's page: the file as it was, or as it is. First to go where the header has no room.
+        let sides = self
+            .model
+            .viewer(id)
+            .filter(|view| {
+                matches!(view.read, ottospace_core::viewer::Read::Diff { .. }) && !self.header_under(id, HEADER_SIDES)
+            })
+            .map(|view| {
+                let side = |word: &'static str, before: bool| {
+                    let mark = format!("diff-{}:{id}", if before { "before" } else { "after" });
+                    word_for(word, word, view.before == before, mark, Action::DiffSide { pane: id, before })
+                };
+                div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
+            });
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
+        let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
+            word_for("folds", word, false, format!("diff-folds:{id}"), Action::DiffFold { pane: id, at: None })
         });
         // After a copy from it or a paste into it: "Copied 3 lines" in the header, and one pulse.
         let now = now_ms();
@@ -10447,6 +10486,8 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(sides)
+                    .children(folds)
                     .children(edit)
                     .children(strip)
                     // ⋯: keep this pane as a slot, or edit the slot it is.
@@ -11845,7 +11886,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 }
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
-fn shade(top: bool, depth: f32, strength: f32) -> Div {
+pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
     let (dark, clear) = (black().opacity(strength), black().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));
@@ -12414,8 +12455,7 @@ impl Workspace {
             // Copy, in the menu too, only with something selected: in a field, else in the terminal;
             // a page's, always (its selection is Chromium's).
             .when(
-                self.transcript_selected()
-                    || self.field_selected()
+                self.field_selected()
                     || self.chat_page_selected()
                     || self.copy_pane().is_some()
                     || self.model.viewer_copy().is_some()
@@ -12429,10 +12469,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx)
-                    && !this.web_edit(web::WebEdit::SelectAll)
-                    && !this.viewer_select_all(window, cx)
-                {
+                if !this.web_edit(web::WebEdit::SelectAll) && !this.viewer_select_all(window, cx) {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
             }))

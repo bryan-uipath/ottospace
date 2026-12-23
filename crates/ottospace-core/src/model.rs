@@ -1635,11 +1635,6 @@ pub enum Action {
     WorkerPaired {
         worker: crate::workers::Worker,
     },
-    /// The user removed a worker: it leaves the list. Its unstarted tasks run here again; started
-    /// ones keep their machine.
-    WorkerRemove {
-        worker: crate::workers::WorkerId,
-    },
     /// What a worker says of itself, from that worker alone.
     WorkerSaid {
         worker: crate::workers::WorkerId,
@@ -2387,6 +2382,16 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// A diff's unchanged lines at row `at` folded into one, or open again; none: every stretch of them.
+    DiffFold {
+        pane: PaneId,
+        at: Option<u32>,
+    },
+    /// A diff's page is the file as it was (`before`), or as it is.
+    DiffSide {
+        pane: PaneId,
+        before: bool,
+    },
     /// What opens between a viewer's lines (its comments), measured at its width. The shell's alone.
     ViewerInsets {
         pane: PaneId,
@@ -2520,6 +2525,15 @@ pub enum Action {
     /// A click on row `row` of review list `pane`.
     ReviewClick {
         pane: PaneId,
+        row: usize,
+    },
+    /// The box of row `row` of review list `pane`, clicked: its file done, or not.
+    ReviewDone {
+        pane: PaneId,
+        row: usize,
+    },
+    /// Row `row` of the Changes section marked done, or not: its box, or Space.
+    ChangesDone {
         row: usize,
     },
     /// Row `row` of the Changes section (`changes::Model::changes_files`), clicked: its diff beside.
@@ -4480,7 +4494,6 @@ impl Action {
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -4689,6 +4702,8 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
             | Action::ViewerPoint { .. }
@@ -4712,6 +4727,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
@@ -4819,7 +4836,6 @@ impl Action {
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -4988,6 +5004,8 @@ impl Action {
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
+            | Action::ReviewDone { .. }
+            | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
             | Action::FocusEditClose
@@ -5400,6 +5418,8 @@ impl Action {
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerInsets { .. }
+            | Action::DiffFold { .. }
+            | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
@@ -5925,6 +5945,12 @@ pub enum Effect {
         text: std::sync::Arc<str>,
         save: u64,
         expect: crate::caret::Stamp,
+    },
+    /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
+    DiffFolded {
+        pane: PaneId,
+        was: crate::insets::Insets,
+        held: u32,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.
     ViewerScroll {
@@ -7248,6 +7274,9 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// The changed files the user ticked, in review lists and the Changes section.
+    #[serde(skip)]
+    pub done: std::collections::BTreeSet<crate::changes::Done>,
     /// Tasks' verification evidence (`task_evidence`). Not in the state: summaries are agents'
     /// words (the `task_evidence` request gives them).
     #[serde(skip)]
@@ -7661,6 +7690,7 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
             local_asks: Vec::new(),
@@ -7922,6 +7952,9 @@ impl Model {
             | Action::CommentNarrow
             | Action::CommentTake
             | Action::CommentEnd => Some(comment::USERS_ALONE),
+            // A tick is what the user has read.
+            Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
+            Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
@@ -9095,6 +9128,7 @@ impl Model {
         self.settle_listen();
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
+        self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
@@ -9131,6 +9165,7 @@ impl Model {
             self.leave_visual(&mut effects);
         }
         self.keep_path_rows();
+        self.settle_asked();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.
@@ -11537,6 +11572,8 @@ impl Model {
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::DiffFold { pane, at } => self.diff_fold(pane, at),
+            Action::DiffSide { pane, before } => self.diff_side(pane, before),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
@@ -11578,6 +11615,8 @@ impl Model {
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
+            Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
@@ -12180,7 +12219,6 @@ impl Model {
             }
             Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -17854,6 +17892,8 @@ mod tests {
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
         Action::ViewerInsets { .. },
+        Action::DiffFold { .. },
+        Action::DiffSide { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
         Action::ViewerPoint { .. },
@@ -17876,6 +17916,8 @@ mod tests {
         Action::ReviewListed { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
+        Action::ReviewDone { .. },
+        Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
@@ -17998,7 +18040,6 @@ mod tests {
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
-        Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
         Action::WorkerLost { .. },
         Action::TaskMachine { .. },
@@ -18550,6 +18591,8 @@ mod tests {
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::DiffFold { pane: 1, at: None },
+            Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {
                 pane: 1,
@@ -18582,6 +18625,8 @@ mod tests {
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
+            Action::ReviewDone { pane: 1, row: 0 },
+            Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
             Action::ChangesPr { number: None },
@@ -18724,7 +18769,6 @@ mod tests {
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
-            Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
@@ -19524,10 +19568,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -19811,6 +19852,7 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                         Some(pr_comments::SHELLS_ALONE)
                     }
@@ -30131,10 +30173,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -30418,6 +30457,7 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                         Some(pr_comments::SHELLS_ALONE)
                     }
