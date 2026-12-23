@@ -2165,8 +2165,8 @@ fn cmd_shift_o_opens_the_explorer_below() {
 }
 
 /// Review (`review`): D on a changed file in the explorer opens its diff since the last commit
-/// in the viewer beside, which takes the keyboard: two hunks, the unchanged run between them
-/// folded; `]c` and `[c` step between them. D on an unchanged file opens nothing. The state has
+/// in the viewer beside, which takes the keyboard: the whole file, its two changes marked; `]c` and
+/// `[c` step between them, past the last naming no file (it is the only one). D on an unchanged file opens nothing. The state has
 /// the rows and hunks, never a line. The diff's Edit opens its after
 /// beside it to type into, which draws no Edit.
 #[test]
@@ -2181,8 +2181,8 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     std::fs::write(app.join("README.md"), "# Made up\n").unwrap();
     git(&app, &["add", "."]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
-    // Two changes far apart: two hunks, the unchanged lines between them folded; the first one
-    // taller than the pane, so the second is below it.
+    // Two changes far apart, the unchanged lines between them shown; the first one taller than the
+    // pane, so the second is below it.
     let mut changed = lines.clone();
     for line in &mut changed[2..32] {
         *line = format!("{line} SECRET-ONE");
@@ -2233,17 +2233,18 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
     assert_eq!((&view["diff"], &state["state"]["focused"]), (&json!(true), &json!(id)), "{view}");
     assert_eq!((&view["read"]["added"], &view["read"]["removed"]), (&json!(31), &json!(31)), "{view}");
     let hunks: Vec<u64> = view["read"]["hunks"].as_array().unwrap().iter().filter_map(Value::as_u64).collect();
-    assert_eq!((hunks.len(), hunks[0]), (2, 0), "{view}");
+    assert_eq!(hunks, [2, 79], "each change's first row, the whole file shown: {view}");
+    assert_eq!(view["read"]["rows"], 91, "{view}");
     assert_eq!(state["viewers"][id.to_string()]["hunks"], 2);
     assert!(!state.to_string().contains("SECRET"), "no line of the diff in the state");
     assert_ne!(explorer_id, id);
-    // ]c: the second hunk at the top (or as far as the view goes); [c: back to the first.
+    // ]c: the second change, 3 rows below the top (or as far as the view goes); [c: back to the first.
     let top = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["viewers"][id.to_string()]["top"].as_u64();
     let most = otto
         .wait_for("laid out", |o| o.call(json!({"cmd": "state"}))["state"]["viewers"][id.to_string()]["most"].as_u64());
     assert!(most > 0, "the diff is taller than the pane: {most}");
     otto.user_key("] c");
-    assert_eq!(top(&otto), Some(hunks[1].min(most)));
+    assert_eq!(top(&otto), Some((hunks[1] - 3).min(most)));
     assert!(top(&otto) > Some(0));
     otto.user_key("[ c");
     assert_eq!(top(&otto), Some(0));
@@ -27748,9 +27749,9 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
         otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
     let mut all: Vec<_> = all.as_array().unwrap().clone();
     all.sort_by_key(|t| t["rows"][0].as_u64());
-    // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
+    // Rows: a line each, the whole file; the removed line 4 before the added one.
     let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
-    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = [([3, 3], 1, false), ([9, 9], 1, true), ([9, 9], 1, true), ([13, 14], 2, false)];
     let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
     assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
     let state = otto.wait_for("two insets", |o| {
