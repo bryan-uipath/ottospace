@@ -3040,6 +3040,9 @@ mod tests {
         t.fold(Event::ToolEnd { id: "s".into(), failed: true, output: None }, 3);
         assert_eq!(t.work("a.rs", 9, any), Some(Work::Read { now: true }));
         assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), None);
+        let mut searches = Transcript::default();
+        searches.fold(start("g", None, "Grep", None), 1);
+        assert_eq!(searches.work("a.rs", 9, any), Some(Work::Search));
         // A patch of several files: the first's lines alone, the file it is labelled by.
         let mut patch = edit().unwrap();
         patch.files.push(crate::diff::File { removed: 90, ..patch.files[0].clone() });

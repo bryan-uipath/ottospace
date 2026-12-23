@@ -534,3 +534,21 @@ impl Workspace {
         value
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The conversation's page has its own copy of each tool's icon: the same drawing.
+    #[test]
+    fn the_pages_tool_icons_are_the_apps() {
+        let page = include_str!("../assets/conversation/page.html").replace("currentColor", "#000");
+        let files = [Work::Edit { added: 1, removed: 0 }, Work::Search].map(|work| tool(Station::Files, Some(work)));
+        for tool in LIGHTS.iter().map(|(_, tool)| *tool).chain(files.into_iter().flatten()) {
+            let svg = gpui::AssetSource::load(&crate::Assets, &tool_icon(tool)).unwrap().expect(tool);
+            let svg = std::str::from_utf8(&svg).unwrap();
+            let drawn = &svg[svg.find('>').unwrap() + 1..svg.rfind("</svg>").unwrap()];
+            assert!(page.contains(&format!(">{drawn}</symbol>")), "{tool}");
+        }
+    }
+}
