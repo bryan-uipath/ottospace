@@ -10326,22 +10326,26 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
+        // A word of the header that does `action`: `on`, lit as what shows now.
+        let word_for = |id_of: &'static str, word: &'static str, on: bool, mark: String, action: Action| {
             div()
-                .id(("edit", id))
+                .id((id_of, id))
                 .flex_none()
                 .relative()
                 .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child("Edit")
-                .child(self.controls.mark(format!("viewer-edit:{id}")))
+                .child(word)
+                .child(self.controls.mark(mark))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
+                    drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
+        };
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
+            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
         });
         // A diff's page: the file as it was, or as it is. First to go where the header has no room.
         let sides = self
@@ -10352,38 +10356,15 @@ impl Workspace {
             })
             .map(|view| {
                 let side = |word: &'static str, before: bool| {
-                    let on = view.before == before;
-                    div()
-                        .id((word, id))
-                        .relative()
-                        .cursor_pointer()
-                        .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
-                        .hover(|s| s.text_color(rgb(theme::TEXT)))
-                        .child(word)
-                        .child(self.controls.mark(format!("diff-{}:{id}", if before { "before" } else { "after" })))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            drop(this.dispatch(Action::DiffSide { pane: id, before }, this.input, window, cx))
-                        }))
+                    let mark = format!("diff-{}:{id}", if before { "before" } else { "after" });
+                    word_for(word, word, view.before == before, mark, Action::DiffSide { pane: id, before })
                 };
                 div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
             });
         // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
-            div()
-                .id(("folds", id))
-                .flex_none()
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
-                .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child(word)
-                .child(self.controls.mark(format!("diff-folds:{id}")))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::DiffFold { pane: id, at: None }, this.input, window, cx))
-                }))
+            word_for("folds", word, false, format!("diff-folds:{id}"), Action::DiffFold { pane: id, at: None })
         });
         // After a copy from it or a paste into it: "Copied 3 lines" in the header, and one pulse.
         let now = now_ms();
@@ -11910,7 +11891,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 }
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
-fn shade(top: bool, depth: f32, strength: f32) -> Div {
+pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
     let (dark, clear) = (black().opacity(strength), black().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));

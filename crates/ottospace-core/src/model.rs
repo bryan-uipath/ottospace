@@ -5927,7 +5927,7 @@ pub enum Effect {
     /// Diff `pane` folds other lines than `was`; row `held` stays where it was on show.
     DiffFolded {
         pane: PaneId,
-        was: Vec<[u32; 2]>,
+        was: crate::insets::Insets,
         held: u32,
     },
     /// Scroll viewer `pane` so line `top` is the first on show.

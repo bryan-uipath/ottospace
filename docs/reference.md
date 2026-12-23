@@ -1434,7 +1434,7 @@ says so.
   path**; on a folder **Open terminal here**.
 - **D** on a changed file (`M` or `A`), or **Open diff** in its right
   click: its change since the last commit in the viewer beside, which takes the keyboard. Inline:
-  each line's number on the old and the new side, `+` and `−` on a green or red tint, colours by
+  each line's number (a removed line's in the file as it was), `+` and `−` on a green or red tint, colours by
   the file's kind; the whole file shows, open at its first change (past 10,000 rows: only the lines round each change, `⋯ 40 unchanged lines · @@ -12 +14` between).
   `]c` and `[c` go to the next and previous change, a bar beside it; opened from a Review list, past the last (or first) the status bar
   names the next file and the same keys again open it. `za` folds the unchanged lines there (all but 3 beside each change) into one

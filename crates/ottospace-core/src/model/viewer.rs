@@ -453,8 +453,8 @@ impl Model {
             && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.diff && view.pending.after_g())
         {
             view.drop_typed();
-            view.before = !view.before;
-            return;
+            let before = !view.before;
+            return self.diff_side(id, before);
         }
         if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
@@ -756,10 +756,7 @@ impl Model {
             // Its stretches by place, as many as before; else all folded still, or none.
             let (all, was) = (view.only_changes(), view.stretches().len());
             view.read = read;
-            if fresh {
-                // A file removed: its page is what it was.
-                view.before = matches!(view.read, Read::Diff { rows, removed, .. } if rows > 0 && removed == rows);
-            }
+            view.before = matches!(view.read, Read::Diff { gone, .. } if view.side.unwrap_or(gone));
             if fresh || view.stretches().len() != was {
                 view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
             }
@@ -768,8 +765,8 @@ impl Model {
 
     /// Diff `pane`'s page: the file as it was (`before`), or as it is.
     pub(super) fn diff_side(&mut self, pane: PaneId, before: bool) {
-        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| view.diff) {
-            view.before = before;
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| matches!(view.read, Read::Diff { .. })) {
+            (view.side, view.before) = (Some(before), before);
         }
     }
 
@@ -789,13 +786,13 @@ impl Model {
 
     /// `za` with no thread there: the unchanged stretch at `at`, else the next.
     pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
-        let Some(view) = self.viewers.get(&pane) else { return };
-        let all = view.stretches();
-        if let Some(&[first, last]) = all.iter().find(|[_, last]| at <= *last) {
-            self.diff_fold(pane, Some(at.clamp(first, last)));
-            // Maybe off show: what is on show stays instead.
-            self.viewers.entry(pane).and_modify(|view| view.hold = None);
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
+        if !view.folded.remove(&n) {
+            view.folded.insert(n);
         }
+        // Maybe off show: what is on show stays instead.
+        view.hold = None;
     }
 
     /// Every unchanged stretch of diff `pane` folded, or open.
@@ -829,12 +826,11 @@ impl Model {
             if next == view.insets {
                 continue;
             }
-            let (was, less) = (view.top, view.insets.less());
-            let by = i64::from(next.shown(held)) - i64::from(view.insets.shown(held));
+            let less = view.insets.less();
             view.most = view.most.map(|most| most.saturating_add(less).saturating_sub(next.less()));
-            view.top = u32::try_from((i64::from(was) + by).max(0)).unwrap_or(u32::MAX);
+            view.top = view.top.saturating_add(next.shown(held)).saturating_sub(view.insets.shown(held));
             view.top = view.most.map_or(view.top, |most| view.top.min(most));
-            let was = std::mem::replace(&mut view.insets, next).folds().to_vec();
+            let was = std::mem::replace(&mut view.insets, next);
             effects.push(Effect::DiffFolded { pane, was, held });
         }
     }
@@ -1343,9 +1339,28 @@ mod tests {
         assert_eq!(side(&m), Some((true, 10)));
         m.update(Action::OpenDiff { path: "/r/gone.rs".into(), beside: None });
         let gone = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 9, hunks: vec![0], added: 0, removed: 9, cut: false, folds: vec![] };
-        m.update(Action::ViewerRead { pane: gone, path: "/r/gone.rs".into(), read }.sent_by(Origin::System));
-        assert_eq!(m.viewer(gone).map(|v| v.before), Some(true));
+        let mut read = |read: Read| {
+            m.update(Action::ViewerRead { pane: gone, path: "/r/gone.rs".into(), read }.sent_by(Origin::System));
+            m.viewer(gone).map(|v| v.before)
+        };
+        // Cut, so a hunk's start is a row of it too.
+        let diff = |gone| Read::Diff { rows: 9, hunks: vec![1], added: 0, removed: 8, cut: true, gone, folds: vec![] };
+        assert_eq!(read(diff(true)), Some(true));
+        assert_eq!(read(diff(false)), Some(false), "there again: as it is");
+    }
+
+    /// The page turned to is kept over a read with no change to show, which has no page.
+    #[test]
+    fn a_diffs_page_is_kept_while_it_has_no_change() {
+        let (mut m, id) = folding();
+        let before = |m: &Model| m.viewer(id).map(|v| v.before);
+        keys(&mut m, &["g", "b"]);
+        let path = file(&m, id).unwrap_or_default();
+        m.update(Action::ViewerRead { pane: id, path, read: Read::NoChange }.sent_by(Origin::System));
+        assert_eq!(before(&m), Some(false));
+        m.update(Action::DiffSide { pane: id, before: false }.sent_by(Origin::User));
+        refold(&mut m, id, vec![]);
+        assert_eq!(before(&m), Some(true));
     }
 
     /// `gw` in a diff reads every diff again, without its changes of white space or with; so does the
@@ -1362,7 +1377,7 @@ mod tests {
         keys(&mut m, &["g"]);
         assert!(m.viewer_takes("w"));
         assert!(again(&keys(&mut m, &["w"])) && m.whitespace_ignored() && m.viewer_pending().is_none());
-        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
+        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false, gone: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: SRC.into(), read }.sent_by(Origin::System));
         keys(&mut m, &["V", "j"]);
         assert!(again(&keys(&mut m, &["g", "w"])) && !m.whitespace_ignored());
@@ -1386,7 +1401,15 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: SRC.into(), beside: None });
         let id = m.focused.unwrap_or_default();
-        let diff = Read::Diff { rows: 90, hunks: vec![40, 44, 88], added: 9, removed: 4, cut: false, folds: vec![] };
+        let diff = Read::Diff {
+            rows: 90,
+            hunks: vec![40, 44, 88],
+            added: 9,
+            removed: 4,
+            cut: false,
+            gone: false,
+            folds: vec![],
+        };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         assert_eq!(m.viewer(id).map(|v| (v.top, v.change)), Some((37, Some(40))));
         m.update(Action::ViewerScrolled { pane: id, top: 37, most: 70, page: 20 }.sent_by(Origin::System));
@@ -1403,7 +1426,15 @@ mod tests {
         assert_eq!(step(&mut m, ["]", "c"]), (Some(40), 37));
         // Read again with 4 lines more above: the same change. One change fewer: none.
         let again = |hunks: &[u32]| {
-            let read = Read::Diff { rows: 94, hunks: hunks.to_vec(), added: 9, removed: 4, cut: false, folds: vec![] };
+            let read = Read::Diff {
+                rows: 94,
+                hunks: hunks.to_vec(),
+                added: 9,
+                removed: 4,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            };
             Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System)
         };
         m.update(again(&[44, 48, 92]));
@@ -1427,7 +1458,7 @@ mod tests {
     }
 
     fn refold(m: &mut Model, pane: PaneId, folds: Vec<[u32; 2]>) {
-        let read = Read::Diff { rows: 60, hunks: vec![13, 45], added: 2, removed: 0, cut: false, folds };
+        let read = Read::Diff { rows: 60, hunks: vec![13, 45], added: 2, removed: 0, cut: false, gone: false, folds };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
     }
 
@@ -1442,7 +1473,9 @@ mod tests {
         };
         assert_eq!(at(&m), (10, vec![], Some(40)), "all open at first");
         // At the change on row 13: the stretch after it, under it.
-        let folded = |was: &[[u32; 2]]| vec![Effect::DiffFolded { pane: id, was: was.to_vec(), held: 13 }];
+        let folded = |was: &[[u32; 2]]| {
+            vec![Effect::DiffFolded { pane: id, was: Insets::default().folding(was.to_vec()), held: 13 }]
+        };
         assert_eq!(keys(&mut m, &["z", "a"]), folded(&[]));
         assert_eq!(at(&m), (10, vec![[17, 41]], Some(16)));
         assert_eq!(keys(&mut m, &["z", "a"]), folded(&[[17, 41]]));
@@ -1518,7 +1551,15 @@ mod tests {
         // A file's read is not a diff's: refused.
         read(&mut m, id, SRC, 40);
         assert_eq!(m.viewer(id).map(|v| v.read.clone()), Some(Read::Reading));
-        let diff = Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false, folds: vec![] };
+        let diff = Read::Diff {
+            rows: 60,
+            hunks: vec![0, 20, 45],
+            added: 9,
+            removed: 4,
+            cut: false,
+            gone: false,
+            folds: vec![],
+        };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
         let top = |m: &Model| m.viewer(id).map(|v| v.top);
@@ -1545,7 +1586,15 @@ mod tests {
         m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
         read_as(
             &mut m,
-            Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false, folds: vec![] },
+            Read::Diff {
+                rows: 60,
+                hunks: vec![0, 20, 45],
+                added: 9,
+                removed: 4,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            },
         );
         assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.

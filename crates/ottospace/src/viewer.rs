@@ -806,6 +806,7 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         added: patch.added,
         removed: patch.removed,
         cut: patch.cut,
+        gone: patch.gone,
         folds: patch.stretches(),
     };
     (read, Some(Loaded::Diff(patch, marks)))
@@ -924,11 +925,12 @@ fn commented_space(
     threads.into_iter().filter_map(place).any(left_out)
 }
 
-/// The line of the file as it is now that row `row` is: none for a removed one or a hunk's start.
-fn new_line(body: &Body, row: u32) -> Option<u32> {
+/// The line row `row` is of the file as its page has it (`before`: as it was): none for the other
+/// side's or a hunk's start.
+fn page_line(body: &Body, row: u32, before: bool) -> Option<u32> {
     match body {
         Body::Diff(patch, _) => match patch.rows.get(row as usize)? {
-            review::Row::Line { new, .. } => *new,
+            review::Row::Line { old, new, .. } => *(if before { old } else { new }),
             review::Row::Hunk { .. } => None,
         },
         Body::Lines(..) => Some(row + 1),
@@ -936,25 +938,25 @@ fn new_line(body: &Body, row: u32) -> Option<u32> {
     }
 }
 
-/// The first line of the file as it is now from the top of `core`'s view.
+/// The first line of its page from the top of `core`'s view.
 fn top_line(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<u32> {
     let row = core.insets.row(core.top);
-    (row..=row.saturating_add(core.page.max(1))).find_map(|row| new_line(body, row))
+    (row..=row.saturating_add(core.page.max(1))).find_map(|row| page_line(body, row, core.before))
 }
 
 /// Viewer `pane` with line `line` of its file at the top.
 fn held_at(model: &ottospace_core::model::Model, pane: PaneId, body: &Body, line: u32) -> Option<Action> {
     let core = model.viewer(pane)?;
-    let (top, page) = (core.insets.shown(row_of_line(body, line)?), core.page);
+    let (top, page) = (core.insets.shown(row_of_line(body, line, core.before)?), core.page);
     Some(Action::ViewerScrolled { pane, top, most: core.most.unwrap_or(top).max(top), page })
 }
 
-/// The row line `line` of the file is on, else the next one there: a diff's by its new side.
-fn row_of_line(body: &Body, line: u32) -> Option<u32> {
+/// The row line `line` of the file is on, else the next one there: a diff's by its page's side.
+fn row_of_line(body: &Body, line: u32, before: bool) -> Option<u32> {
     match body {
         Body::Diff(patch, _) => {
-            let on = |row: &review::Row| matches!(row, review::Row::Line { new: Some(new), .. } if *new >= line);
-            patch.rows.iter().position(on).map(|row| row as u32)
+            let mut rows = 0..patch.rows.len() as u32;
+            rows.find(|row| page_line(body, *row, before).is_some_and(|at| at >= line))
         }
         Body::Lines(..) => Some(line.saturating_sub(1)),
         _ => None,
@@ -1177,10 +1179,7 @@ impl Workspace {
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 // Read again by `gw`: the line that was at the top is there still.
                 let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                if let Some(line) = held_line.map(|(_, line)| line).or(line) {
-                    held.insert(*id);
-                    self.lines_held.push((*id, line));
-                }
+                self.lines_held.extend(held_line.map(|(_, line)| line).or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -1434,9 +1433,9 @@ impl Workspace {
     }
 
     /// `Effect::DiffFolded`.
-    pub(crate) fn diff_folded(&mut self, pane: PaneId, was: &[[u32; 2]], held: u32, cx: &mut Context<Self>) {
+    pub(crate) fn diff_folded(&mut self, pane: PaneId, was: &Insets, held: u32, cx: &mut Context<Self>) {
         let (Some(view), Some(core)) = (self.viewers.get_mut(&pane), self.model.viewer(pane)) else { return };
-        view.ease_folds(&core.insets.clone().folding(was.to_vec()), &core.insets, held);
+        view.ease_folds(was, &core.insets, held);
         cx.notify();
     }
 
@@ -2538,7 +2537,7 @@ impl Workspace {
 
     /// The file's first and last line `rows` are.
     fn rows_lines(&self, id: PaneId, rows: [u32; 2]) -> Option<[u32; 2]> {
-        body_lines(&self.viewers.get(&id)?.body, rows)
+        body_lines(&self.viewers.get(&id)?.body, rows, false)
     }
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
@@ -2671,7 +2670,9 @@ impl Workspace {
         } else {
             return None;
         };
-        let rows = picked.and_then(|rows| self.rows_lines(id, rows)).map(lines_label);
+        // Numbered as the page numbers them.
+        let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
+        let rows = picked.and_then(|rows| body_lines(&view.body, rows, core.before)).map(lines_label);
         Some(
             div()
                 .absolute()
@@ -3108,7 +3109,7 @@ struct Gutter {
 }
 
 /// Viewer `id`'s gutter as its rows draw it: a file's numbers (after the +'s slot, with a caret), or
-/// a diff's two columns and its sign.
+/// a diff's column and its sign.
 fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutter> {
     match body {
         Body::Lines(lines, ..) => {
@@ -3149,9 +3150,10 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         shaped(text, Some(room)).iter().map(|line| line.wrap_boundaries().len() + 1).sum::<usize>().max(1)
     };
     // `120–134`, or `120` where the gutter has no room for both.
+    let before = model.viewer(id).is_some_and(|view| view.before);
     let numbers = |rows: [u32; 2]| {
         let fits = |label: &String| label.chars().count() as f32 * 7. <= SIDE + gutter.edge - 2.;
-        let lines = body_lines(body, rows);
+        let lines = body_lines(body, rows, before);
         let label = lines.map(|at| Some(lines_label(at)).filter(fits).unwrap_or(at[0].to_string()));
         SharedString::from(label.unwrap_or_default())
     };
@@ -3337,16 +3339,21 @@ fn file_numbers(rows: usize) -> f32 {
 }
 
 /// The file's first and last line `rows` of a view are, from 1: a diff's by its numbers (the new
-/// side's, else the old's); none for a hunk's header.
-fn body_lines(body: &Body, [first, last]: [u32; 2]) -> Option<[u32; 2]> {
+/// side's, or `before` the old's, else the other's); none for a hunk's header.
+fn body_lines(body: &Body, [first, last]: [u32; 2], before: bool) -> Option<[u32; 2]> {
     let line = |row: u32| match body {
         Body::Diff(patch, _) => match patch.rows.get(row as usize) {
-            Some(review::Row::Line { old, new, .. }) => new.or(*old),
+            Some(review::Row::Line { old, new, .. }) => page_number(*old, *new, before),
             _ => None,
         },
         _ => Some(row + 1),
     };
     Some([(first..=last).find_map(line)?, (first..=last).rev().find_map(line)?])
+}
+
+/// A diff's line's number: in the file as its page has it, else its own side's.
+fn page_number(old: Option<u32>, new: Option<u32>, before: bool) -> Option<u32> {
+    if before { old.or(new) } else { new.or(old) }
 }
 
 /// The rows of `range`, of `all`, each made by `one`; `before` it drawn from its first row and
@@ -3466,20 +3473,17 @@ impl InsetsDrawn {
     }
 }
 
-fn shade(angle: f32, from: f32, to: f32) -> gpui::Div {
-    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
-    div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
-}
-
 /// The page's shadow on the floor under it, from an opening's top edge: dark at the edge alone, then
 /// faint, quick to fall off, as light does.
 fn shade_top() -> [gpui::Div; 2] {
-    [shade(180., 0.6, 0.22).top_0().h(px(3.)), shade(180., 0.22, 0.).top(px(3.)).h(px(7.))]
+    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
+    let edge = gpui::linear_gradient(180., stop(0.6, 0.), stop(0.22, 1.));
+    [div().absolute().left_0().right_0().top_0().h(px(3.)).bg(edge), crate::shade(true, 7., 0.22).top(px(3.))]
 }
 
 /// As `shade_top`, from its bottom edge.
 fn shade_foot() -> gpui::Div {
-    shade(0., 0.4, 0.).bottom_0().h(px(6.))
+    crate::shade(false, 6., 0.4)
 }
 
 /// An inset `tall` points of it uncovered: the document opens onto a lower floor, each edge's
@@ -3676,7 +3680,7 @@ struct Folds {
 }
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines git left out before it; a line
-/// its numbers on each side, its sign, and its text coloured, on a tint of added or removed.
+/// its number, its sign, and its text coloured, on a tint of added or removed where it is its page's.
 fn diff_rows(
     id: PaneId,
     patch: Rc<review::Patch>,
@@ -3762,16 +3766,7 @@ fn diff_rows(
                                 Sign::Removed => ("−", Some(theme::ERROR)),
                                 _ => (" ", None),
                             };
-                            // Its number in the file as it was, or as it is: the page's, or its own side's.
-                            let own = before && *sign != Sign::Added || *sign == Sign::Removed;
-                            let number = |n: &Option<u32>| {
-                                div()
-                                    .flex_none()
-                                    .w(width)
-                                    .text_right()
-                                    .text_color(rgb(theme::MUTED))
-                                    .child(SharedString::from(n.map(|n| n.to_string()).unwrap_or_default()))
-                            };
+                            let number = page_number(*old, *new, before).map(|n| n.to_string()).unwrap_or_default();
                             div()
                                 .h(px(LINE))
                                 .min_w(gpui::relative(1.))
@@ -3781,7 +3776,14 @@ fn diff_rows(
                                 .when_some(tint.filter(|_| !under(at)), |row, tint| {
                                     row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12))
                                 })
-                                .child(number(if own { old } else { new }))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(width)
+                                        .text_right()
+                                        .text_color(rgb(theme::MUTED))
+                                        .child(SharedString::from(number)),
+                                )
                                 .child(
                                     div()
                                         .flex_none()
@@ -4057,6 +4059,18 @@ mod tests {
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// On the page before, a removed line is held, and named, by its own number.
+    #[test]
+    fn a_diffs_lines_are_named_and_held_by_its_page() {
+        let patch = review::parse("@@ -1,3 +1,4 @@\n+new\n a\n-b\n+c\n d\n").whole();
+        let body = Body::Diff(Rc::new(patch), Rc::default());
+        for (before, lines, at) in [(false, [1, 4], [2, 3]), (true, [1, 3], [1, 2])] {
+            assert_eq!(body_lines(&body, [0, 4], before), Some(lines), "{before}");
+            assert_eq!([1, if before { 2 } else { 3 }].map(|row| page_line(&body, row, before)), at.map(Some));
+            assert_eq!(row_of_line(&body, 2, before), Some(if before { 2 } else { 1 }));
         }
     }
 
