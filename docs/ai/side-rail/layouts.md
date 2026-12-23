@@ -1,6 +1,6 @@
 # Window layouts: ranked windows
 
-Proposal, 2026-12-23, not built. Clickable mock: `layouts.html`. Bryan: "i'd like to be able to visualize the layout and slots, and make
+2026-12-23. Slice 1 is built (`window_layout.rs`, `side_rail/panel.rs`, `projector.rs`). Clickable mock: `layouts.html`. Bryan: "i'd like to be able to visualize the layout and slots, and make
 sure the filtering is right and general enough"; "for slack - i might want it fullscreen _unless_ i pop out a window, and then have
 it side-by-side"; "similar for chrome in popping out devtools"; for Zoom "i'd want the share screen to be the larget when visible".
 
@@ -20,7 +20,8 @@ Placed once, when the icon is clicked; Put back undoes it. Nothing moves as wind
 | App | Rank |
 |---|---|
 | Zoom | shared screen, meeting, chat, participants |
-| Slack | main window, pop-outs |
+| Slack | main window (the one opened first), pop-outs |
+| Any other app, once saved | as Slack's; until then its front window fills the display |
 | Chrome | browser (the frontmost), DevTools |
 
 ## Which window has which role
@@ -30,10 +31,10 @@ main windows are that: their titles follow what is in them.
 
 **Zoom's roles are built in**, told by elimination:
 
-1. `Zoom Workplace`: home, left alone.
+1. `Zoom Workplace`: home, left alone while another is open; alone, it fills the display.
 2. `Meeting chat`: chat.
-3. The id `zm.meeting.window.main`: the meeting. None has it: the ordinary window left over.
-4. An ordinary window beside a meeting that has the id: the shared screen.
+3. The id `zm.meeting.window.main`: the meeting. None has it: the ordinary window left that opened first.
+4. The next ordinary window left: the shared screen, which starts after its meeting.
 
 Read 2026-12-23, Zoom 7.3.0: a window titled by the meeting's topic, no id, beside the home window. So neither the title `Zoom Meeting`
 nor the id can be counted on alone. Not known: whether it was a meeting in full or one still starting.
@@ -48,7 +49,7 @@ say how many windows they match now.
 open, the rail shines each place at full size on its display, from the app's icon, over the windows as they are; the row under the
 pointer is the bright one. It takes no click and goes with the panel. It flickers on once; under Reduce Motion it is there at once.
 
-Save layout stays, as the quick way in: the windows as they lie give the ranks (by size) and the width.
+Save layout stays, as the quick way in: the windows as they lie give the ranks (by size) and the width, not their exact places.
 
 ## Slices
 

@@ -3,6 +3,8 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+mod panel;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,9 +17,7 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{
-    Act, GRID_CELL, GRID_HEAD, GRID_PAD, MENU_PAD, MENU_ROW, MENU_WORDS, MenuRow, SLIVER, Shown, Side, WIDTH,
-};
+use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, MenuRow, SLIVER, Shown, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing};
 use ottospace_core::settings::Installed;
@@ -157,9 +157,10 @@ const ICONS_A_TICK: usize = 4;
 #[derive(Default)]
 pub(crate) struct SideRail {
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
-    /// Then the new-task box, what a drag of the rail carries, the grid, the code backdrop, an app's menu, and a
-    /// saved layout's surge.
-    panels: [float_panel::Panel; 9],
+    /// Then the new-task box, what a drag of the rail carries, the grid, the code backdrop, the projector,
+    /// an app's layout panel over that, and a saved layout's surge.
+    panels: [float_panel::Panel; 10],
+    panel: panel::Panel,
     surge: Option<Surge>,
     /// The last save of a layout was written.
     pub(crate) saved: bool,
@@ -227,6 +228,7 @@ impl Workspace {
             || rail.icons_due
             || !test_run() && self.model.side_rail_waits()
             || rail.surge.is_some()
+            || rail.panel.busy()
             // The backdrop opens, then goes where it belongs among the apps.
             || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
@@ -260,6 +262,7 @@ impl Workspace {
                 self.side_rail_open(app, Some(&path), window, cx);
             }
         }
+        self.layout_panel_tick(window, cx);
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         if test_run() {
@@ -314,6 +317,11 @@ impl Workspace {
                 };
                 let (app, bundle) = (menu.app.clone(), menu.bundle.clone());
                 let action = match row {
+                    MenuRow::Snap => {
+                        let path =
+                            self.side_rail.apps.iter().find(|pin| pin.app == app).and_then(|pin| pin.path.clone());
+                        return self.side_rail_open(app, path.as_deref(), window, cx);
+                    }
                     MenuRow::Keep => {
                         let look = self.look_at(bundle.as_deref(), &app, None);
                         Action::SideRail(Act::Keep { app, bundle, look })
@@ -448,7 +456,7 @@ impl Workspace {
                 let drop = Act::Drop { x, y, window: placed.window };
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
-        } else if self.model.side_rail_minds(at.x, at.y) {
+        } else if !self.side_rail.panel.held() && self.model.side_rail_minds(at.x, at.y) {
             let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }
@@ -463,9 +471,10 @@ impl Workspace {
         }
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
         let drawn = format!(
-            "{shown:?} {target:?} {} {hovered:?} {share:.2} {}",
+            "{shown:?} {target:?} {} {hovered:?} {share:.2} {} {}",
             self.model.comment.is_some(),
-            self.side_rail.held.is_some()
+            self.side_rail.held.is_some(),
+            self.layout_panel_drawn()
         );
         let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
             let (f, w) = (rail.frame, f64::from(BESIDE));
@@ -486,12 +495,14 @@ impl Workspace {
         let chip = chip.map(|[x, y]| Frame { x: x + 12., y: y + 10., w: CHIP_WIDTH, h: CHIP_HIGH });
         let grid = self.model.side_rail_grid_frame();
         let menu = self.model.side_rail_menu_frame();
+        // Before the panel, with nothing to show too: opened after it, it would lie over it.
+        let shines = self.model.side_rail_projector().map(|(over, _)| over);
         let surge = self.side_rail.surge.as_ref().map(|surge| surge.over);
         let [at, to] = [shown.map(|rail| rail.frame), target.map(|target| target.frame)];
-        let frames = [at, to, beside, boxed, chip, grid, code, menu, surge];
+        let frames = [at, to, beside, boxed, chip, grid, code, shines, menu, surge];
         self.side_rail.panels[5].clicks = true;
         (self.side_rail.panels[6].clicks, self.side_rail.panels[6].backdrop) = (true, true);
-        self.side_rail.panels[7].clicks = true;
+        self.side_rail.panels[8].clicks = true;
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
@@ -547,8 +558,9 @@ impl Workspace {
             4 => Some(self.side_rail_chip()),
             5 => self.side_rail_grid_view(cx),
             6 => self.side_rail_code_view(cx),
-            7 => self.side_rail_menu_view(cx),
-            8 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
+            7 => self.projector_view(window),
+            8 => self.layout_panel_view(cx),
+            9 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
             _ => self.side_rail_view(window, cx),
         };
         // A panel has no workspace around it to take the colour of its text from: it would be black.
@@ -579,7 +591,7 @@ impl Workspace {
             let Some((grid, rail)) = frame.zip(self.model.side_rail()) else { continue };
             let (at, off) = (rail.frame, grid.x - rail.frame.x);
             let x = if side == Side::Left { off } else { at.w - off - grid.w };
-            let view = if menu { self.side_rail_menu_view(cx) } else { self.side_rail_grid_view(cx) };
+            let view = if menu { self.layout_panel_view(cx) } else { self.side_rail_grid_view(cx) };
             floats.push(
                 from_edge(x as f32, grid.w as f32)
                     .child(div().mt(px((grid.y - at.y) as f32)).h(px(grid.h as f32)).children(view)),
@@ -593,8 +605,13 @@ impl Workspace {
             let at = if side == Side::Left { at.left(inset) } else { at.right(inset) };
             Some(at.child(self.side_rail_code_view(cx)?))
         });
+        let shines = self.projector_view(window).map(|view| {
+            let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
+            let at = if side == Side::Left { at.left(px(WIDTH as f32)) } else { at.right(px(WIDTH as f32)) };
+            at.child(view)
+        });
         let surge = self.side_rail.surge.as_mut().and_then(|surge| surge.view(window));
-        let view = div().absolute().inset_0().children(code).child(rail).children(beside);
+        let view = div().absolute().inset_0().children(code).children(shines).child(rail).children(beside);
         let view = view.children(floats).children(boxed).children(surge);
         Some(view.into_any_element())
     }
@@ -715,50 +732,6 @@ impl Workspace {
         let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
         let panel = panel.border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
         Some(panel.child(self.side_rail.bars.rounded("side-rail-grid", grid, fade)).into_any_element())
-    }
-
-    /// A pinned app's menu: what a layout is, then what to do with this one.
-    fn side_rail_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, rows) = self.model.side_rail_menu()?;
-        let pinned = self.side_rail.apps.iter().find(|app| app.app == menu.app);
-        let name = pinned.map_or_else(|| menu.app.clone(), Pinned::name);
-        let (saved, n) = (self.model.side_rail_layout(&menu.app, menu.bundle.as_deref()), menu.windows);
-        let windows = format!("{n} {}", if n == 1 { "window" } else { "windows" });
-        let says = match n {
-            _ if menu.saved => format!("Saved: {windows}. A click on the icon puts them back."),
-            0 => "Put its windows on this display first, then save where they are.".to_string(),
-            _ if saved => "A click on the icon puts its windows where you saved them.".into(),
-            _ => "Arrange its windows on this display, then save where they are.".into(),
-        };
-        let words = div().h(px(MENU_WORDS as f32)).flex_none().px_2().pt_1().flex().flex_col().gap_1();
-        let words = words.child(div().flex_none().h(px(20.)).child(crate::cut_text(name).text_sm()));
-        let words = words.child(div().text_xs().text_color(rgb(theme::MUTED)).child(says));
-        let rows = rows.into_iter().map(|row| {
-            let (id, label) = match row {
-                MenuRow::Keep if saved => ("keep", format!("Save layout again ({windows})")),
-                MenuRow::Keep => ("keep", format!("Save layout ({windows})")),
-                MenuRow::Back => ("back", "Put windows back".to_string()),
-                MenuRow::Forget => ("forget", "Forget layout".into()),
-                MenuRow::Unpin => ("unpin", "Unpin from the rail".into()),
-            };
-            div()
-                .id(id)
-                .h(px(MENU_ROW as f32))
-                .flex_none()
-                .px_2()
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .text_sm()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(label)
-                .children(test_run().then(|| self.controls.mark(format!("side-rail:menu-{id}"))))
-                .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(Press::Row(row))))
-        });
-        let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
-        let panel = panel.p(px(MENU_PAD as f32 - 1.)).border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
-        Some(panel.child(words).children(rows).into_any_element())
     }
 
     /// Carried out at the next tick. The user's alone: never a client's click (a test run's).

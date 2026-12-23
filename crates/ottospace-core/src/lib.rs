@@ -89,6 +89,7 @@ pub mod paths;
 pub mod pr_threads;
 pub mod profile_rules;
 pub mod progress;
+pub mod projector;
 pub mod projects;
 pub mod prs;
 pub mod repos;

@@ -72,7 +72,7 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is** (as built, `window_layout.rs`): each window's share of the display and which window it
+- **What a layout is** (since then ranked: `layouts.md`; as first built): each window's share of the display and which window it
   is, as a window rule says it. No split tree, pane, header, parking or slot.
 - **At a snap**: a place with no window stays empty; a window with no place is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
 - **One arrangement per number of open windows**: with a share and without are two arrangements, each
@@ -129,9 +129,8 @@ Each a pull request of its own.
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
 2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, snapshot and the map, for any app. Built first: a pinned app's right-click menu
-   (Save layout, Put windows back, Forget layout), and a click that snaps. Not yet: the key, the map, changing a filter by hand (but in
-   `window_layouts`), mixed apps.
+3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
+   apps.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own

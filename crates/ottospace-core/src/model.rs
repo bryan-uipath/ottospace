@@ -5641,10 +5641,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
-    SaveWindowLayouts {
+    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
+    SaveWindowLayout {
         app: String,
-        layouts: Vec<crate::window_layout::Layout>,
+        layout: Option<crate::window_layout::Layout>,
     },
     /// A layout of these windows was saved: a surge of light round each, over display `over`.
     Surge {

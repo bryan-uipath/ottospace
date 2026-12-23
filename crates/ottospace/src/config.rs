@@ -515,8 +515,8 @@ pub fn save_dictation_translate(on: bool) -> Result<(), String> {
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
-pub fn save_window_layouts(app: &str, layouts: &[ottospace_core::window_layout::Layout]) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_window_layouts(text, app, layouts))
+pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.
