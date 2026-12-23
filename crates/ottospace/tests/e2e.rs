@@ -27473,7 +27473,10 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_agent_answers_a_comment_in_its_thread() {
-    let (root, record, mut env) = native_setup("comment-reply", &[], &[("FAKE_SAY_PASS", "1")]);
+    // Its first turn ended: a message is given at once.
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("comment-reply", &fixtures, &[("FAKE_SAY_PASS", "1")]);
     let settings = root.join("home/settings.json");
     let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     set["editor"] = json!({"vim": true});
@@ -27489,10 +27492,10 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
     let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
     let file = root.join("repos/app/lib.rs");
     std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
-    let pane = otto.call(json!({"cmd": "open_file", "path": file}))["state"]["focused"].as_u64().unwrap();
-    otto.wait_for("the file", |o| {
-        (o.call(json!({"cmd": "state"}))["viewers"][pane.to_string()]["rows"] == 60).then_some(())
-    });
+    let state = otto.call(json!({"cmd": "open_file", "path": file}));
+    let panes = state["state"]["panes"].as_array().unwrap();
+    let pane = panes.iter().find(|pane| pane["kind"]["type"] == "file").unwrap()["id"].as_u64().unwrap();
+    viewer_read(&otto, pane, 60);
     otto.user_click(at(otto.bounds(&[pane])[0], 0.05, 0.9));
     otto.user_key("g g 3 j g m w h y enter");
     let reply = |comment: u32, pass: &str| {
