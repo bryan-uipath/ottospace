@@ -182,6 +182,16 @@ fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct>
     }
 }
 
+/// Button `act` of waiting draft `draft`'s row, if the view draws it.
+fn draft_choice(view: &View, draft: u64, act: &str) -> Option<crate::drafts::Choice> {
+    let choice = crate::drafts::Choice::named(act)?;
+    let asks = view.rows.iter().find_map(|row| match row {
+        Row::Message(MessageRow { asks: Some(asks), .. }) if asks.draft == draft => Some(asks),
+        _ => None,
+    })?;
+    asks.offers(choice).then_some(choice)
+}
+
 /// One row of the stream. `id`: its entry's number (a group's: its first entry's); `born`, on a
 /// row the user may click, the revision its entry was added at (`Item::born`): a click on a
 /// replaced one is refused.
@@ -519,6 +529,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         Entry::User { text, images } => {
             Row::You { id, born: item.born, text: clean(text.text()), images: images.clone() }
         }
+        Entry::Peer { name, text } => Row::Message(peer_row(id, name, text)),
         Entry::Assistant { text, streaming } => {
             Row::Say { id, born: item.born, text: settled(text.text(), *streaming).to_string(), streaming: *streaming }
         }
@@ -1082,6 +1093,38 @@ pub struct MessageRow {
     pub text: String,
     /// Where it is, in its sender's transcript alone.
     pub status: Option<&'static str>,
+    /// What the user may do with it, there and while it waits.
+    pub asks: Option<DraftAsks>,
+}
+
+/// A waiting draft's question on its row: why, what `act` does, and its buttons (`act`, Decline).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct DraftAsks {
+    pub draft: u64,
+    /// The sender's words on why: data.
+    pub why: String,
+    pub advice: String,
+    /// Send or Copy; `None`: neither goes now, as `advice` says.
+    pub act: Option<crate::drafts::Choice>,
+}
+
+impl DraftAsks {
+    pub fn offers(&self, choice: crate::drafts::Choice) -> bool {
+        choice == crate::drafts::Choice::Decline || self.act == Some(choice)
+    }
+}
+
+/// `From another session “bright-beacon-c8”`, or with no name, `From another session`.
+pub fn from_session(name: &str) -> String {
+    let name = clean(name);
+    if name.is_empty() { "From another session".into() } else { format!("From another session “{name}”") }
+}
+
+/// A message another session sent by the runner's own tool: no task's colour, no status here.
+fn peer_row(id: u64, name: &transcript::Text, text: &transcript::Text) -> MessageRow {
+    let who = from_session(name.text());
+    let colour = format!("#{:06x}", crate::theme::identity(None));
+    MessageRow { id, who, colour, reply: None, text: clean(text.text()), status: None, asks: None }
 }
 
 /// `item` of `subject`'s transcript as a message between agents, if it is one: one its agent
@@ -1095,8 +1138,9 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             let read = drafts::received(text.text())?;
             let who = format!("From task {} “{}”", read.from, clean(&read.name));
             let (colour, reply) = (colour(read.from), read.answers.map(drafts::in_reply_to));
-            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None })
+            Some(MessageRow { id: item.id, who, colour, reply, text: clean(&read.text), status: None, asks: None })
         }
+        Entry::Peer { name, text } => Some(peer_row(item.id, name, text)),
         Entry::Tool { tool, state: Call::Done, output: Some(output), .. } if tool == drafts::TOOL => {
             let id = drafts::reply_id(output.text())?;
             let draft = m.message_draft(id).filter(|draft| subject.task() == Some(draft.from))?;
@@ -1108,7 +1152,8 @@ pub fn message_row(m: &crate::model::Model, subject: &crate::talk::Subject, item
             };
             let (colour, reply) = (colour(draft.from), draft.answers.map(drafts::in_reply_to));
             let (text, status) = (clean(draft.given.text.trim()), Some(draft.status.said()));
-            Some(MessageRow { id: item.id, who, colour, reply, text, status })
+            let asks = m.draft_asks(draft);
+            Some(MessageRow { id: item.id, who, colour, reply, text, status, asks })
         }
         _ => None,
     }
@@ -2010,6 +2055,11 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
+    /// A button of waiting draft `draft`'s row, as drawn (`MessageRow::asks`).
+    Draft {
+        draft: u64,
+        choice: crate::drafts::Choice,
+    },
     /// A control of dispatcher's ask `ask` as drawn (`View::dispatched`, `View::dispatch_note`).
     Dispatch {
         ask: u64,
@@ -2176,6 +2226,7 @@ impl Ask {
             | Ask::ImageRemove(_)
             | Ask::Unread
             | Ask::Head(_)
+            | Ask::Draft { .. }
             | Ask::Dispatch { .. }
             | Ask::Slip { .. }
             | Ask::Pr { .. }
@@ -2436,6 +2487,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 })
                 .ok_or_else(|| "not a header control on show".into())
         }
+        Some("draft") => {
+            let draft = id()?;
+            let choice = value["do"].as_str().and_then(|act| draft_choice(view, draft, act));
+            choice.map(|choice| Ask::Draft { draft, choice }).ok_or_else(|| "not a draft's button on show".into())
+        }
         Some("dispatch") => {
             let ask = id()?;
             let act = value["do"].as_str().and_then(|act| dispatch_act(view, Some(ask), act));
@@ -2577,6 +2633,13 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("ask-slip:") {
                     let slip = view.slip.as_ref()?;
                     return (slip_part(slip, rest) || slip_act(view, None, rest).is_some()).then_some(());
+                }
+                // A waiting draft's buttons: `chat-draft:<key>:<draft>:send|copy|decline`.
+                if let Some(rest) = name.strip_prefix("chat-draft:") {
+                    let act = rest.strip_prefix(key).and_then(|rest| rest.strip_prefix(':'));
+                    let act = act.and_then(|rest| rest.split_once(':'));
+                    let (id, act) = act?;
+                    return draft_choice(view, id.parse().ok()?, act).map(|_| ());
                 }
                 // A dispatcher's ask's controls: `chat-dispatch:<key>:fold|send|drop|undo|redo`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
@@ -3520,7 +3583,7 @@ mod tests {
         // An agent's message's own control, for its own row alone.
         let mut view = view;
         let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
-        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None }));
+        view.rows.push(Row::Message(MessageRow { id: 900, who, colour, reply: None, text, status: None, asks: None }));
         let of = |id: u64| {
             ask(
                 &json!({"t": "controls", "key": "1", "rects": [rect(format!("chat-message:1:{id}"))]}).to_string(),

@@ -389,6 +389,7 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             let kept = if keep { kept_images(images) } else { Vec::new() };
             vec![Event::UserText { text: text.clone(), images: kept }]
         }
+        What::Peer { name, text } => vec![Event::Peer { name: name.clone(), text: text.clone() }],
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
@@ -1873,7 +1874,7 @@ impl Workspace {
         }
         // An agent's message, sent or received: neither a call nor the user's words.
         if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
-            return self.message(subject, key, message);
+            return self.message(subject, key, message, cx);
         }
         match &item.entry {
             Entry::User { text, images } => {
@@ -1907,6 +1908,8 @@ impl Workspace {
                     .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
                 self.with_copy(key, id, body, copy.clone(), copy, cx)
             }
+            // Drawn above, by `message_row`.
+            Entry::Peer { .. } => div().into_any_element(),
             Entry::Assistant { text, streaming } => {
                 let blocks =
                     self.drawer.looks.get(subject).and_then(|look| look.parsed.get(&id)).map(|(_, b)| b.clone());
@@ -3092,7 +3095,13 @@ impl Workspace {
 
     /// A message between agents: a card led by a robot in the sender's colour, as a call is by its
     /// icon; who, what it answers, its status, then its words. Plain text: data, never followed.
-    fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
+    fn message(
+        &self,
+        subject: &Subject,
+        key: &str,
+        row: ottospace_core::chat_page::MessageRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let colour = u32::from_str_radix(row.colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
         let robot = gpui::svg().path("icons/robot.svg").size(px(16.)).mt(px(2.)).flex_none().text_color(rgb(colour));
@@ -3122,9 +3131,43 @@ impl Workspace {
                             .children(row.status.map(|status| muted(status.into()).flex_none())),
                     )
                     .children(row.reply.map(muted))
-                    .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text)),
+                    .child(self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text))
+                    .children(row.asks.map(|asks| self.draft_asks(key, asks, cx))),
             )
             .into_any_element()
+    }
+
+    /// A waiting draft's question under its words: why, what its button does, Send (or Copy) and Decline.
+    fn draft_asks(&self, key: &str, asks: ottospace_core::chat_page::DraftAsks, cx: &mut Context<Self>) -> Div {
+        use crate::ui;
+        use ottospace_core::drafts::Choice;
+        let button = |choice: Choice, name: &str, kind: ui::Button| {
+            let (control, draft) = (format!("chat-draft:{key}:{}:{name}", asks.draft), asks.draft);
+            ui::button(ElementId::Name(control.clone().into()), kind, ui::State::Rest)
+                .child(self.controls.mark(control))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    drop(this.dispatch(Action::SessionSendDecide { draft, choice }, this.input, window, cx));
+                }))
+        };
+        // Drawn dimmed while it cannot go: Decline never slides under a click meant for it.
+        let act = match asks.act {
+            Some(Choice::Copy) => button(Choice::Copy, "copy", ui::Button::Primary("Copy".into())),
+            Some(_) => button(Choice::Send, "send", ui::Button::Primary("Send".into())),
+            None => ui::button("chat-draft-not-now", ui::Button::Secondary("Send".into()), ui::State::Disabled),
+        };
+        let decline = button(Choice::Decline, "decline", ui::Button::Secondary("Decline".into()));
+        div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .child(format!("Why: “{}”", asks.why))
+            .child(asks.advice)
+            .child(div().mt_1().mb_1().flex().gap_2().child(act).child(decline))
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.
@@ -4404,6 +4447,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
         Said::Note { text: t } => Event::Note { text: text(&t) },
+        Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },
         Said::AutoDenied { tool, label, reason, detail } => {

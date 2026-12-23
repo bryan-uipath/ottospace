@@ -242,6 +242,12 @@ pub enum Event {
         text: Text,
         images: Vec<Pasted>,
     },
+    /// Another session's message, sent by the runner's own tool (Claude Code's `SendMessage`), not
+    /// ottospace's `session_send`: the name that session goes by, and its words.
+    Peer {
+        name: Text,
+        text: Text,
+    },
     /// A watched session's file is read again from its start: what was built from it goes.
     WatchFromStart,
     /// A watched session's file read to its end for the first time: what came before was its
@@ -268,6 +274,7 @@ impl Event {
                 | Event::Error { .. }
                 | Event::MessageElsewhere
                 | Event::UserText { .. }
+                | Event::Peer { .. }
                 | Event::Text { .. }
                 | Event::SubtaskEnded { .. }
                 | Event::Note { .. }
@@ -505,6 +512,11 @@ pub enum Entry {
         text: Text,
         images: Vec<Pasted>,
     },
+    /// Another session's message by the runner's own tool (`Event::Peer`): never the user's words.
+    Peer {
+        name: Text,
+        text: Text,
+    },
     /// `streaming`: deltas still arrive; the whole block replaces them.
     Assistant {
         text: Text,
@@ -546,6 +558,7 @@ impl Entry {
     fn bytes(&self) -> usize {
         match self {
             Entry::User { text, .. } | Entry::Assistant { text, .. } => text.len(),
+            Entry::Peer { name, text } => name.len() + text.len(),
             Entry::Tool { detail, diff, gist, output, .. } => {
                 let more = gist.as_ref().map_or(0, Gist::bytes) + output.as_ref().map_or(0, Text::len);
                 detail.len() + 64 + diff.as_ref().map_or(0, Diff::bytes) + more
@@ -1600,6 +1613,8 @@ impl Transcript {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
             }
+            // It may come mid-reply: the turn goes on.
+            Event::Peer { name, text } => self.aside(Entry::Peer { name, text }),
             Event::Note { text } => self.aside(Entry::Note { note: NoteKind::Notification, text }),
             Event::DeniedBy { tool, by } => self.aside(Entry::Notice(Notice::DeniedBy { tool, by })),
             Event::ModelFallback { from, to } => {
@@ -1868,6 +1883,9 @@ pub enum Shape {
     User {
         bytes: usize,
     },
+    Peer {
+        bytes: usize,
+    },
     Assistant {
         bytes: usize,
         streaming: bool,
@@ -1900,6 +1918,7 @@ impl Shape {
     fn of(entry: &Entry) -> Self {
         match entry {
             Entry::User { text, .. } => Shape::User { bytes: text.len() },
+            Entry::Peer { text, .. } => Shape::Peer { bytes: text.len() },
             Entry::Assistant { text, streaming } => Shape::Assistant { bytes: text.len(), streaming: *streaming },
             Entry::Tool { tool, label, state, task, parent, diff, gist, .. } => Shape::Tool {
                 tool: tool.clone(),
@@ -2375,6 +2394,7 @@ mod tests {
         t.items()
             .map(|item| match &item.entry {
                 Entry::User { text, .. } => format!("user:{}", text.text()),
+                Entry::Peer { name, text } => format!("peer:{}:{}", name.text(), text.text()),
                 Entry::Assistant { text, streaming } => {
                     format!("{}:{}", if *streaming { "live" } else { "done" }, text.text())
                 }

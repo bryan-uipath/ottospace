@@ -21549,6 +21549,27 @@ fn two_agents(name: &str, fixtures: &[(&str, String)]) -> (PathBuf, PathBuf, Ott
     (root, record, otto, pass)
 }
 
+/// Another session's message by Claude Code's own `SendMessage`: its own entry between the replies,
+/// drawn as a message's card, its words never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_peers_message_is_drawn_where_it_came() {
+    let peer = json!({"type": "user", "isReplay": true, "message": {"content": "wrapped"},
+        "origin": {"kind": "peer", "name": "bright-beacon", "body": "zebracorn: add it"}});
+    let turn = [said("Pushed."), peer.to_string(), said("A follow-up then.")].join("\n");
+    let (root, _, otto, _) = two_agents("peer-message", &[("turn1.jsonl", turn)]);
+    let state = otto.wait_for("its entry", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        let kinds: Vec<&str> = entries.as_array()?.iter().filter_map(|e| e["kind"].as_str()).collect();
+        (kinds.ends_with(&["assistant", "peer", "assistant"])).then_some(state)
+    });
+    assert!(!state.to_string().contains("zebracorn"), "{state}");
+    otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id.starts_with("chat-message:1:")).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An agent's message to another task's (`session_send`): it replies at once and sends nothing. A
 /// client's ↵ on its card sends nothing; the user's ↵ is the other agent's next prompt, fenced,
 /// and shows what was on show before. N leaves the other agent's transcript as it was.
@@ -21612,6 +21633,39 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_enter() {
     otto.user_key("n");
     assert_eq!(status(1), "declined");
     assert!(!prompts().contains("unwanted"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Its row in its sender's conversation answers it: a client's click on Send sends nothing, the
+/// user's does, with no Decisions opened; Send and Decline then go.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_session_send_is_answered_on_its_row() {
+    const S: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let call = json!([{"type": "tool_use", "id": "m1", "name": "mcp__ottospace_task__session_send", "input": {}}]);
+    let call = json!({"type": "assistant", "session_id": S, "parent_tool_use_id": null, "message": {"content": call}});
+    let reply = json!({"ok": true, "status": "pending", "draft": 1}).to_string();
+    let reply = json!([{"type": "tool_result", "tool_use_id": "m1", "is_error": false, "content": reply}]);
+    let reply = json!({"type": "user", "session_id": S, "message": {"content": reply}});
+    let turn = format!("{call}\n{reply}\n{}", said("On it."));
+    let fixtures = [("turn1.jsonl", turn), ("turn2.jsonl", said("Noted."))];
+    let (root, record, otto, pass) = two_agents("session-send-row", &fixtures);
+    let ask = |mut line: Value| {
+        line["pass"] = json!(pass);
+        otto.raw(&line.to_string())
+    };
+    let sent = ask(json!({"cmd": "session_send", "to": {"task": 2}, "text": "the made-up cause", "why": "it helps"}));
+    assert_eq!(sent["draft"], 1, "{sent}");
+    let prompts = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let send = otto.wait_for("its Send", |o| o.control_opt("chat-draft:1:1:send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"], "pending", "a client's click");
+    let state = otto.user_click(at(send, 0.5, 0.5));
+    assert_eq!(state["state"]["decisions"], Value::Null);
+    otto.wait_for("the message", |_| prompts().contains("the made-up cause").then_some(()));
+    assert_eq!(ask(json!({"cmd": "session_drafts"}))["drafts"][0]["status"], "delivered");
+    otto.wait_for("its buttons gone", |o| o.control_opt("chat-draft:1:1:decline").is_none().then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -28299,6 +28353,50 @@ fn bug_send_files_a_task_in_a_new_worktree_with_a_brief_of_no_titles() {
     assert!(said.contains("is a bug report: read") && said.ends_with("brief.md"), "{reply}");
 }
 
+/// A report made just after a city showed names its animation, with its times, in its brief; and
+/// never the folder it is of. Its key's moment counts, not Save's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn bug_the_brief_names_the_animations_just_before_its_key() {
+    let (_repo, home) = bug_setup("motion");
+    let app = support::temp(&format!("ottospace-e2e-secretplan-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q"]);
+    std::fs::write(app.join("main.rs"), "x".repeat(900)).unwrap();
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let settings = home.join("settings.json");
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["repos"] = json!([app]);
+    std::fs::write(&settings, set.to_string()).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("bug-motion", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    // Its grid fades in, then it rises (none on a slow GPU): the one the trace says ended last.
+    let ended = |o: &Otto| {
+        let trace = o.call(json!({"cmd": "trace"}))["trace"].as_str()?.to_string();
+        let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let ended = moments.filter(|m| m["ev"] == "motion" && m["phase"] == "end").last()?;
+        ended["anim"].as_str().map(str::to_string)
+    };
+    let anim = otto.wait_for("its city's animation over", ended);
+    otto.user_key("cmd-ctrl-b");
+    let state = bug_report(&otto);
+    let size = state["bug"]["report"]["size"].clone();
+    let point = |x: f64, y: f64| [size[0].as_f64().unwrap() * x, size[1].as_f64().unwrap() * y];
+    otto.user_drag(point(0.3, 0.3), point(0.6, 0.6));
+    otto.user_key("j u m p s enter");
+    let later = at(rect(&otto.call(json!({"cmd": "state"}))["bug"]["controls"]["bug:later"]), 0.5, 0.5);
+    otto.user_click(later);
+    let brief = otto.wait_for("the brief", |_| {
+        let dir = std::fs::read_dir(home.join("materials")).ok()?.flatten().next()?.path();
+        std::fs::read_to_string(dir.join("brief.md")).ok()
+    });
+    let line = |phase: &str| brief.lines().any(|l| l.starts_with("| -") && l.contains(&format!("s {anim} {phase}")));
+    assert!(line("start") && line("end"), "{anim}: {brief}");
+    assert!(!brief.contains("secretplan"), "a folder in the brief: {brief}");
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_start() {
@@ -28612,6 +28710,45 @@ fn a_new_tasks_city_glides_into_its_pane_unless_reduce_motion() {
         drop(otto);
         let _ = std::fs::remove_dir_all(&home);
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A worktree that takes longer than the glide's wait to make (a slow hook): its city still glides in.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_slow_worktrees_city_still_glides_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-city-slow-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for i in 0..20 {
+        std::fs::write(app.join(format!("src/f{i}.rs")), "x".repeat(200 + i * 50)).unwrap();
+    }
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    let hook = app.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nsleep 6\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap().to_string_lossy().into_owned();
+    let home = user_folder("city-slow", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_E2E_WINDOW", "1100x740"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("city-slow", &env);
+    otto.user_key("cmd-n");
+    let typed = otto.user_key("s l o w space > a p p space");
+    assert!(typed["compose_worktree"]["branch"].is_string(), "a worktree offered: {typed}");
+    let asked = Instant::now();
+    otto.user_key("enter");
+    otto.wait_for("its glide", |o| (o.call(json!({"cmd": "state"}))["counts"]["city_glides"] == 1).then_some(()));
+    assert!(asked.elapsed() > Duration::from_secs(5), "the hook was slow: {:?}", asked.elapsed());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -32303,7 +32440,8 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
     let providers = json!({
         "a-gone": {"list": ["/nowhere/vms"], "ssh": ["/nowhere/vms", "{id}", "{options}", "{command}"]},
         "lab": {"name": "Lab machines", "list": [vms, "list"], "items": "vms", "check": [vms, "check"],
-            "ssh": [vms, "ssh", "{id}", "{options}", "{command}"]},
+            "ssh": [vms, "ssh", "{id}", "{options}", "{command}"],
+            "create": [vms, "create"], "delete": [vms, "delete", "{id}"]},
     });
     let settings = json!({"features": {"workers": true}, "workers": {"port": port, "providers": providers}});
     let home = user_folder("machines-hosts", &settings.to_string());
@@ -32314,6 +32452,11 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         {"id": "a-2", "name": "old", "status": "Terminated", "os": "linux"},
     ]});
     std::fs::write(vm.join("vms.json"), listing.to_string()).unwrap();
+    // What it lists once one is made, and once `atlas` is deleted.
+    let new = json!({"id": "a-3", "name": "new", "status": "Running", "os": "linux"});
+    let (old, atlas) = (listing["vms"][1].clone(), listing["vms"][0].clone());
+    std::fs::write(vm.join("create.json"), json!({"vms": [atlas, old, new]}).to_string()).unwrap();
+    std::fs::write(vm.join("delete.json"), json!({"vms": [old, new]}).to_string()).unwrap();
     let script = |name: &str, body: &str| {
         let path = vm.join(name);
         std::fs::write(&path, format!("#!/bin/bash\nD={}\n{body}", vm.display())).unwrap();
@@ -32325,6 +32468,7 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         "vms",
         r#"[ "$1" = list ] && exec cat "$D/vms.json"
 [ "$1" = check ] && exit 0
+if [ "$1" = create ] || [ "$1" = delete ]; then echo "$*" >> "$D/acts"; exec cp "$D/$1.json" "$D/vms.json"; fi
 [ "$2" = a-1 ] || { echo "no such machine" >&2; exit 1; }
 export HOME="$D/vm" OTTOSPACE_HOME="$D/w" OTTOSPACE_E2E=1 PATH="$D/bin:/usr/bin:/bin"
 script="${!#}"; prev=
@@ -32334,6 +32478,15 @@ case "$script" in *'cat >'*) echo x >> "$D/installs" ;; esac
 echo "$$ $forward" >> "$D/forwards"
 IFS=: read -r _ there _ port <<< "$forward"
 { read -r line; echo "${line/127.0.0.1:$there/127.0.0.1:$port}"; cat; } | /bin/sh -c "$script"
+"#,
+    );
+    // Signed in once `auth login` wrote its config folder; it waits for the user's ↵ first.
+    script(
+        "bin/claude",
+        r#"case "$2" in
+login) echo "Open the link, then press return"; read -r _; touch "$CLAUDE_CONFIG_DIR/in" ;;
+status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"loggedIn": false}' ;;
+esac
 "#,
     );
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
@@ -32378,7 +32531,7 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null}));
+    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null}));
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -32394,6 +32547,26 @@ echo $! > "$D/run"
     assert_eq!((&m["workers"][0]["name"], &row["worker"]), (&json!("atlas"), &json!("atlas")));
     let listed = otto.call(json!({"cmd": "machines"}));
     assert_eq!(listed["machines"][1]["folders"], json!(["app"]), "its repository shared: {listed}");
+    // Claude signed out there: the row offers the sign-in, in a terminal that closes once it is done.
+    let row = |o: &Otto| o.drawn()["machines"]["hosts"]["providers"][1]["list"][0].clone();
+    let count = |o: &Otto| o.drawn()["terminals"].as_object().map(serde_json::Map::len);
+    let terminals = count(&otto);
+    let sign_in = otto.wait_for("Sign in to Claude", |o| o.control_opt("host-sign-in:0"));
+    assert_eq!(row(&otto)["signed_in"], false);
+    otto.click(at(sign_in, 0.5, 0.5), 1);
+    assert_eq!(count(&otto), terminals, "a client's click opens none");
+    otto.user_click(at(otto.control("host-sign-in:0"), 0.5, 0.5));
+    let pane = otto.wait_for("the sign-in", |o| {
+        let state = o.drawn();
+        let said = |t: &Value| t["lines"].to_string().contains("Open the link");
+        state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
+    });
+    otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
+    otto.wait_for("signed in", |o| (row(o)["signed_in"] == true).then_some(()));
+    assert_eq!(otto.control_opt("host-sign-in:0"), None);
+    otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
+    // The terminal had taken the keyboard, and the sidebar gone with it.
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
     assert!(Command::new("/bin/kill").args(["-9", &format!("-{}", first.0)]).status().unwrap().success());
@@ -32413,6 +32586,29 @@ echo $! > "$D/run"
         let mains = std::fs::read_to_string(vm.0.join("w/mains.json")).unwrap_or_default();
         (!mains.contains("127.0.0.1")).then_some(())
     });
+    // One made: listed once it is there.
+    let acts = || std::fs::read_to_string(vm.0.join("acts")).unwrap_or_default();
+    let names = |o: &Otto| -> Vec<String> {
+        let hosts = o.drawn()["machines"]["hosts"].clone();
+        assert_eq!(hosts["failed"], Value::Null, "{hosts}");
+        let list = hosts["providers"][1]["list"].as_array().cloned().unwrap_or_default();
+        list.iter().filter_map(|h| h["name"].as_str().map(String::from)).collect()
+    };
+    otto.user_click(at(otto.control("host-new:1"), 0.5, 0.5));
+    otto.click(at(otto.control("host-create:1"), 0.5, 0.5), 1);
+    assert_eq!((otto.drawn()["machines"]["hosts"]["asked"].clone(), acts()), (json!("create"), String::new()));
+    otto.user_click(at(otto.control("host-create:1"), 0.5, 0.5));
+    otto.wait_for("the new machine", |o| (names(o) == ["atlas", "old", "new"]).then_some(()));
+    // One deleted: only the one asked, its worker here with it.
+    otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
+    otto.wait_for("online once more", online);
+    otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
+    otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
+    assert_eq!(acts(), "create\n", "a client's click deletes none");
+    otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
+    otto.wait_for("deleted", |o| (names(o) == ["old", "new"]).then_some(()));
+    assert_eq!((otto.drawn()["machines"]["workers"].clone(), acts()), (json!([]), "create\ndelete a-1\n".into()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -33441,6 +33637,74 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_run_done_out_of_sight_takes_a_message_in_its_pane_and_resumes() {
+    // Its `normal` verdict comes while the user is in another task's space, so it is put away. Back
+    // at its pane, a click in the composer takes the keyboard and ↵ resumes it (task 549).
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let root = support::temp(&format!("ottospace-e2e-routine-resume-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Made-up outcome."}}]}}}}"#
+    );
+    // Long enough at work for the user to go elsewhere.
+    let turn = [r#"{"_sleep":4}"#, &said, r#"{"type":"result","subtype":"success","is_error":false}"#];
+    std::fs::write(fixtures.join("turn1.jsonl"), turn.join("\n") + "\n").unwrap();
+    let verdict = root.join("verdict.json");
+    std::fs::write(&verdict, r#"{"level":"normal","headline":"made-up all green"}"#).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native"});
+    let home = user_folder("routine-resume", &settings.to_string());
+    std::fs::create_dir_all(home.join("routines")).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(home.join("routines/made-up-ci.md"), file).unwrap();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+        ("FAKE_VERDICT", verdict.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("routine-resume", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}))["state"].clone();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let last = std::cell::Cell::new(None);
+    let play = otto.wait_for("▶ at rest", |o| {
+        let now = o.control_opt("routine-run:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    otto.user_click(play);
+    let pane = otto.wait_for("the run's pane, its agent at work", |o| {
+        let state = state(o);
+        let pane = state["panes"].as_array()?.iter().find(|p| p["kind"]["type"] == "conversation")?["id"].as_u64()?;
+        (!state["agents"].as_array()?.is_empty()).then_some(pane)
+    });
+    // Back to the space it was started from, until the run is done.
+    otto.user_key("ctrl--");
+    otto.wait_for("the run out of sight", |o| o.control_opt(&format!("pane:{pane}")).is_none().then_some(()));
+    otto.wait_for("the run done, its agent gone", |o| {
+        let state = state(o);
+        (state["tasks"]["list"][0]["state"] == "done" && state["agents"].as_array()?.is_empty()).then_some(())
+    });
+    otto.call(json!({"cmd": "focus", "pane": pane}));
+    let rect = otto.wait_for("its pane on show", |o| o.control_opt(&format!("pane:{pane}")));
+    otto.user_click(at(rect, 0.3, 0.94));
+    assert_eq!(state(&otto)["tasks"]["list"][0]["state"], "done", "a click resumes nothing");
+    otto.user_key("g o");
+    otto.user_key("enter");
+    let sent = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.wait_for("the message at its resumed agent", |_| sent().contains(r#""go""#).then_some(()));
+    let argv = std::fs::read_to_string(record.join("argv")).unwrap_or_default();
+    assert!(argv.contains("--resume"), "{argv}");
 }
 
 #[test]
