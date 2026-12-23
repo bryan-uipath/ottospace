@@ -455,7 +455,7 @@ impl Workspace {
     }
 
     /// A row's ⋯, `control` its mark: a click opens `menu`, and is no click on the row.
-    fn row_dots(
+    pub(crate) fn row_dots(
         &self,
         id: (&'static str, usize),
         control: String,

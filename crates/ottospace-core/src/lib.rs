@@ -17,6 +17,7 @@ pub mod buffer;
 pub mod bug;
 pub mod cadence;
 pub mod calendar;
+pub mod call;
 pub mod caps_return;
 pub mod capture;
 pub mod capture_model;
