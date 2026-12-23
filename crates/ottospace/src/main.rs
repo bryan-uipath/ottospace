@@ -1931,6 +1931,10 @@ impl Workspace {
                     cadence::Wait::For(ms) => woken_or(cx.background_executor().timer(Duration::from_millis(ms))).await,
                     cadence::Wait::Woken => ottospace_mac::wake::woken().await,
                 }
+                // Its quit done, nothing more is read or written while Chromium shuts down.
+                if this.read_with(cx, |this, _| this.quit_done).unwrap_or(true) {
+                    return;
+                }
                 let ticks = clock.step(loop_ms(), ottospace_mac::wake::take());
                 let load = this.update_in(cx, |this, window, cx| {
                     this.ticks += 1;
@@ -2533,9 +2537,9 @@ impl Workspace {
         // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
         this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
-            let (this, app) = (cx.weak_entity(), cx.to_async());
+            let (this, mut app) = (cx.weak_entity(), cx.to_async());
             web::before_shutdown(move || {
-                let _ = this.update(&mut app.clone(), |this, _| this.quit_work());
+                let _ = this.update(&mut app, |this, _| this.quit_work());
             });
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
@@ -2704,6 +2708,11 @@ impl Workspace {
     }
 
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
+        // is not one that stopped.
+        if self.quit_done {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:

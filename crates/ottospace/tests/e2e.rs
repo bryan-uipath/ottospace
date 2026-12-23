@@ -18469,21 +18469,29 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
     let mut otto = launch_web(&bin, "web-quit", &env);
     otto.user_key("cmd-b");
-    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
-    otto.user_key(&format!("{} enter", keys.join(" ")));
+    let page = otto.user_key(&format!("{} enter", letters(&format!("http://127.0.0.1:{port}/"))));
     otto.wait_for("the page asked for", |_| (!seen.lock().unwrap().is_empty()).then_some(()));
+    // Closed first: a page still closing after a second has the quit skip Chromium's shutdown.
+    otto.call(json!({"cmd": "close", "pane": page["state"]["focused"]}));
+    std::thread::sleep(Duration::from_secs(1));
     let of_app = ["-P", &otto.child.id().to_string(), "-f", "network.mojom.NetworkService"];
     let found = Command::new("pgrep").args(of_app).output().unwrap();
     let network = String::from_utf8(found.stdout).unwrap().trim().to_string();
     assert!(network.parse::<u32>().is_ok(), "one network process: {network:?}");
-    let signal = |name: &str| Command::new("kill").args([name, &network]).output().unwrap();
-    assert!(signal("-STOP").status.success());
+    struct Held(String);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").args(["-KILL", &self.0]).output();
+        }
+    }
+    let held = Held(network);
+    assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
+    let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
     exits_within(&mut otto, Duration::from_secs(30));
-    signal("-KILL");
+    assert!(quit.elapsed() > Duration::from_secs(5), "Chromium's shutdown did not wait: nothing tested");
     let log = std::fs::read_to_string(home.join("log")).unwrap();
-    assert!(log.lines().any(|line| line.contains("\"ev\":\"quit\"")), "its own quit was cut off: {log}");
-    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!(log.matches("\"ev\":\"quit\"").count(), 1, "its own quit was cut off, or ran twice: {log}");
 }
 
 /// A build with no browser (this one: `cargo e2e`'s lite build) offers the import on a web pane's ⋯
@@ -18559,7 +18567,6 @@ fn web_started(
     let web: &[(&str, &str)] = if web { &[("OTTOSPACE_E2E_WEB", "1")] } else { &[] };
     let (root, record, mut env) = native_setup(name, fixtures, web);
     env.push(("OTTOSPACE_FEATURES".into(), features.into()));
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     env.extend(extra.iter().cloned());
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(bin, name, &env);
@@ -18620,7 +18627,6 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
         ("turn2-interrupted.jsonl", interrupted),
     ];
     let (root, record, mut env) = native_setup("page-card", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-card", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -18748,7 +18754,6 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
         ("turn4-denied.jsonl", done),
     ];
     let (root, record, mut env) = native_setup("page-ask", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-ask", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -19176,7 +19181,6 @@ fn check_task_box(native: bool) {
     if native {
         env.push(("OTTOSPACE_FEATURES".into(), "native_editing".into()));
     }
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -19969,11 +19973,8 @@ fn page_head(o: &Otto) -> Value {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() {
     let Some(bin) = web_bin() else { return };
-    let (root, _record, env) = native_setup(
-        "page-head",
-        &[("turn1.jsonl", header_turn(6.))],
-        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_SHELL", "/bin/sh")],
-    );
+    let (root, _record, env) =
+        native_setup("page-head", &[("turn1.jsonl", header_turn(6.))], &[("OTTOSPACE_E2E_WEB", "1")]);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-head", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -20067,11 +20068,8 @@ fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
     lines.extend(ids.map(agent));
     lines.extend(ids.map(own));
     lines.push(r#"{"_sleep":60}"#.into());
-    let (root, _record, env) = native_setup(
-        "page-faces",
-        &[("turn1.jsonl", lines.join("\n"))],
-        &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_SHELL", "/bin/sh")],
-    );
+    let (root, _record, env) =
+        native_setup("page-faces", &[("turn1.jsonl", lines.join("\n"))], &[("OTTOSPACE_E2E_WEB", "1")]);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = launch_web(&bin, "page-faces", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
