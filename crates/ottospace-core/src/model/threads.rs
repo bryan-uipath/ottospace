@@ -259,7 +259,7 @@ impl Model {
     }
 
     /// After every step: a thread loses the focus once closed, folded, or the caret or the
-    /// selection is elsewhere.
+    /// selection is elsewhere. Closed, its lines are picked no more: the foot has its Undo.
     pub(super) fn settle_threads(&mut self) {
         let on = |view: &Viewer, (id, at): (u32, usize)| {
             let Some(c) = self.diff_comments.iter().find(|c| c.id == id && !c.folded) else {
@@ -276,6 +276,10 @@ impl Model {
             .collect();
         for pane in gone {
             if let Some(view) = self.viewers.get_mut(&pane) {
+                let closed = view.thread.is_some_and(|(id, _)| self.diff_comments.iter().all(|c| c.id != id));
+                if closed && view.caret.is_none() {
+                    view.select = None;
+                }
                 view.thread = None;
             }
         }
@@ -544,6 +548,17 @@ mod tests {
             m.update(Action::FieldEdit { edit: Edit::Insert("x".into()) });
             let view = &m.viewers[&pane];
             assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
+        }
+    }
+
+    #[test]
+    fn closed_in_focus_or_from_the_tray_a_thread_leaves_no_lines_picked() {
+        for close in [Action::DiffCommentsDiscard, Action::Thread { pane: 1, thread: 1, act: ThreadAct::Close }] {
+            let (mut m, pane) = diff(&[[2, 4]]);
+            keys(&mut m, "] n");
+            assert_eq!((m.viewers[&pane].select, pane), (Some([2, 4]), 1));
+            m.update(close);
+            assert_eq!((m.viewers[&pane].select, m.space_discarded().map(|gone| gone.count)), (None, Some(1)));
         }
     }
 

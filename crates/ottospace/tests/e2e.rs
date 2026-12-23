@@ -26976,10 +26976,12 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
     let env = [("OTTOSPACE_HOME", dir.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
     let (otto, _) = editor_viewer_with("threads", &file, 60, &env);
+    // As `drawn`, by the user: a client's pointer is refused while a comment is typed.
+    let look = |o: &Otto| o.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
     let thread = |reply: &Value, what: &str| reply["state"]["diff_comments"][0][what].clone();
     let control = |name: &str| {
         centre(&otto.wait_for(name, |o| {
-            let at = o.drawn()["viewers"]["2"]["threads"].pointer(&format!("/{name}")).cloned()?;
+            let at = look(o)["viewers"]["2"]["threads"].pointer(&format!("/{name}")).cloned()?;
             at.is_array().then_some(at)
         }))
     };
@@ -26994,7 +26996,7 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     otto.user_key("g g ] n r");
     otto.user_click(control("only_me"));
     otto.user_key("m i n e enter");
-    let reply = otto.drawn();
+    let reply = look(&otto);
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));
     assert_eq!(thread(&otto.user_key("g g ] n tab"), "to"), "agent");
     // `gm` on its line goes to it, where `r` answers; ⌃G makes the field bigger, and back.
@@ -27002,45 +27004,45 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(otto.user_key("escape g m")["state"]["mark_input"], Value::Null, "in focus, not written again");
     let small = rows(&otto.user_key("r"));
     otto.user_key("ctrl-g");
-    otto.wait_for("a bigger field", |o| (rows(&o.drawn()) > small.map(|n| n + 5)).then_some(()));
+    otto.wait_for("a bigger field", |o| (rows(&look(o)) > small.map(|n| n + 5)).then_some(()));
     otto.user_key("ctrl-g");
-    otto.wait_for("the field as it was", |o| (rows(&o.drawn()) == small).then_some(()));
+    otto.wait_for("the field as it was", |o| (rows(&look(o)) == small).then_some(()));
     otto.user_key("escape");
     // Scrolled off the view while typed in, its field still takes the keys, and comes back.
     otto.user_key("g g ] n r");
-    let at = rect(&otto.drawn()["viewers"]["2"]["lines_rect"]);
+    let at = rect(&look(&otto)["viewers"]["2"]["lines_rect"]);
     let (x, y) = (at[0] + at[2] / 2., at[1] + at[3] / 2.);
     otto.call(
         json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 0, "dy": -600, "precise": true, "as": "user"}),
     );
-    otto.wait_for("the view off it", |o| (view(&o.drawn(), 2)["top"].as_u64() > Some(12)).then_some(()));
+    otto.wait_for("the view off it", |o| (view(&look(o), 2)["top"].as_u64() > Some(12)).then_some(()));
     otto.user_key("f a r");
-    otto.wait_for("the field again", |o| (view(&o.drawn(), 2)["top"].as_u64() < Some(6)).then_some(()));
+    otto.wait_for("the field again", |o| (view(&look(o), 2)["top"].as_u64() < Some(6)).then_some(()));
     assert_eq!(thread(&otto.user_key("enter"), "said"), 6);
     otto.user_key("g g ] n");
     // Folded to its chip by a click, open again by one on it; `za` does both.
     otto.user_click(control("collapse"));
     let reply = otto.wait_for("no inset", |o| {
-        let drawn = o.drawn();
+        let drawn = look(o);
         view(&drawn, 2)["insets"].is_null().then_some(drawn)
     });
     assert_eq!(thread(&reply, "folded"), true);
     otto.user_click(control("chips/1"));
-    otto.wait_for("the inset again", |o| view(&o.drawn(), 2)["insets"].is_array().then_some(()));
+    otto.wait_for("the inset again", |o| view(&look(o), 2)["insets"].is_array().then_some(()));
     assert_eq!(thread(&otto.user_key("z a"), "folded"), true);
     assert_eq!(thread(&otto.user_key("z a"), "folded"), false);
-    assert!(!otto.drawn().to_string().contains("SECRET"), "a comment's words in the state");
+    assert!(!look(&otto).to_string().contains("SECRET"), "a comment's words in the state");
     // A client's `x` closes nothing; the user's does, and Undo brings it back whole.
     otto.raw(&json!({"cmd": "key", "keys": "x"}).to_string());
     assert_eq!(thread(&otto.call(json!({"cmd": "state"})), "said"), 6);
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
-    otto.user_click(centre(&otto.drawn()["viewers"]["2"]["tray"]["undo"]));
-    assert_eq!(thread(&otto.drawn(), "said"), 6);
+    otto.user_click(centre(&look(&otto)["viewers"]["2"]["tray"]["undo"]));
+    assert_eq!(thread(&look(&otto), "said"), 6);
     // The terminal beside has the keys: a click on the thread takes them.
     otto.call(json!({"cmd": "focus", "pane": 1}));
-    let inset = view(&otto.drawn(), 2)["insets"][0]["after"].as_f64().unwrap();
+    let inset = view(&look(&otto), 2)["insets"][0]["after"].as_f64().unwrap();
     otto.user_click([x, at[1] + (inset + 1.5) * 18.]);
-    assert_eq!(otto.drawn()["state"]["focused"], 2);
+    assert_eq!(look(&otto)["state"]["focused"], 2);
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
 }
 
