@@ -100,7 +100,10 @@ pub fn post(gh: &Path, submission: &Submission, left: Option<&Left>) -> Outcome 
         Ok(made) if made["id"].is_string() => made,
         // Made all the same, its answer lost: there was none before.
         said => {
-            let why = said.err().unwrap_or("GitHub made no review".into());
+            let mut why = said.err().unwrap_or("GitHub made no review".into());
+            if why == REFUSED && !threads.is_empty() {
+                why += ": a comment may be on a line its diff does not have";
+            }
             let had = look().ok().map(|looked| looked["reviews"]["nodes"][0].clone());
             return match had.filter(|had| ours(had, submission)).as_ref().and_then(|had| had["id"].as_str()) {
                 Some(review) => back(review, &why),
@@ -146,17 +149,22 @@ pub fn post(gh: &Path, submission: &Submission, left: Option<&Left>) -> Outcome 
     }
 }
 
-/// `Effect::ThreadResolve`: thread `id` resolved, or reopened. Why not, if it was not.
-pub fn resolve(gh: &Path, id: &str, resolved: bool) -> Option<String> {
-    let name = if resolved { "resolveReviewThread" } else { "unresolveReviewThread" };
-    let (first, rest) = name.split_at(1);
-    let input = format!("{}{rest}Input", first.to_uppercase());
-    let query = format!("mutation($input:{input}!){{{name}(input:$input){{thread{{isResolved}}}}}}");
-    match ask(gh, &query, json!({ "input": { "threadId": id } })) {
-        Ok(data) if data[name]["thread"]["isResolved"] == resolved => None,
-        Ok(_) => Some("GitHub did not take it".into()),
-        Err(why) => Some(why),
+/// `Effect::ThreadResolve`: thread `id` resolved, or reopened. Whether the user may turn it back, or
+/// why it is not.
+pub fn resolve(gh: &Path, id: &str, resolved: bool) -> Result<bool, String> {
+    let (name, input) = match resolved {
+        true => ("resolveReviewThread", "ResolveReviewThreadInput"),
+        false => ("unresolveReviewThread", "UnresolveReviewThreadInput"),
+    };
+    let query = format!(
+        "mutation($input:{input}!){{{name}(input:$input){{thread{{isResolved viewerCanResolve viewerCanUnresolve}}}}}}"
+    );
+    let data = ask(gh, &query, json!({ "input": { "threadId": id } }))?;
+    let thread = &data[name]["thread"];
+    if thread["isResolved"] != resolved {
+        return Err("GitHub did not take it".into());
     }
+    Ok(thread[if resolved { "viewerCanUnresolve" } else { "viewerCanResolve" }] == true)
 }
 
 /// A comment GitHub has of `path` with `words`.
@@ -230,6 +238,7 @@ fn take_back(gh: &Path, id: &str, submission: &Submission) -> Result<State, Stri
 }
 
 const NOT_FOUND: &str = "GitHub does not find it";
+const REFUSED: &str = "GitHub refused it";
 
 /// gh's answer to `query`: its data, or why there is none. GitHub's own words are never said: they
 /// may quote the user's.
@@ -237,15 +246,14 @@ fn ask(gh: &Path, query: &str, variables: Value) -> Result<Value, String> {
     let mut command = crate::prs::command(gh);
     command.args(["api", "graphql", "--hostname", "github.com", "--input", "-"]);
     let input = json!({ "query": query, "variables": variables }).to_string();
-    let said = crate::child::run_with(command, input, TIMEOUT, MAX_ANSWER)?;
+    let said = crate::child::run_with(command, input, TIMEOUT, MAX_ANSWER).map_err(|_| "gh did not answer")?;
     let mut answer: Value = serde_json::from_str(&said.out).unwrap_or_default();
     if let Some(error) = answer["errors"].get(0) {
         return Err(match error["type"].as_str() {
             Some("NOT_FOUND") => NOT_FOUND,
             Some("FORBIDDEN") => "GitHub does not let you do that",
-            Some("UNPROCESSABLE") => "GitHub refused it: a comment may be on a line its diff does not have",
             Some("RATE_LIMITED") => "GitHub asks to wait: too many requests",
-            _ => "GitHub refused it",
+            _ => REFUSED,
         }
         .into());
     }
@@ -285,6 +293,11 @@ mod tests {
     }
 
     fn posting(name: &str, review: &Submission, left: bool, answers: &[&str]) -> (Outcome, Vec<Value>) {
+        let left = left.then(|| Left { review: "OLD".into(), submission: review.clone() });
+        asking(name, answers, |gh| post(gh, review, left.as_ref()))
+    }
+
+    fn asking<T>(name: &str, answers: &[&str], run: impl FnOnce(&Path) -> T) -> (T, Vec<Value>) {
         let dir = Dir(std::env::temp_dir().join(format!("ottospace-review-post-{name}-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0).unwrap();
         for (n, answer) in answers.iter().enumerate() {
@@ -295,8 +308,7 @@ mod tests {
                       a=$(cat \"$(wc -l < asked | tr -d ' ')\"); printf '%s\\n' \"$a\"\ncase \"$a\" in *errors*|'') exit 1;; esac\n";
         std::fs::write(&gh, script).unwrap();
         std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let left = left.then(|| Left { review: "OLD".into(), submission: review.clone() });
-        let outcome = post(&gh, review, left.as_ref());
+        let outcome = run(&gh);
         let asked = std::fs::read_to_string(dir.0.join("asked")).unwrap();
         (outcome, asked.lines().map(|line| serde_json::from_str(line).unwrap()).collect())
     }
@@ -383,19 +395,14 @@ mod tests {
 
     #[test]
     fn a_thread_is_resolved_only_if_github_says_it_is() {
-        let dir = Dir(std::env::temp_dir().join(format!("ottospace-resolve-{}", std::process::id())));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let gh = dir.0.join("gh");
-        let answers = |answer: &str| {
-            std::fs::write(&gh, format!("#!/bin/sh\ncat > /dev/null\nprintf '%s' '{answer}'\n")).unwrap();
-            std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        };
-        answers(r#"{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}"#);
-        assert_eq!(resolve(&gh, "T", true), None);
-        answers(r#"{"data":{"unresolveReviewThread":{"thread":null}}}"#);
-        assert!(resolve(&gh, "T", false).is_some());
-        answers(r#"{"errors":[{"type":"FORBIDDEN","message":"No."}]}"#);
-        assert_eq!(resolve(&gh, "T", true).as_deref(), Some("GitHub does not let you do that"));
+        let resolved = |name, to, answer: &str| asking(name, &[answer], |gh| resolve(gh, "T", to));
+        let done = r#"{"data":{"resolveReviewThread":{"thread":{"isResolved":true,"viewerCanUnresolve":false,"viewerCanResolve":true}}}}"#;
+        let (said, asked) = resolved("resolve", true, done);
+        assert_eq!((said, &asked[0]["variables"]["input"]), (Ok(false), &json!({ "threadId": "T" })));
+        assert!(resolved("null", false, r#"{"data":{"unresolveReviewThread":{"thread":null}}}"#).0.is_err());
+        let refused = |kind: &str| format!(r#"{{"errors":[{{"type":"{kind}","message":"No."}}]}}"#);
+        assert_eq!(resolved("no", true, &refused("FORBIDDEN")).0, Err("GitHub does not let you do that".into()));
+        assert_eq!(resolved("odd", true, &refused("UNPROCESSABLE")).0, Err(REFUSED.into()));
     }
 
     #[test]

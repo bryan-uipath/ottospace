@@ -12,8 +12,12 @@ posted=$(dirname "$0")/posted
 case "$*" in *--input*)
   asked=$(cat); printf '%s\n' "$asked" >> "$posted"
   case "$asked" in
-    *unresolveReviewThread*) rm -f "$posted.resolved"; echo '{"data":{"unresolveReviewThread":{"thread":{"isResolved":false}}}}' ;;
-    *resolveReviewThread*) touch "$posted.resolved"; echo '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}' ;;
+    *esolveReviewThread*'"threadId":"B"'*) ;;
+    *esolveReviewThread*) echo '{"errors":[{"type":"NOT_FOUND"}]}'; exit 1 ;;
+  esac
+  case "$asked" in
+    *unresolveReviewThread*) rm -f "$posted.resolved"; echo '{"data":{"unresolveReviewThread":{"thread":{"isResolved":false,"viewerCanResolve":true,"viewerCanUnresolve":true}}}}' ;;
+    *resolveReviewThread*) touch "$posted.resolved"; echo '{"data":{"resolveReviewThread":{"thread":{"isResolved":true,"viewerCanResolve":true,"viewerCanUnresolve":true}}}}' ;;
     *submitPullRequestReview*) [ -e "$(dirname "$0")/refuse" ] && { echo '{"errors":[{"type":"X","message":"Made-up refusal."}]}'; exit 1; }
       touch "$posted.done"; echo '{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}' ;;
     *deletePullRequestReview*) echo '{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"R"}}}}' ;;

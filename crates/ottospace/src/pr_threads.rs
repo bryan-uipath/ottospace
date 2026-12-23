@@ -47,7 +47,7 @@ impl Reader {
             let mut gh: Option<PathBuf> = None;
             for job in inbox {
                 let found = gh.take().map_or_else(crate::prs::gh, Ok);
-                let (ended, of) = match job {
+                let (mut ended, of) = match job {
                     Job::Read(of) => (None, of),
                     Job::Post(submission, left) => {
                         let outcome = match &found {
@@ -57,15 +57,27 @@ impl Reader {
                         (Some(Action::ReviewPosted { outcome }), submission.of)
                     }
                     Job::Resolve(of, thread, resolved) => {
-                        let why = match &found {
+                        let turns = match &found {
                             Ok(gh) => crate::review_post::resolve(gh, &thread, resolved),
-                            Err(why) => Some(why.to_string()),
+                            Err(why) => Err(why.to_string()),
                         };
-                        (Some(Action::ThreadResolved { of: of.clone(), thread, resolved, why }), of)
+                        (Some(Action::ThreadResolved { of: of.clone(), thread, resolved, turns }), of)
                     }
                 };
                 gh = found.ok();
+                // Said at once: the read may be slow.
+                if let Some(Action::ThreadResolved { turns: Ok(_), .. }) = &ended {
+                    let _ = done.send(Done { ended: ended.take(), of: of.clone(), threads: None });
+                    ottospace_mac::wake::post();
+                }
                 let threads = gh.as_ref().and_then(|gh| read(gh, &of));
+                // Its answer lost, but done all the same.
+                if let (Some(Action::ThreadResolved { thread, resolved, turns, .. }), Some((all, _))) =
+                    (&mut ended, &threads)
+                    && let Some(now) = all.iter().find(|t| t.id == *thread && t.resolved == *resolved)
+                {
+                    *turns = Ok(now.turns);
+                }
                 if done.send(Done { ended, of, threads }).is_err() {
                     return;
                 }

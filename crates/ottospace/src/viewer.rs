@@ -1236,6 +1236,10 @@ impl Workspace {
         let Some(key) = key_name(event) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
+        // Held, it would resolve a thread and reopen it, over and over, for all to see.
+        if event.is_held && key == "R" && takes {
+            return true;
+        }
         if !takes && self.model.viewer_pending().is_none() {
             return false;
         }
@@ -1905,12 +1909,11 @@ impl Workspace {
         let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
         let mut folded: Vec<_> = folded.collect();
         folded.sort_by_key(|c| c.rows[1]);
-        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), self.label(c), colour(c.to))).collect();
+        let chips = folded
+            .into_iter()
+            .map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c, self.model.resolving(c)), colour(c.to)))
+            .collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
-    }
-
-    fn label(&self, c: &DiffComment) -> Label {
-        Label::of(c, self.model.resolving(c))
     }
 
     /// The foot of thread `thread` in viewer `id`: the field of what is typed and who will see it, else

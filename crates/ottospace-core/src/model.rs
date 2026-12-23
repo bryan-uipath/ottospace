@@ -2532,12 +2532,12 @@ pub enum Action {
     ReviewSubmit,
     /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
     ReviewDiscard,
-    /// What came of `Effect::ThreadResolve`. `why`: it did not. The shell's alone.
+    /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
     ThreadResolved {
         of: pr_comments::Of,
         thread: String,
         resolved: bool,
-        why: Option<String>,
+        turns: Result<bool, String>,
     },
     /// What came of `Effect::ReviewPost`. The shell's alone.
     ReviewPosted {
@@ -11372,8 +11372,8 @@ impl Model {
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
-            Action::ThreadResolved { of, thread, resolved, why } => {
-                self.thread_resolved(of, thread, resolved, why, effects)
+            Action::ThreadResolved { of, thread, resolved, turns } => {
+                self.thread_resolved(of, thread, resolved, turns, effects)
             }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
@@ -18243,7 +18243,7 @@ mod tests {
                 of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
                 thread: text(),
                 resolved: true,
-                why: None,
+                turns: Ok(true),
             },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,

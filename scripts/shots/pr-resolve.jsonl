@@ -1,5 +1,5 @@
 # A pull request's thread resolved on GitHub (`pr_post`), from the stand-in gh of pr-threads: in focus with its
-# button, then folded as resolved, then open again with Reopen.
+# button, then resolved with Reopen, then folded.
 {"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "editor,pr_threads,pr_post"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n\nimpl Store {\n    pub fn new() -> Self {\n        Store { next: 1 }\n    }\n}\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
@@ -22,6 +22,6 @@
 {"cmd": "key", "keys": "R", "as": "user"}
 {"settle": 2500}
 {"shot": "resolved"}
-{"cmd": "key", "keys": "escape ] n", "as": "user"}
+{"cmd": "key", "keys": "z a", "as": "user"}
 {"settle": 700}
-{"shot": "reopen"}
+{"shot": "folded"}

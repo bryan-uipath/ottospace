@@ -27455,13 +27455,14 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
         view["threads"]["resolve"].is_array().then(|| centre(&view["threads"]["resolve"]))
     });
     otto.user_click(resolve);
-    let folded = |o: &Otto| threads(o).iter().filter(|t| t["folded"] == true).count();
-    let was = folded(&otto);
-    otto.wait_for("it resolved", |o| (root.join("posted.resolved").exists() && folded(o) > was).then_some(()));
-    let refused = otto.raw(&json!({"cmd": "key", "keys": "] n R"}).to_string());
-    assert!(root.join("posted.resolved").exists(), "{refused}");
-    otto.user_key("escape g g ] n R");
-    otto.wait_for("it reopened", |o| (!root.join("posted.resolved").exists() && folded(o) == was).then_some(()));
+    otto.wait_for("it resolved", |_| root.join("posted.resolved").exists().then_some(()));
+    // A client's `R` is refused; the user's, once GitHub has answered, takes it back.
+    let refused = otto.raw(&json!({"cmd": "key", "keys": "R"}).to_string());
+    assert_eq!(refused["ok"], false, "{refused}");
+    otto.wait_for("it reopened", |o| {
+        o.user_key("R");
+        (!root.join("posted.resolved").exists()).then_some(())
+    });
     let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
 }

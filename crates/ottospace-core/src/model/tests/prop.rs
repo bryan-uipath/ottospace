@@ -2654,8 +2654,8 @@ const MAKERS: &[Make] = &[
     |g| {
         let other =
             crate::model::pr_comments::Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
-        let why = g.rng.coin().then(|| "GitHub refused it".to_string());
-        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), why }
+        let turns = if g.rng.coin() { Ok(g.rng.coin()) } else { Err("GitHub refused it".to_string()) };
+        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), turns }
     },
     |_| Action::ReviewSubmit,
     |_| Action::ReviewDiscard,
