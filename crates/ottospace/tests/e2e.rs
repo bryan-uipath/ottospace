@@ -26806,6 +26806,18 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     let reply = otto.drawn();
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(4), json!("me")));
     assert_eq!(thread(&otto.user_key("g g ] n tab"), "to"), "agent");
+    // Scrolled off the view while typed in, its field still takes the keys, and comes back.
+    otto.user_key("g g ] n r");
+    let at = rect(&otto.drawn()["viewers"]["2"]["lines_rect"]);
+    let (x, y) = (at[0] + at[2] / 2., at[1] + at[3] / 2.);
+    otto.call(
+        json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 0, "dy": -600, "precise": true, "as": "user"}),
+    );
+    otto.wait_for("the view off it", |o| (view(&o.drawn(), 2)["top"].as_u64() > Some(12)).then_some(()));
+    otto.user_key("f a r");
+    otto.wait_for("the field again", |o| (view(&o.drawn(), 2)["top"].as_u64() < Some(6)).then_some(()));
+    assert_eq!(thread(&otto.user_key("enter"), "said"), 5);
+    otto.user_key("g g ] n");
     // Folded to its chip by a click, open again by one on it; `za` does both.
     otto.user_click(control("collapse"));
     let reply = otto.wait_for("no inset", |o| {
@@ -26821,10 +26833,16 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     // A client's `x` closes nothing; the user's does, and Undo brings it back whole.
     otto.user_key("g g ] n");
     otto.raw(&json!({"cmd": "key", "keys": "x"}).to_string());
-    assert_eq!(thread(&otto.call(json!({"cmd": "state"})), "said"), 4);
+    assert_eq!(thread(&otto.call(json!({"cmd": "state"})), "said"), 5);
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
     otto.user_click(centre(&otto.drawn()["viewers"]["2"]["tray"]["undo"]));
-    assert_eq!(thread(&otto.drawn(), "said"), 4);
+    assert_eq!(thread(&otto.drawn(), "said"), 5);
+    // The terminal beside has the keys: a click on the thread takes them.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let inset = view(&otto.drawn(), 2)["insets"][0]["after"].as_f64().unwrap();
+    otto.user_click([x, at[1] + (inset + 1.5) * 18.]);
+    assert_eq!(otto.drawn()["state"]["focused"], 2);
+    assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
 }
 
 fn editor_frames(o: &Otto) -> u64 {
