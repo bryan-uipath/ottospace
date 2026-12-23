@@ -25,6 +25,9 @@ pub const VERSION: u32 = 1;
 /// Why a socket client's request is refused while a mark waits for a letter or a name.
 pub const INPUT_ON: &str = "a mark is waiting for a letter or a name";
 
+/// Why a go not the user's to a closed tab's mark is refused: its web page would open again.
+pub(crate) const PAGES_USERS: &str = "only the user's go opens a marked tab's web page again";
+
 /// What `marks.json` says once when it holds a `command`: no mark types anything into a shell.
 pub const NO_COMMANDS: &str = "marks.json: commands are not supported; ignored";
 
@@ -1205,6 +1208,14 @@ impl Model {
         self.mark_pane(mark).is_some() || self.mark_tab(mark).is_some() || self.marks.unavailable(mark).is_none()
     }
 
+    /// Going to the mark would open its closed tab with a web page in it (`PaneRecord::web`).
+    pub(crate) fn mark_opens_page(&self, mark: &MarkRef) -> bool {
+        let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
+        let Target::Tab(record) = &mark.target else { return false };
+        let closed = self.mark_tab(mark).is_none() && self.marks.unavailable(mark).is_none();
+        closed && record.held().iter().any(|pane| pane.web().is_some())
+    }
+
     /// Goes to a mark. Open now: its tab comes forward and its pane takes focus (an app pane is
     /// focused, not entered); panes of its tab that are still empty are tried again. Else it is
     /// opened: a terminal in the recorded directory, an app's window (the shell hosts it), or
@@ -1368,6 +1379,7 @@ impl Model {
                     {
                         let profile = empty.record.web_profile();
                         open.kind = Kind::Web { url, profile };
+                        effects.push(Effect::Opened(pane));
                     }
                 }
             }
@@ -1628,6 +1640,32 @@ mod tests {
         assert_eq!(level(&m), None);
         go(&mut m, "trip");
         assert_eq!(level(&m), Some(Level::Act));
+    }
+
+    /// A client's go to a closed tab's mark is refused while the tab holds a web page: a page opens
+    /// by the user's act. The user's go brings it back.
+    #[test]
+    fn only_the_users_go_opens_a_marked_tabs_page_again() {
+        let mut m = Model::default();
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+        m.update(Action::MarkAdd {
+            of: MarkOf::Tab(Some(m.tabs[m.active].id)),
+            name: Some("trip".into()),
+            key: None,
+            uid: uid(),
+            cwds: Vec::new(),
+        });
+        m.update(Action::CloseTab { index: Some(m.active) });
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let go = Action::MarkGo { mark: MarkRef::Name("trip".into()), axis: Right };
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(m.refusal(&go, origin), Some(PAGES_USERS));
+            m.update(go.clone().sent_by(origin));
+            assert_eq!(pages(&m), 0);
+        }
+        m.update(go.sent_by(Origin::User));
+        assert_eq!(pages(&m), 1);
     }
 
     fn mark(m: &mut Model, of: MarkOf, cwds: &[(PaneId, &str)]) {

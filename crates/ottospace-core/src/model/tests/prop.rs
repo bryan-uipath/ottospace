@@ -7626,14 +7626,15 @@ impl Run {
         }
         let user = origin == Origin::User;
         // A web pane opens by the user's ⌘-click on a link alone, or their link menu's Open link.
-        // Or by their ⌘B, the picker's Web page, or their click on a pull request (#1208).
+        // Or by their ⌘B, the picker's Web page, their click on a pull request (#1208), or their go
+        // to a closed tab's mark, which brings its page back.
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
                 Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
             )
         };
-        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. });
+        let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. } | Action::MarkGo { .. });
         let link = user && (opens(Some(&action)) || opens(menu_chose.as_ref()) || picked);
         // Or a task's agent's `web_open`, on the socket. Or an `OpenPage` (an agent's HTML file), by anyone.
         let link = link || (origin == Origin::Socket && matches!(action, Action::WebOpen { .. }));
@@ -15515,4 +15516,23 @@ fn seed_1159_cmd_j_goes_to_a_folded_run_that_asks() {
     let mut m = Model::default();
     steps.into_iter().for_each(|step| drop(m.update(step)));
     assert_eq!((m.runs_hidden().contains(&56), m.next_task()), (true, Some(56)));
+}
+
+/// Seed 457: a client's go to a closed tab's mark opened its page again. Only the user's does.
+#[test]
+fn seed_457_a_clients_go_to_a_closed_tabs_mark_opens_no_page() {
+    let go = |origin| Action::MarkGo { mark: MarkRef::Id(1), axis: Axis::Down }.sent_by(origin);
+    let steps = [
+        Action::OpenDiff { path: "/w/app/shot.png".into(), beside: None }.sent_by(Origin::User),
+        Action::OpenPage { path: "/w/notes.txt".into(), beside: None, owner: None, tab: false }.sent_by(Origin::User),
+        Action::MarkToggle {
+            of: MarkOf::Tab(None),
+            uid: "👨\u{200d}👩\u{200d}👧\u{200d}👦/src/export,\u{1b}[31m.".into(),
+            cwds: vec![],
+        }
+        .sent_by(Origin::System),
+        Action::CloseTab { index: None }.sent_by(Origin::System),
+    ];
+    replay(&[&steps[..], &[go(Origin::Socket)]].concat()).unwrap();
+    replay(&[&steps[..], &[go(Origin::User)]].concat()).unwrap();
 }
