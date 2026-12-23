@@ -41,8 +41,9 @@ pub enum Act {
     Pointer { x: f64, y: f64, now: u64 },
     /// Kept out, or let go. The user's.
     Pin,
-    /// The new-task box just opened is drawn beside the rail, where it was asked for. The user's.
-    Box,
+    /// The open new-task box is drawn beside the rail, where it was asked for, or back in ottospace's
+    /// window. The user's.
+    Box { beside: bool },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -202,7 +203,7 @@ impl Model {
     pub(super) fn side_rail_refusal(&self, act: Act, origin: Origin) -> Option<&'static str> {
         match act {
             Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
-            Act::Pin | Act::Box | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
+            Act::Pin | Act::Box { .. } | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
         }
     }
 
@@ -227,7 +228,8 @@ impl Model {
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
-            Act::Box => {
+            Act::Box { beside: false } => self.side_rail.boxed = false,
+            Act::Box { beside: true } => {
                 if self.side_rail().is_some() && self.compose_modal() {
                     (self.side_rail.boxed, self.side_rail.out, self.side_rail.since) = (true, true, None);
                 }
@@ -397,13 +399,17 @@ mod tests {
         let open = |m: &mut Model| {
             m.update(Action::OpenCompose { text: String::new() }.sent_by(Origin::User));
         };
-        user(&mut m, Act::Box);
+        let beside = |m: &mut Model, beside| drop(user(m, Act::Box { beside }));
+        beside(&mut m, true);
         assert!(!m.side_rail().unwrap().out, "no box: nothing");
         open(&mut m);
         assert!(m.compose_centred());
-        user(&mut m, Act::Box);
+        beside(&mut m, true);
         assert!(m.side_rail_box() && !m.compose_centred() && !m.compose_placed() && m.compose_keys());
         assert!(at(&mut m, 500., 0) && at(&mut m, 500., 9000) && !m.side_rail_waits());
+        beside(&mut m, false);
+        assert!(!m.side_rail_box() && m.compose_centred());
+        beside(&mut m, true);
         // The rail's display gone: the window has the box.
         on(&mut m, &displays[1..], "b");
         assert!(!m.side_rail_box() && m.compose_centred());

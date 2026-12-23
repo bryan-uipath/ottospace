@@ -3121,7 +3121,7 @@ const MAKERS: &[Make] = &[
         Action::SideRail(match g.rng.below(6) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
-            2 => Act::Box,
+            2 => Act::Box { beside: g.rng.coin() },
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
     },

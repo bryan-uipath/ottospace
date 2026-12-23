@@ -79,6 +79,10 @@ pub(crate) struct SideRail {
     keys: Option<Option<i32>>,
     /// The box is to take the keyboard: it opened, or was clicked.
     take: bool,
+    /// Where the box is, or was until its keyboard is given back.
+    box_at: Option<Frame>,
+    /// It was beside the rail at the last tick.
+    beside: bool,
     /// The cell under the pointer.
     hovered: Option<Press>,
     /// How far out it is drawn, 0 to 1.
@@ -106,6 +110,7 @@ impl Workspace {
     pub(crate) fn side_rail_busy(&self) -> bool {
         let rail = &self.side_rail;
         rail.keys.is_some()
+            || rail.beside
             || rail.take
             || rail.moves
             || rail.held.is_some()
@@ -130,7 +135,7 @@ impl Workspace {
         if self.model.side_rail().is_some() {
             self.side_rail_pointer(window, cx);
         }
-        self.side_rail_keys(cx);
+        self.side_rail_keys(window, cx);
         self.sync_side_rail(cx);
     }
 
@@ -141,16 +146,15 @@ impl Workspace {
                 cx.notify();
             }
             Press::NewTask => {
-                self.with_origin(Origin::User, |this| this.new_task(window, cx));
-                self.dispatch(Action::SideRail(Act::Box), Origin::User, window, cx);
+                // Open already, its line is kept: it comes here, or takes the keyboard again.
+                if !self.model.compose_modal() {
+                    self.with_origin(Origin::User, |this| this.new_task(window, cx));
+                }
+                self.dispatch(Action::SideRail(Act::Box { beside: true }), Origin::User, window, cx);
                 self.side_rail.take = self.model.side_rail_box();
-                // Refused a place beside the rail, the box is in ottospace's window: it comes forward.
-                if !self.side_rail.take && !test_run() {
-                    if let Some(view) = ns_view(window) {
-                        // SAFETY: GPUI's own view, on the main thread.
-                        unsafe { ottospace_mac::window::unminimize(view) };
-                    }
-                    cx.activate(true);
+                // Refused a place beside the rail, the box is in ottospace's window.
+                if !self.side_rail.take {
+                    self.side_rail_to_main(window, cx);
                 }
             }
             Press::Pin => {
@@ -201,8 +205,11 @@ impl Workspace {
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
-        // The box's stays, empty, until ↵ is up: its repeats never reach the app under it.
-        let boxed = shown.filter(|rail| rail.boxed || self.side_rail.keys.is_some()).map(box_frame);
+        // The box's stays, empty, until ↵ is up, its display gone too: its repeats never reach the app
+        // under it.
+        let now = shown.filter(|rail| rail.boxed).map(box_frame);
+        self.side_rail.box_at = now.or(self.side_rail.box_at.filter(|_| self.side_rail.keys.is_some()));
+        let boxed = self.side_rail.box_at;
         let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed];
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
@@ -279,15 +286,25 @@ impl Workspace {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, window, cx| this.compose_key(event, window, cx)))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
-                this.side_rail.take = true;
-                ottospace_mac::wake::post();
-            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| drop(this.dispatch(Action::CloseCompose, Origin::User, window, cx))),
             );
+        // Any click in it takes the keyboard back; heard here, as the box hides the root from the pointer.
+        let ws = cx.weak_entity();
+        let clicks = gpui::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        let _ = ws.update(cx, |ws, _| ws.side_rail.take = true);
+                        ottospace_mac::wake::post();
+                    }
+                });
+            },
+        );
         let margin = px(BOX_MARGIN);
+        let root = root.child(clicks.absolute().size_0());
         Some(root.px(margin).pt(margin).child(self.native_task_centred(cx)).into_any_element())
     }
 
@@ -322,13 +339,42 @@ impl Workspace {
         Vec::new()
     }
 
+    /// ottospace's window forward, from the Dock too, with the keyboard.
+    fn side_rail_to_main(&self, window: &Window, cx: &mut Context<Self>) {
+        if test_run() || self.model.curtain.is_some() {
+            return;
+        }
+        if let Some(view) = ns_view(window) {
+            // SAFETY: GPUI's own view, on the main thread.
+            unsafe { ottospace_mac::window::unminimize(view) };
+        }
+        cx.activate(true);
+        window.activate_window();
+    }
+
     /// The keyboard: the box's panel takes it as it opens or is clicked, without bringing ottospace
-    /// forward (as Ask's), and gives it back once the box is gone and ↵ is up.
-    fn side_rail_keys(&mut self, cx: &mut Context<Self>) {
-        let open = self.model.side_rail_box();
+    /// forward (as Ask's), and gives it back once the box is closed and ↵ is up. A box still open but
+    /// not here (⌃G's editor, ✎, the rail gone) is ottospace's window's from then on, keyboard and all.
+    fn side_rail_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
         let handle = self.side_rail.panels[3].handle();
-        self.side_rail.take &= open;
         let view = handle.and_then(|handle| handle.update(cx, |_, w, _| ns_view(w)).ok()).flatten();
+        // The user went to ottospace's window: what they type there is never the box's, unseen.
+        let main = ns_view(window);
+        // SAFETY: GPUI's own view, on the main thread.
+        let in_main = main.is_some_and(|main| unsafe { ottospace_mac::window::is_key(main) });
+        let went = self.model.side_rail_box() && in_main && self.side_rail.keys.is_some() && !self.side_rail.take;
+        let was = std::mem::replace(&mut self.side_rail.beside, self.model.side_rail_box());
+        let left = was && !self.side_rail.beside && self.model.compose.is_some();
+        if went || left {
+            self.dispatch(Action::SideRail(Act::Box { beside: false }), Origin::User, window, cx);
+            (self.side_rail.beside, self.side_rail.take) = (false, false);
+            if self.side_rail.keys.take().is_some() && !went {
+                self.side_rail_to_main(window, cx);
+            }
+            return;
+        }
+        let open = self.side_rail.beside;
+        self.side_rail.take &= open;
         if let Some(view) = view.filter(|_| self.side_rail.take) {
             self.side_rail.take = false;
             // SAFETY: GPUI's own view of a live window, on the main thread.

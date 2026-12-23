@@ -190,7 +190,11 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                 // SAFETY: GPUI's own view, on the main thread. Over other apps' windows, then placed.
                 match (cover, rail) {
                     (true, _) => unsafe { ottospace_mac::window::curtain_panel(view) },
-                    (_, true) => unsafe { ottospace_mac::window::rail_panel(view) },
+                    (_, true) => unsafe {
+                        ottospace_mac::window::rail_panel(view);
+                        // One that takes text takes clicks.
+                        ottospace_mac::window::click_through(view, typed.is_none());
+                    },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
                 }
             }
