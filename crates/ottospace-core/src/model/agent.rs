@@ -2,7 +2,7 @@
 //! and menu, and who may read a pane. Who may send each action is `Model::refusal`.
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
-use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::agent_mode::{self, AppUse, Grant, Level, Menu, PaneView, TabView, WorkspaceView};
 use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
