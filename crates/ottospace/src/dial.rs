@@ -10,7 +10,7 @@ use gpui::{
     AnyView, Bounds, Context, Div, Hsla, PathBuilder, Pixels, Point, Stateful, Window, canvas, div, fill, point,
     prelude::*, px, relative, size,
 };
-use ottospace_core::activity::{Dial, Level, Pulse, Station};
+use ottospace_core::activity::{Dial, FileAct, Level, Pulse, Station};
 use ottospace_core::talk::Subject;
 use ottospace_core::transcript::{FACES, Face};
 use ottospace_core::{Action, theme};
@@ -38,22 +38,38 @@ const SWITCHER: f32 = 300.;
 const SWITCHER_TALL: f32 = 260.;
 /// The context bar's height, on the header's bottom edge.
 const CONTEXT_BAR: f32 = 3.;
-/// The tool stations, in the lights' order, each with its glyph.
+/// The tool stations, in the lights' order, each with its icon.
 const LIGHTS: [(Station, &str); 9] = [
-    (Station::Files, "▤"),
-    (Station::Shell, "❯"),
-    (Station::Network, "◍"),
-    (Station::Mcp, "⌁"),
-    (Station::Apps, "▣"),
-    (Station::Agents, "⁂"),
-    (Station::Skills, "✦"),
-    (Station::Memory, "◈"),
-    (Station::Hooks, "↪"),
+    (Station::Files, "read"),
+    (Station::Shell, "shell"),
+    (Station::Network, "web"),
+    (Station::Mcp, "mcp"),
+    (Station::Apps, "apps"),
+    (Station::Agents, "agents"),
+    (Station::Skills, "skills"),
+    (Station::Memory, "memory"),
+    (Station::Hooks, "hooks"),
 ];
 
-/// A tool station's glyph, as its light shows it (the city's icon shows its agent's call by it).
-pub(crate) fn glyph(station: Station) -> Option<&'static str> {
-    LIGHTS.iter().find(|(of, _)| *of == station).map(|(_, glyph)| *glyph)
+/// The icon of a call at `station`, as its light shows it; a file's by what the call does (a plain
+/// page: not known, as a terminal session's sub-agent's).
+pub(crate) fn tool(station: Station, act: Option<FileAct>) -> Option<&'static str> {
+    match (station, act) {
+        (Station::Files, None) => Some("file"),
+        (Station::Files, Some(FileAct::Edit)) => Some("edit"),
+        (Station::Files, Some(FileAct::Search)) => Some("search"),
+        _ => LIGHTS.iter().find(|(of, _)| *of == station).map(|(_, tool)| *tool),
+    }
+}
+
+/// Every tool's icon, once.
+pub(crate) fn tools() -> impl Iterator<Item = &'static str> {
+    LIGHTS.iter().map(|(_, tool)| *tool).chain(["file", "edit", "search"])
+}
+
+/// Where `tool`'s icon is (`main`'s assets).
+pub(crate) fn tool_icon(tool: &str) -> gpui::SharedString {
+    format!("icons/tool-{tool}.svg").into()
 }
 
 fn at(centre: Point<Pixels>, r: f32, angle: f32) -> Point<Pixels> {
@@ -329,8 +345,10 @@ impl Workspace {
             .child(div().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(now))
             .children(timer.map(|timer| div().flex_none().text_color(rgb(theme::MUTED)).child(timer)))
             .when(!tip.is_empty(), |d| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone())))));
-        let lights = LIGHTS.iter().filter_map(|(station, glyph)| {
+        let lights = LIGHTS.iter().filter_map(|(station, tool)| {
             let spot = dial.spot(*station)?;
+            // No file call runs: the book.
+            let tool = spot.act.and_then(|act| self::tool(*station, Some(act))).unwrap_or(tool);
             let hue = theme::station(*station);
             let used = spot.calls > 0;
             let ink =
@@ -356,12 +374,9 @@ impl Workspace {
                     .rounded(px(5.))
                     .flex()
                     .justify_center()
-                    .pt(px(3.))
-                    .text_size(px(11.))
-                    .line_height(px(11.))
-                    .text_color(ink)
+                    .pt(px(2.))
                     .when(spot.lit, |d| d.bg(rgb(theme::SELECTED)))
-                    .child(*glyph)
+                    .child(gpui::svg().path(tool_icon(tool)).size(px(13.)).text_color(ink))
                     .when(used, |d| d.child(bar))
                     .children(failed)
                     .child(self.controls.mark(format!("talk:{name}")))
@@ -527,5 +542,20 @@ impl Workspace {
         // To three places: an f32 widened would say 0.9200000166893004.
         value["context"] = dial.context.map(|used| (f64::from(used) * 1000.).round() / 1000.).into();
         value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page has every tool's icon, and one for each station and act it names.
+    #[test]
+    fn the_page_draws_the_apps_tool_icons() {
+        let icons = crate::chat_page::tool_icons();
+        assert_eq!(icons.matches("<symbol ").count(), tools().count());
+        for id in ["read", "edit", "search", "shell", "web", "mcp", "apps", "agent", "skill", "memory", "hooks"] {
+            assert!(icons.contains(&format!(r#"id="i-{id}""#)), "{id}");
+        }
     }
 }

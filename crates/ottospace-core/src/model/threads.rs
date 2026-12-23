@@ -343,7 +343,8 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
+        let read =
+            Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false, gone: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         for rows in rows {

@@ -10,7 +10,8 @@ A ☕ item on the status bar; a click opens its menu:
 
 - **Off**: no hold.
 - **Auto** (default): holds while on the adapter and an agent works (the status bar's `working`),
-  or while an armed, unchanged routine's run (none while paused) or an armed Later start is due
+  or while an armed, unchanged routine's run (none while paused) or an armed Later start or
+  a sleeping agent's own wake-up is due
   within 12 hours (`WITHIN_MS`, `later.md`'s `later.awake.within`): a run only due stops sleep
   alone, the screen free to lock (the owner, 2026-12-17), until its agent works with Keep screen unlocked on. Released 5 minutes after
   the last of them ends, so a gap between turns keeps it. Never on battery.

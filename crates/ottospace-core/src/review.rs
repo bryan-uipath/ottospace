@@ -40,6 +40,8 @@ pub struct Patch {
     pub removed: u32,
     /// More than `MAX_ROWS`: the rest not kept.
     pub cut: bool,
+    /// The file is removed.
+    pub gone: bool,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
 }
@@ -107,6 +109,8 @@ pub fn parse(text: &str) -> Patch {
         if !in_hunk {
             if let Some(path) = line.strip_prefix("rename from ") {
                 patch.from = Some(path.to_string());
+            } else if line.starts_with("deleted file mode ") {
+                patch.gone = true;
             } else if line.starts_with("Binary files ") || line == "GIT binary patch" {
                 patch.binary = true;
             }
@@ -738,6 +742,7 @@ index 1111111..2222222 100644
         assert_eq!(added.rows[0], Row::Hunk { skipped: 0, old: 1, new: 1 });
         assert_eq!(line(&added.rows[2]), Some((Sign::Added, None, Some(2), "y")));
         let gone = parse("diff --git a/g.rs b/g.rs\ndeleted file mode 100644\n@@ -1,2 +0,0 @@\n-x\n-y\n");
+        assert!(gone.gone && !parse("diff --git a/g.rs b/g.rs\n@@ -1 +0,0 @@\n-deleted file mode 1\n").gone);
         assert_eq!((gone.removed, line(&gone.rows[2])), (2, Some((Sign::Removed, Some(2), None, "y"))));
     }
 
