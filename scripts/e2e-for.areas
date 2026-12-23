@@ -151,6 +151,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/(call|board|model/(calls|rounds|lanes))\.rs$                 a_native_conversation|done_on_an_idle_task|^a_calls_|a_card_the_native|a_click_on_an_ended
 ^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
+^crates/ottospace-core/src/model/sending\.rs$                              machines|a_handoff|paired_worker
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
 /src/(.*/)?(viewer|viewer_picture|unsaved|diff_comments|kept_comments|threads|pr_comments|pr_post|pr_threads|review_post|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|vim_change|vim_edit|vim_object|vim_op|vim_repeat)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff|review_threads|review_is_posted|answers_a_comment|comment_comes_back|unsaved_text

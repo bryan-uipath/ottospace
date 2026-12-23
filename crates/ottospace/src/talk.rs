@@ -13,6 +13,7 @@ use gpui::{
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::chat::CardId;
+use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::row_menu::MenuOf;
@@ -695,6 +696,16 @@ impl Workspace {
                 Action::CaptureRemove { material }
             }
             // The file panel only for the user's letter: a client opens no panel over their work.
+            ("compose-attach", _, _) if self.box_page_shown() => Action::ComposePicker { mark: Some(ADD_MENU) },
+            // As its click: only the user points at a window.
+            ("compose-comment", _, _) => {
+                if self.input == Origin::User
+                    && let Err(why) = self.comment_start(Origin::User, false, window, cx)
+                {
+                    self.broke(why);
+                }
+                return true;
+            }
             ("compose-attach", _, _) => {
                 if self.input == Origin::User {
                     self.pick_files(window, cx);
@@ -721,6 +732,11 @@ impl Workspace {
             ("compose-folder-clear", _, _) => Action::ComposeFolderClear,
             ("quick-project-off", _, _) => Action::ComposePick { mark: '#', name: None },
             // The box's pickers: a list opens, as a click does; this checkout or a new worktree.
+            // "…": the pickers not drawn.
+            ("picker", _, _) if name.starts_with(MORE_MENU) => {
+                let drawn = |mark: &char| self.controls.bounds(&format!("picker:{mark}")).is_some();
+                Action::ComposeMore { marks: self.model.compose_pickers().into_iter().filter(|m| !drawn(m)).collect() }
+            }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             ("pick", "worktree", _) => Action::ComposeWorktree { new: None },
             // As its click: an open picker's list closes first, its row not taken.

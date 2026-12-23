@@ -40,10 +40,27 @@ mod task_box;
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
+        .replace("{{TOOL_ICONS}}", &tool_icons())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
         .replace("{{NONCE}}", nonce)
+}
+
+/// The app's tool icons (`assets/icons/tool-*.svg`) as the page's symbols, each by the page's name for it.
+pub(crate) fn tool_icons() -> String {
+    let named = |tool: &'static str| match tool {
+        "agents" => "agent",
+        "skills" => "skill",
+        tool => tool,
+    };
+    let symbol = |tool| {
+        let svg = gpui::AssetSource::load(&crate::Assets, &crate::dial::tool_icon(tool)).ok()??;
+        let svg = std::str::from_utf8(&svg).ok()?.replace("#000", "currentColor");
+        let drawn = svg.split_once('>')?.1.trim_end().strip_suffix("</svg>")?;
+        Some(format!(r#"<symbol id="i-{}" viewBox="0 0 16 16">{drawn}</symbol>"#, named(tool)))
+    };
+    crate::dial::tools().filter_map(symbol).collect()
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
@@ -143,6 +160,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The new-task box's snapshots whose pictures the page has, by their id (`snapshot_crop`).
+    snapshots: std::collections::HashSet<String>,
     /// The looks whose pictures the page has, by their entry's id.
     looks: std::collections::HashSet<u64>,
     /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
@@ -1492,6 +1511,10 @@ impl Workspace {
                 let word = divider(notice).map(|(word, _)| word);
                 value["text"] = json!(word.map_or_else(|| notice_text(notice), str::to_string));
                 value["divider"] = json!(word.is_some());
+                // A move to another machine stands out: whose words follow changes there.
+                if let ottospace_core::transcript::Notice::Move { stage, .. } = notice {
+                    value["move"] = json!(stage);
+                }
             }
             _ => {}
         }
@@ -2151,7 +2174,7 @@ impl Workspace {
                 drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
             }
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Over(_) | Ask::Sheet | Ask::Tag(_) | Ask::Switch | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);

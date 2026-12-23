@@ -439,7 +439,7 @@
       case "group": return group(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
-      case "notice": return r.divider ? el("div", "rule", r.text) : el("div", "notice", r.text);
+      case "notice": return r.divider ? el("div", "rule", r.text) : el("div", r.move ? "notice move " + r.move.at : "notice", r.text);
       case "uses": return uses(r);
       case "denied": return el("div", "denied", r.line);
       case "answer": return r.stale ? staleCard(r) : answered(r);
@@ -928,7 +928,7 @@
 
   // ---- The composer (mockup §3 to §5) ----
 
-  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
+  const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "link" };
 
   // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
   // each piece of older code. A click opens a piece beside, as the native drawer's.
@@ -1029,7 +1029,7 @@
         if (!l.linked) { const a = el("span", "art plain", l.label); a.title = "Not a checked link: drawn as text"; f.appendChild(a); return; }
         const a = ctl(el("span", "art"), "talk:brief-link:" + n);
         a.dataset.brief = "open"; a.dataset.n = n;
-        a.appendChild(icon(KIND_ICON[l.kind] || "web", "ic"));
+        a.appendChild(icon(KIND_ICON[l.kind] || "link", "ic"));
         a.appendChild(document.createTextNode(l.label));
         f.appendChild(a);
       });
@@ -1148,11 +1148,11 @@
     return box;
   }
 
-  // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
-  // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
+  // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
+  // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
-  const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
+  const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "%": "Machine · type %" };
+  const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
     const c = ctl(el("div", "composer"), "new-task-box");
@@ -1165,73 +1165,116 @@
       return c;
     }
     for (const line of t.lines) c.appendChild(el("div", "boxline", line));
-    if (t.chips.length || f.images.length) {
-      const row = el("div", "boxchips");
-      for (const chip of t.chips) {
-        const a = el("span", "art", chip.text), x = ctl(el("span", "x", "×"), chip.id);
-        x.dataset.chip = chip.id; x.title = "Leave it out";
-        a.appendChild(x); row.appendChild(a);
-      }
-      f.images.forEach((id, n) => {
-        const a = el("span", "art");
-        if (thumbs.has(id)) { const i = el("img", "thumb"); i.src = thumbs.get(id); i.alt = ""; a.appendChild(i); }
-        a.appendChild(document.createTextNode("Image " + (n + 1)));
-        const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
-        a.appendChild(x); row.appendChild(a);
-      });
-      c.appendChild(row);
+    if (t.goes) {
+      const line = el("div", "boxline", t.goes[0] + " · ");
+      const to = ctl(el("span", "to", t.goes[1]), "compose-switch"); to.dataset.act = "switch";
+      line.appendChild(to); c.appendChild(line);
     }
-    const field = el("div", "field");
+    const inset = el("div", "inset"), field = el("div", "field");
     if (t.native_height) {
       const slot = ctl(el("otto-text-field"), "talk:field");
       slot.style.cssText = `flex:1;height:${t.native_height}px`;
       field.appendChild(slot);
     } else if (f.draft) field.appendChild(draft(f));
-    c.appendChild(field);
-    if (t.note) c.appendChild(el("div", "boxnote", t.note));
-    const tools = ctl(el("div", "tools"), "compose-edge");
-    for (const tool of t.tools) {
-      const b = ctl(el("span", "ib", TOOL[tool.id] ? null : "?"), tool.id);
-      if (TOOL[tool.id]) b.appendChild(icon(TOOL[tool.id], "ti"));
-      b.dataset.tool = tool.id; b.title = tool.tip;
-      tools.appendChild(b);
-    }
-    if (f.mic != null) {
-      const mic = ctl(el("span", "ib mic" + (f.mic ? " on" : "")), "dictate-mic");
-      mic.dataset.act = "mic"; mic.title = "Dictate · Right ⌥";
-      mic.appendChild(icon("mic", "ti"));
-      tools.appendChild(mic);
-    }
-    // Each dropdown: its mark in its tag's colour, what ↵ uses, ▾; a click opens its list. One row:
-    // short of room their names cut, where's first (`.picks`).
-    const picks = el("span", "picks");
-    const pick = (cls, mark, label, id, tip) => {
-      const p = ctl(el("span", "pick" + cls), id);
-      // The clock's mark is a clock, never typed.
-      if (mark === "~") p.appendChild(icon("clock", "m ti"));
-      else if (mark && mark !== "!") p.appendChild(el("span", "m " + TAG[mark], mark));
-      p.appendChild(el("span", "l", label));
-      p.appendChild(el("span", "v", "▾"));
-      p.title = tip;
-      picks.appendChild(p);
-      return p;
+    inset.appendChild(field);
+    const row = ctl(el("div", "tools"), "compose-edge");
+    const tool = (name, id, tip) => {
+      const b = ctl(el("span", "ib"), id);
+      b.appendChild(icon(name, "ti")); b.title = tip;
+      row.appendChild(b);
+      return b;
     };
-    if (t.picks.length) { tools.appendChild(el("span", "sep")); tools.appendChild(picks); }
-    for (const p of t.picks) {
-      pick(p.mark === ">" ? " where" : p.mark === "~" ? (p.label === "now" ? " when" : " when lit") : "", p.mark, p.label, "picker:" + p.mark, PICK_TIP[p.mark]).dataset.more = p.mark;
-      if (p.mark === ">" && t.place) {
-        const w = pick(" wt", null, t.place, "pick:worktree", "Its own workspace, or this one · ⌥⌘N");
-        w.lastChild.textContent = "⇄";
-        w.dataset.act = "worktree";
-      }
+    tool("plus", "compose-attach", "Attach a file, a snapshot; write in your editor").dataset.more = "+";
+    if (f.mic != null) {
+      const mic = tool("mic", "dictate-mic", "Dictate · Right ⌥");
+      mic.classList.toggle("on", f.mic); mic.dataset.act = "mic";
     }
-    tools.appendChild(el("span", "sp"));
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; tools.appendChild(b); }
-    c.appendChild(tools);
-    const cf = el("div", "cfoot");
-    cf.appendChild(el("span", "hint", f.hint));
-    c.appendChild(cf);
+    if (f.comment) tool("comment", "compose-comment", "Point at something in any app, for this task").dataset.act = "comment";
+    // What it points at, the first few; the rest behind "+2", whose list takes each away.
+    const mid = el("span", "mid"), arts = [];
+    for (const chip of t.chips) {
+      const a = el("span", "art");
+      if (chip.crop && thumbs.has(chip.crop[0])) {
+        const [x, y, w, h] = chip.crop[1], at = (from, size) => (size < 1 ? from / (1 - size) * 100 : 0) + "%";
+        const i = el("span", "thumb");
+        i.style.backgroundImage = `url(${thumbs.get(chip.crop[0])})`;
+        i.style.backgroundSize = `${100 / Math.max(w, .01)}% ${100 / Math.max(h, .01)}%`;
+        i.style.backgroundPosition = `${at(x, w)} ${at(y, h)}`;
+        a.appendChild(i);
+      }
+      a.appendChild(el("span", "t", chip.text)); a.title = chip.text;
+      const x = ctl(el("span", "x", "×"), chip.id);
+      x.dataset.chip = chip.id; x.title = "Leave it out";
+      a.appendChild(x); arts.push(a);
+    }
+    f.images.forEach((id, n) => {
+      const a = el("span", "art");
+      if (thumbs.has(id)) { const i = el("img", "thumb"); i.src = thumbs.get(id); i.alt = ""; a.appendChild(i); }
+      a.appendChild(el("span", "t", (f.comments.includes(id) ? "Comment " : "Image ") + (n + 1)));
+      const x = ctl(el("span", "x", "×"), "talk-image:" + n); x.dataset.image = id; x.title = "Remove it";
+      a.appendChild(x); arts.push(a);
+    });
+    arts.slice(0, BOX_CHIPS).forEach((a) => mid.appendChild(a));
+    if (arts.length > BOX_CHIPS) {
+      const more = ctl(el("span", "over", "+" + (arts.length - BOX_CHIPS)), "picker:&");
+      more.dataset.more = "&"; more.title = "All it points at";
+      mid.appendChild(more);
+    }
+    row.appendChild(mid);
+    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    inset.appendChild(row);
+    c.appendChild(inset);
+    if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
+    const picks = ctl(el("div", "picks"), "compose-tags");
+    for (const p of t.picks) {
+      const b = ctl(el("span", "pick" + (p.set ? " set" : "") + (p.mark === ">" ? " where" : "")), "picker:" + p.mark);
+      if (p.colour) { const dot = el("span", "dot"); dot.style.background = p.colour; b.appendChild(dot); }
+      b.appendChild(el("span", "l", p.label));
+      b.dataset.more = p.mark; b.title = PICK_TIP[p.mark];
+      picks.appendChild(b);
+    }
+    const over = ctl(el("span", "pick over", "…"), "picker:…");
+    over.dataset.over = "1"; over.title = "The rest"; over.hidden = true;
+    picks.appendChild(over);
+    picks.appendChild(el("span", "sp"));
+    if (f.hint) picks.appendChild(el("span", "hint", f.hint));
+    const tags = ctl(el("span", "ib", "?"), "compose-sheet");
+    tags.dataset.act = "sheet"; tags.title = "Tags you can type · ⌘/";
+    picks.appendChild(tags);
+    c.appendChild(picks);
+    if (t.caps.length) {
+      const caps = el("div", "caps");
+      for (const [key, word] of t.caps) {
+        const cap = ctl(el("span", "cap"), "compose:tag:" + key);
+        cap.appendChild(el("kbd", null, key)); cap.appendChild(document.createTextNode(word));
+        if ([...key].length === 1) cap.dataset.tag = key;
+        caps.appendChild(cap);
+      }
+      c.appendChild(caps);
+    }
     return c;
+  }
+
+  // The box's row in its width: short of room the hint goes, then its dropdowns into "…", the
+  // defaults before what the user chose; where and who stay longest.
+  function fitBox() {
+    const row = foot.querySelector("body.box .picks");
+    if (!row) return;
+    const hint = row.querySelector(".hint"), over = row.querySelector(".over");
+    const all = [...row.querySelectorAll("[data-more]")];
+    all.forEach((p) => p.hidden = false);
+    if (hint) hint.hidden = false;
+    over.hidden = true; over.classList.remove("set");
+    const tight = () => row.scrollWidth > row.clientWidth + 1;
+    if (tight() && hint) hint.hidden = true;
+    const order = ["#", "%", "~", "!", "@"];
+    const rank = (p) => order.indexOf(p.dataset.more) + (p.classList.contains("set") ? order.length : 0);
+    for (const p of all.filter((p) => p.dataset.more !== ">").sort((a, b) => rank(a) - rank(b))) {
+      if (!tight()) break;
+      over.hidden = false; p.hidden = true;
+      if (p.classList.contains("set")) over.classList.add("set");
+    }
   }
 
   function composerEl(f) {
@@ -1369,7 +1412,7 @@
   // ---- The task header (mockup §7) ----
 
   // Each station's icon, by the core's id; the matrix's three folded ones (apps, hooks, other) too.
-  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "agent", hooks: "skill", other: "tool" };
+  const STATION_ICON = { you: "you", model: "model", memory: "memory", files: "read", shell: "shell", network: "web", mcp: "mcp", agents: "agent", skills: "skill", apps: "apps", hooks: "hooks", other: "tool" };
   const LED = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
   // The flip's length, and the least a line shows before the next replaces it (several calls a
   // second coalesce: never a flicker).
@@ -1384,7 +1427,7 @@
   // The status line's item: the station's icon (cyan running, amber waiting, dim otherwise), the words, the time.
   function lineItem(s) {
     const it = el("span", "it" + (s.tone === "wait" ? " need" : ""));
-    it.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    it.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     it.appendChild(el("span", null, s.text));
     if (s.time) it.appendChild(el("span", "t", s.time));
     return it;
@@ -1407,6 +1450,8 @@
       const [a, b] = [lineEl.children, fresh.children];
       if (a[1].textContent !== b[1].textContent) a[1].textContent = b[1].textContent;
       if (a[2] && a[2].textContent !== b[2].textContent) a[2].textContent = b[2].textContent;
+      // Last: it takes the icon out of `fresh`.
+      if (!a[0].isEqualNode(b[0])) a[0].replaceWith(b[0]);
       return;
     }
     const wait = flipped + HOLD_MS - performance.now();
@@ -1488,7 +1533,7 @@
     row.appendChild(el("span", LED[h.state]));
     const t = row.appendChild(el("b", null, h.title)); t.title = h.tip;
     const s = h.status;
-    row.appendChild(icon(STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
+    row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));
     for (const c of h.controls) if (c.id === "talk-snooze" || c.id === "talk-done") row.appendChild(act(c));
     const open = headCtl(el("span", "ib", "⌄"), "dial"); open.title = "Open the readout (⌘⇧A)";
@@ -1906,7 +1951,7 @@
     for (const [id, src] of Object.entries(patch.proof_thumbs || {})) proofThumbs.set(id, src);
     if (patch.proof_thumbs) pictured(stream);
     // A removed image's thumbnail forgotten, as the app forgets it.
-    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && patch.foot.images.includes(id))) thumbs.delete(id);
+    if ("foot" in patch) for (const id of thumbs.keys()) if (!(patch.foot && (patch.foot.images.includes(id) || patch.foot.task && patch.foot.task.chips.some((c) => c.crop && c.crop[0] === id)))) thumbs.delete(id);
     if ("card" in patch) card = patch.card;
     if ("ask" in patch) ask = patch.ask;
     if ("menu" in patch) menu = patch.menu;
@@ -1968,6 +2013,7 @@
     reporting = true;
     requestAnimationFrame(() => {
       reporting = false;
+      if (key === "box") fitBox();
       const view = document.body.getBoundingClientRect(), out = [];
       placeTip();
       const clip = scroll.getBoundingClientRect();
@@ -2050,12 +2096,13 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), tl = t.closest("[data-tool]"), ch = t.closest("[data-chip]");
-    if (act || q || b || cp || o || img || c || k || mi || mn || mo || tl || ch) e.preventDefault();
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     if (mi) return post({ t: "menu", n: +mi.dataset.menu });
     if (mn) return post({ t: "mention", n: +mn.dataset.mention });
     if (mo) return post({ t: "more", mark: mo.dataset.more });
-    if (tl) return post({ t: "tool", id: tl.dataset.tool });
+    if (ov) return post({ t: "over", marks: [...foot.querySelectorAll(".picks [data-more]")].filter((p) => p.hidden).map((p) => p.dataset.more) });
+    if (tg) return post({ t: "tag", mark: tg.dataset.tag });
     if (ch) return post({ t: "chip", id: ch.dataset.chip });
     if (c) return post({ t: "card", by: card && card.by, run: card && card.run, ticket: card ? card.ticket : -1, do: c.dataset.card });
     if (k) {
