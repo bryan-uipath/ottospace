@@ -492,27 +492,39 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
         .child(text)
 }
 
-/// A notice's line in its level's colours (a toast card's): the level's glyph, then `text`; the
-/// caller adds what it offers and ×. An error's `!` sits in a filled circle: no cross
-/// beside the text that could read as the ×.
+/// How wide a notice's coloured edge is, in points.
+const NOTICE_EDGE: f32 = 3.;
+
+/// A notice's line (a toast card's): a neutral card, its left edge and glyph in the level's colour,
+/// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
+/// cross beside the text that could read as the ×.
 pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl IntoElement) -> Div {
-    let (background, ink) = theme::notice(level);
-    let mark = div().flex_none().child(glyph);
+    let ink = rgb(theme::notice(level));
+    let mark = div().flex_none().text_color(ink).child(glyph);
     let mark = match level {
         notice::Level::Error => {
             let round = mark.size(px(13.)).rounded_full().flex().items_center().justify_center();
-            round.bg(rgb(ink)).text_color(rgb(background)).font_weight(FontWeight::BOLD)
+            round.bg(ink).text_color(rgb(theme::RAISED)).font_weight(FontWeight::BOLD)
         }
         _ => mark,
     };
+    // An element has one border colour, so the edge is another over it, as round, its left border alone.
+    let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(NOTICE_EDGE)).border_color(ink);
     div()
+        .relative()
+        .rounded(px(theme::RADIUS_MD))
+        .border_1()
+        .border_l_0()
+        .border_color(rgb(theme::BORDER_STRONG))
         .px(px(theme::SPACE_3))
         .flex()
         .items_center()
         .gap(px(theme::SPACE_2))
-        .bg(rgb(background))
+        .bg(rgb(theme::RAISED))
         .text_size(px(theme::TEXT_XS))
-        .text_color(rgb(ink))
+        .text_color(rgb(theme::TEXT))
+        .child(edge)
         .child(mark)
         .child(text)
 }
