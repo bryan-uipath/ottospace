@@ -379,6 +379,11 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
+            ("city", read) if read.starts_with("read:") => {
+                let pane = read.trim_start_matches("read:").parse().ok();
+                return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),

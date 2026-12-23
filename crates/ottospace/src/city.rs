@@ -2979,12 +2979,7 @@ impl Workspace {
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
-            let over = |(_, place): &(&Floor, &Place)| {
-                !place.behind
-                    && place.window == Some(id)
-                    && place.hit(position)
-                    && !place.roof.as_ref().is_some_and(|r| r.reading.is_some())
-            };
+            let over = |(_, place): &(&Floor, &Place)| !place.behind && place.window == Some(id) && place.hit(position);
             drawn.places.iter().find(over).map(|(floor, _)| *floor)
         };
         let Some(floor) = found.filter(|floor| self.input == Origin::User && !self.over_hints(*floor, position)) else {

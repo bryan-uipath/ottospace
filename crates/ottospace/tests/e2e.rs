@@ -30715,6 +30715,56 @@ fn city_shown(name: &str) -> (Otto, PathBuf, PathBuf) {
     (otto, root, home)
 }
 
+/// A building faced (⌥-click) and a section of it chosen: Read → opens the file at those lines,
+/// beside a city's pane (by its keyboard label), in an empty tab's place (by a click).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_citys_read_opens_the_file_at_the_section_chosen() {
+    let root = support::temp(&format!("ottospace-e2e-city-read-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    let source = format!("{}fn go() {{\n{}}}\n", "// said\n".repeat(60), "    run();\n".repeat(100));
+    for file in ["src/east.rs", "src/west.rs"] {
+        std::fs::write(app.join(file), &source).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-read", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("city-read", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let face = |read: &str| {
+        let spot =
+            otto.wait_for("a building", |o| Some(state(o)["city"]["spots"]["file"].clone()).filter(|s| !s.is_null()));
+        click_with(&otto, [spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap()], &["alt"], true);
+        otto.wait_for("Read →", |o| o.control_opt(read));
+        // Its one function, from line 61, covers the middle of the roof, now in the middle of the city.
+        otto.user_click(at(rect(&state(&otto)["city"]["bounds"]), 0.5, 0.5));
+        otto.wait_for("Read → at rest", |o| o.control_opt(read))
+    };
+    let opened = |o: &Otto| {
+        let s = state(o);
+        let path = s["state"]["panes"].as_array()?.iter().find_map(|p| p["kind"]["path"].as_str().map(String::from))?;
+        let gone = s["state"]["viewers"].as_object()?.values().any(|v| v["top"] == 57 && v["marked"].is_null());
+        gone.then(|| (path, s["state"]["panes"].as_array().map_or(0, Vec::len)))
+    };
+    let in_app = |path: &str| path.starts_with(app.join("src").to_str().unwrap());
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let city = otto.user_key("cmd-shift-p c o d e space c i t y enter")["state"]["focused"].clone();
+    let read = format!("city:read:{city}");
+    face(&read);
+    let (_, labels) = sneak(&otto);
+    otto.user_key(&letters(&labels[&read]));
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
+    assert!(in_app(&path) && panes == 3, "beside the terminal and the city: {path}, {panes}");
+    (0..3).for_each(|_| {
+        otto.call(json!({"cmd": "close"}));
+    });
+    otto.user_click(at(face("city:read:tab"), 0.5, 0.5));
+    let (path, panes) = otto.wait_for("its file at the function, nothing marked", opened);
+    assert!(in_app(&path) && panes == 1, "in the tab's place: {path}, {panes}");
+}
+
 /// A spin's frames each showed a new picture of its place or repeated the one before: what it
 /// counts as repeated and what its place painted (or presented) agree, and some were new. A live
 /// layer may present twice between two frames (the next then repeats); an image is painted once a frame.
