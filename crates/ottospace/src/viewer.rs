@@ -27,7 +27,6 @@ use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
-use ottospace_core::model::pr_comments::Remote;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::review;
@@ -50,6 +49,8 @@ pub const LINE: f32 = 18.;
 /// The caret bar's width, in points; a block's past a line's end (a space of the code font).
 const CARET_W: f32 = 2.;
 const BLOCK_W: f32 = 7.;
+/// How tall the caret is as a line under its character: an operator waits.
+const UNDER_H: f32 = 3.;
 /// How wide the glow is that says which way a caret scrolled out of sight is.
 const GLOW_W: f32 = 36.;
 /// How far a comment's or a conflict's foot reaches up from the view's bottom edge.
@@ -199,7 +200,8 @@ struct Motion {
     opening: RefCell<Vec<(u32, Glide)>>,
     /// Insets closing, no longer laid out: how tall each still is.
     closing: RefCell<Vec<(Said, Glide)>>,
-    /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), and
+    /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), 2 a
+    /// line under its character (an operator waits), and
     /// the block's width: the character under it, as its row was laid out.
     shape: Cell<Glide>,
     block: Cell<f32>,
@@ -264,13 +266,14 @@ impl Motion {
         top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
     }
 
-    /// The caret's box with its top-left at `[x, y]`'s bar: as wide as its shape `s` makes it, a
-    /// bar centred on `x`, a block from it.
+    /// The caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar
+    /// centred on `x`, a block from it, or a line under it.
     fn caret_box(&self, origin: Point<Pixels>, [x, y]: [f32; 2], s: f32) -> Bounds<Pixels> {
-        let s = s.clamp(0., 1.2);
+        let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
+        let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
         let width = CARET_W + (self.block.get().max(CARET_W) - CARET_W) * s;
         let left = x - CARET_W / 2. * (1. - s.min(1.));
-        Bounds::new(origin + point(px(left), px(y)), gpui::size(px(width), px(LINE)))
+        Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
     }
 
     /// The caret drawn this frame, from the text area's top-left corner.
@@ -1111,8 +1114,11 @@ impl Workspace {
             }
         }
         m.row.set(self.model.viewer(id).map_or(0, |v| v.insets.shown(m.line.get())) as f32 * LINE);
-        // The caret's shape by vim's mode: a block, else a bar; the change eases, at once at first.
+        // The caret's shape by vim's mode: a block, a line under it while an operator waits, else a
+        // bar; the change eases, at once at first.
+        let waits = self.model.viewer(id).and_then(|v| v.vim.as_ref()).is_some_and(|vim| vim.operating());
         let block = match self.model.viewer_mode(id) {
+            _ if waits => 2.,
             Some(mode) if mode != Mode::Insert => 1.,
             _ => 0.,
         };
@@ -1236,6 +1242,10 @@ impl Workspace {
         let Some(key) = key_name(event) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
+        // Held, it would resolve a thread and reopen it, over and over, for all to see.
+        if event.is_held && key == "R" && takes {
+            return true;
+        }
         if !takes && self.model.viewer_pending().is_none() {
             return false;
         }
@@ -1705,7 +1715,8 @@ impl Workspace {
                 // A block lets its character show through.
                 let s = m.shape.get().at(now);
                 let drawn = along(m.head(), s);
-                let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * s.clamp(0., 1.));
+                let ink =
+                    gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
                 let strength = crate::config::live().developer.springs().trail;
@@ -1905,7 +1916,10 @@ impl Workspace {
         let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
         let mut folded: Vec<_> = folded.collect();
         folded.sort_by_key(|c| c.rows[1]);
-        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
+        let chips = folded
+            .into_iter()
+            .map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c, self.model.resolving(c)), colour(c.to)))
+            .collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
 
@@ -1971,6 +1985,8 @@ impl Workspace {
                 Some(c) if c.github.is_some() => None,
                 _ => Some("Close"),
             };
+            let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
+            let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             return div()
                 .flex()
                 .items_center()
@@ -1979,6 +1995,7 @@ impl Workspace {
                 .child(button(0, reply).on_click(act(ThreadAct::Reply)))
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
+                .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
         };
         let words = if typed.adds && self.model.viewer_comments(id).iter().any(|c| c.id == thread) {
@@ -2326,7 +2343,7 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "agent": foot(3), "only_me": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "agent": foot(3), "only_me": foot(4), "pr": foot(5), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
@@ -2692,9 +2709,14 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     };
     let focus = model.focused_thread(id).map(|c| c.id);
     let writes = |id: u32| model.diff_comments.iter().find(|c| c.id == id).is_none_or(|c| model.writes(c));
-    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, by: Option<&Remote>| {
-        // Who wrote each: the user, or a pull request's by their logins.
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32, on: Option<&DiffComment>| {
+        let by = on.and_then(|c| c.github.as_ref());
+        let agents = on.map_or(&[][..], |c| &c.agents);
+        // Who wrote each: the user, their agent, or a pull request's by their logins.
         let who = |n: usize| -> SharedString {
+            if agents.contains(&n) {
+                return AGENT.into();
+            }
             let Some(by) = by else { return "You".into() };
             match by.by.get(n) {
                 Some(by) => by.clone().unwrap_or("ghost".into()).into(),
@@ -2703,7 +2725,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
             }
         };
         let widest = (0..said.len())
-            .filter(|_| by.is_some())
+            .filter(|n| by.is_some() || agents.contains(n))
             .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
         let names = widest.fold(WHO, f32::max).min(NAMES);
         // After who wrote them; in a narrow pane, from the bracket on.
@@ -2722,7 +2744,11 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         };
         for (n, words) in said.iter().enumerate() {
             // With no room for names, another's are before their words.
-            let words = &if by.is_some() && !named { format!("{}: {words}", who(n)) } else { words.clone() };
+            let words = &if (by.is_some() || !agents.is_empty()) && !named {
+                format!("{}: {words}", who(n))
+            } else {
+                words.clone()
+            };
             let said_by = named.then(|| who(n));
             // The first words' first line leaves who sees it its room; the lines under it are whole.
             let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
@@ -2767,7 +2793,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c), colour(to), c.github.as_ref())
+        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c)), colour(to), Some(c))
     });
     threads.chain(new).collect()
 }
@@ -2798,8 +2824,15 @@ struct Label {
 }
 
 impl Label {
-    fn of(c: &DiffComment) -> Self {
+    fn of(c: &DiffComment, resolving: bool) -> Self {
         let state = match c.to {
+            _ if resolving => {
+                if c.github.as_ref().is_some_and(|on| on.resolved) {
+                    "reopening…"
+                } else {
+                    "resolving…"
+                }
+            }
             _ if c.outdated => "outdated",
             Audience::Me => "",
             Audience::Pr if c.for_pr() || c.answered() => "draft",
@@ -2809,6 +2842,7 @@ impl Label {
                 _ => "",
             },
             Audience::Agent if c.waits() => "draft",
+            Audience::Agent if c.answered_by_agent() => "answered",
             Audience::Agent => "sent",
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
@@ -2832,10 +2866,13 @@ impl Label {
     }
 }
 
+/// The agent, as a thread names it.
+const AGENT: &str = "Agent";
+
 /// Who `to` is, `pr` the pull request it would be.
 fn named(to: Audience, pr: Option<u32>) -> SharedString {
     match to {
-        Audience::Agent => "Agent".into(),
+        Audience::Agent => AGENT.into(),
         Audience::Me => "Only me".into(),
         Audience::Pr => pr.map_or("GitHub".into(), |n| format!("PR #{n}").into()),
     }
@@ -2959,7 +2996,10 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
         let words = placed(said.at[0], part.y).w(px(said.at[1])).text_color(rgb(theme::TEXT));
         [
-            part.who.clone().map(|by| who.w(px(said.at[0] - SIDE - text - 6.)).truncate().child(by)),
+            part.who.clone().map(|by| {
+                let who = if by == AGENT { who.text_color(rgb(colour(Audience::Agent))) } else { who };
+                who.w(px(said.at[0] - SIDE - text - 6.)).truncate().child(by)
+            }),
             Some(words.child(part.words.clone())),
         ]
     });

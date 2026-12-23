@@ -22,6 +22,14 @@ read and posted, with back-and-forth navigation.
   through it (`comments-mockup.html`). Code lenses use the same inset later.
   A bracket in the gutter runs beside the lines a comment is for and turns into it. No header row:
   who sees it and its state sit at the right of its first line, its actions on the reply's row.
+- **The agent answers** in the comment (`comment_reply`, by the number its message gives), only the task's it was
+  last sent to, never closing it. No notice: its turn's end is one already.
+- **Kept** in `layout.json`, with their workspace: they live and go as it does. A number is not given twice (until Start Fresh), so an
+  agent's late answer cannot reach another comment.
+- **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
+  back, and pressed twice would change what others see.
+- **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
+  replaces what was copied elsewhere (⌘V pastes that).
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
   `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
 - **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull

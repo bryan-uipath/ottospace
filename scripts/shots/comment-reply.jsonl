@@ -1,0 +1,35 @@
+# The agent's answers inside a comment (`comment_reply`): two comments sent to a task's stand-in agent, one answered
+# and in focus, the user's next words under it; the other answered while folded. Made-up code.
+{"env":{"FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"editor"}}
+{"write":"repos/tides/tides.rs","text":"//! Made-up tide tables.\n\npub struct Tide {\n    pub at: u32,\n    pub metres: f32,\n}\n\n/// The next high tide after `now`.\npub fn next(tides: &[Tide], now: u32) -> Option<&Tide> {\n    tides.iter().find(|tide| tide.at > now)\n}\n\npub fn highest(tides: &[Tide]) -> Option<&Tide> {\n    tides.iter().max_by(|a, b| a.metres.total_cmp(&b.metres))\n}\n"}
+{"commit":"repos/tides"}
+{"cmd":"repo_add","path":"{ROOT}/repos/tides"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"tide tables >tides"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"open_file","path":"{ROOT}/repos/tides/tides.rs"}
+{"cmd":"close","pane":3}
+{"until":"viewers.4.lines_rect","exists":true}
+{"settle":600}
+{"click":{"rect":"viewers.4.lines_rect"},"at":[0.5,0.9]}
+{"cmd":"close","pane":2}
+{"settle":600}
+{"cmd":"key","keys":"g g 9 j g m","as":"user"}
+{"keys_typed":"What if a tide is at now exactly?"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"4 j g m","as":"user"}
+{"keys_typed":"Two of the same height: which one?"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":800}
+{"cmd":"key","keys":"z a","as":"user"}
+{"cmd":"comment_reply","comment":1,"text":"It was skipped: `>` leaves it out. I made it `>=`, so a tide at this very minute counts as the next one, and added a test for it.","pass":"{PASS}"}
+{"cmd":"comment_reply","comment":2,"text":"The last one: max_by keeps the later of equals.","pass":"{PASS}"}
+{"cmd":"key","keys":"g g ] n r","as":"user"}
+{"keys_typed":"Good. Say so in the doc comment too."}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1000}
+{"shot":"answered"}

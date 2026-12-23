@@ -27353,6 +27353,107 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     let drawn = look(&otto);
     let (_, view) = drawn["viewers"].as_object().unwrap().iter().next().unwrap();
     assert!(view["tray"]["submit"].is_null(), "{view}");
+    // The first thread resolved by its button, then reopened by `R`: read back so each time.
+    std::fs::remove_file(root.join("posted")).unwrap();
+    otto.user_key("escape g g ] n");
+    let button = |o: &Otto| {
+        let drawn = look(o);
+        let (_, view) = drawn["viewers"].as_object()?.iter().next()?;
+        view["threads"]["resolve"].is_array().then(|| centre(&view["threads"]["resolve"]))
+    };
+    let resolve = otto.wait_for("Resolve", button);
+    otto.user_click(resolve);
+    otto.wait_for("it resolved", |_| root.join("posted.resolved").exists().then_some(()));
+    // Drawn again once GitHub has answered. A client's `R` does nothing; the user's takes it back.
+    otto.wait_for("Reopen", button);
+    otto.raw(&json!({"cmd": "key", "keys": "R"}).to_string());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(root.join("posted.resolved").exists());
+    otto.user_key("R");
+    otto.wait_for("it reopened", |_| (!root.join("posted.resolved").exists()).then_some(()));
+    let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(sent.iter().map(|sent| sent["variables"]["input"]["threadId"].clone()).collect::<Vec<_>>(), ["B", "B"]);
+}
+
+/// A comment is there again after a restart, on its lines where they are now, and is answered.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_comment_comes_back_after_a_restart_on_its_lines() {
+    let home = user_folder("comment-kept", &json!({"editor": {"vim": true}}).to_string());
+    let file = home.join("lib.rs");
+    let text: String = (0..60).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(&file, &text).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let (mut otto, _) = editor_viewer_with("comment-kept-1", &file, 60, &env);
+    otto.user_key("3 j g m w h y enter");
+    // No question: the layout's file keeps it.
+    otto.user_key("cmd-q");
+    exits(&mut otto);
+    std::fs::write(&file, format!("one more\n{text}")).unwrap();
+    let env = [&[("OTTOSPACE_FEATURES", "editor")], &env[..]].concat();
+    let otto = Otto::launch_with("comment-kept-2", &env);
+    let state = otto.wait_for("the comment on its line", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["diff_comments"][0]["rows"] == json!([4, 4])).then_some(state)
+    });
+    assert_eq!(state["state"]["diff_comments"][0]["outdated"], false);
+    let pane = state["state"]["panes"].as_array().unwrap().iter().find(|pane| pane["kind"]["type"] == "file").unwrap();
+    otto.user_click(at(otto.bounds(&[pane["id"].as_u64().unwrap()])[0], 0.5, 0.9));
+    let state = otto.user_key("g g ] n r n o w enter");
+    assert_eq!(state["state"]["diff_comments"][0]["said"], 2, "{}", state["state"]["diff_comments"]);
+}
+
+/// A comment sent to a task's agent goes with its number; the agent's `comment_reply`, by its pass
+/// alone, is an answer in its thread, its words never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_answers_a_comment_in_its_thread() {
+    // Its first turn ended: a message is given at once.
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("comment-reply", &fixtures, &[("FAKE_SAY_PASS", "1")]);
+    let settings = root.join("home/settings.json");
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["editor"] = json!({"vim": true});
+    std::fs::write(&settings, set.to_string()).unwrap();
+    env.push(("OTTOSPACE_FEATURES".into(), "editor".into()));
+    env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
+    let otto = launch_env("comment-reply", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
+    let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
+    let file = root.join("repos/app/lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let state = otto.call(json!({"cmd": "open_file", "path": file}));
+    let panes = state["state"]["panes"].as_array().unwrap();
+    let pane = panes.iter().find(|pane| pane["kind"]["type"] == "file").unwrap()["id"].as_u64().unwrap();
+    viewer_read(&otto, pane, 60);
+    otto.user_click(at(otto.bounds(&[pane])[0], 0.05, 0.9));
+    otto.user_key("g g 3 j g m w h y enter");
+    let reply = |comment: u32, pass: &str| {
+        let line = json!({"cmd": "comment_reply", "comment": comment, "text": "it fits - SECRET", "pass": pass});
+        otto.raw(&line.to_string())
+    };
+    assert!(reply(1, &pass)["error"].as_str().is_some_and(|why| why.contains("no open comment")), "not sent yet");
+    otto.user_key("cmd-enter");
+    otto.wait_for("the agent told", |_| read("stdin").filter(|said| said.contains("[comment 1]")));
+    let dead = "0".repeat(32);
+    for (comment, pass) in [(1, dead.as_str()), (9, pass.as_str())] {
+        assert_ne!(reply(comment, pass)["ok"], true);
+    }
+    assert_eq!(reply(1, &pass), json!({"ok": true}));
+    let drawn = otto.user_key("g g ] n");
+    let thread = &drawn["state"]["diff_comments"][0];
+    assert_eq!((&thread["said"], &thread["sent"], &thread["agents"]), (&json!(2), &json!(2), &json!([1])), "{thread}");
+    assert!(!drawn["state"]["diff_comments"].to_string().contains("SECRET"));
+    // Closed by the user, it takes no more.
+    otto.user_key("x");
+    assert!(reply(1, &pass)["error"].is_string());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
@@ -27809,14 +27910,37 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     let reply = otto.user_key("escape");
     assert_eq!((mode(&reply), view(&reply, 2)["dirty"].clone()), (json!("normal"), json!(true)));
     assert_eq!(view(&reply, 2)["cursor"], 8, "on the `x` typed");
+    // `f` takes the next key as its character, `;` goes on; `}` the next empty line, here the end.
+    let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
+    assert_eq!(view(&otto.user_key("j 0 f _"), 2)["cursor"], text.find('_').unwrap());
+    assert_eq!(view(&otto.user_key(";"), 2)["cursor"], text.find("_up").unwrap());
+    let reply = otto.user_key("}");
+    assert_eq!(view(&reply, 2)["cursor"], text.trim_end().len() - 1);
+    caret_shows(&otto, "}");
+    otto.user_key("g g");
     // `v` then `e`: both ends' characters in the selection; ⌘C copies them.
     let reply = otto.user_key("0 v e");
     assert_eq!(mode(&reply), "visual");
     assert_eq!(otto.user_key("cmd-c")["copied"], "//");
     assert_eq!(mode(&otto.user_key("escape")), "normal");
+    // `d` waits, its caret a line under; `u` brings it back; `yy` copies, `p` puts.
+    let tall = |o: &Otto| rect(&caret_shows(o, "at rest")["viewers"]["2"]["caret_rect"])[3];
+    let (lines, block) = (view(&otto.call(json!({"cmd": "state"})), 2)["read"]["lines"].clone(), tall(&otto));
+    let reply = otto.user_key("g g d");
+    assert_eq!(view(&reply, 2)["vim"]["operating"], true);
+    assert!(tall(&otto) < block / 2., "an operator waits: a line");
+    let reply = otto.user_key("d");
+    assert_eq!((view(&reply, 2)["vim"]["operating"].clone(), reply["copied"].clone()), (json!(false), json!("//")));
+    assert_ne!(view(&reply, 2)["read"]["lines"], lines, "a line less");
+    assert_eq!(view(&otto.user_key("u"), 2)["read"]["lines"], lines);
+    assert_eq!(otto.user_key("y y")["copied"], "// STARTx\n");
+    assert_ne!(view(&otto.user_key("p"), 2)["read"]["lines"], lines, "a line more");
+    assert_eq!(view(&otto.user_key("u g g"), 2)["read"]["lines"], lines);
+    // A text object: the word there.
+    assert_eq!(otto.user_key("w y i w")["copied"], "STARTx");
+    otto.user_key("0");
     // `/` typed, then ↵: the next match.
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
-    let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
     let reply = otto.user_key("enter");
     assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
     caret_shows(&otto, "a search's match");
@@ -29766,7 +29890,9 @@ fn the_users_pointer_moves_the_citys_camera() {
         std::fs::write(app.join(file), "x".repeat(bytes)).unwrap();
     }
     let app = app.canonicalize().unwrap();
-    let home = user_folder("city-camera", &json!({"repos": [app], "restore_layout": false}).to_string());
+    // Framed low, as in a tall pane: its lowest lift is above the default framing's.
+    let settings = json!({"repos": [app], "restore_layout": false, "developer": {"city_frame": 0.8}});
+    let home = user_folder("city-camera", &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
     let otto = Otto::launch_with("city-camera", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
@@ -29863,6 +29989,15 @@ fn the_users_pointer_moves_the_citys_camera() {
     };
     pinch(false);
     assert_eq!(view(&otto), fitted, "a client's pinch");
+    // Down past the lowest: the lift stops where this place's picture does (framed at `lower`), so
+    // the drag back moves it at once.
+    let lowest = num(&city(&otto), "lower") - 0.46;
+    for _ in 0..8 {
+        drag("middle", [0., b[3] * 0.12], true);
+    }
+    assert!((num(&view(&otto), "lift") - lowest).abs() < 0.001, "{} {lowest}", view(&otto));
+    drag("middle", [0., -b[3] * 0.1], true);
+    assert!((num(&view(&otto), "lift") - lowest - 0.1).abs() < 0.01, "{} {lowest}", view(&otto));
     pinch(true);
     let pinched = view(&otto);
     assert!(num(&pinched, "zoom") < num(&fitted, "zoom"), "{pinched}");

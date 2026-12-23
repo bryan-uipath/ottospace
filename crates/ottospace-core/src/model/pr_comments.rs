@@ -11,7 +11,7 @@ use crate::pr_threads::Thread;
 pub const SHELLS_ALONE: &str = "only ottospace reads a pull request's threads";
 
 /// A pull request at the commit a viewer's diff of it ends at.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Of {
     /// The checkout the diff is read in.
     pub root: String,
@@ -37,6 +37,8 @@ pub struct Remote {
     /// Who wrote each of its words; none: a deleted account.
     pub by: Vec<Option<String>>,
     pub resolved: bool,
+    /// The user may resolve it, or reopen it once it is.
+    pub turns: bool,
     /// In the user's review, not submitted yet.
     pub pending: bool,
     /// Comments of it past those read.
@@ -148,6 +150,7 @@ impl Model {
                 github: Some(Remote {
                     of: of.clone(),
                     resolved: thread.resolved,
+                    turns: thread.turns,
                     pending: thread.said.iter().all(|said| said.pending),
                     by: thread.said.into_iter().map(|said| said.by).collect(),
                     thread: thread.id,
@@ -212,6 +215,7 @@ pub(super) mod tests {
             id: id.into(),
             path: "src/a.rs".into(),
             resolved,
+            turns: true,
             lines: None,
             said: words.iter().map(said).collect(),
             more: 0,

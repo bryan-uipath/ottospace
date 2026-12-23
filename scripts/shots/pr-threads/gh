@@ -12,6 +12,12 @@ posted=$(dirname "$0")/posted
 case "$*" in *--input*)
   asked=$(cat); printf '%s\n' "$asked" >> "$posted"
   case "$asked" in
+    *esolveReviewThread*'"threadId":"B"'*) ;;
+    *esolveReviewThread*) echo '{"errors":[{"type":"NOT_FOUND"}]}'; exit 1 ;;
+  esac
+  case "$asked" in
+    *unresolveReviewThread*) rm -f "$posted.resolved"; echo '{"data":{"unresolveReviewThread":{"thread":{"isResolved":false,"viewerCanResolve":true,"viewerCanUnresolve":true}}}}' ;;
+    *resolveReviewThread*) touch "$posted.resolved"; echo '{"data":{"resolveReviewThread":{"thread":{"isResolved":true,"viewerCanResolve":true,"viewerCanUnresolve":true}}}}' ;;
     *submitPullRequestReview*) [ -e "$(dirname "$0")/refuse" ] && { echo '{"errors":[{"type":"X","message":"Made-up refusal."}]}'; exit 1; }
       touch "$posted.done"; echo '{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}' ;;
     *deletePullRequestReview*) echo '{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"R"}}}}' ;;
@@ -23,14 +29,15 @@ case "$*" in *--input*)
   exit 0 ;;
 esac
 said() { printf '{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}' "$1" "$2"; }
-thread() { printf '{"id":"%s","isResolved":%s,"isOutdated":%s,"path":"src/store.rs","line":%s,"startLine":%s,"diffSide":"%s","startDiffSide":%s,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":%s,"nodes":[%s]}}' "$@"; }
+thread() { printf '{"id":"%s","isResolved":%s,"viewerCanResolve":true,"viewerCanUnresolve":true,"isOutdated":%s,"path":"src/store.rs","line":%s,"startLine":%s,"diffSide":"%s","startDiffSide":%s,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":%s,"nodes":[%s]}}' "$@"; }
 answer= more= n=2
 if [ -e "$posted.done" ]; then
   answer=,$(said you 'Added one in store_test.rs.') n=3
   more=,$(thread F false false 13 null RIGHT null '+        self.next += 1;' 1 "$(said you 'checked_add here, so it panics instead of wrapping.')")
 fi
 a=$(thread A false false 14 13 RIGHT '"RIGHT"' '+        self.next - 1' $n "$(said ada-lovelace 'Should this check for overflow? The count only grows, and a store that runs for years would wrap to an id it already gave away.'),$(said grace 'A u32 is enough here, but a test that says so would help.')$answer")
-b=$(thread B false false 4 null LEFT null '-    next: u32,' 1 "$(said grace 'Why make it public?')")
+settled=false; [ -e "$posted.resolved" ] && settled=true
+b=$(thread B $settled false 4 null LEFT null '-    next: u32,' 1 "$(said grace 'Why make it public?')")
 c=$(thread C true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said ada-lovelace 'Settled long ago.')")
 d=$(thread D false true null null RIGHT null '+old' 1 "$(said grace 'On lines that are gone.')")
 e=$(thread E true false 9 null RIGHT null '         Store { next: 1 }' 1 "$(said grace 'Settled too.')")

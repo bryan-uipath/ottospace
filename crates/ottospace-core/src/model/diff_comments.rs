@@ -14,6 +14,8 @@ use crate::edit::Field;
 use crate::marks::MarkInput;
 use crate::pr_threads::Lines;
 use crate::talk::Subject;
+use crate::tasks::TaskId;
+use crate::transcript::clean;
 use crate::viewer::Viewer;
 use crate::vim::{self, Press};
 
@@ -26,6 +28,11 @@ pub const SHELLS_ALONE: &str = "only ottospace reads a viewer's rows";
 pub const BOX_OPEN: &str = "the new-task box is open: start or close it, then send the comments";
 /// Why Send waits: the comments are more than the new-task box holds.
 pub const TOO_LONG: &str = "too many comments for the new-task box: delete some, then send";
+
+/// Why an agent may not answer a comment.
+pub const NOT_ASKED: &str = "no open comment by that number was sent to this task: the user may have closed it";
+/// Why only an agent answers with `comment_reply`.
+pub const AGENTS_ALONE: &str = "only a task's agent answers with comment_reply";
 
 /// The longest comment, in characters.
 pub const MAX_COMMENT: usize = 4000;
@@ -51,8 +58,14 @@ pub struct DiffComment {
     /// Its words, then each answer. In the state: how many.
     #[serde(serialize_with = "crate::tasks::count")]
     pub said: Vec<String>,
-    /// How many of them were sent.
+    /// How many of them were sent, or are the agent's.
     pub sent: usize,
+    /// Which of them the agent wrote (`comment_reply`), by place: each within `sent`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<usize>,
+    /// The task whose agent it was last sent to: it alone answers.
+    #[serde(skip)]
+    pub asked: Option<TaskId>,
     pub to: Audience,
     /// A chip on its line, no inset.
     pub folded: bool,
@@ -150,8 +163,14 @@ fn from(base: Option<&str>) -> String {
     }
 }
 
-/// The one message `comments` go as: each its place, its quoted rows and its words.
-pub(crate) fn message(comments: &[&DiffComment]) -> String {
+/// A comment's number, as the message says it.
+fn number(id: u32) -> String {
+    format!("[comment {id}]")
+}
+
+/// The one message `comments` go as: each its place, its quoted rows and its words. To a task's
+/// agent (`answers`), its number too, for `comment_reply`.
+pub(crate) fn message(comments: &[&DiffComment], answers: bool) -> String {
     let mut text = format!("Review comments ({}):", comments.len());
     for (n, c) in comments.iter().enumerate() {
         let lines = match c.lines {
@@ -170,13 +189,17 @@ pub(crate) fn message(comments: &[&DiffComment]) -> String {
             said.push("outdated: these lines changed since".into());
         }
         let said = if said.is_empty() { String::new() } else { format!(" ({})", said.join(", ")) };
-        text += &format!("\n\n{}. {}{lines}{said}", n + 1, c.shown);
+        let number = if answers { format!(" {}", number(c.id)) } else { String::new() };
+        text += &format!("\n\n{}. {}{lines}{number}{said}", n + 1, c.shown);
         for row in &c.quote {
             text += &format!("\n> {row}");
         }
         for words in &c.said[c.sent.min(c.said.len())..] {
             text += &format!("\n{words}");
         }
+    }
+    if answers {
+        text += "\n\nIf you have comment_reply, answer each in its thread with it, by its number.";
     }
     text
 }
@@ -187,6 +210,11 @@ impl DiffComment {
         self.to == Audience::Agent && self.sent < self.said.len()
     }
 
+    /// Its last words are the agent's.
+    pub fn answered_by_agent(&self) -> bool {
+        self.agents.last().is_some_and(|at| at + 1 == self.said.len())
+    }
+
     /// Another has seen it: who does is fixed.
     pub fn shared(&self) -> bool {
         self.sent > 0 || self.github.is_some()
@@ -194,7 +222,10 @@ impl DiffComment {
 
     /// The words `was` had that it has not, after its own: unsent, as they were.
     fn take_back(&mut self, was: DiffComment) {
-        let same = self.said.iter().zip(&was.said).take_while(|(now, was)| now == was).count();
+        // The agent's words since, the same as the user's taken back, are not theirs.
+        let by = |c: &DiffComment, n: usize| c.agents.contains(&n);
+        let words = self.said.iter().zip(&was.said).enumerate();
+        let same = words.take_while(|(n, (now, then))| now == then && by(self, *n) == by(&was, *n)).count();
         self.said.extend(was.said.into_iter().skip(same));
     }
 
@@ -500,8 +531,9 @@ impl Model {
         }
         let old = comment.and_then(|id| self.diff_comments.iter_mut().find(|c| c.id == id));
         // A thread's answer: its rows and its first words stay.
-        if let Some(c) = old.filter(|c| reply || c.said.len() > 1) {
-            if !reply {
+        if let Some(c) = old.filter(|c| reply || c.said.len() > 1 || c.sent > 0) {
+            // Sent meanwhile: an answer.
+            if !reply && c.sent < c.said.len() {
                 c.said.pop();
             }
             if !text.is_empty() {
@@ -539,7 +571,7 @@ impl Model {
     }
 
     /// A comment with no rows or words yet, on what viewer `pane` shows.
-    pub(super) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
+    pub(crate) fn comment_place(&self, pane: PaneId) -> Option<DiffComment> {
         let (view, path) = (self.viewers.get(&pane)?, self.file_path(pane)?);
         // The agent reads it by its place in the checkout.
         let file = std::path::Path::new(&path);
@@ -555,6 +587,8 @@ impl Model {
             rows: [0, 0],
             said: Vec::new(),
             sent: 0,
+            agents: Vec::new(),
+            asked: None,
             to: Audience::Agent,
             folded: false,
             quote: Vec::new(),
@@ -633,11 +667,16 @@ impl Model {
         if comments.is_empty() {
             return;
         }
-        let (text, n) = (message(&comments), comments.len());
-        let space = self.space().clone();
+        let agent = self.comments_agent();
         // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
         let draft = self.comments_agent_file(&comments);
-        match self.comments_agent().filter(|_| draft.is_none()) {
+        // A session's agent, and a worker's, has no `comment_reply`.
+        let has = |to: &Subject| to.task().is_some() && !self.on_worker(to);
+        let answers = draft.is_some() || agent.as_ref().is_none_or(has);
+        let (text, n) = (message(&comments, answers), comments.len());
+        let space = self.space().clone();
+        let asked = agent.as_ref().and_then(Subject::task);
+        match agent.filter(|_| draft.is_none()) {
             Some(subject) => {
                 if !self.send_message(&subject, text, effects) {
                     return;
@@ -664,13 +703,39 @@ impl Model {
             }
         }
         for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
-            c.sent = c.said.len();
+            (c.sent, c.asked) = (c.said.len(), asked);
         }
     }
 
+    /// `comment_reply` from task `task`'s agent: why comment `id` takes no `words` of its, if it does not.
+    pub fn comment_unanswerable(&self, task: TaskId, id: u32, words: &str) -> Option<&'static str> {
+        let on = self.diff_comments.iter().any(|c| c.id == id && c.asked == Some(task) && c.sent > 0);
+        match clean(words).trim() {
+            _ if !on => Some(NOT_ASKED),
+            "" => Some("a reply needs its text"),
+            words if words.chars().count() > MAX_COMMENT => Some("a reply is at most 4000 characters"),
+            _ => None,
+        }
+    }
+
+    /// The agent's answer, after what it was sent: the user's words not sent yet stay last.
+    pub(super) fn comment_reply(&mut self, task: TaskId, id: u32, words: &str) {
+        if self.comment_unanswerable(task, id, words).is_some() {
+            return;
+        }
+        let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { return };
+        c.said.insert(c.sent, clean(words).trim().into());
+        c.agents.push(c.sent);
+        c.sent += 1;
+        // The new-task box counts the words it holds, put aside or not.
+        let kept = self.compose_kept.iter_mut().flat_map(|kept| &mut kept.comments);
+        let boxed = self.compose_comments.iter_mut().chain(kept);
+        boxed.filter(|(on, _)| *on == id).for_each(|(_, said)| *said += 1);
+    }
+
     /// The box holding `boxed` was submitted with `line`: those whose words it still has are sent.
-    /// Still open (a time that has passed), it holds them on.
-    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>, line: &str) {
+    /// Still open (a time that has passed), it holds them on. `task`: the one it filed.
+    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>, line: &str, task: Option<TaskId>) {
         if self.compose.is_some() {
             self.compose_comments = boxed;
             return;
@@ -679,7 +744,8 @@ impl Model {
             let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) else { continue };
             let said = said.min(c.said.len());
             if said > c.sent && c.said[c.sent..said].iter().all(|words| line.contains(words.as_str())) {
-                (c.to, c.sent) = (Audience::Agent, said);
+                // Its number cut from the line, no one can answer it.
+                (c.to, c.sent, c.asked) = (Audience::Agent, said, task.filter(|_| line.contains(&number(id))));
             }
         }
     }
@@ -878,7 +944,7 @@ mod tests {
         write(&mut m, "why");
         let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
         assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
-        assert!(message(&[c]).contains("(diff vs main at 0123456, not checked out)"));
+        assert!(message(&[c], true).contains("(diff vs main at 0123456, not checked out)"));
     }
 
     #[test]
@@ -1118,7 +1184,7 @@ mod tests {
         comment(&mut m, pane, [9, 9], "and this");
         let comments = m.space_comments();
         assert_eq!(
-            message(&comments),
+            message(&comments, false),
             "Review comments (2):\n\n1. /r/a.rs:4-5 (diff vs HEAD)\n> +row 3\n> +row 4\nrename this\n\n\
              2. /r/a.rs:10 (diff vs HEAD)\n> +row 9\nand this"
         );
@@ -1136,7 +1202,7 @@ mod tests {
         let Some(id) = m.space().task() else { panic!("a task's space: {:?}", m.space()) };
         assert!(m.update(Action::DiffCommentsSend.sent_by(Origin::Socket)).is_empty(), "the user's alone");
         let effects = m.update(Action::DiffCommentsSend);
-        let text = message(&m.space_comments());
+        let text = message(&m.space_comments(), true);
         assert!(m.space_comments().is_empty() && m.diff_comments.len() == 2, "sent, and kept: {text}");
         let sent = effects.iter().find_map(|e| match e {
             Effect::AgentSend { task, text } if *task == Subject::Task(id) => Some(text.clone()),
@@ -1164,6 +1230,48 @@ mod tests {
         let told = m.update(Action::DiffCommentsSend);
         assert!(told.contains(&Effect::Notice { text: super::TOO_LONG.into() }) && m.compose.is_none());
         assert_eq!(m.space_comments().len(), 8);
+    }
+
+    #[test]
+    fn the_agent_it_was_sent_to_answers_a_comment_in_its_thread() {
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let pane = m.focused.unwrap_or_default();
+        let read = Read::Diff { rows: 40, hunks: vec![0], added: 3, removed: 1, cut: false };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        comment(&mut m, pane, [1, 1], "why?");
+        let Some(task) = m.space().task() else { panic!("a task's space") };
+        let answer = |m: &mut Model, task, text: &str| {
+            m.update(Action::CommentReply { task, comment: 1, text: text.into() }.sent_by(Origin::Socket));
+        };
+        answer(&mut m, task, "too soon");
+        assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "not sent yet");
+        assert!(message(&m.space_comments(), true).contains(" [comment 1]"));
+        assert!(!message(&m.space_comments(), false).contains("comment 1"), "a session has no tool");
+        m.update(Action::DiffCommentsSend);
+        answer(&mut m, task + 1, "another's");
+        answer(&mut m, task, "  ");
+        assert_eq!(m.diff_comments[0].said, ["why?"]);
+        // The user's next words, not sent yet, stay after it, theirs to write again.
+        m.diff_comments[0].said.push("and this".into());
+        answer(&mut m, task, "so that it fits\n");
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said.join("|"), c.sent, c.agents.clone()), ("why?|so that it fits|and this".into(), 2, vec![1]));
+        assert!(c.waits() && !c.answered_by_agent());
+        m.update(Action::DiffCommentsSend);
+        answer(&mut m, task, "done");
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said.len(), c.agents.clone(), c.answered_by_agent()), (4, vec![1, 3], true));
+        // As drawn: nothing hidden in it. Discarded words like it are still the user's to take back.
+        m.diff_comments[0].said.push("ok".into());
+        m.update(Action::DiffCommentsDiscard);
+        answer(&mut m, task, "o\u{1b}[31mk\u{7}");
+        m.update(Action::DiffCommentsUndo);
+        let c = &m.diff_comments[0];
+        assert_eq!((c.said[4..].join("|"), c.sent, c.waits()), ("ok|ok".into(), 5, true));
+        assert!(m.comment_unanswerable(task, 1, "\u{7} ").is_some(), "nothing shows");
+        m.diff_comments.clear();
+        assert_eq!(m.comment_unanswerable(task, 1, "x"), Some(super::NOT_ASKED), "closed");
     }
 
     #[test]

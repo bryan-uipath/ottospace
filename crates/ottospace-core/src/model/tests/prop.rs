@@ -101,8 +101,36 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "d",
+    "c",
+    "y",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "S",
+    "Y",
+    "p",
+    "P",
+    "u",
+    "ctrl-r",
+    "f",
+    "F",
+    "t",
+    "T",
+    ";",
+    ",",
+    "W",
+    "B",
+    "E",
+    "{",
+    "}",
     "i",
     "a",
+    "(",
+    "{",
+    "\"",
     "A",
     "o",
     "O",
@@ -132,7 +160,8 @@ const VIM_KEYS: &[&str] = &[
     "ctrl-w",
 ];
 /// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
-const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
+const VIEWER_TEXTS: &[&str] =
+    &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny", "{é} (\"\u{301}x\") \"\"\n  }"];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",
@@ -1855,6 +1884,12 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::LayoutSaved { on: g.rng.coin() },
+    |g| Action::CommentReply {
+        task: g.task(),
+        comment: g.rng.below(6) as u32,
+        text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
+    },
     |g| Action::AgentMemory {
         id: g.task(),
         // A file as written: made up, now and then empty.
@@ -2288,7 +2323,7 @@ const MAKERS: &[Make] = &[
         let step = match g.rng.below(11) {
             9 => CameraStep::Tour,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
-            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300. },
+            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
             3 => CameraStep::Grab,
             4 => CameraStep::Let,
@@ -2638,6 +2673,7 @@ const MAKERS: &[Make] = &[
             id: "T".into(),
             path: rel.unwrap_or_default(),
             resolved: g.rng.coin(),
+            turns: g.rng.coin(),
             lines: None,
             said: vec![said],
             more: 0,
@@ -2649,6 +2685,12 @@ const MAKERS: &[Make] = &[
         let at = g.rng.below(50) as u32;
         let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
+    |g| {
+        let other =
+            crate::model::pr_comments::Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let turns = if g.rng.coin() { Ok(g.rng.coin()) } else { Err("GitHub refused it".to_string()) };
+        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), turns }
     },
     |_| Action::ReviewSubmit,
     |_| Action::ReviewDiscard,
@@ -2669,6 +2711,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::Reply,
             ThreadAct::Fold,
             ThreadAct::Close,
+            ThreadAct::Resolve,
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
@@ -8240,6 +8283,10 @@ impl Run {
                     user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
                     "{origin:?}'s {action:?} posted a review"
                 ),
+                Effect::ThreadResolve { .. } => ensure!(
+                    user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} resolved a thread"
+                ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -9223,6 +9270,7 @@ impl Run {
                     let listed = listed_flags.iter().any(|(f, was)| f == feature && was != on);
                     ensure!(user && listed, "{origin:?}'s {action:?} wrote the flag {feature:?} {on}")
                 }
+                Effect::Yanked { .. } => ensure!(user, "{origin:?}'s {action:?} yanked"),
                 // A program's text reaches the clipboard only by the user's answer, or a pane they
                 // let copy always; never one past the cap.
                 Effect::CopyText { text } => {

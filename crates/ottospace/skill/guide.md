@@ -114,6 +114,7 @@ task_evidence {"kind":"snippet","summary":"the 429 path","text":"if status == 42
 task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
+comment_reply {"comment":12,"text":"Renamed; the test covers it."}
 ```
 
 - `task_brief`: `ask` is the user's own words (`title_generated` true: nobody typed the title). Each of
@@ -130,6 +131,8 @@ agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
   pair. With no arguments it lists yours: `stale` means the code changed since, so verify again.
   Attach before ending a turn that changed what the user sees, or with a question.
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
+- `comment_reply` answers a review comment the user sent you (`[comment 12]` in the message), in its
+  thread beside the code: what you did, or your question. Only the user closes one.
 - `agent_memory`: `key` up to 40 of `a-z 0-9 - _`, `note` one line of up to 500 characters.
 
 ### Other tasks, sessions, the user's day

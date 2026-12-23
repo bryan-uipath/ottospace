@@ -380,8 +380,9 @@ impl Model {
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        // A routine's viewer: Tab, its other tab.
-        if key == "tab" && view.routine.is_some() {
+        // A routine's viewer: Tab, its other tab (after `f`, the character it goes to).
+        let waits = view.vim.as_ref().is_some_and(|vim| vim.pending().is_some());
+        if key == "tab" && view.routine.is_some() && !waits {
             return self.viewer_tab(Some(id), None, effects);
         }
         if self.thread_key(id, key, effects) {

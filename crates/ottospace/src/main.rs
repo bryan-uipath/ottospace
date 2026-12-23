@@ -3357,6 +3357,9 @@ impl Workspace {
                 }
                 Effect::CommentQuote { pane, rows } => agents.extend(self.comment_quote(*pane, *rows)),
                 Effect::CommentsAnchor { pane } => agents.extend(self.comments_anchor(*pane)),
+                Effect::ThreadResolve { of, thread, resolved } => {
+                    self.pr_threads.resolve(of.clone(), thread.clone(), *resolved)
+                }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
@@ -3389,6 +3392,7 @@ impl Workspace {
                 }
                 // The user answered a program's ask to copy.
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
+                Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
@@ -4720,6 +4724,18 @@ impl Workspace {
                     self.dispatch(Action::AgentMemory { id, text }, Origin::Socket, window, cx);
                     let memory = serde_json::json!({ "agent": save.agent, "section": save.op.section });
                     let _ = reply.send(serde_json::json!({ "ok": true, "memory": memory }).to_string());
+                    continue;
+                }
+                Request::CommentReply { comment, text } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("comment_reply requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.comment_unanswerable(task, comment, &text);
+                    if why.is_none() {
+                        self.dispatch(Action::CommentReply { task, comment, text }, Origin::Socket, window, cx);
+                    }
+                    let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
                     continue;
                 }
                 Request::Handoff { id } => {

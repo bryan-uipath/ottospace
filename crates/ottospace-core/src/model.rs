@@ -1499,6 +1499,17 @@ pub enum Action {
         id: TaskId,
         text: String,
     },
+    /// The shell writes `layout.json`, or does not (nothing is kept, or the last write failed).
+    LayoutSaved {
+        on: bool,
+    },
+    /// Task `task`'s agent answers `comment` in its thread (`comment_reply`, checked by
+    /// `Model::comment_unanswerable`). Only a client's, with the task's pass.
+    CommentReply {
+        task: TaskId,
+        comment: u32,
+        text: String,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -2532,6 +2543,13 @@ pub enum Action {
     ReviewSubmit,
     /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
     ReviewDiscard,
+    /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
+    ThreadResolved {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
+        turns: Result<bool, String>,
+    },
     /// What came of `Effect::ReviewPost`. The shell's alone.
     ReviewPosted {
         outcome: pr_post::Outcome,
@@ -4267,6 +4285,8 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -4648,6 +4668,7 @@ impl Action {
             | Action::ReviewSubmit
             | Action::ReviewDiscard
             | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -4816,6 +4837,7 @@ impl Action {
             | Action::SetPrThreads { .. }
             | Action::PrThreadsPlaced { .. }
             | Action::ReviewPosted { .. }
+            | Action::ThreadResolved { .. }
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -5106,6 +5128,8 @@ impl Action {
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
+            | Action::CommentReply { .. }
+            | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
             | Action::TaskSetState { .. }
@@ -5522,6 +5546,11 @@ pub enum Effect {
     CopyText {
         text: String,
     },
+    /// Vim's `y` in viewer `pane`: `text` on the clipboard, told as ⌘C's is.
+    Yanked {
+        pane: PaneId,
+        text: String,
+    },
     /// Type the paths the user dropped on terminal `pane` (`Action::PaneDrop`), as a paste: bracketed
     /// when its program asked.
     TypeDrop {
@@ -5732,6 +5761,12 @@ pub enum Effect {
     ReviewPost {
         submission: pr_post::Submission,
         left: Option<pr_post::Left>,
+    },
+    /// Resolve `thread` of `of` on GitHub, or reopen it: `Action::ThreadResolved`.
+    ThreadResolve {
+        of: pr_comments::Of,
+        thread: String,
+        resolved: bool,
     },
     /// Open a pull request's link (`prs::openable`) in the browser.
     OpenPr {
@@ -6399,6 +6434,7 @@ pub mod editor;
 mod explorer;
 pub mod finish;
 pub mod goto;
+pub mod kept_comments;
 mod later_start;
 pub mod local_access;
 mod memory;
@@ -7070,6 +7106,9 @@ pub struct Model {
     /// False after Start Fresh: no change is told to the shell.
     #[serde(skip)]
     pub(crate) layout_kept: bool,
+    /// The shell writes that file (`Action::LayoutSaved`).
+    #[serde(skip)]
+    pub(crate) layout_saved: bool,
     /// The meeting timeline. Not in the state: its text is other people's (`calendar_snapshot`).
     #[serde(skip)]
     pub calendar: Calendar,
@@ -7150,6 +7189,9 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
+    #[serde(skip)]
+    pub(crate) register: crate::vim_op::Register,
     /// The threads of each pull request a viewer shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
@@ -7159,6 +7201,9 @@ pub struct Model {
     pub(crate) pr_replies: Vec<pr_post::Reply>,
     /// The review on its way to GitHub.
     pub posting: Option<pr_post::Submission>,
+    /// GitHub's ids of the threads on their way to resolved, or reopened.
+    #[serde(skip)]
+    pub(crate) resolving: Vec<String>,
     #[serde(skip)]
     pub(crate) review_left: Vec<pr_post::Left>,
     #[serde(skip)]
@@ -7482,6 +7527,7 @@ impl Default for Model {
             next_tab: 0,
             layout_seen: None,
             layout_kept: true,
+            layout_saved: false,
             calendar: Calendar::default(),
             projects: crate::projects::Projects::default(),
             routines: crate::routines::Routines::default(),
@@ -7514,8 +7560,10 @@ impl Default for Model {
             pr_threads: Vec::new(),
             pr_replies: Vec::new(),
             posting: None,
+            resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
+            register: Default::default(),
             comment_quote: None,
             comments_discarded: Vec::new(),
             explorers: Default::default(),
@@ -7704,6 +7752,8 @@ impl Model {
             // A checkpoint is its agent's words, sent with its pass: never a timer's.
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+            Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
             _ if self.moves_docked(action) => Some(crate::sidebar::DOCKED_USERS),
@@ -8203,7 +8253,9 @@ impl Model {
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
-            Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+            Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                Some(pr_post::SHELLS_ALONE)
+            }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
@@ -9273,8 +9325,11 @@ impl Model {
             _ if matches!(action, Action::ComposeSubmit { .. }) => {
                 let boxed = std::mem::take(&mut self.compose_comments);
                 let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
+                let newest = |m: &Self| m.tasks.all().map(|task| task.id).max();
+                let was = newest(self);
                 self.act(action, &mut effects);
-                self.comments_boxed(boxed, &line);
+                let filed = newest(self).filter(|id| Some(*id) > was);
+                self.comments_boxed(boxed, &line, filed);
             }
             _ => self.act(action, &mut effects),
         }
@@ -9657,6 +9712,8 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::LayoutSaved { on } => self.layout_saved = on,
+            Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -11351,6 +11408,9 @@ impl Model {
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
+            Action::ThreadResolved { of, thread, resolved, turns } => {
+                self.thread_resolved(of, thread, resolved, turns, effects)
+            }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
@@ -17343,6 +17403,8 @@ mod tests {
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
+        Action::CommentReply { .. },
+        Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
         Action::TaskSetState { .. },
@@ -17519,6 +17581,7 @@ mod tests {
         Action::ReviewSubmit,
         Action::ReviewDiscard,
         Action::ReviewPosted { .. },
+        Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
@@ -18010,6 +18073,8 @@ mod tests {
                 at: 1,
             },
             Action::AgentMemory { id: 1, text: String::new() },
+            Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
             Action::TaskSetState { id: 1, state: State::Done },
@@ -18214,6 +18279,12 @@ mod tests {
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
             Action::ReviewDiscard,
+            Action::ThreadResolved {
+                of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
+                thread: text(),
+                resolved: true,
+                turns: Ok(true),
+            },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
@@ -19403,6 +19474,8 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -19416,7 +19489,9 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
@@ -29992,6 +30067,8 @@ mod tests {
                     Action::TaskRename { .. } => Some(crate::tasks::RENAMES_USERS),
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
+                    Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
@@ -30005,7 +30082,9 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::ReviewPosted { .. } if origin == Origin::Socket => Some(pr_post::SHELLS_ALONE),
+                    Action::ReviewPosted { .. } | Action::ThreadResolved { .. } if origin == Origin::Socket => {
+                        Some(pr_post::SHELLS_ALONE)
+                    }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
                     | Action::DiffCommentsDiscard
