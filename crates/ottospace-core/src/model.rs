@@ -8697,7 +8697,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
-        self.settle_calls();
+        self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -11786,10 +11786,9 @@ impl Model {
             }
             // Every run of it: `TaskStop` ends an agent, or a resume still on its way.
             Action::RoutineStop { name } => {
-                let runs =
-                    self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| Subject::Task(task.id));
+                let runs = self.tasks.list.iter().filter(|task| routine_of(task, &name)).map(|task| task.id);
                 for id in runs.collect::<Vec<_>>() {
-                    self.act(Action::TaskStop { id }, effects);
+                    self.stop_call(id, effects);
                 }
             }
             Action::RoutineArmsChanged => {
@@ -13694,23 +13693,23 @@ impl Model {
     /// A routine run whose turn just ended (running before this step, needing the user now): its
     /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
-    /// permission prompt: its verdict is read when it exits. A run's call at work: once that is over.
+    /// permission prompt: its verdict is read when it exits. One with a call at work: once that is over (`settle_calls`).
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        let ran = |t: &Task| t.call.is_some() || before.contains(&(t.id, State::Running));
-        let ended = |id: TaskId| {
-            let run = Subject::Task(id);
-            let idle = |chat: &chat::Chat| {
-                let t = &chat.transcript;
-                t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
-            };
-            !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
-        };
-        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t));
-        let reads: Vec<Effect> = runs
-            .filter(|t| ended(t.id) && self.call_state(t).is_none())
-            .map(|t| Effect::RoutineVerdictRead { task: t.id })
-            .collect();
+        let ran = |id: TaskId| before.contains(&(id, State::Running));
+        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
+        let runs = runs.filter(|t| t.call.is_none() && self.call_state(t).is_none() && self.run_over(t.id));
+        let reads: Vec<Effect> = runs.map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
         effects.extend(reads);
+    }
+
+    /// Run `id`'s own agent is known to be done: idle with no card waiting, or gone.
+    fn run_over(&self, id: TaskId) -> bool {
+        let run = Subject::Task(id);
+        let idle = |chat: &chat::Chat| {
+            let t = &chat.transcript;
+            t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+        };
+        !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
     }
 
     /// Run `id`'s verdict file as its turn ended, kept on it (`Task::verdict`): `normal`, done and
@@ -13724,7 +13723,7 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         use crate::routines::{Level, Verdict};
-        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou;
+        let waits = |t: &&Task| t.routine.is_some() && t.state == State::NeedsYou && self.call_state(t).is_none();
         // Snoozed for a time: its verdict still counts (`normal` makes it done), else it waits for its time.
         if self.tasks.live(id).filter(waits).is_none() || (self.put_away(id) && self.snooze_until(id).is_none()) {
             return;
@@ -13759,10 +13758,10 @@ impl Model {
         }
     }
 
-    /// Run `id`'s agent runs, or a start or resume of it is on its way.
+    /// Run `id`'s agent or a member's runs, or a start or resume of it is on its way.
     fn run_at_work(&self, id: TaskId) -> bool {
         let run = Subject::Task(id);
-        self.agent_runs(&run) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
+        self.call_runs(id) || self.awaiting.contains(&run) || self.resume_reads.contains(&id)
     }
 
     /// Run `prev`, put away (snoozed, dismissed, held, Later), back in the inbox: a higher level.
@@ -13935,12 +13934,13 @@ impl Model {
     }
 
     /// A run of the routine `name` is at work: its agent starting, or in a turn (also one that
-    /// asks the user). One whose turn ended, its process idle, is not.
+    /// asks the user), or a member of it. One whose turn ended, its process idle, is not.
     fn routine_at_work(&self, name: &str) -> bool {
         self.tasks.list.iter().filter(|task| routine_of(task, name)).any(|task| {
             let run = Subject::Task(task.id);
             let turn = self.chat(&run).is_some_and(|chat| chat.transcript.turn.is_some());
-            self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn)
+            let own = self.starting.iter().any(|(of, _)| *of == run) || (self.agents.contains(&run) && turn);
+            own || self.call_state(task).is_some()
         })
     }
 
@@ -14125,7 +14125,7 @@ impl Model {
     pub fn routine_run_of(&self, name: &str) -> Option<crate::routines::Run> {
         let run = |task: &Task| {
             let level = task.verdict.as_ref().map(|verdict| verdict.level);
-            crate::routines::Run { task: task.id, state: task.state, level, report: task.report }
+            crate::routines::Run { task: task.id, state: task.shown(), level, report: task.report }
         };
         self.routine_last(name).map(run)
     }

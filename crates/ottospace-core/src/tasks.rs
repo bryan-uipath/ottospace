@@ -812,9 +812,10 @@ impl Task {
         !self.dismissed && !matches!(self.state, State::Done | State::Cleaned)
     }
 
-    /// Its state as shown: its call's (`call`) while open and not on hold, else its own.
+    /// Its state as shown: its call's (`call`) while open, not on hold or snoozed for a time, else its own.
     pub fn shown(&self) -> State {
-        self.call.filter(|_| self.undone() && self.state != State::Parked).unwrap_or(self.state)
+        let open = self.undone() && self.state != State::Parked && self.snoozed_until().is_none();
+        self.call.filter(|_| open).unwrap_or(self.state)
     }
 
     /// The folder its captures are in, inside the materials folder. `None`: it has none.
@@ -1024,6 +1025,11 @@ impl Tasks {
     /// As `live`, a member of a live task too: its agent may run, its conversation be kept.
     pub fn there(&self, id: TaskId) -> Option<&Task> {
         self.live(self.host(id)).and_then(|_| self.get(id)).filter(|task| !task.dismissed)
+    }
+
+    /// Open, and so is the task it shows as.
+    pub fn open(&self, id: TaskId) -> bool {
+        [id, self.host(id)].into_iter().all(|id| self.there(id).is_some_and(Task::undone))
     }
 
     /// The task `id` shows as: the one whose call it is in, else itself.

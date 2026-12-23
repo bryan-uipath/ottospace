@@ -4275,8 +4275,18 @@ fn check_members(m: &Model) -> Result<(), String> {
     ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
     // A task shows what its call says; the user's Done, hold or dismissal stays.
     for task in &m.tasks.list {
-        let said = m.call_state(task).filter(|_| task.undone() && task.state != State::Parked);
+        let open = task.undone() && task.state != State::Parked && task.snoozed_until().is_none();
+        let said = m.call_state(task).filter(|_| open);
         ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
+        // The same said from its members alone.
+        let of = |id: TaskId| m.tasks.members.iter().filter(move |t| t.member_of == Some(id) && !t.dismissed);
+        let card = |t: &Task| {
+            m.chat(&Subject::Task(t.id)).is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+        };
+        let asks = of(task.id).any(|t| t.asks || card(t));
+        ensure!(!(open && asks) || task.shown() == State::NeedsYou, "task {} does not say a member asks", task.id);
+        let works = of(task.id).any(|t| t.state == State::Running);
+        ensure!(!(open && works) || matches!(task.shown(), State::NeedsYou | State::Running), "task {} works", task.id);
     }
     // A member's question that waits is in the queue once, and its task is one that asks.
     let queue = m.cards_waiting();
@@ -4285,7 +4295,7 @@ fn check_members(m: &Model) -> Result<(), String> {
         let Some(ticket) = chat.transcript.cards.front().map(|card| card.ticket) else { continue };
         let times = queue.iter().filter(|w| (w.task, w.ticket) == (id, ticket)).count();
         let free = |id: TaskId| {
-            let task = m.tasks.there(id).filter(|task| task.state != State::Done);
+            let task = m.tasks.there(id).filter(|task| task.undone());
             task.is_some_and(|task| m.back_at(task).is_none_or(|until| until <= m.now)) && !m.put_away(id)
         };
         let host = m.tasks.host(id);

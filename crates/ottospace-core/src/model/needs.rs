@@ -31,7 +31,8 @@ impl Model {
         let card = |chat: &chat::Chat| {
             let id = chat.subject.task()?;
             let front = chat.transcript.cards.front()?;
-            let free = free(id) && free(self.tasks.host(id));
+            let host = self.tasks.host(id);
+            let free = free(id) && (host == id || free(host) && self.tasks.open(id));
             (chat.transcript.live && chat.form().is_some() && free).then_some((id, front.ticket))
         };
         self.chats.iter().filter_map(card).collect()
@@ -284,7 +285,7 @@ mod tests {
         events(&mut m, member, vec![Event::TurnStarted]);
         assert_eq!((snooze(&m), m.done_key()), (Some(true), None));
         asks(&mut m, member, 1, 2);
-        assert_eq!(snooze(&m), Some(false));
+        assert_eq!((snooze(&m), m.done_key()), (Some(false), None));
         // Done, a phone's late answer to the member finds no question.
         let run = m.remote_cards()[0].run;
         m.update(Action::TaskDone { id: host });
@@ -304,6 +305,31 @@ mod tests {
         asks(&mut m, member, 1, 2);
         assert!(!reads(events(&mut m, member, vec![Event::PermissionClosed { ticket: 1 }])));
         assert!(reads(events(&mut m, member, over())));
+        // A member's setting to answer, then gone: the call is over with it.
+        let propose = Action::SettingPropose {
+            task: member,
+            key: "opacity".into(),
+            value: "0.8".into(),
+            why: "see through".into(),
+            current: None,
+            now: 10,
+        };
+        m.update(propose.sent_by(Origin::Socket));
+        assert_eq!((m.tasks.needs_you(), m.asks_user(host)), (1, true));
+        assert!(m.routine_at_work("nightly"), "no second run beside it");
+        let revision = m.setting_asks.pending[0].revision;
+        m.setting_asks.take(revision);
+        assert!(reads(m.update(Action::Tick { now: 11 }.sent_by(Origin::System))));
+        assert!(!m.routine_at_work("nightly"));
+        // At work again, a verdict read late waits; the routine's stop is every member's.
+        events(&mut m, member, vec![Event::TurnStarted]);
+        let normal = Some(r#"{"level":"normal"}"#.to_string());
+        m.update(Action::RoutineVerdict { task: host, text: normal, report: None }.sent_by(Origin::System));
+        assert_eq!(state(&m, host), Some(State::Running));
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        assert!(m.routine_stoppable("nightly"));
+        let effects = m.update(Action::RoutineStop { name: "nightly".into() });
+        assert!(effects.contains(&Effect::StopAgent { task: Subject::Task(member) }), "{effects:?}");
     }
 
     /// "Until it needs me" wakes for a member's question too.

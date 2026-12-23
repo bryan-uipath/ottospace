@@ -581,9 +581,12 @@ impl Model {
         answers: &[Vec<usize>],
     ) -> Result<(), Refused> {
         self.tasks.there(task).ok_or(Refused::NotFound)?;
+        // A member's goes with its task, done while its agent stops.
+        if self.tasks.host(task) != task && !self.tasks.open(task) {
+            return Err(Refused::Stale);
+        }
         let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
-        let stops = self.is_ending(&chat.subject);
-        let waits = chat.transcript.live && !stops && chat.run == run && chat.front_is(ticket) && !chat.deny;
+        let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
         let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;
         if form.panes.is_empty() && form.fits(answers) { Ok(()) } else { Err(Refused::Invalid) }
     }

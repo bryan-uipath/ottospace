@@ -164,7 +164,7 @@ impl Model {
         }
         let ending = self.is_ending(subject);
         let asks = self.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty()) || self.foot_asks(task.id);
-        let asks = asks || self.call_asks(task.id);
+        let asks = asks || self.call_needs(task.id);
         let snooze = !ending && self.call_runs(task.id) && task.state != State::Parked && !asks;
         Some(Buttons { done: !ending, snooze })
     }
@@ -174,7 +174,7 @@ impl Model {
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        let idle = !self.works(&talk.task) && !self.call_works(id);
+        let idle = !self.works(&talk.task) && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
         (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 
@@ -455,8 +455,9 @@ impl Model {
                     .any(|item| matches!(item.entry, Entry::Assistant { .. }))
             });
             snooze.worked |= running || replied;
-            let asks =
-                chat.is_some_and(|t| !t.cards.is_empty()) || self.foot_asks(snooze.task) || self.call_asks(snooze.task);
+            let asks = chat.is_some_and(|t| !t.cards.is_empty())
+                || self.foot_asks(snooze.task)
+                || self.call_needs(snooze.task);
             // Opened since (a preview), still snoozed: only its agent's news wakes it.
             let sleeps = self.call_runs(snooze.task) && !asks && (running || !snooze.worked);
             if !sleeps {

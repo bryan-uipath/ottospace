@@ -40,7 +40,7 @@ impl Model {
     }
 
     /// A member of the task waits on the user.
-    pub(super) fn call_asks(&self, id: TaskId) -> bool {
+    fn call_asks(&self, id: TaskId) -> bool {
         self.call(id).any(|task| task.asks || self.agent_asks(task))
     }
 
@@ -48,19 +48,33 @@ impl Model {
     /// member works. A member whose turn is over asks nothing: its answer is for the call.
     /// None: no member asks or works.
     pub(super) fn call_state(&self, host: &Task) -> Option<State> {
-        let (asks, works) = (self.call_asks(host.id), self.call_works(host.id));
-        let state = if asks || self.agent_asks(host) { State::NeedsYou } else { State::Running };
-        (asks || works).then_some(state)
+        if self.call_asks(host.id) {
+            return Some(State::NeedsYou);
+        }
+        let asks = || host.asks || self.agent_asks(host);
+        self.call_works(host.id).then(|| if asks() { State::NeedsYou } else { State::Running })
     }
 
-    /// After every step, once `Task::asks` is settled: each task's `Task::call`.
-    pub(super) fn settle_calls(&mut self) {
+    /// The task's call says it needs the user now.
+    pub(super) fn call_needs(&self, id: TaskId) -> bool {
+        self.tasks.live(id).is_some_and(|task| self.call_state(task) == Some(State::NeedsYou))
+    }
+
+    /// After every step, once `Task::asks` is settled: each task's `Task::call`. A routine's run
+    /// whose call is over has its verdict read, as `settle_verdicts` does with no call.
+    pub(super) fn settle_calls(&mut self, effects: &mut Vec<Effect>) {
         let calls: Vec<Option<State>> = match self.tasks.members.is_empty() {
             true => Vec::new(),
             false => self.tasks.list.iter().map(|task| self.call_state(task)).collect(),
         };
+        let mut over = Vec::new();
         for (at, task) in self.tasks.list.iter_mut().enumerate() {
-            task.call = calls.get(at).copied().flatten();
+            let was = std::mem::replace(&mut task.call, calls.get(at).copied().flatten());
+            if was.is_some() && task.call.is_none() && task.routine.is_some() && task.state == State::NeedsYou {
+                over.push(task.id);
+            }
         }
+        over.retain(|id| self.run_over(*id));
+        effects.extend(over.into_iter().map(|task| Effect::RoutineVerdictRead { task }));
     }
 }
