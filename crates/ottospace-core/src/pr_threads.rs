@@ -10,7 +10,7 @@ pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:
 repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid \
 reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} \
 nodes{id isResolved isOutdated path line startLine diffSide startDiffSide \
-comments(first:50){totalCount nodes{author{login} body viewerDidAuthor state}}}}}}}";
+comments(first:50){totalCount nodes{author{login} body viewerDidAuthor state diffHunk}}}}}}}";
 
 /// The most threads kept of a pull request.
 pub const MAX_THREADS: usize = 500;
@@ -52,6 +52,8 @@ pub struct Thread {
     pub said: Vec<Said>,
     /// Comments past the ones read.
     pub more: usize,
+    /// Its last line's text, as it was commented on.
+    pub quote: Option<String>,
 }
 
 /// One page of gh's answer.
@@ -126,6 +128,7 @@ mod wire {
         pub body: String,
         pub viewer_did_author: bool,
         pub state: String,
+        pub diff_hunk: String,
     }
     #[derive(Deserialize)]
     pub struct Author {
@@ -146,6 +149,7 @@ pub fn parse(text: &str) -> Result<Page, String> {
             let first = t.start_line.map_or((t.diff_side, last), |n| (t.start_diff_side.unwrap_or(t.diff_side), n));
             [first, (t.diff_side, last)]
         }),
+        quote: t.comments.nodes.first().and_then(|c| hunk_end(&c.diff_hunk)),
         more: t.comments.total_count.saturating_sub(t.comments.nodes.len()),
         said: t.comments.nodes.into_iter().map(said).collect(),
         id: t.id,
@@ -154,6 +158,12 @@ pub fn parse(text: &str) -> Result<Page, String> {
     });
     let info = pr.review_threads.page_info;
     Ok(Page { head: pr.head_ref_oid, threads: threads.collect(), next: info.end_cursor.filter(|_| info.has_next_page) })
+}
+
+/// The text of a hunk's last line: GitHub ends it at the one commented on.
+fn hunk_end(hunk: &str) -> Option<String> {
+    let last = hunk.lines().rfind(|line| !line.starts_with('\\'))?;
+    last.strip_prefix(['+', '-', ' ']).map(String::from)
 }
 
 fn said(c: wire::Comment) -> Said {
@@ -165,7 +175,8 @@ fn said(c: wire::Comment) -> Said {
     }
 }
 
-/// The rows of `rows` thread `thread` is on. None: outdated, or a line the diff does not show.
+/// The rows of `rows` thread `thread` is on. None: outdated, a line the diff does not show, or one
+/// with other text than was commented on.
 /// The diff must end at the commit the threads were read at (`Page::head`).
 pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
     let row = |(side, line): (Side, u32)| {
@@ -178,7 +189,8 @@ pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
     };
     let [first, last] = thread.lines?;
     let (first, last) = (row(first)?, row(last)?);
-    (first <= last).then_some([first, last])
+    let same = |quote: &String| matches!(&rows[last as usize], Row::Line { text, .. } if text == quote);
+    (first <= last && thread.quote.as_ref().is_none_or(same)).then_some([first, last])
 }
 
 #[cfg(test)]
@@ -186,11 +198,16 @@ mod tests {
     use super::*;
 
     fn node(line: &str, start: &str, side: &str, outdated: bool) -> String {
+        let hunk = match (line, side) {
+            ("2", "LEFT") => "@@ -1,3 +1,4 @@\\n one\\n-two",
+            ("2", _) => "@@ -1,3 +1,4 @@\\n one\\n-two\\n+2",
+            _ => "@@ -1,3 +1,4 @@\\n+2b\\n\\\\ No newline at end of file",
+        };
         format!(
             r#"{{"id":"T1","isResolved":false,"isOutdated":{outdated},"path":"src/a.rs","line":{line},
             "startLine":{start},"diffSide":"{side}","startDiffSide":{},"comments":{{"totalCount":3,"nodes":[
-            {{"author":{{"login":"ada"}},"body":"why?\r\nhere\u001b[31m","viewerDidAuthor":false,"state":"SUBMITTED"}},
-            {{"author":null,"body":"ok","viewerDidAuthor":true,"state":"PENDING"}}]}}}}"#,
+            {{"author":{{"login":"ada"}},"body":"why?\r\nhere\u001b[31m","viewerDidAuthor":false,"state":"SUBMITTED","diffHunk":"{hunk}"}},
+            {{"author":null,"body":"ok","viewerDidAuthor":true,"state":"PENDING","diffHunk":""}}]}}}}"#,
             if start == "null" { "null".into() } else { format!("\"{side}\"") }
         )
     }
@@ -233,6 +250,10 @@ mod tests {
         assert_eq!(at("2", "null", "LEFT", false), Some([row("two"); 2]));
         assert_eq!(at("2", "null", "RIGHT", false), Some([row("2"); 2]));
         assert_eq!(at("3", "2", "RIGHT", false), Some([row("2"), row("2b")]));
+        // The line has other text now: not where it was written.
+        let mut other = page(&node("2", "null", "RIGHT", false), false).threads.remove(0);
+        other.quote = Some("else".into());
+        assert_eq!(place(&other, &rows()), None);
         // Outdated, on the whole file, and past the diff: nowhere.
         assert_eq!(at("2", "null", "RIGHT", true), None);
         assert_eq!(at("null", "null", "RIGHT", false), None);

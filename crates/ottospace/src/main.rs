@@ -159,6 +159,7 @@ mod pass;
 mod pick;
 mod picture;
 mod pop_ups;
+mod pr_threads;
 mod profile_rules;
 mod progress;
 mod projects;
@@ -1488,6 +1489,7 @@ struct Workspace {
     /// Pull requests read with gh; why none are, when the settings say `"repos_prs": "on"`; how many
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
+    pr_threads: pr_threads::Reader,
     /// Reads `projects_dir` while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
@@ -2150,6 +2152,7 @@ impl Workspace {
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
                         this.tick_prs(window, cx);
+                        this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
                         this.tick_skills(window, cx);
@@ -2422,6 +2425,7 @@ impl Workspace {
             naming: Vec::new(),
             naming_busy: false,
             prs: prs::Reader::new(),
+            pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
             skills: skills::Reader::new(),
@@ -8753,6 +8757,17 @@ impl Workspace {
                     self.dispatch(none, Origin::System, window, cx);
                 }
             }
+            cx.notify();
+        }
+    }
+
+    /// The review threads of each pull request whose diff is open (`pr_threads`), to the core.
+    fn tick_pr_threads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.pr_threads.ask(self.model.prs_viewed());
+        let reads: Vec<_> = self.pr_threads.reads.try_iter().collect();
+        for (of, threads) in reads {
+            let Some(threads) = threads else { continue };
+            self.dispatch(Action::SetPrThreads { of, threads }, Origin::System, window, cx);
             cx.notify();
         }
     }

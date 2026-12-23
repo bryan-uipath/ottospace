@@ -2471,6 +2471,16 @@ pub enum Action {
         pane: PaneId,
         moved: Vec<diff_comments::Anchored>,
     },
+    /// A pull request's review threads, as gh gave them (`pr_threads`). The shell's alone.
+    SetPrThreads {
+        of: pr_comments::Of,
+        threads: Vec<crate::pr_threads::Thread>,
+    },
+    /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
+    PrThreadsPlaced {
+        pane: PaneId,
+        placed: Vec<pr_comments::Placed>,
+    },
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
     DiffCommentsSend,
@@ -4573,6 +4583,8 @@ impl Action {
             | Action::ChangesPr { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
+            | Action::SetPrThreads { .. }
+            | Action::PrThreadsPlaced { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -4737,6 +4749,8 @@ impl Action {
             | Action::CommentEnd
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
+            | Action::SetPrThreads { .. }
+            | Action::PrThreadsPlaced { .. }
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -6309,6 +6323,7 @@ pub mod personas;
 mod pick;
 pub mod pickers;
 mod place_box;
+pub mod pr_comments;
 mod profile_rules;
 pub mod quick;
 pub mod quick_look;
@@ -7039,6 +7054,10 @@ pub struct Model {
     pub diff_comments: Vec<diff_comments::DiffComment>,
     #[serde(skip)]
     pub(crate) next_comment: u32,
+    /// The threads of each pull request a viewer shows, as last read. Other people's text: never
+    /// in the state.
+    #[serde(skip)]
+    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>)>,
     #[serde(skip)]
     pub(crate) comment_quote: Option<diff_comments::Quote>,
     /// The tray's × a moment ago (`diff_comments`): Undo brings them back.
@@ -7387,6 +7406,7 @@ impl Default for Model {
             vim: false,
             saves: 0,
             diff_comments: Vec::new(),
+            pr_threads: Vec::new(),
             next_comment: 0,
             comment_quote: None,
             comments_discarded: Vec::new(),
@@ -8062,6 +8082,9 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                Some(pr_comments::SHELLS_ALONE)
+            }
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
@@ -8740,6 +8763,7 @@ impl Model {
         self.settle_task_name();
         self.settle_web_address();
         self.settle_opened_behind();
+        self.settle_pr_threads();
         self.settle_diff_comments();
         self.settle_threads();
         self.settle_reorder();
@@ -11141,7 +11165,7 @@ impl Model {
             Action::ViewerText { pane, path, file, text, stamp } => {
                 self.viewer_text(pane, &path, &file, &text, stamp);
                 // Its rows came first (`ViewerRead`): its comments found again in the text itself.
-                if !self.viewer_comments(pane).is_empty() {
+                if self.anchors(pane) {
                     effects.push(Effect::CommentsAnchor { pane });
                 }
             }
@@ -11154,7 +11178,7 @@ impl Model {
                 self.viewer_read(pane, &path, read);
                 // Read again: its comments found again by what they quote; none left, outdated.
                 let view = self.viewers.get(&pane);
-                if view.is_some_and(crate::viewer::Viewer::selectable) && !self.viewer_comments(pane).is_empty() {
+                if view.is_some_and(crate::viewer::Viewer::selectable) && self.anchors(pane) {
                     effects.push(Effect::CommentsAnchor { pane });
                 } else if view.is_some_and(|view| view.rows() == 0) {
                     self.comments_emptied(pane);
@@ -11182,6 +11206,8 @@ impl Model {
             Action::ChangesPr { number } => self.changes_pick_pr(number),
             Action::DiffCommentQuote { pane, rows, quote, lines } => self.comment_quote(pane, rows, quote, lines),
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
+            Action::SetPrThreads { of, threads } => self.set_pr_threads(of, threads, effects),
+            Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
@@ -17331,6 +17357,8 @@ mod tests {
         Action::ChangesPr { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
+        Action::SetPrThreads { .. },
+        Action::PrThreadsPlaced { .. },
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
@@ -18006,6 +18034,11 @@ mod tests {
             Action::ChangesPr { number: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]) },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
+            Action::SetPrThreads {
+                of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
+                threads: Vec::new(),
+            },
+            Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
@@ -19193,6 +19226,9 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                        Some(pr_comments::SHELLS_ALONE)
+                    }
                     Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
                         if origin == Origin::Socket =>
                     {
@@ -29756,6 +29792,9 @@ mod tests {
                     }
                     Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
+                        Some(pr_comments::SHELLS_ALONE)
+                    }
                     Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. }
                         if origin == Origin::Socket =>
                     {

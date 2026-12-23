@@ -2600,6 +2600,17 @@ const MAKERS: &[Make] = &[
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
     },
+    |g| {
+        use crate::model::pr_comments::Of;
+        let other = Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let of = g.m.prs_viewed().into_iter().next().unwrap_or(other);
+        Action::SetPrThreads { of, threads: Vec::new() }
+    },
+    |g| {
+        let at = g.rng.below(50) as u32;
+        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
@@ -9783,6 +9794,8 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Placed",
+        "Of",
         "Tokens",
         "ModelTokens",
         "Worker",

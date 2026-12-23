@@ -35,6 +35,10 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
 
+- **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
+  insets are the same. Placed by side and line at the head read, only where the line still has the text it
+  was written on (`diffHunk`). Outdated ones are not drawn yet: Review is to list them.
+
 ## Proposed (owner to confirm)
 
 1. Review keys (`j k V c ]c ]n`) stay in read-only diff views. An editable file, insert mode, uses
