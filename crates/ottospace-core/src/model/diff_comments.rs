@@ -46,7 +46,7 @@ pub struct DiffComment {
     /// Its first and last row, from 0.
     pub rows: [u32; 2],
     /// Its words, then each answer. In the state: how many.
-    #[serde(serialize_with = "count")]
+    #[serde(serialize_with = "crate::tasks::count")]
     pub said: Vec<String>,
     /// How many of them were sent.
     pub sent: usize,
@@ -62,10 +62,6 @@ pub struct DiffComment {
     pub lines: Option<[u32; 2]>,
     /// Its rows are no longer in the file as quoted: not drawn on any, sent marked outdated.
     pub outdated: bool,
-}
-
-fn count<S: serde::Serializer>(said: &[String], s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_u64(said.len() as u64)
 }
 
 /// The shell's quote of a viewer's selection (`Effect::CommentQuote`), for the comment written on it.
@@ -231,9 +227,12 @@ impl Model {
         let last = view.rows().saturating_sub(1);
         if std::mem::take(&mut view.delete) && key == "c" {
             let gone = self.selected_comment(id).map(|c| c.id);
-            self.diff_comments.retain(|c| Some(c.id) != gone);
             self.viewers.get_mut(&id)?.select = None;
-            return Some(Vec::new());
+            let mut effects = Vec::new();
+            if let Some(gone) = gone {
+                self.thread_act(id, gone, super::threads::ThreadAct::Close, &mut effects);
+            }
+            return Some(effects);
         }
         let mut effects = Vec::new();
         match (key, view.select) {
@@ -473,10 +472,27 @@ impl Model {
                 if draft.is_some() {
                     self.compose_agent = draft;
                 }
+                let waiting = self.space_comments().into_iter().map(|c| (c.id, c.said.len())).collect();
+                self.compose_comments = waiting;
+                return;
             }
         }
         for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
             c.sent = c.said.len();
+        }
+    }
+
+    /// The box holding `boxed` was submitted: they are sent. Still open (a time that has passed),
+    /// it holds them on.
+    pub(super) fn comments_boxed(&mut self, boxed: Vec<(u32, usize)>) {
+        if self.compose.is_some() {
+            self.compose_comments = boxed;
+            return;
+        }
+        for (id, said) in boxed {
+            if let Some(c) = self.diff_comments.iter_mut().find(|c| c.id == id) {
+                (c.to, c.sent) = (Audience::Agent, c.sent.max(said.min(c.said.len())));
+            }
         }
     }
 
@@ -894,9 +910,10 @@ mod tests {
         comment(&mut m, pane, [1, 1], "boxed");
         m.update(Action::DiffCommentsSend);
         assert!(m.compose.as_ref().is_some_and(|line| line.text().contains("boxed")), "{:?}", m.compose);
+        assert_eq!(m.space_comments().len(), 1, "sent only once the box is");
+        m.update(Action::ComposeSubmit { open: false });
         assert!(m.space_comments().is_empty());
         // A box already open is never replaced; a message longer than it holds is never cut.
-        m.compose = None;
         comment(&mut m, pane, [3, 3], "waits");
         m.update(Action::OpenCompose { text: "a draft".into() });
         let told = m.update(Action::DiffCommentsSend);

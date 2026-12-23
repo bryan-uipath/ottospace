@@ -943,8 +943,8 @@ where
 }
 
 /// A list as its count: queued messages never by their words (`Task::queued`), pasted images
-/// never by their names (`Task::images`).
-fn count<S: serde::Serializer, T>(items: &[T], serializer: S) -> Result<S::Ok, S::Error> {
+/// never by their names (`Task::images`), a comment's answers never by theirs (`DiffComment::said`).
+pub(crate) fn count<S: serde::Serializer, T>(items: &[T], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_u64(items.len() as u64)
 }
 

@@ -6598,6 +6598,10 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
+    /// The diff comments the box was opened with, each with how many of its words: sent once it is
+    /// submitted, not when it opens (Esc sends nothing).
+    #[serde(skip)]
+    pub(crate) compose_comments: Vec<(u32, usize)>,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
@@ -7265,6 +7269,7 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
+            compose_comments: Vec::new(),
             compose_picker: None,
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -7736,6 +7741,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
@@ -9186,6 +9192,11 @@ impl Model {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
+            _ if matches!(action, Action::ComposeSubmit { .. }) => {
+                let boxed = std::mem::take(&mut self.compose_comments);
+                self.act(action, &mut effects);
+                self.comments_boxed(boxed);
+            }
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -12994,6 +13005,7 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.compose_routine = false;
         self.compose_agent = None;
+        self.compose_comments.clear();
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word

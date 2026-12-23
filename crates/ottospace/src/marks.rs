@@ -311,6 +311,16 @@ impl Workspace {
         if key.modifiers.platform && !renaming {
             return; // ⌘ shortcuts still reach their bindings, and end the wait
         }
+        // A comment's ⇥: who sees it.
+        if key.key == "tab"
+            && let Some(MarkInput::Comment { pane, .. }) = self.model.mark_input
+            && let Some(typed) = self.model.typed_comment(pane)
+        {
+            cx.stop_propagation();
+            let act = ottospace_core::model::threads::ThreadAct::To(typed.to.other());
+            self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 /// An opening under a row: whose it is (a comment's id), and how many rows it takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inset {
     pub id: u32,
     /// The file's row it opens under, from 0.

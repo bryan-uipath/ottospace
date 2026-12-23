@@ -97,6 +97,14 @@ impl Model {
         matches!(key, "r" | "x" | "tab" | "escape") && self.thread_keys(pane).is_some()
     }
 
+    /// `key` answers, closes or shows to another a thread of the focused viewer: the user's alone.
+    pub(super) fn thread_keyed(&self, key: &str) -> bool {
+        self.keyboard_viewer().is_some_and(|id| {
+            let deletes = key == "c" && self.viewers.get(&id).is_some_and(|view| view.delete);
+            deletes || (key != "escape" && self.thread_takes(id, key))
+        })
+    }
+
     pub(super) fn thread_key(&mut self, pane: PaneId, key: &str, effects: &mut Vec<Effect>) -> bool {
         if !self.thread_takes(pane, key) {
             return false;
@@ -291,13 +299,18 @@ mod tests {
         let (mut m, pane) = diff(&[[2, 2], [6, 6]]);
         act(&mut m, pane, 2, ThreadAct::To(Audience::Me));
         assert_eq!(m.space_comments().iter().map(|c| c.id).collect::<Vec<_>>(), [1], "mine is never sent");
+        // No agent: the new-task box holds it. Esc sends nothing; its task filed, it is sent.
         m.update(Action::DiffCommentsSend);
-        assert!(m.space_comments().is_empty() && !m.comments_send_takes());
+        m.update(Action::CloseCompose);
+        assert_eq!((m.space_comments().len(), m.diff_comments[0].sent), (1, 0));
+        m.update(Action::DiffCommentsSend);
+        m.update(Action::ComposeSubmit { open: false });
+        assert!(m.compose.is_none() && m.space_comments().is_empty() && !m.comments_send_takes());
         assert_eq!(m.diff_comments.len(), 2);
         act(&mut m, pane, 1, ThreadAct::To(Audience::Me));
         assert_eq!(m.diff_comments.iter().find(|c| c.id == 1).map(|c| c.to), Some(Audience::Agent), "shared: fixed");
         // `gm` or `c` on one sent answers it: what was sent is never written again.
-        (m.compose, m.viewers.get_mut(&pane).unwrap().select) = (None, Some([2, 2]));
+        m.viewers.get_mut(&pane).unwrap().select = Some([2, 2]);
         keys(&mut m, "c");
         write(&mut m, "and this");
         let said = super::super::diff_comments::message(&m.space_comments());
@@ -352,7 +365,16 @@ mod tests {
             let act = Action::Thread { pane, thread: 1, act };
             assert_eq!(m.refusal(&act, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         }
-        keys(&mut m, "] n x");
+        // Nor by its keys: a client's `]n` may go there, no further.
+        keys(&mut m, "] n");
+        for key in ["r", "x", "tab"] {
+            let key = Action::ViewerKey { key: key.into() };
+            assert_eq!(m.refusal(&key, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        }
+        keys(&mut m, "d");
+        let delete = Action::ViewerKey { key: "c".into() };
+        assert_eq!(m.refusal(&delete, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        keys(&mut m, "escape ] n x");
         assert!(m.diff_comments.is_empty() && m.space_discarded().is_some_and(|gone| gone.count == 1));
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.viewer_comments(pane).len(), 1);
@@ -365,7 +387,7 @@ mod tests {
         assert_eq!(m.unsent().len(), 1);
         act(&mut m, pane, 1, ThreadAct::To(Audience::Agent));
         m.update(Action::DiffCommentsSend);
-        m.compose = None;
+        m.update(Action::ComposeSubmit { open: false });
         assert!(m.unsent().is_empty(), "{:?}", m.unsent());
     }
 }

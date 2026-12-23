@@ -26,6 +26,8 @@ use ottospace_core::diff::Sign;
 use ottospace_core::features::Feature;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
+use ottospace_core::model::diff_comments::DiffComment;
+use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -201,14 +203,35 @@ struct Motion {
     block: Cell<f32>,
 }
 
-/// An inset, its lines' numbers and its words.
-#[derive(Clone, Debug)]
+/// A thread's inset as measured: drawn so, its words wrap to its rows.
+#[derive(Clone, Debug, Default)]
 struct Said {
     inset: Inset,
-    /// Its words' left and width: drawn as measured, so they wrap to its rows.
+    /// Its words' left and width.
     at: [f32; 2],
+    /// Its lines' numbers.
     lines: SharedString,
+    colour: u32,
+    label: Label,
+    parts: Vec<Part>,
+    foot: Option<Foot>,
+    /// Over its first line, and under its last.
+    pad: f32,
+}
+
+/// Some words of a thread: from its inset's top, `who` wrote them said before them.
+#[derive(Clone, Debug)]
+struct Part {
+    y: f32,
+    who: bool,
     words: SharedString,
+}
+
+/// The box to answer the thread in focus, or the field of the comment `typed` and who will see it.
+#[derive(Clone, Copy, Debug)]
+struct Foot {
+    y: f32,
+    typed: Option<Typed>,
 }
 
 impl Motion {
@@ -275,6 +298,15 @@ impl FileView {
             let half = closing.iter().position(|(gone, _)| gone.inset.id == said.inset.id).map(|n| closing.remove(n));
             let shown = half.map_or(0., |(_, glide)| glide.at(at));
             if shows(now, said.inset.after) {
+                opening.push((said.inset.id, glide(said.inset.rows as f32 * LINE - shown)));
+            }
+        }
+        // One taller or shorter now (an answer, its box): from as tall as it was drawn.
+        for said in self.said.iter().flatten() {
+            let old = was.iter().find(|old| old.inset.id == said.inset.id && old.inset.rows != said.inset.rows);
+            if let Some(old) = old.filter(|_| shows(now, said.inset.after)) {
+                let half = opening.iter().position(|(id, _)| *id == said.inset.id).map(|n| opening.remove(n));
+                let shown = old.inset.rows as f32 * LINE - half.map_or(0., |(_, glide)| glide.at(at));
                 opening.push((said.inset.id, glide(said.inset.rows as f32 * LINE - shown)));
             }
         }
@@ -1445,7 +1477,8 @@ impl Workspace {
                         with_more(range, all, [insets.spare(), insets.more()], |shown| {
                             let at = match insets.insets.at(shown as u32) {
                                 Shown::Line(row) => row as usize,
-                                Shown::Inset { index, slice } => return insets.slice(index, slice),
+                                // Drawn over the rows it takes (`ThreadsOver`).
+                                Shown::Inset { .. } => return div().h(px(LINE)),
                             };
                             if at >= rows {
                                 return div().h(px(LINE));
@@ -1571,6 +1604,7 @@ impl Workspace {
                         })
                     }),
                 )
+                .with_decoration(self.threads_over(id, cx))
                 .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                 .size_full()
                 .font_family(crate::terminal::font_family())
@@ -1590,6 +1624,7 @@ impl Workspace {
                 let spare = if self.model.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
                 let list =
                     diff_rows(id, patch.clone(), marks.clone(), self.row_notes(id), self.insets_drawn(id), spare)
+                        .with_decoration(self.threads_over(id, cx))
                         .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                         .size_full()
                         .font_family(crate::terminal::font_family())
@@ -1792,8 +1827,9 @@ impl Workspace {
     /// Viewer `id`'s selection and commented rows, as its rows draw them.
     fn row_notes(&self, id: PaneId) -> RowNotes {
         let picked = self.model.viewer(id).and_then(|view| view.selected());
-        let noted = self.model.viewer_comments(id).iter().filter(|c| !c.outdated).map(|c| c.rows).collect();
-        let noted: Vec<_> = noted;
+        let threads = self.model.viewer_comments(id).into_iter().filter(|c| !c.outdated);
+        let mut noted: Vec<_> = threads.map(|c| (c.rows, colour(c.to))).collect();
+        noted.extend(self.model.typed_comment(id).map(|typed| (typed.rows, colour(typed.to))));
         let body = self.viewers.get(&id).map(|view| &view.body).filter(|_| !noted.is_empty());
         let edge = body.and_then(|body| gutter(&self.model, id, body)).map_or(0., |gutter| gutter.edge);
         RowNotes { picked, noted: Rc::new(noted), edge }
@@ -1806,13 +1842,11 @@ impl Workspace {
         let now = m.now.get();
         m.opening.borrow_mut().retain(|(_, glide)| glide.moving(now));
         m.closing.borrow_mut().retain(|(_, glide)| glide.moving(now));
-        let covered =
-            |id: u32| m.opening.borrow().iter().find(|(of, _)| *of == id).map_or(0., |(_, g)| g.at(now).max(0.));
+        let covered = |id: u32| m.opening.borrow().iter().find(|(of, _)| *of == id).map_or(0., |(_, g)| g.at(now));
         let said = view.said.as_deref().unwrap_or_default();
         let each = (0..).map_while(|index| insets.get(index)).map(|inset| {
             let known = said.iter().find(|said| said.inset.id == inset.id);
-            let none = || Said { inset: *inset, at: [0.; 2], lines: "".into(), words: "".into() };
-            (Said { inset: *inset, ..known.cloned().unwrap_or_else(none) }, covered(inset.id))
+            (Said { inset: *inset, ..known.cloned().unwrap_or_default() }, covered(inset.id))
         });
         let closing = m.closing.borrow().iter().map(|(said, glide)| (said.clone(), glide.at(now).max(0.))).collect();
         let (each, closing): (Vec<_>, Vec<_>) = (each.collect(), closing);
@@ -1821,6 +1855,105 @@ impl Workspace {
         }
         let gutter = gutter(&self.model, id, &view.body).unwrap_or_default();
         Rc::new(InsetsDrawn { each, insets, gutter, closing })
+    }
+
+    /// Over viewer `id`'s rows, moving with them: what of its threads takes the pointer or types.
+    fn threads_over(&self, id: PaneId, cx: &mut Context<Self>) -> ThreadsOver {
+        let folded = self.model.viewer_comments(id).into_iter().filter(|c| c.folded && !c.outdated);
+        let chips = folded.map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
+        ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
+    }
+
+    /// The foot of thread `thread` in viewer `id`: the field of what is typed and who will see it, else
+    /// a box to answer in, and its keys where they are the thread's.
+    fn thread_foot(&self, id: PaneId, thread: u32, foot: Foot, cx: &mut Context<Self>) -> gpui::Div {
+        let workspace = cx.weak_entity();
+        let act = |act: ThreadAct| {
+            let does = does(&workspace, id, thread, act);
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| does(window, cx)
+        };
+        // An editor's own keys type, but for vim's Normal mode.
+        let keys = self.model.viewer(id).is_some_and(|view| view.caret.is_none() || view.vim.is_some());
+        let button = |n: u8, label: gpui::Div| {
+            label
+                .id(("thread-foot", n as usize))
+                .relative()
+                .cursor_pointer()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(crate::shown_mark(&self.marks, crate::Mark::ThreadFoot(n)))
+        };
+        let key = |key: &'static str| {
+            div().px(px(4.)).rounded(px(3.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED)).child(key)
+        };
+        let boxed =
+            || div().w_full().px(px(BOX_SIDE - 1.)).py(px(1.)).rounded(px(4.)).border_1().bg(rgb(theme::BACKGROUND));
+        let Some(typed) = foot.typed else {
+            let hint = |word: &'static str, of: &'static str| {
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap(px(5.))
+                    .text_color(rgb(theme::MUTED))
+                    .hover(|d| d.text_color(rgb(theme::TEXT)))
+                    .child(word)
+                    .when(keys, |d| d.child(key(of)))
+            };
+            let reply = boxed()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .justify_between()
+                .border_color(rgb(theme::BORDER))
+                .text_color(rgb(theme::MUTED))
+                .child("Reply")
+                .when(keys, |d| d.child(key("r")));
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .whitespace_nowrap()
+                .child(button(0, reply).on_click(act(ThreadAct::Reply)))
+                .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
+                .child(button(2, hint("Close", "x")).on_click(act(ThreadAct::Close)));
+        };
+        let words = if typed.adds && self.model.viewer_comments(id).iter().any(|c| c.id == thread) {
+            "Reply"
+        } else {
+            "Comment"
+        };
+        let each = [Audience::Agent, Audience::Me].into_iter().filter(|to| !typed.shared || *to == typed.to);
+        let each = each.map(|to| {
+            let on = to == typed.to;
+            let word = div().text_color(rgb(if on { colour(to) } else { theme::MUTED })).child(named(to));
+            button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
+                .on_click(act(ThreadAct::To(to)))
+        });
+        let seen = match typed.to {
+            Audience::Agent => "⌘↵ sends it once kept",
+            Audience::Me => "never sent",
+        };
+        let switch = if typed.shared { "" } else { "⇥ switches · " };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                boxed()
+                    .flex()
+                    .border_color(rgb(colour(typed.to)))
+                    .text_color(rgb(theme::TEXT))
+                    .child(self.render_field(words, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .children(each)
+                    .child(div().text_color(rgb(theme::MUTED)).child(format!("{switch}↵ keeps · {seen}"))),
+            )
+            .child(crate::shown_mark(&self.marks, crate::Mark::ThreadTyped))
     }
 
     /// Viewer `id`'s rows as a comment quotes them: a file's lines, a diff's rows with their sign
@@ -1926,22 +2059,16 @@ impl Workspace {
         (!moved.is_empty()).then_some(Action::DiffCommentsAnchored { pane, moved })
     }
 
-    /// Over the viewer's foot: the comment being typed, else the selection's keys, else the tray. Over its last rows, never moving them.
+    /// Over the viewer's foot: the selection's keys, else the tray. Over its last rows, never moving them.
     fn comment_foot(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let typing = matches!(&self.model.mark_input, Some(ottospace_core::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         if !self.model.comment_foot_shows(id) {
             return None;
         }
-        let picked = self.model.viewer(id).and_then(|view| view.selected());
-        let on = self.model.selected_comment(id).is_some();
-        let said: gpui::AnyElement = if typing {
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(rgb(theme::TEXT))
-                .child(self.render_field("comment", cx))
-                .into_any_element()
-        } else if on {
+        // A thread in focus says its own keys, in its inset.
+        let picked =
+            self.model.viewer(id).filter(|_| self.model.focused_thread(id).is_none()).and_then(|view| view.selected());
+        let on = picked.is_some() && self.model.selected_comment(id).is_some();
+        let said: gpui::AnyElement = if on {
             let keys = "c writes it again · dc deletes it · esc ends the selection";
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
         } else if picked.is_some() {
@@ -1950,7 +2077,7 @@ impl Workspace {
             self.comment_tray(cx).into_any_element()
         } else if let Some(gone) = self.model.space_discarded() {
             let n = gone.count;
-            let said = format!("{n} comment{} discarded", if n == 1 { "" } else { "s" });
+            let said = format!("{n} comment{} closed", if n == 1 { "" } else { "s" });
             let undo =
                 tray_button("Undo", false, &self.marks, crate::Mark::CommentTray(2)).on_click(cx.listener(
                     |this, _, window, cx| drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx)),
@@ -1982,7 +2109,7 @@ impl Workspace {
                 .rounded_md()
                 .bg(rgb(theme::RAISED))
                 .border_1()
-                .border_color(rgb(if typing { theme::PRIMARY } else { theme::BORDER }))
+                .border_color(rgb(theme::BORDER))
                 .text_xs()
                 .child(div().flex_none().text_color(rgb(theme::PRIMARY)).child("✎"))
                 .child(said)
@@ -2067,12 +2194,28 @@ impl Workspace {
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(serde_json::json!({ "send": at(0), "discard": at(1), "undo": at(2) }))
         };
+        // And its thread's in focus: its foot's controls; each folded one's chip, by its id.
+        let threads = |id: PaneId| {
+            std::env::var_os("OTTOSPACE_E2E")?;
+            (self.model.focused == Some(id)).then_some(())?;
+            let marks = self.marks.borrow();
+            let at = |mark: crate::Mark| marks.get(&mark).copied().map(crate::rect);
+            let foot = |n: u8| at(crate::Mark::ThreadFoot(n));
+            let ids = self.model.viewer_comments(id).into_iter().map(|c| c.id);
+            let chips: serde_json::Map<_, _> = ids
+                .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
+                .collect();
+            Some(serde_json::json!({
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "agent": foot(3), "only_me": foot(4), "chips": chips,
+            }))
+        };
         let all: serde_json::Map<String, serde_json::Value> = self
             .viewers
             .iter()
             .map(|(id, view)| {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
+                shape["threads"] = serde_json::json!(threads(*id));
                 (id.to_string(), shape)
             })
             .collect();
@@ -2320,7 +2463,8 @@ const END_ROWS: usize = 2;
 #[derive(Clone)]
 struct RowNotes {
     picked: Option<[u32; 2]>,
-    noted: Rc<Vec<[u32; 2]>>,
+    /// Each thread's lines, in its colour.
+    noted: Rc<Vec<([u32; 2], u32)>>,
     edge: f32,
 }
 
@@ -2329,14 +2473,15 @@ impl RowNotes {
         let at = at as u32;
         let within = |[first, last]: [u32; 2]| first <= at && at <= last;
         let picked = self.picked.is_some_and(within);
-        let noted = self.noted.iter().copied().any(within);
+        // The one typed is last: over the thread it is of.
+        let noted = self.noted.iter().rev().find(|(rows, _)| within(*rows)).map(|(_, colour)| *colour);
         // Its top, unless another comment's lines go on above.
-        let first = noted && !self.noted.iter().any(|[first, last]| *first < at && at <= *last);
-        row.relative().when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6))).when(
+        let first = !self.noted.iter().any(|([first, last], _)| *first < at && at <= *last);
+        row.relative().when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6))).when_some(
             noted,
-            |row| {
+            |row, colour| {
                 let bar = div().absolute().left(px(self.edge)).bottom_0().w(px(BRACKET)).border_l_2();
-                let bar = bar.border_color(rgb(theme::PRIMARY));
+                let bar = bar.border_color(rgb(colour));
                 row.child(match first {
                     true => bar.top(px(4.)).border_t_2().rounded_tl(px(3.)),
                     false => bar.top_0(),
@@ -2355,6 +2500,12 @@ const SLOT: f32 = 14.;
 const NUMBERS_GAP: f32 = 12.;
 /// An inset's floor: a step over the page, less than `RAISED`, so its shadows stay soft.
 const FLOOR: u32 = 0x131316;
+/// The colour of a thread the user alone sees.
+const ONLY_ME: u32 = 0xe0b040;
+/// Between a thread's words and the next's, or its box; beside a box's words; in a label.
+const BETWEEN: f32 = 6.;
+const BOX_SIDE: f32 = 7.;
+const LABEL_GAP: f32 = 8.;
 /// Words with less room than this take that of who wrote them.
 const NARROW: f32 = 120.;
 /// An inset's words, in the interface's font.
@@ -2387,39 +2538,143 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
     }
 }
 
-/// Viewer `id`'s comments as insets in a view `width` wide: each its words wrapped, and half a row
-/// above and below. One outdated has no lines to open under.
+/// Viewer `id`'s threads as insets in a view `width` wide: each its words wrapped, the box to answer
+/// the one in focus, and the comment being typed. One outdated has no lines to open under.
 fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, window: &Window) -> Vec<Said> {
-    let comments: Vec<_> = model.viewer_comments(id).into_iter().filter(|c| !c.outdated).collect();
-    let gutter = if comments.is_empty() { None } else { gutter(model, id, body) };
+    let typed = model.typed_comment(id);
+    let threads: Vec<_> = model.viewer_comments(id).into_iter().filter(|c| !c.outdated).collect();
+    let new = typed.filter(|typed| threads.iter().all(|c| c.id != typed.id));
+    let gutter = if threads.is_empty() && new.is_none() { None } else { gutter(model, id, body) };
     let Some(gutter) = gutter else { return Vec::new() };
     // After who wrote them; in a narrow pane, from the bracket on.
     let wide = SIDE + gutter.text + WHO;
     let left = if width - SIDE - wide >= NARROW { wide } else { SIDE + gutter.edge + BRACKET + 4. };
     let room = (width - SIDE - left).max(LINE);
-    let size = window.rem_size() * 0.75;
-    comments
-        .into_iter()
-        .map(|c| {
-            let run = gpui::TextRun {
-                len: c.text.len(),
-                font: gpui::font(WORDS_FONT),
-                color: gpui::Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let text = SharedString::from(c.text.clone());
-            let lines = window.text_system().shape_text(text, size, &[run], Some(px(room)), None).unwrap_or_default();
-            let rows: usize = lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum();
-            // `120–134`, or `120` where the gutter has no room for both.
-            let fits = |label: &String| label.chars().count() as f32 * 7. <= SIDE + gutter.edge - 2.;
-            let numbers = body_lines(body, c.rows)
-                .map(|[first, last]| Some(lines_label([first, last])).filter(fits).unwrap_or(first.to_string()));
-            let inset = Inset { id: c.id, after: c.rows[1], rows: rows.max(1) as u32 + 1 };
-            Said { inset, at: [left, room], lines: numbers.unwrap_or_default().into(), words: c.text.clone().into() }
-        })
-        .collect()
+    let shaped = |text: &str, room: Option<f32>| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: gpui::font(WORDS_FONT),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let (text, size) = (SharedString::from(text.to_string()), window.rem_size() * 0.75);
+        window.text_system().shape_text(text, size, &[run], room.map(px), None).unwrap_or_default()
+    };
+    let rows = |text: &str, room: f32| -> usize {
+        shaped(text, Some(room)).iter().map(|line| line.wrap_boundaries().len() + 1).sum::<usize>().max(1)
+    };
+    // `120–134`, or `120` where the gutter has no room for both.
+    let numbers = |rows: [u32; 2]| {
+        let fits = |label: &String| label.chars().count() as f32 * 7. <= SIDE + gutter.edge - 2.;
+        let lines = body_lines(body, rows);
+        let label = lines.map(|at| Some(lines_label(at)).filter(fits).unwrap_or(at[0].to_string()));
+        SharedString::from(label.unwrap_or_default())
+    };
+    let focus = model.focused_thread(id).map(|c| c.id);
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: u32| {
+        let typed = typed.filter(|typed| typed.id == id);
+        // The last words written again are in the field.
+        let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
+        let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
+        let part = |y: &mut f32, who: bool, words: &str, room: f32| {
+            let tall = rows(words, room) as f32 * LINE;
+            *y += tall;
+            Part { y: *y - tall, who, words: words.to_string().into() }
+        };
+        for (n, words) in said.iter().enumerate() {
+            // The first words' first line leaves who sees it its room; the lines under it are whole.
+            let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
+            let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
+            let first = shaped(words, Some(short.max(LINE)));
+            let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
+                Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
+                None => line.len(),
+            });
+            let (head, rest) = words.split_at(at);
+            if n > 0 || rest.trim().is_empty() {
+                parts.push(part(&mut y, true, words, if n == 0 { short } else { room }));
+            } else {
+                parts.push(part(&mut y, true, head.trim_end(), short));
+                parts.push(part(&mut y, false, rest.trim_start(), room));
+            }
+            y += if n + 1 < said.len() { BETWEEN } else { 0. };
+        }
+        let foot = (typed.is_some() || focus == Some(id)).then(|| {
+            let at = y + if parts.is_empty() { 0. } else { BETWEEN };
+            let field = typed
+                .and_then(|_| model.field_of("comment"))
+                .map(|field| rows(field.text(), room - BOX_SIDE * 2.).min(crate::field::ROWS));
+            // The box, and under a field who sees it.
+            y = at + field.unwrap_or(1) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
+            Foot { y: at, typed }
+        });
+        // Whole rows, what is left over half above and half below.
+        let tall = ((y + LINE * 0.9) / LINE).ceil().max(2.);
+        let pad = (tall * LINE - y) / 2.;
+        for part in &mut parts {
+            part.y += pad;
+        }
+        let foot = foot.map(|foot| Foot { y: foot.y + pad, ..foot });
+        let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
+        Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
+    };
+    let new = new.map(|t| open(t.id, t.rows, &[], Label::default(), colour(t.to)));
+    let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
+    let threads = threads.map(|c| {
+        let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
+        open(c.id, c.rows, &c.said, Label::of(c), colour(to))
+    });
+    threads.chain(new).collect()
+}
+
+/// A thread's colour: who sees it.
+fn colour(to: Audience) -> u32 {
+    match to {
+        Audience::Agent => theme::PRIMARY,
+        Audience::Me => ONLY_ME,
+    }
+}
+
+/// Who sees a thread and whether they have: at the right of its first line, or on its chip.
+#[derive(Clone, Debug, Default)]
+struct Label {
+    to: SharedString,
+    state: SharedString,
+}
+
+impl Label {
+    fn of(c: &DiffComment) -> Self {
+        let state = match c.to {
+            Audience::Me => "",
+            Audience::Agent if c.waits() => "draft",
+            Audience::Agent => "sent",
+        };
+        Label { to: named(c.to).into(), state: state.into() }
+    }
+
+    /// Its width, each word's by `of`.
+    fn width(&self, of: impl Fn(&str) -> f32) -> f32 {
+        let gap = if self.state.is_empty() { 0. } else { LABEL_GAP };
+        if self.to.is_empty() { 0. } else { (of(&self.to) + gap + of(&self.state)).ceil() + 2. }
+    }
+
+    fn drawn(&self, colour: u32) -> gpui::Div {
+        div()
+            .flex()
+            .whitespace_nowrap()
+            .gap(px(LABEL_GAP))
+            .child(div().text_color(rgb(colour)).child(self.to.clone()))
+            .when(!self.state.is_empty(), |d| d.child(div().text_color(rgb(theme::MUTED)).child(self.state.clone())))
+    }
+}
+
+fn named(to: Audience) -> &'static str {
+    match to {
+        Audience::Agent => "Agent",
+        Audience::Me => "Only me",
+    }
 }
 
 /// `12` or `12–14`.
@@ -2502,33 +2757,18 @@ impl InsetsDrawn {
 
     /// Rows laid out past the view's end that show while some are drawn higher.
     fn more(&self) -> usize {
-        (self.each.iter().map(|(_, covered)| covered).sum::<f32>() / LINE).ceil() as usize
+        (self.each.iter().map(|(_, covered)| covered.max(0.)).sum::<f32>() / LINE).ceil() as usize
     }
 
-    /// Rows the list keeps while an inset closes, so its end is not pulled up at once.
+    /// Rows the list keeps while an inset closes or shrinks, so its end is not pulled up at once.
     fn spare(&self) -> usize {
-        (self.closing.iter().map(|(_, tall)| tall).sum::<f32>() / LINE).ceil() as usize
+        let shrinks: f32 = self.each.iter().map(|(_, covered)| (-covered).max(0.)).sum();
+        ((self.closing.iter().map(|(_, tall)| tall).sum::<f32>() + shrinks) / LINE).ceil() as usize
     }
 
     /// Every row the list has beside the file's own.
     fn rows(&self) -> usize {
         self.insets.rows() as usize + self.spare()
-    }
-
-    /// Row `slice` of the inset at `index`: the whole of it drawn, cut to that row, so its words
-    /// wrap as any text and the list keeps one row height.
-    fn slice(&self, index: usize, slice: u32) -> gpui::Div {
-        let row = div().h(px(LINE)).w_full().relative().top(px(self.shift_inset(index)));
-        let Some((said, covered)) = self.each.get(index) else { return row };
-        let (above, tall) = (slice as f32 * LINE, said.inset.rows as f32 * LINE - covered);
-        row.child(
-            div()
-                .h(px((tall - above).clamp(0., LINE)))
-                .w_full()
-                .relative()
-                .overflow_hidden()
-                .child(inset(self.gutter, said, tall).top(px(-above))),
-        )
     }
 
     /// The file's `row`, drawn where it is now, with any inset closing under it.
@@ -2550,7 +2790,13 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
         div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
     };
-    let half = LINE / 2.;
+    let placed = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y));
+    let named = said.at[0] >= SIDE + text + WHO;
+    let parts = said.parts.iter().flat_map(|part| {
+        let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
+        let words = placed(said.at[0], part.y).w(px(said.at[1])).text_color(rgb(theme::TEXT));
+        [(named && part.who).then(|| who.child("You")), Some(words.child(part.words.clone()))]
+    });
     div()
         .absolute()
         .left_0()
@@ -2562,36 +2808,17 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         .line_height(px(LINE))
         .whitespace_normal()
         .child(
-            div()
-                .absolute()
-                .left_0()
-                .top(px(half))
+            placed(0., said.pad)
                 .w(px(SIDE + edge - 2.))
                 .text_right()
                 .whitespace_nowrap()
-                .text_color(rgb(theme::PRIMARY))
+                .text_color(rgb(said.colour))
                 .child(said.lines.clone()),
         )
-        .when(said.at[0] >= SIDE + text + WHO, |inset| {
-            inset.child(
-                div()
-                    .absolute()
-                    .left(px(SIDE + text))
-                    .top(px(half))
-                    .text_color(rgb(theme::MUTED))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("You"),
-            )
+        .children(parts.flatten())
+        .when(!said.parts.is_empty(), |inset| {
+            inset.child(said.label.drawn(said.colour).absolute().right(px(SIDE)).top(px(said.pad)))
         })
-        .child(
-            div()
-                .absolute()
-                .left(px(said.at[0]))
-                .w(px(said.at[1]))
-                .top(px(half))
-                .text_color(rgb(theme::TEXT))
-                .child(said.words.clone()),
-        )
         // Dark at the edge alone, then faint: quick to fall off, as light does.
         .child(shade(180., 0.6, 0.22).top_0().h(px(3.)))
         .child(shade(180., 0.22, 0.).top(px(3.)).h(px(7.)))
@@ -2602,13 +2829,122 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
                 .absolute()
                 .left(px(SIDE + edge))
                 .top_0()
-                .h(px(LINE + 1.))
+                .h(px(said.pad + LINE / 2. + 1.))
                 .w(px(BRACKET))
                 .border_l_2()
                 .border_b_2()
                 .rounded_bl(px(3.))
-                .border_color(rgb(theme::PRIMARY)),
+                .border_color(rgb(said.colour)),
         )
+}
+
+/// `act` on thread `thread` of viewer `pane`, as the input that asks.
+fn does(
+    workspace: &gpui::WeakEntity<Workspace>,
+    pane: PaneId,
+    thread: u32,
+    act: ThreadAct,
+) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
+    let workspace = workspace.clone();
+    move |window, cx| {
+        let _ = workspace.update(cx, |this, cx| {
+            this.dispatch(Action::Thread { pane, thread, act }, this.input, window, cx);
+            cx.notify();
+        });
+    }
+}
+
+/// Over a viewer's list (`threads_over`): each inset whole, taking a click, and its foot; each folded
+/// thread's chip at the right of its last line.
+struct ThreadsOver {
+    workspace: gpui::Entity<Workspace>,
+    pane: PaneId,
+    insets: Rc<InsetsDrawn>,
+    /// Each folded: its id, its last line, how many words it has, its label and colour.
+    chips: Vec<(u32, u32, usize, Label, u32)>,
+}
+
+impl gpui::UniformListDecoration for ThreadsOver {
+    fn compute(
+        &self,
+        _: std::ops::Range<usize>,
+        bounds: Bounds<Pixels>,
+        scroll: Point<Pixels>,
+        _: Pixels,
+        _: usize,
+        _: &mut Window,
+        cx: &mut gpui::App,
+    ) -> gpui::AnyElement {
+        let (pane, drawn) = (self.pane, &self.insets);
+        let height = f32::from(bounds.size.height);
+        let shows = |y: f32, tall: f32| y < height && y + tall > 0.;
+        let over = self.workspace.update(cx, |this, cx| {
+            let workspace = cx.weak_entity();
+            let focus = |thread: u32| {
+                let does = does(&workspace, pane, thread, ThreadAct::Focus);
+                move |_: &gpui::MouseDownEvent, window: &mut Window, cx: &mut gpui::App| {
+                    cx.stop_propagation();
+                    does(window, cx);
+                }
+            };
+            let at = |y: f32, tall: f32| div().absolute().left_0().right_0().top(px(y)).h(px(tall));
+            let mut over = Vec::new();
+            for (index, (said, covered)) in drawn.each.iter().enumerate() {
+                let Some([first, _]) = drawn.insets.span(said.inset.id) else { continue };
+                let y = first as f32 * LINE + drawn.shift_inset(index) + f32::from(scroll.y);
+                let tall = (said.inset.rows as f32 * LINE - covered).max(0.);
+                if !shows(y, tall) {
+                    continue;
+                }
+                let foot = said.foot.map(|foot| {
+                    let [left, room] = said.at;
+                    this.thread_foot(pane, said.inset.id, foot, cx)
+                        .absolute()
+                        .left(px(left))
+                        .w(px(room))
+                        .top(px(foot.y))
+                });
+                // What is typed there takes its own clicks.
+                let typing = said.foot.is_some_and(|foot| foot.typed.is_some());
+                over.push(
+                    at(y, tall)
+                        .overflow_hidden()
+                        .when(!typing, |d| d.on_mouse_down(gpui::MouseButton::Left, focus(said.inset.id)))
+                        .child(inset(drawn.gutter, said, tall))
+                        .children(foot),
+                );
+            }
+            for (thread, row, count, label, colour) in &self.chips {
+                let y = drawn.insets.shown(*row) as f32 * LINE + drawn.shift(*row) + f32::from(scroll.y);
+                if !shows(y, LINE) {
+                    continue;
+                }
+                let count = div().text_color(rgb(theme::MUTED)).child(count.to_string());
+                let chip = div()
+                    .absolute()
+                    .right(px(SIDE))
+                    .px(px(6.))
+                    .rounded(px(3.))
+                    .bg(rgb(FLOOR))
+                    .hover(|d| d.bg(rgb(theme::RAISED)))
+                    .cursor_pointer()
+                    .child(label.drawn(*colour).child(count))
+                    .child(crate::shown_mark(&this.marks, crate::Mark::ThreadChip(*thread)))
+                    .on_mouse_down(gpui::MouseButton::Left, focus(*thread));
+                over.push(at(y, LINE).child(chip));
+            }
+            over
+        });
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .font_family(WORDS_FONT)
+            .text_xs()
+            .line_height(px(LINE))
+            .children(over)
+            .into_any_element()
+    }
 }
 
 /// How wide each of a diff's two columns of line numbers is.
@@ -2637,7 +2973,8 @@ fn diff_rows(
         with_more(range, count, [insets.spare(), insets.more()], |shown| {
             let at = match insets.insets.at(shown as u32) {
                 Shown::Line(row) => row as usize,
-                Shown::Inset { index, slice } => return insets.slice(index, slice),
+                // Drawn over the rows it takes (`ThreadsOver`).
+                Shown::Inset { .. } => return div().h(px(LINE)),
             };
             let row = notes.on(
                 match patch.rows.get(at) {
