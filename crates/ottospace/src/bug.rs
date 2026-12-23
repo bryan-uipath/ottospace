@@ -218,7 +218,12 @@ impl Workspace {
         let at = at.clone();
         let brief = brief.clone();
         cx.spawn(async move |this, cx| {
-            if work.await.is_none() {
+            if work.await.is_some() {
+                let _ = this.update(cx, |this, cx| {
+                    this.captures_written(std::path::Path::new(&at));
+                    cx.notify();
+                });
+            } else {
                 // Named in the brief only if both are there.
                 let text = core_bug::markdown(&brief.clone().without_picture(), Some(&at));
                 let dir = std::path::Path::new(&at);
