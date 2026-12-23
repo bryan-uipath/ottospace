@@ -21,7 +21,7 @@ terminals do not keep running. What is designed but not built: the
 | [File viewer](#file-viewer): a file in a pane (markdown drawn, code coloured and text with line numbers, typed into in place, pictures), reloaded when it changes, vim's keys by a setting | Works today |
 | Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
-| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), red, amber or blue by level (error, warning, information) | Works today |
+| [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), their left edge and glyph red, amber or blue by level (error, warning, information) | Works today |
 | Control socket and `ottospace ctl` for agents and tests | Works today |
 | Terminal scrollback, mouse selection, copy and paste | Works today |
 | Scrollbars on every list that scrolls, the key reference and a terminal's scrollback: drag the thumb, click the track to page (in a terminal a click beside the thumb is the terminal's). They follow the system's "Show scroll bars" setting. A list's edge fades where more lies beyond it; tabs past the second row's width scroll across | Works today |
@@ -1157,7 +1157,7 @@ the way.
   ottospace pulses.
 - **At the start**, if you are in no call, or still in an earlier one (on from 10 minutes before,
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
-  window's bottom right (◷, indigo: `Meeting:` the title and how long ago it started, **Join** if the meeting
+  window's bottom right (◷, amber: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
   you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on
   (one that began less than 10 minutes before may be this meeting's: then for 10 minutes); and a system notification with the
@@ -1716,9 +1716,9 @@ live app window over the bottom-right pane is in front of ottospace's window: wh
 front, each card floats above it in a small panel of its own, which never takes the keyboard; a
 click between two cards goes to the app.
 
-- **Level**: red for an error, amber for a warning (a move that did nothing, a
-  global key not registered), blue for information, and amber on indigo for a meeting that started
-  (`meeting`: it outranks a warning, not an error). A glyph says the level too: `!` in a circle, `▲`,
+- **Level**: the card's left edge and glyph, its words plain: red for an error, amber for a warning
+  (a move that did nothing, a global key not registered) and for a meeting that started (`meeting`:
+  it outranks a warning, not an error), blue for information. The glyph says the level too: `!` in a circle, `▲`,
   `ⓘ`, `◷`. The state says a meeting's notice as `Meeting started`, never its title.
 - **Stacked**: at most three cards, the most pressing nearest the status bar, and of one level the
   newest; the others stack upward, then `+N more`. An error is not pushed up by information; when
