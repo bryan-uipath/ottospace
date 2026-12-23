@@ -6088,9 +6088,11 @@ pub enum Effect {
     MoveMain {
         to: crate::ax::Frame,
     },
-    /// Move and size each desktop window, never raising it.
+    /// Move and size each desktop window, never raising it. `by_user`: the user asked, so a window
+    /// leaves full screen for it, and a refusal is told.
     MoveWindows {
         moves: Vec<desktop::Move>,
+        by_user: bool,
     },
     /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
     /// asked, so it comes to the front; an agent's opens behind the window the user is in.

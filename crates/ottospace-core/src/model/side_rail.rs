@@ -628,7 +628,7 @@ mod tests {
 
     fn moved(effects: &[Effect]) -> Vec<(u32, Frame)> {
         let moves =
-            effects.iter().filter_map(|e| if let Effect::MoveWindows { moves } = e { Some(moves) } else { None });
+            effects.iter().filter_map(|e| if let Effect::MoveWindows { moves, .. } = e { Some(moves) } else { None });
         moves.flatten().map(|m| (m.window, m.frame)).collect()
     }
 
