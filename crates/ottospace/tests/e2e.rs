@@ -28016,6 +28016,19 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     assert_eq!(mode(&reply), "visual");
     assert_eq!(otto.user_key("cmd-c")["copied"], "//");
     assert_eq!(mode(&otto.user_key("escape")), "normal");
+    // `d` waits, its caret a line under; `w` is what it takes. `u` brings it back; `yy` copies, `p` puts.
+    let tall = |o: &Otto| rect(&caret_shows(o, "at rest")["viewers"]["2"]["caret_rect"])[3];
+    let (lines, block) = (view(&otto.call(json!({"cmd": "state"})), 2)["read"]["lines"].clone(), tall(&otto));
+    let reply = otto.user_key("g g d");
+    assert_eq!(view(&reply, 2)["vim"]["operating"], true);
+    assert!(tall(&otto) < block / 2., "an operator waits: a line");
+    let reply = otto.user_key("d");
+    assert_eq!((view(&reply, 2)["vim"]["operating"].clone(), reply["copied"].clone()), (json!(false), json!("//")));
+    assert_ne!(view(&reply, 2)["read"]["lines"], lines, "a line less");
+    assert_eq!(view(&otto.user_key("u"), 2)["lines"], lines);
+    assert_eq!(otto.user_key("y y")["copied"], "// STARTx\n");
+    assert_ne!(view(&otto.user_key("p"), 2)["lines"], lines, "a line more");
+    assert_eq!(view(&otto.user_key("u g g"), 2)["lines"], lines);
     // `/` typed, then ↵: the next match.
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
     let reply = otto.user_key("enter");

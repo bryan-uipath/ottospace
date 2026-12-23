@@ -3392,6 +3392,7 @@ impl Workspace {
                 }
                 // The user answered a program's ask to copy.
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
+                Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {

@@ -49,6 +49,8 @@ pub const LINE: f32 = 18.;
 /// The caret bar's width, in points; a block's past a line's end (a space of the code font).
 const CARET_W: f32 = 2.;
 const BLOCK_W: f32 = 7.;
+/// How tall the caret is as a line under its character: an operator waits.
+const UNDER_H: f32 = 3.;
 /// How wide the glow is that says which way a caret scrolled out of sight is.
 const GLOW_W: f32 = 36.;
 /// How far a comment's or a conflict's foot reaches up from the view's bottom edge.
@@ -198,7 +200,8 @@ struct Motion {
     opening: RefCell<Vec<(u32, Glide)>>,
     /// Insets closing, no longer laid out: how tall each still is.
     closing: RefCell<Vec<(Said, Glide)>>,
-    /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), and
+    /// The caret's shape on a spring, 0 a bar (typing) to 1 a block (vim's Normal and Visual), 2 a
+    /// line under its character (an operator waits), and
     /// the block's width: the character under it, as its row was laid out.
     shape: Cell<Glide>,
     block: Cell<f32>,
@@ -263,13 +266,14 @@ impl Motion {
         top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
     }
 
-    /// The caret's box with its top-left at `[x, y]`'s bar: as wide as its shape `s` makes it, a
-    /// bar centred on `x`, a block from it.
+    /// The caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar
+    /// centred on `x`, a block from it, or a line under it.
     fn caret_box(&self, origin: Point<Pixels>, [x, y]: [f32; 2], s: f32) -> Bounds<Pixels> {
-        let s = s.clamp(0., 1.2);
+        let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
+        let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
         let width = CARET_W + (self.block.get().max(CARET_W) - CARET_W) * s;
         let left = x - CARET_W / 2. * (1. - s.min(1.));
-        Bounds::new(origin + point(px(left), px(y)), gpui::size(px(width), px(LINE)))
+        Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
     }
 
     /// The caret drawn this frame, from the text area's top-left corner.
@@ -1110,8 +1114,11 @@ impl Workspace {
             }
         }
         m.row.set(self.model.viewer(id).map_or(0, |v| v.insets.shown(m.line.get())) as f32 * LINE);
-        // The caret's shape by vim's mode: a block, else a bar; the change eases, at once at first.
+        // The caret's shape by vim's mode: a block, a line under it while an operator waits, else a
+        // bar; the change eases, at once at first.
+        let waits = self.model.viewer(id).and_then(|v| v.vim.as_ref()).is_some_and(|vim| vim.operating());
         let block = match self.model.viewer_mode(id) {
+            _ if waits => 2.,
             Some(mode) if mode != Mode::Insert => 1.,
             _ => 0.,
         };
@@ -1708,7 +1715,8 @@ impl Workspace {
                 // A block lets its character show through.
                 let s = m.shape.get().at(now);
                 let drawn = along(m.head(), s);
-                let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * s.clamp(0., 1.));
+                let ink =
+                    gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
                 let strength = crate::config::live().developer.springs().trail;

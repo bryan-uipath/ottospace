@@ -101,6 +101,20 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "d",
+    "c",
+    "y",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "S",
+    "Y",
+    "p",
+    "P",
+    "u",
+    "ctrl-r",
     "f",
     "F",
     "t",
@@ -9252,6 +9266,7 @@ impl Run {
                     let listed = listed_flags.iter().any(|(f, was)| f == feature && was != on);
                     ensure!(user && listed, "{origin:?}'s {action:?} wrote the flag {feature:?} {on}")
                 }
+                Effect::Yanked { .. } => ensure!(user, "{origin:?}'s {action:?} yanked"),
                 // A program's text reaches the clipboard only by the user's answer, or a pane they
                 // let copy always; never one past the cap.
                 Effect::CopyText { text } => {
