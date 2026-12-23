@@ -1778,6 +1778,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }

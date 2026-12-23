@@ -1,0 +1,7 @@
+# ottospace starts with a conversation open (its layout's), before Chromium has loaded the page that
+# draws it: what stands in its place meanwhile. The web bundle, `--record`:
+# `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"until":"drawer.page.ready","is":true}
+{"sleep_ms":2000}
+{"shot":"opened"}

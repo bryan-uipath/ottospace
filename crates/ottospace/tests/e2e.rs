@@ -19106,17 +19106,8 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A crash of the drawer's page (its renderer killed) says "This page crashed" with the error and
-/// Reload; the user's Reload opens it again, and the log says why. A client's click reloads nothing.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
-    let fixtures = vec![("turn1.jsonl", said("Planned."))];
-    let (otto, root, _) = web_chat("page-crash", &fixtures, "", &[]);
-    let ready = |o: &Otto| (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"] == true).then_some(());
-    otto.wait_for("the page loaded", ready);
-    assert!(talk_stop(&otto).is_none());
-    // Its renderers, Chromium's children with `--type=renderer`: killed.
+/// Its renderers, Chromium's children with `--type=renderer`: killed.
+fn kill_renderers(otto: &Otto) {
     let ps = Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output().unwrap();
     let app = otto.child.id().to_string();
     let renderers: Vec<String> = String::from_utf8_lossy(&ps.stdout)
@@ -19129,6 +19120,19 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
         .collect();
     assert!(!renderers.is_empty(), "a renderer runs");
     Command::new("kill").arg("-9").args(&renderers).status().unwrap();
+}
+
+/// A crash of the drawer's page (its renderer killed) says "This page crashed" with the error and
+/// Reload; the user's Reload opens it again, and the log says why. A client's click reloads nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
+    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let (otto, root, _) = web_chat("page-crash", &fixtures, "", &[]);
+    let ready = |o: &Otto| (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"] == true).then_some(());
+    otto.wait_for("the page loaded", ready);
+    assert!(talk_stop(&otto).is_none());
+    kill_renderers(&otto);
     let stop = otto.wait_for("the drawer's page crashed", talk_stop);
     assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
     let lines = stopped_lines(&root);
@@ -19629,6 +19633,97 @@ fn the_user_selects_across_the_pages_messages_and_copies_them() {
     assert!(copied.contains("first paragraph") && copied.contains("second paragraph"), "{copied}");
     assert!(!copied.contains("MD"), "a Copy's label in the selection: {copied}");
     assert!(!page(&otto).to_string().contains("paragraph"), "the words in the state");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With Chromium running, a conversation is never drawn natively, not even while its page loads:
+/// started, closed and opened again, and back in its pane as the app starts again on the same home,
+/// before Chromium loaded anything.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_conversation_opens_in_its_page_with_no_native_frame_before_it_in_chromium() {
+    let web = [("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_FEATURES", "pane_tabs")];
+    let fixtures = [("turn1.jsonl", recorded("real-2.1.325-turn.jsonl"))];
+    let (root, _, mut env) = native_setup("no-native-flash", &fixtures, &web);
+    env.push(("FAKE_SESSIONS".into(), root.join("sessions/claude").to_str().unwrap().into()));
+    let natives = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["native_chats"].clone();
+    let mut otto = launch_env("no-native-flash-1", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    page_field(&otto);
+    assert_eq!(natives(&otto), 0, "drawn natively before its page");
+    otto.user_key("cmd-shift-r");
+    otto.user_key("cmd-shift-r");
+    page_field(&otto);
+    assert_eq!(natives(&otto), 0, "drawn natively as it opened again");
+    otto.wait_for("the reply", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+        (chat["transcript"]["turn"].is_null() && chat["replies"].as_array()?.len() == 1).then_some(())
+    });
+    otto.call(json!({"cmd": "quit"}));
+    // Longer than `exits`: Chromium's shutdown may take its watchdog's 10 s.
+    exits_within(&mut otto, Duration::from_secs(30));
+
+    let otto = launch_env("no-native-flash-2", &env);
+    otto.wait_for("its page, back with the layout", |o| page_foot(o)["draft"].is_boolean().then_some(()));
+    assert_eq!(natives(&otto), 0, "drawn natively as the app started");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A conversation whose page crashed and, reloaded, is held back (`OTTOSPACE_E2E_PAGE_HOLD`): a press on its cover gives it
+/// the keyboard, but the card nobody sees yet takes no key. After 10 s it counts as stopped, the card
+/// native; Reload opens the page, whose card `a` allows. Never the native transcript.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "git push"}});
+    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
+    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
+        "tool_name": "Bash", "input": {"command": "git push"}, "tool_use_id": "toolu_1"}});
+    let fixtures =
+        vec![("turn1.jsonl", [init, tool, ask.to_string()].join("\n")), ("turn1-allowed.jsonl", said("Pushed."))];
+    let hold = support::temp(&format!("ottospace-e2e-page-hold-file-{}", std::process::id()));
+    let extra = [("OTTOSPACE_E2E_PAGE_HOLD".to_string(), hold.to_str().unwrap().to_string())];
+    let (otto, root, record) = web_started("page-hold", true, &fixtures, "", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let page_card = |o: &Otto| {
+        let page = state(o)["drawer"]["page"].clone();
+        (page["card"]["rect"].is_array() && o.control_opt("talk:composer").is_some()).then_some(())
+    };
+    otto.wait_for("the page's card", page_card);
+    std::fs::write(&hold, "").unwrap();
+    kill_renderers(&otto);
+    otto.user_click(at(otto.wait_for("Reload", |o| o.control_opt("page-reload:talk")), 0.5, 0.5));
+    otto.wait_for("its cover", |o| talk_stop(o).is_none().then_some(()));
+    otto.user_key("cmd-l");
+    assert_eq!(state(&otto)["state"]["talk"]["keys"], false);
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    assert_eq!(state(&otto)["state"]["talk"]["keys"], true, "a press on the cover gives it the keyboard");
+    otto.user_key("a");
+    // A machine so slow that it counted as stopped by then drew the card.
+    if talk_stop(&otto).is_none() {
+        assert!(otto.control_opt("talk:chat-allow").is_none(), "no card under the cover");
+        assert!(!stdin().contains("behavior"), "allowed unseen: {}", stdin());
+        otto.wait_for("it says it is loading", |o| (state(o)["drawer"]["page"]["loading"] == true).then_some(()));
+    }
+    let stop = otto.wait_for("the page counted as stopped", talk_stop);
+    assert_eq!((&stop["stop"], &stop["reload"]), (&json!("silent"), &json!(true)), "{stop}");
+    otto.wait_for("the card, native", |o| o.control_opt("talk:chat-allow"));
+    std::fs::remove_file(&hold).unwrap();
+    otto.user_click(at(otto.control("page-reload:talk"), 0.5, 0.5));
+    otto.wait_for("the page's card again", page_card);
+    assert!(talk_stop(&otto).is_none());
+    otto.user_key("a");
+    otto.wait_for("allowed", |_| stdin().contains(r#""behavior":"allow""#).then_some(()));
+    assert_eq!(state(&otto)["counts"]["native_chats"], 0, "the native transcript drawn");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
