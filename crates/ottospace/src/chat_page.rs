@@ -35,8 +35,6 @@ mod task_box;
 
 /// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
-// Opened by Chromium's side, a build with `--features web`, alone; and the tests.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
@@ -47,7 +45,6 @@ fn document(nonce: &str) -> String {
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
 // As `document`.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();

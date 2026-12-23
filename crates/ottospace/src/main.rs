@@ -104,7 +104,6 @@ mod conversation;
 mod cookie_import;
 mod curtain;
 mod desktop;
-#[cfg(feature = "web")]
 mod devtools_bridge;
 mod dial;
 mod dialog;
@@ -207,7 +206,6 @@ mod viewer_picture;
 mod warm_target;
 mod watchdog;
 mod web;
-#[cfg(feature = "web")]
 mod web_scheme;
 mod week_focus;
 mod whisper;

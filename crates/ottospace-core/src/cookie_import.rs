@@ -173,7 +173,7 @@ pub enum Failure {
     ProfileGone,
     /// The pane closed, or moved to another profile, before its cookies were written.
     PaneChanged,
-    /// No browser runs to write into (a build without one): Chrome is never read.
+    /// No browser runs to write into (Chromium did not start): Chrome is never read.
     NoBrowser,
 }
 

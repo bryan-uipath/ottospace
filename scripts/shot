@@ -1067,6 +1067,11 @@ def build_ref(ref, scratch, args=(), side="before"):
             for name in os.listdir(build_dir) if os.path.isdir(build_dir) else []:
                 if name == "ottospace-mac" or name.startswith("ottospace-mac-"):
                     shutil.rmtree(os.path.join(build_dir, name), ignore_errors=True)
+    # CEF as this tree has it (scripts/web-bundle's link): else its build downloads it again.
+    cef = os.path.join(REPO, "target", "cef")
+    if os.path.isdir(cef):
+        os.makedirs(os.path.join(tree, "target"), exist_ok=True)
+        os.symlink(os.path.realpath(cef), os.path.join(tree, "target", "cef"))
     try:
         return build(tree, os.path.join(scratch, f"ottospace-{side}"), target, args)
     finally:
