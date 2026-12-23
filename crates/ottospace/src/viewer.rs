@@ -1270,6 +1270,12 @@ impl Workspace {
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let drawn = self.model.shown_panes();
+        // Out of sight, no view is still: its moment starts when it is on show again.
+        for (id, view) in &mut self.viewers {
+            if view.still.is_some() && (!seen || !drawn.contains(id)) {
+                view.still = Some(Instant::now());
+            }
+        }
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
@@ -1321,7 +1327,7 @@ impl Workspace {
             if view.told != Some(now) {
                 (view.told, view.still) = (Some(now), Some(Instant::now()));
                 actions.push(Action::ViewerScrolled { pane: id, top: now[0], most, page });
-            } else if seen && core.diff && view.still.is_some_and(|since| since.elapsed() >= REST) {
+            } else if core.diff && view.still.is_some_and(|since| since.elapsed() >= REST) {
                 view.still = None;
                 actions.push(Action::ViewerRested { pane: id });
             }
@@ -2788,7 +2794,7 @@ impl Workspace {
                 "hunks": patch.hunks().len(),
                 "review": self.model.review_page(id).map(|(_, page, _)| serde_json::json!({
                     "done": page.done,
-                    "seen": page.seen.len() - page.unseen(),
+                    "seen": page.seen(),
                 })),
                 "added": patch.added,
                 "removed": patch.removed,

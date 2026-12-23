@@ -31,13 +31,15 @@ pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<
         .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
 }
 
-/// The most files the progress bar draws a piece each for, and changes the meter a mark each.
-const PIECES: usize = 80;
-const MARKS: usize = 10;
+/// The least a file's piece of the progress bar takes, its gap too; under it, one bar for all.
+const PIECE: f32 = 5.;
+/// The most changes the meter has a mark each for, and the most its marks take together.
+const MARKS: usize = 20;
+const MARKS_WIDTH: f32 = 110.;
 
 /// A bar filled to `share` of it.
 fn filled(share: f32, colour: theme::Token) -> gpui::Div {
-    div().h_full().w(gpui::relative(share.clamp(0., 1.))).rounded_full().bg(rgb(colour))
+    div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(colour))
 }
 
 pub struct Job {
@@ -223,12 +225,13 @@ impl Workspace {
     }
 
     /// How far review `id` is: each file a piece as wide as its change is long, full once read, else
-    /// as far as its changes were seen; a click opens it. Many files: one bar.
+    /// as far as its changes were seen; a click opens it. No room for each: one bar.
     fn review_progress(&self, id: PaneId, pages: &[Page], shown: Option<usize>, cx: &Context<Self>) -> gpui::Div {
         let bar =
             div().flex_none().h(px(if pages.is_empty() { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
         let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
-        if pages.len() > PIECES {
+        let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
+        if pages.len() as f32 * PIECE + 16. > width {
             let share = pages.iter().filter(|page| page.done).count() as f32 / pages.len() as f32;
             let whole = div().w_full().h(px(3.)).rounded_full().bg(rgb(theme::SELECTED));
             return bar.child(whole.child(filled(share, theme::PRIMARY)));
@@ -238,9 +241,8 @@ impl Workspace {
             let control = format!("review-piece:{id}:{row}");
             let (share, colour) = match page.done {
                 true => (1., theme::PRIMARY),
-                false => (1. - page.unseen() as f32 / page.seen.len().max(1) as f32, theme::MUTED),
+                false => (page.seen() as f32 / page.seen.len().max(1) as f32, theme::MUTED),
             };
-            let share = if page.done || !page.seen.is_empty() { share } else { 0. };
             let mut piece = div()
                 .id(ElementId::Name(control.clone().into()))
                 .relative()
@@ -272,6 +274,17 @@ impl Workspace {
         }))
     }
 
+    /// How many of diff `id`'s changes have a mark in its header, and each one's width with its gap: none
+    /// where they would push its buttons out.
+    pub(crate) fn meter_marks(&self, id: PaneId) -> (usize, f32) {
+        let changes = self.model.viewer(id).map_or(0, |view| view.changes().len());
+        let each = (MARKS_WIDTH / changes.max(1) as f32).min(11.);
+        match changes > MARKS || self.header_under(id, 440. + changes as f32 * each) {
+            true => (0, 0.),
+            false => (changes, each),
+        }
+    }
+
     /// In the header of a diff a review list opened: its file's box, and its changes, a mark each,
     /// lit once seen (`Model::viewer_rested`); a click goes to one.
     pub(crate) fn review_meter(&self, id: PaneId, cx: &Context<Self>) -> Option<gpui::Div> {
@@ -289,29 +302,25 @@ impl Workspace {
         if changes == 0 {
             return Some(meter);
         }
-        let seen = page.seen.len() - page.unseen();
+        let seen = page.seen();
         let lit = |n: usize| page.seen.get(n).copied().unwrap_or_default();
-        let marks = match changes <= MARKS && !self.header_narrow(id) {
-            true => div().flex().flex_none().children((0..changes).map(|n| {
-                let control = format!("diff-change:{id}:{n}");
-                div()
-                    .id(ElementId::Name(control.clone().into()))
-                    .relative()
-                    .py(px(5.))
-                    .pr(px(2.))
-                    .cursor_pointer()
-                    .child(div().w(px(9.)).h(px(4.)).rounded_full().bg(rgb(match lit(n) {
-                        true => theme::MUTED,
-                        false => theme::BORDER_STRONG,
-                    })))
-                    .child(self.controls.mark(control))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Action::DiffChange { pane: id, n }, this.input, window, cx);
-                    }))
-            })),
-            false => div(),
-        };
+        let (marks, each) = self.meter_marks(id);
+        let marks = div().flex().flex_none().children((0..marks).map(|n| {
+            let control = format!("diff-change:{id}:{n}");
+            let colour = if lit(n) { theme::MUTED } else { theme::BORDER_STRONG };
+            div()
+                .id(ElementId::Name(control.clone().into()))
+                .relative()
+                .py(px(5.))
+                .pr(px(2.))
+                .cursor_pointer()
+                .child(div().w(px(each - 2.)).h(px(4.)).rounded_full().bg(rgb(colour)))
+                .child(self.controls.mark(control))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::DiffChange { pane: id, n }, this.input, window, cx);
+                }))
+        }));
         let tip = gpui::SharedString::from(format!("{seen} of {changes} changes seen"));
         let count = div()
             .id(("review-seen", id as usize))
@@ -330,7 +339,7 @@ impl Workspace {
             (true, Some(to)) => format!("space goes on to {to}"),
             (false, to) => {
                 let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
-                let unseen = match page.unseen() {
+                let unseen = match page.seen.len() - page.seen() {
                     0 => String::new(),
                     1 => " · 1 change not seen yet".into(),
                     n => format!(" · {n} changes not seen yet"),

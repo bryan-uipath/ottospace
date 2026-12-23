@@ -298,6 +298,12 @@ pub struct Viewer {
     /// state: its branch's name.
     #[serde(skip)]
     pub base: Option<crate::review::Base>,
+    /// A diff its review list opened: the file's record there (`review::File::seen`), whose change it
+    /// shows. `again`: asked to be read again for another, not read yet.
+    #[serde(skip)]
+    pub(crate) record: Option<String>,
+    #[serde(skip)]
+    pub(crate) again: bool,
     /// `]` or `[` typed, waiting for `c` (next or previous hunk): `true` for `]`.
     #[serde(skip)]
     pub bracket: Option<bool>,
@@ -443,7 +449,7 @@ impl Viewer {
     /// A diff's changes, first and last row.
     pub fn changes(&self) -> Vec<[u32; 2]> {
         let Read::Diff { hunks, ends, .. } = &self.read else { return Vec::new() };
-        hunks.iter().enumerate().map(|(n, at)| [*at, ends.get(n).copied().unwrap_or(*at)]).collect()
+        hunks.iter().zip(ends).map(|(first, last)| [*first, *last]).collect()
     }
 
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.
@@ -511,6 +517,12 @@ impl Viewer {
     /// Rows on show clear of the foot.
     pub(crate) fn clear(&self) -> u32 {
         self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// At the change that starts at `row`: marked, and led to (`lead`).
+    pub(crate) fn change_at(&mut self, row: u32) -> Option<u32> {
+        (self.change, self.past) = (Some(row), None);
+        self.lead(row)
     }
 
     /// `row` put `CONTEXT` rows under the top, as far as the view goes. `Some`: its new top.

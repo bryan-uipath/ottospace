@@ -11675,7 +11675,7 @@ impl Model {
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
-                self.review_listed(root, asked, base, files, cut, head)
+                self.review_listed(root, asked, base, files, cut, head, effects)
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),

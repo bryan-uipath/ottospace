@@ -1496,8 +1496,8 @@ says so.
   tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
   Opening a file ticks nothing, and one that changes again is no longer done. In a diff it opened, Space
   ticks the file and turns to the next one not ticked (on a ticked one it only goes on; ⌃F still pages), and
-  the header has the file's box and a mark for each change, lit once all of it was on show for a moment; a
-  click goes to one. The bar over the list has a piece for each file, wider the more it changes, filled as
+  the header has the file's box and a mark for each change (up to 20, where there is room), lit once all of it was on show for a moment; a
+  click goes to one. The bar over the list has a piece for each file (one bar for all where they have no room), wider the more it changes, filled as
   its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once

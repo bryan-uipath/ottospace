@@ -399,9 +399,7 @@ impl Model {
             return;
         }
         if self.viewer_reads(key) {
-            if let Some(view) = self.viewers.get_mut(&id) {
-                view.drop_typed();
-            }
+            self.viewers.entry(id).and_modify(Viewer::drop_typed);
             return self.review_read(id, effects);
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
@@ -558,8 +556,7 @@ impl Model {
             None => crate::review::step(hunks, view.insets.row(view.top), false),
         };
         if let Some(at) = at {
-            (view.change, view.past) = (Some(at), None);
-            effects.extend(view.lead(at).map(|top| Effect::ViewerScroll { pane: id, top }));
+            effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
             return;
         }
         let again = view.past == Some(forward);
@@ -585,8 +582,7 @@ impl Model {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         let Read::Diff { hunks, .. } = &view.read else { return };
         let Some(at) = hunks.get(n).copied() else { return };
-        (view.change, view.past) = (Some(at), None);
-        effects.extend(view.lead(at).map(|top| Effect::ViewerScroll { pane: id, top }));
+        effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
     }
 
     /// The review list that opened diff `id`, its cursor on the file shown.
@@ -783,6 +779,8 @@ impl Model {
             if fresh || view.stretches().len() != was {
                 view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
             }
+            view.again = false;
+            self.review_reseen(pane);
         }
     }
 

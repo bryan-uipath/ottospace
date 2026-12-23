@@ -10329,7 +10329,7 @@ impl Workspace {
         self.header_under(pane, HEADER_NARROW)
     }
 
-    fn header_under(&self, pane: PaneId, least: f32) -> bool {
+    pub(crate) fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
         width > 1. && width < least
     }
@@ -10371,8 +10371,8 @@ impl Workspace {
             false => 80.,
         };
         // A review's box and marks.
-        let changes = self.model.viewer(id).map_or(0, |view| view.changes().len().min(10)) as f32;
-        let meter = if self.model.review_page(id).is_some() { 60. + changes * 11. } else { 0. };
+        let (marks, each) = self.meter_marks(id);
+        let meter = if self.model.review_page(id).is_some() { 60. + marks as f32 * each } else { 0. };
         let mut room = width - buttons - meter - wide(&title);
         let name = self.header_title(id, title, cx);
         let mut fits = |wide: f32| {

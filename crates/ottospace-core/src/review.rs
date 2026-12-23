@@ -602,14 +602,15 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn unseen(&self) -> usize {
-        self.seen.iter().filter(|seen| !**seen).count()
+    /// How many of its changes were on show.
+    pub fn seen(&self) -> usize {
+        self.seen.iter().filter(|seen| **seen).count()
     }
 }
 
 /// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
 /// cursor and ticks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
@@ -619,12 +620,6 @@ pub struct Review {
     pub bracket: Option<bool>,
     /// By path, what was on show of each file's changes.
     pub seen: std::collections::BTreeMap<String, Seen>,
-}
-
-impl Default for Review {
-    fn default() -> Self {
-        Review { change: Default::default(), selected: None, open: false, bracket: None, seen: Default::default() }
-    }
 }
 
 impl Review {
