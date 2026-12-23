@@ -26,7 +26,7 @@ pub enum Kind {
     Editor,
     /// A workspace's review comments (`diff_comments`), not sent.
     Comments,
-    /// A file viewer's unsaved changes (`editor`).
+    /// A file viewer's unsaved changes.
     File,
 }
 

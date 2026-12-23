@@ -3,7 +3,6 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::features::Feature;
 use crate::insets::{Inset, Insets};
 use crate::layout::Axis;
 use crate::marks::MarkInput;
@@ -32,15 +31,11 @@ impl Model {
             && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
     }
 
-    /// True if viewer `pane` draws its Edit. With the editor on, a file typed into in place (or
-    /// being read to be) has none; a diff keeps it (its after, in the editor), and so do drawn
-    /// markdown and a file the editor cannot take (too large, not text: the user's editor).
+    /// True if viewer `pane` draws its Edit. A file typed into in place (or being read to be) has
+    /// none; a diff (its after) and drawn markdown (its source) open beside, to type into, and a
+    /// file the viewer cannot take (too large, not text) in the user's editor.
     pub fn viewer_edit_shown(&self, pane: PaneId) -> bool {
-        let typed = |view: &Viewer| {
-            super::caret::takes_caret(view)
-                || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
-        };
-        self.viewer_editable(pane) && !(self.features.on(Feature::Editor) && self.viewer(pane).is_some_and(typed))
+        self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
     }
 
     /// The focused viewer, while ottospace has the keyboard: its keys move it.
@@ -501,7 +496,7 @@ impl Model {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
                 }
-                // The editor's caret goes as far as the view, and stays on show (`editor`).
+                // The editor's caret goes as far as the view, and stays on show.
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
@@ -666,24 +661,34 @@ impl Model {
         }
     }
 
-    /// ⌃G or Edit: a terminal beside the viewer runs the user's editor on its file. With the
-    /// editor on, a diff's opens its after beside it instead, to type into.
+    /// ⌃G or Edit: a diff's after, or drawn markdown's source, beside it, to type into. A file no
+    /// viewer takes: the user's editor on it, in a terminal beside. One typed into in place: nothing.
+    /// Open to type into already in its tab, or unsaved anywhere: that viewer has the keyboard.
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
-        let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_editable(id)) else { return };
+        let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_edit_shown(id)) else { return };
         let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
-        if self.features.on(Feature::Editor) && self.viewers.get(&id).is_some_and(|view| view.diff) {
+        let beside = self.viewers.get(&id).is_some_and(|view| {
+            view.diff || (view.shows == Shows::Markdown && matches!(view.read, Read::Reading | Read::Shown { .. }))
+        });
+        let tab = self.tab_of(id);
+        let there = self.viewers.iter().filter(|(on, view)| **on != id && super::caret::typed_in_place(view));
+        let there = there.map(|(on, _)| *on).filter(|&on| {
+            let of_it = self.pane(on).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
+            of_it && (self.viewer_unsaved(on) || (beside && self.tab_of(on) == tab))
+        });
+        if let Some(on) = there.min_by_key(|&on| self.tab_of(on) != tab) {
+            return self.focus(on, effects);
+        }
+        if beside {
             self.show_tab_of(id, effects);
             let after = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(id), effects);
-            // Its source, as the diff showed it: drawn markdown takes no typing.
+            // Its source: drawn markdown takes no typing.
             let mut view = Viewer::at(&path, None, None);
             if view.shows == Shows::Markdown {
                 view.shows = Shows::Code;
             }
             self.viewers.insert(after, view);
             return effects.push(Effect::ViewFile { pane: after });
-        }
-        if self.doc(id).is_some_and(super::editing::Doc::unsaved) {
-            return effects.push(Effect::Notice { text: super::editing::SAVE_FIRST.into() });
         }
         self.show_tab_of(id, effects);
         let terminal = self.open(Kind::Terminal, Axis::Right, Some(id), effects);
@@ -720,11 +725,22 @@ impl Model {
         self.settle_vim();
     }
 
-    /// A restored viewer: its file, at its line, read again.
-    pub(crate) fn restore_viewer(&mut self, pane: PaneId, path: &str, top: u32, effects: &mut Vec<Effect>) {
+    /// A restored viewer: its file, at its line, read again; `source`: markdown's, not drawn.
+    pub(crate) fn restore_viewer(
+        &mut self,
+        pane: PaneId,
+        path: &str,
+        top: u32,
+        source: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
             open.kind = Kind::File { path: path.to_string() };
-            self.viewers.insert(pane, Viewer::new(path, top, None));
+            let mut view = Viewer::new(path, top, None);
+            if source && view.shows == Shows::Markdown {
+                view.shows = Shows::Code;
+            }
+            self.viewers.insert(pane, view);
             effects.push(Effect::Opened(pane));
             effects.push(Effect::ViewFile { pane });
         }
@@ -932,15 +948,22 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_g_opens_the_users_editor_on_the_file_in_a_terminal_beside() {
+    fn ctrl_g_opens_the_users_editor_only_on_a_file_no_viewer_takes() {
+        const BIG: &str = "/w/app/big.rs";
         let mut m = Model::default();
-        open(&mut m, DOC, None, false);
+        open(&mut m, BIG, None, false);
         let id = m.focused.unwrap_or_default();
+        // Typed into in place, being read or read: nothing.
+        assert_eq!(keys(&mut m, &["ctrl-g"]), vec![]);
+        read(&mut m, id, BIG, 3);
+        assert_eq!((keys(&mut m, &["ctrl-g"]), m.focused), (vec![], Some(id)));
+        let large = Read::TooLarge { bytes: 9 << 20 };
+        m.update(Action::ViewerRead { pane: id, path: BIG.into(), read: large }.sent_by(Origin::System));
         let effects = keys(&mut m, &["ctrl-g"]);
         let terminal = m.focused.unwrap_or_default();
         assert_ne!(terminal, id);
         assert_eq!(m.pane(terminal).map(|p| p.kind.clone()), Some(Kind::Terminal));
-        assert!(effects.contains(&Effect::EditFile { pane: terminal, path: DOC.into() }), "{effects:?}");
+        assert!(effects.contains(&Effect::EditFile { pane: terminal, path: BIG.into() }), "{effects:?}");
         assert_eq!(m.tab_of(terminal), m.tab_of(id));
         // On a pane that is no viewer: nothing.
         assert_eq!(m.update(Action::ViewerEdit { pane: Some(terminal) }), vec![]);
@@ -974,7 +997,7 @@ mod tests {
         m.update(Action::ViewerScrolled { pane: id, top: 42, most: 100, page: 20 }.sent_by(Origin::System));
         let layout = m.layout_file(&[], &[], 0);
         let kept = &layout.tabs[0].tab.panes[0].kind;
-        assert_eq!(kept, &crate::marks::RecordKind::File { path: DOC.into(), top: 42 });
+        assert_eq!(kept, &crate::marks::RecordKind::File { path: DOC.into(), top: 42, source: false });
         let text = crate::layout_file::write(&layout);
         let mut r = Model::default();
         let parsed = crate::layout_file::parse(&text).expect("it reads back");
@@ -985,6 +1008,15 @@ mod tests {
         let pane = r.panes.first().map(|pane| pane.id).unwrap_or_default();
         assert_eq!((file(&r, pane).as_deref(), r.viewer(pane).map(|v| v.top)), (Some(DOC), Some(42)));
         assert!(effects.contains(&Effect::ViewFile { pane }), "{effects:?}");
+        // Its source beside it, to type into: back as its source.
+        m.update(Action::ViewerEdit { pane: Some(id) });
+        let text = crate::layout_file::write(&m.layout_file(&[], &[], 0));
+        let mut r = Model::default();
+        let layout = Box::new(crate::layout_file::parse(&text).expect("it reads back"));
+        r.update(Action::RestoreLayout { layout, gone: vec![], home: None, launch: false }.sent_by(Origin::System));
+        let mut shows: Vec<_> = r.panes.iter().filter_map(|pane| Some(r.viewer(pane.id)?.shows)).collect();
+        shows.sort_by_key(|shows| *shows == Shows::Code);
+        assert_eq!(shows, [Shows::Markdown, Shows::Code]);
     }
 
     #[test]
@@ -1033,7 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn with_the_editor_edit_shows_only_where_typing_cannot_and_a_diff_edits_its_after() {
+    fn edit_shows_only_where_typing_cannot_and_a_diff_edits_its_after() {
         const SRC: &str = "/w/app/src/main.rs";
         let mut m = Model::default();
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
@@ -1044,7 +1076,7 @@ mod tests {
         let doc = m.focused.unwrap_or_default();
         m.update(Action::OpenDiff { path: SRC.into(), beside: Some(from) });
         let diff = m.focused.unwrap_or_default();
-        // On: code being read or read is typed into in place, no Edit; drawn markdown and a diff
+        // Code being read or read is typed into in place, no Edit; drawn markdown and a diff
         // keep it, and so does code too large to type into.
         assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [false, true, true]);
         read(&mut m, code, SRC, 3);
@@ -1067,13 +1099,21 @@ mod tests {
         m.update(Action::ViewerEdit { pane: Some(md) });
         let source = m.focused.unwrap_or_default();
         assert_eq!(m.viewer(source).map(|v| (v.diff, v.shows)), Some((false, Shows::Code)));
-        // Off: every one has Edit, and a diff's runs the user's editor.
-        let off = crate::features::Features::all().with(Feature::Editor, false);
-        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!([code, doc, diff].map(|id| m.viewer_edit_shown(id)), [true, true, true]);
-        let effects = m.update(Action::ViewerEdit { pane: Some(diff) });
-        let shown = file(&m, diff);
-        assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if Some(path) == shown.as_ref())));
+        // Drawn markdown's Edit: its source beside it; there already, it has the keyboard, no second one.
+        let panes = m.panes.len();
+        m.update(Action::ViewerEdit { pane: Some(doc) });
+        assert_eq!((m.focused, m.panes.len()), (Some(source), panes));
+        m.update(Action::Close { pane: Some(source) });
+        m.update(Action::ViewerEdit { pane: Some(doc) });
+        let source = m.focused.unwrap_or_default();
+        assert_eq!((file(&m, source).as_deref(), m.viewer(source).map(|v| v.shows)), (Some(DOC), Some(Shows::Code)));
+        assert_eq!((m.viewer(doc).map(|v| v.shows), m.panes.len()), (Some(Shows::Markdown), panes));
+        // Drawn markdown no viewer takes: the user's editor.
+        m.update(Action::Close { pane: Some(source) });
+        let gone = Action::ViewerRead { pane: doc, path: DOC.into(), read: Read::TooLarge { bytes: 9 << 20 } };
+        m.update(gone.sent_by(Origin::System));
+        let effects = m.update(Action::ViewerEdit { pane: Some(doc) });
+        assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == DOC)), "{effects:?}");
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`
@@ -1139,6 +1179,9 @@ mod tests {
         // A diff view is kept as its file at the top.
         m.update(Action::ViewerScrolled { pane: id, top: 30, most: 40, page: 20 }.sent_by(Origin::System));
         let kept = m.layout_file(&[], &[], 0);
-        assert!(format!("{kept:?}").contains(&format!("File {{ path: \"{SRC}\", top: 0 }}")), "{kept:?}");
+        assert!(
+            format!("{kept:?}").contains(&format!("File {{ path: \"{SRC}\", top: 0, source: false }}")),
+            "{kept:?}"
+        );
     }
 }

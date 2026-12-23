@@ -202,6 +202,7 @@ mod trace;
 mod typing;
 mod typing_log;
 mod ui;
+mod unsaved;
 mod viewer;
 mod viewer_picture;
 mod warm_target;
@@ -953,9 +954,9 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
-    /// A viewer's caret (`editor`): a test run's `caret_rect`.
+    /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
-    /// Where it is drawn this frame, and its trail's span (`editor`): a test run's
+    /// Where it is drawn this frame, and its trail's span: a test run's
     /// `drawn_caret_rect` and `trail_rect`.
     ViewerDrawn(PaneId),
     ViewerTrail(PaneId),
@@ -964,7 +965,7 @@ enum Mark {
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
-    /// The gutter's + on a viewer's caret line (`editor`, `diff_comments`): a test run's `plus_rect`.
+    /// The gutter's + on a viewer's caret line (`diff_comments`): a test run's `plus_rect`.
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
@@ -1452,6 +1453,7 @@ struct Workspace {
     /// Runs of the tick so far, for a test run's state.
     ticks: u64,
     kept_layout: layout_file::Kept,
+    unsaved_texts: unsaved::Unsaved,
     /// `keys.json` as last read and written.
     kept_keys: key_use::Kept,
     /// The modifiers the empty tab's list was last drawn with (`keycaps`): input, not model state.
@@ -1867,6 +1869,7 @@ impl Workspace {
                 event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
                 // The layout first, while its panes and terminals are all there.
                 this.store_layout(true);
+                this.unsaved_quit();
                 this.store_key_use(true);
                 // A transcript's file gets its end now: lines were written as they came.
                 this.listen_quit();
@@ -1978,6 +1981,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_unsaved(window, cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2527,6 +2531,7 @@ impl Workspace {
             held_effects: Vec::new(),
             ticks: 0,
             kept_layout: layout_file::Kept::default(),
+            unsaved_texts: unsaved::Unsaved::new(),
             kept_keys: key_use::Kept::default(),
             caps_drawn: Cell::default(),
             hosting,
@@ -2762,7 +2767,12 @@ impl Workspace {
         let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
+        let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let effects = self.model.update(action.sent_by(origin));
+        // A yes to the quit question lets go of the unsaved text it named, no other.
+        if effects.contains(&Effect::Quit) {
+            self.unsaved_texts.agreed = loses;
+        }
         self.gate_app_acts();
         // The box the core opened at an empty place's foot: what ⌘N's would know (`new_task`).
         if closed && self.model.compose_placed() {
@@ -3754,7 +3764,7 @@ impl Workspace {
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
         let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told];
+        let instants = [layout, keys, told, self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -5680,7 +5690,7 @@ impl Workspace {
                 return Some(why);
             }
         }
-        // A file the user edits (`editor`): what changes or saves it is theirs alone, typing too.
+        // A file the user edits: what changes or saves it is theirs alone, typing too.
         if self.model.keyboard_editor().is_some() && self.model.field().is_none() {
             let m = key.modifiers;
             let types = !m.control && !m.platform && (key.key.chars().count() == 1 || key.key == "space");
@@ -9084,7 +9094,7 @@ impl Workspace {
                     self.model.viewer(pane.id).is_some_and(|view| view.read == ottospace_core::viewer::Read::NoChange);
                 format!("{} · {}", viewer::name_and_dir(path).0, if same { "no change" } else { "diff" })
             }
-            // Unsaved changes (`editor`): a dot after its name.
+            // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
                 format!("{} ●", viewer::name_and_dir(path).0)
             }
@@ -10174,8 +10184,8 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): the user's editor beside it, or a diff's after in ours. None on a
-        // picture, nor where the editor types in place.
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
         let edit = self.model.viewer_edit_shown(id).then(|| {
             div()
                 .id(("edit", id))

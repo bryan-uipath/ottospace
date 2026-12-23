@@ -359,13 +359,14 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
-  - State fields `viewers[n].caret_rect` and `lines_rect` (drawn, `editor` flag): where a viewer's
+  - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
+  - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
     caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
     `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);
     `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
     within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
     Motion). Null outside a test run.
-  - State fields `viewers[n].plus_rect` (`editor` and `diff_comments`: the gutter's + on the caret's
+  - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
     line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
     (drawn). Null outside a test run.
   - State field `viewers[n].threads`: where the controls of the comment thread in focus were drawn in

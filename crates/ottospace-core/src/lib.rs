@@ -129,6 +129,7 @@ pub mod transcript;
 pub mod typing;
 pub mod viewer;
 pub mod vim;
+pub mod vim_change;
 pub mod vim_edit;
 pub mod vim_object;
 pub mod vim_op;

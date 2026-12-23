@@ -9,12 +9,14 @@ use crate::caret;
 use crate::vim_edit::{self, Motion};
 use crate::vim_object::{self, Object};
 
-/// `d`, `c`, `y`.
+/// `d`, `c`, `y`, `>`, `<`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     Delete,
     Change,
     Yank,
+    Right,
+    Left,
 }
 
 impl Op {
@@ -23,6 +25,8 @@ impl Op {
             "d" => Some(Op::Delete),
             "c" => Some(Op::Change),
             "y" => Some(Op::Yank),
+            ">" => Some(Op::Right),
+            "<" => Some(Op::Left),
             _ => None,
         }
     }
@@ -32,6 +36,8 @@ impl Op {
             Op::Delete => 'd',
             Op::Change => 'c',
             Op::Yank => 'y',
+            Op::Right => '>',
+            Op::Left => '<',
         }
     }
 }
