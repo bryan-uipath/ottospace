@@ -2994,6 +2994,9 @@ pub enum Action {
     TalkResume {
         on: bool,
     },
+    /// "Wake now" on a sleeping agent's line: it is told to go on. Its timer stands unless it ends
+    /// it. Only while it sleeps (`Transcript::sleeping`). Only the user's.
+    TalkWake,
     /// ⌘⇧K or the composer's "btw": the shown conversation's btw column opens (if its runner
     /// takes side questions and its agent runs here), its input with the keyboard. Only the user's.
     BtwOpen,
@@ -4636,6 +4639,7 @@ impl Action {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
+            | Action::TalkWake
             | Action::BtwKeys { on: false }
             | Action::BtwAsk
             | Action::BtwAnswered { .. }
@@ -5369,6 +5373,7 @@ impl Action {
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
+            | Action::TalkWake
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
             | Action::ComposeEnter
@@ -8653,7 +8658,8 @@ impl Model {
             | Action::TalkEffort { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
-            | Action::TalkResume { .. } => Some(chat::USERS_ALONE),
+            | Action::TalkResume { .. }
+            | Action::TalkWake => Some(chat::USERS_ALONE),
             // A side question is the user's words to their agent, and what it fills theirs.
             Action::BtwOpen | Action::BtwKeys { .. } | Action::BtwAsk | Action::BtwUse { .. } | Action::BtwClose => {
                 Some(btw::USERS_ALONE)
@@ -9111,6 +9117,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_asleep();
         self.settle_moves(&mut effects);
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
@@ -9563,6 +9570,7 @@ impl Model {
             self.routine_fires(&mut effects);
             self.later_fires(&mut effects);
             self.resume_tick(self.now, &mut effects);
+            self.wake_tick(self.now);
         }
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
@@ -11816,7 +11824,8 @@ impl Model {
             | Action::TalkFaces { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
-            | Action::TalkResume { .. }) => self.chat_act(action, effects),
+            | Action::TalkResume { .. }
+            | Action::TalkWake) => self.chat_act(action, effects),
             // The user's ↵ on `@bob …`: Bob takes the task at this message (`mention.rs`).
             action @ (Action::TalkSend | Action::TalkSendNow) if self.by_user => self.mention_send(action, effects),
             action @ (Action::TalkSend | Action::TalkSendNow) => self.chat_act(action, effects),
@@ -14314,7 +14323,7 @@ impl Model {
         let run = Subject::Task(id);
         let idle = |chat: &chat::Chat| {
             let t = &chat.transcript;
-            t.live && t.turn.is_none() && t.cards.is_empty() && !t.waits_on_subtasks()
+            t.live && t.turn.is_none() && t.cards.is_empty() && !t.goes_on()
         };
         !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
     }
@@ -14796,6 +14805,7 @@ impl Model {
             || self.curtain_ends().is_some_and(|at| at <= now)
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
+            || self.wake_due().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
             || self.local_ends().is_some_and(|at| at <= now)
             || self.page_use_ends().is_some_and(|at| at <= now)
@@ -14851,6 +14861,7 @@ impl Model {
             local,
             page_use,
             self.resume_next(),
+            self.wake_due(),
             self.call_ends(),
         ]
         .into_iter()
@@ -15337,7 +15348,7 @@ impl Model {
                 Heading::Done if today(task) => Heading::DoneToday,
                 // Snoozed in its header: under Later until its agent's news, also while its turn
                 // runs (its row keeps the running dot).
-                Heading::NeedsYou | Heading::Running if self.snoozed(task.id) => Heading::Later,
+                Heading::NeedsYou | Heading::Running | Heading::Sleeping if self.snoozed(task.id) => Heading::Later,
                 heading => heading,
             };
             places.push(TaskPlace { heading, group, task });
@@ -15388,10 +15399,11 @@ impl Model {
         folds
     }
 
-    /// A State view place counts toward its routine's cap under its heading: Needs you or Running, not snoozed.
+    /// A State view place counts toward its routine's cap under its heading: Needs you, Running or Sleeping, not snoozed.
     fn run_folds_of(&self, places: &[TaskPlace]) -> RunFolds {
         let open = |p: &TaskPlace| {
-            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running) && !self.snoozed(p.task.id);
+            let counts = matches!(p.heading, Heading::NeedsYou | Heading::Running | Heading::Sleeping)
+                && !self.snoozed(p.task.id);
             counts.then_some(p.heading as usize)
         };
         self.run_folds(places.iter().map(|p| (open(p), p.task)))
@@ -15452,13 +15464,19 @@ impl Model {
         let live = self.task_session(task).and_then(Found::doing).or_else(call).filter(|_| thinking.is_none());
         // Its turn over, a background task runs. Fixed words: the task's own are not for the state.
         let waiting = running && self.chat(&subject).is_some_and(|chat| chat.transcript.waiting().is_some());
-        let live = if waiting { Some("waiting on a background task".to_string()) } else { live };
+        // A sleep too short for Sleeping: its row stays, and says when it wakes.
+        let nap = self.chat(&subject).filter(|_| running).and_then(|chat| chat.transcript.sleeping());
+        let live = match nap {
+            Some(wake) => Some(tasks::wakes(wake.at, now)),
+            None if waiting => Some("waiting on a background task".to_string()),
+            None => live,
+        };
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
-        let shimmer = running && sweeps && !waiting && (live.is_some() || thinking.is_some());
-        // Its pull request says more than an age: `#877 ✓` in place of `6h`.
+        let shimmer = running && sweeps && !waiting && nap.is_none() && (live.is_some() || thinking.is_some());
+        // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
-        let fact = tasks::fact(task, group, now).filter(|_| pr.is_none());
+        let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
         let worktree = self.worktree_label(task.id);
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
@@ -15490,7 +15508,7 @@ impl Model {
         }
     }
 
-    /// The Tasks section's State view as drawn: Needs you, Running, Snoozed, Later (captured and
+    /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
     /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
@@ -15573,10 +15591,11 @@ impl Model {
             .collect()
     }
 
-    /// The Project view's cap, within each project: a run counts while it needs you or runs, not snoozed.
+    /// The Project view's cap, within each project: a run counts while it needs you, runs or sleeps, not snoozed.
     fn project_folds(&self, groups: &[(Option<String>, Vec<(tasks::Group, &Task)>)]) -> RunFolds {
         let open = |(group, task): &(tasks::Group, &Task)| {
-            matches!(group, tasks::Group::NeedsYou | tasks::Group::Running) && !self.snoozed(task.id)
+            matches!(group, tasks::Group::NeedsYou | tasks::Group::Running | tasks::Group::Sleeping)
+                && !self.snoozed(task.id)
         };
         let places = groups.iter().enumerate().flat_map(|(at, (_, places))| places.iter().map(move |p| (at, p)));
         self.run_folds(places.map(|(at, p)| (open(p).then_some(at), p.1)))
@@ -15660,7 +15679,7 @@ impl Model {
             // Its native agent's events say when it works (`chat_state`); its file only that an
             // idle one (a resume with nothing sent) went quiet. Not a long background run's quiet.
             let native = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript).filter(|t| t.live);
-            if native.is_some_and(|t| next != State::NeedsYou || t.turn.is_some() || t.waits_on_subtasks()) {
+            if native.is_some_and(|t| next != State::NeedsYou || t.turn.is_some() || t.goes_on()) {
                 return None;
             }
             Some((task.id, next))
@@ -18211,6 +18230,7 @@ mod tests {
         Action::TalkView { .. },
         Action::TalkRestart,
         Action::TalkResume { .. },
+        Action::TalkWake,
         Action::BtwOpen,
         Action::BtwKeys { .. },
         Action::BtwAsk,
@@ -18963,6 +18983,7 @@ mod tests {
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
             Action::TalkResume { on: true },
+            Action::TalkWake,
             Action::BtwOpen,
             Action::BtwKeys { on: true },
             Action::BtwAsk,
@@ -19105,6 +19126,7 @@ mod tests {
                 | Action::TalkView { .. }
                 | Action::TalkRestart
                 | Action::TalkResume { .. }
+                | Action::TalkWake
         )
     }
 
@@ -25790,9 +25812,9 @@ mod tests {
         // Needs you, running, later; Done is a folded line under them.
         assert_eq!(web.rows.iter().map(|r| r.id).collect::<Vec<_>>(), [4, 7, 6]);
         assert_eq!((web.done, web.done_open, web.done_rows.len()), (1, false, 0));
-        assert_eq!(web.bar, tasks::Segments { needs_you: 1, running: 1, later: 1, done: 1 });
-        assert_eq!(web.bar.shares(), [0.25; 4]);
-        assert_eq!(tasks::Segments::default().shares(), [0.; 4]);
+        assert_eq!(web.bar, tasks::Segments { needs_you: 1, running: 1, sleeping: 0, later: 1, done: 1 });
+        assert_eq!(web.bar.shares(), [0.25, 0.25, 0., 0.25, 0.25]);
+        assert_eq!(tasks::Segments::default().shares(), [0.; 5]);
         assert_eq!(web.bar.tip(), "1 needs you · 1 running · 1 later · 1 done");
         // List mode walks the projects, their tasks and their Done lines; ↵ on one folds it.
         m.update(Action::ToggleSection { section: Section::Tasks });

@@ -330,7 +330,7 @@ impl Model {
 
     fn turn_runs(&self, id: TaskId) -> bool {
         let chat = self.chat(&Subject::Task(id)).map(|chat| &chat.transcript);
-        chat.is_some_and(|t| t.live && (t.busy() || t.waits_on_subtasks()))
+        chat.is_some_and(|t| t.live && (t.busy() || t.goes_on()))
     }
 
     /// What member `id` is now, and the post its turn's end or its time's makes.
@@ -772,6 +772,16 @@ pub(super) mod tests {
         // Its turn, not over yet, brings it back in no more.
         system(&mut m, Action::Tick { now: 2_000_000 });
         assert_eq!((seats(&m)[1].clone(), call(&m).posts.len()), (Seat::Through, 1));
+    }
+
+    #[test]
+    fn a_member_that_wakes_itself_later_is_still_at_work() {
+        let (mut m, _) = working();
+        let wakes = Event::Wakes { slot: "wakeup".into(), at: 600_000, reason: Text::default() };
+        let done = Event::TurnFinished { outcome: Outcome::Completed };
+        let naps = vec![Event::TurnStarted, Event::Text { text: Text::new("measuring") }, wakes, done];
+        system(&mut m, Action::AgentEvents { task: BOB, events: naps, at: 1_500 });
+        assert_eq!((&seats(&m)[0], call(&m).posts.len()), (&Seat::Working, 0));
     }
 
     #[test]
