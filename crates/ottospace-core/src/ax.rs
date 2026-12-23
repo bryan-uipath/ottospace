@@ -132,7 +132,7 @@ impl Pick {
 }
 
 /// `text` for a match in any case: lower case, a final sigma as any other (`ΟΣ` in `ΟΣΑ`).
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     text.to_lowercase().replace('ς', "σ")
 }
 
@@ -165,9 +165,14 @@ pub fn pick(tree: Tree, pick: &Pick, limits: Limits) -> Result<Tree, String> {
     for i in path {
         root = std::mem::take(&mut root.children[i]);
     }
-    let (mut truncated, mut count) = (tree.truncated, 0);
+    Ok(cut(root, limits, tree.truncated))
+}
+
+/// `root`'s tree cut to `limits` (its depth 0), of a tree read as `truncated` says.
+pub fn cut(mut root: Node, limits: Limits, mut truncated: Truncated) -> Tree {
+    let mut count = 0;
     trim(&mut root, 0, limits, &mut count, &mut truncated);
-    Ok(Tree { root, count, truncated })
+    Tree { root, count, truncated }
 }
 
 /// `node` and its children cut to `limits`: depth from where the walk began, nodes in reading order.

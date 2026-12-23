@@ -1,4 +1,4 @@
-//! Shell half of editing in a file viewer (`editor`, `model::editing`): writes a save safely on a
+//! Shell half of editing in a file viewer (`model::editing`): writes a save safely on a
 //! thread of its own and says what it did (`ViewerSaved`), turns editing keys into names, hands
 //! the input method the caret's lines, and draws the conflict foot. Design:
 //! `docs/ai/editor/plan.md`, "Writing safely".

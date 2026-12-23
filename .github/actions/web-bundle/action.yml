@@ -1,0 +1,17 @@
+name: Web bundle
+description: The dev app the e2e tests run (scripts/web-bundle), CEF's binaries from the cache build-web.yml saves
+runs:
+  using: composite
+  steps:
+    # CMake and Ninja build CEF's C++ wrapper.
+    - shell: bash
+      run: for t in cmake ninja; do command -v $t || HOMEBREW_NO_AUTO_UPDATE=1 brew install $t; done
+    - id: cef
+      shell: bash
+      run: echo "key=cef-$(sed -n 's/^sha1="\(.*\)"$/\1/p' scripts/web-bundle)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ottospace/cef-158
+        key: ${{ steps.cef.outputs.key }}
+    - shell: bash
+      run: scripts/web-bundle

@@ -26,10 +26,10 @@ use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
+use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
-use crate::model::threads::{Audience, ThreadAct};
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
@@ -78,7 +78,7 @@ const VIEWER_KEYS: &[&str] = &[
     "j", "k", "g", "G", "0", "1", "9", "escape", "ctrl-d", "ctrl-u", "space", "ctrl-g", "x", "]", "[", "c", "f", "V",
     "d", "n",
 ];
-/// The editor's caret and editing keys in a viewer (`editor`).
+/// The editor's caret and editing keys in a viewer.
 const CARET_KEYS: &[&str] = &[
     "left",
     "up",
@@ -101,8 +101,42 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "d",
+    "c",
+    "y",
+    "x",
+    "X",
+    "D",
+    "C",
+    "s",
+    "S",
+    "Y",
+    "p",
+    "P",
+    "u",
+    "ctrl-r",
+    ".",
+    "r",
+    "~",
+    "J",
+    ">",
+    "<",
+    "f",
+    "F",
+    "t",
+    "T",
+    ";",
+    ",",
+    "W",
+    "B",
+    "E",
+    "{",
+    "}",
     "i",
     "a",
+    "(",
+    "{",
+    "\"",
     "A",
     "o",
     "O",
@@ -131,8 +165,9 @@ const VIM_KEYS: &[&str] = &[
     "backspace",
     "ctrl-w",
 ];
-/// A viewer's text (`editor`): empty, lines with a missing last break, `\r\n`, clusters.
-const VIEWER_TEXTS: &[&str] = &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny"];
+/// A viewer's text: empty, lines with a missing last break, `\r\n`, clusters.
+const VIEWER_TEXTS: &[&str] =
+    &["", "fn main() {\n    let x = 1;\n}\n", "a\r\nb\r\n\r\nc", "e\u{301} 👍🏽 x\n\ny", "{é} (\"\u{301}x\") \"\"\n  }"];
 const CONTROLS: &[&str] = &[
     "rail:apps",
     "pane:1",
@@ -528,6 +563,8 @@ impl Gen<'_> {
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: self.rng.coin().then(|| "high".into()),
+            told: self.rng.coin().then(|| "Be brief.".into()),
             stage,
             stopped: self.rng.coin(),
         }
@@ -990,6 +1027,8 @@ impl Gen<'_> {
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "r".into() }),
             title: Some(g.text()),
+            base_ref_name: Some(g.rng.pick(&["main", "feature"]).into()),
+            head_ref_oid: Some("0123456789".repeat(4)),
             ..Default::default()
         };
         (0..self.rng.below(3)).map(|_| pr(self)).collect()
@@ -1216,7 +1255,11 @@ impl Gen<'_> {
 
     fn record(&mut self, id: u32) -> PaneRecord {
         let kind = match self.rng.below(5) {
-            4 => RecordKind::File { path: self.file_path(), top: self.rng.pick(&[0, 12, u32::MAX]) },
+            4 => RecordKind::File {
+                path: self.file_path(),
+                source: self.rng.pick(&[true, false]),
+                top: self.rng.pick(&[0, 12, u32::MAX]),
+            },
             0 => RecordKind::Empty,
             1 | 2 => RecordKind::Terminal,
             _ => RecordKind::App {
@@ -1652,6 +1695,7 @@ const MAKERS: &[Make] = &[
             path: c.path,
             name: c.branch,
             slug: Some("o/r".into()),
+            oid: Some("0123456789".repeat(4)),
             ..Default::default()
         });
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
@@ -1744,6 +1788,24 @@ const MAKERS: &[Make] = &[
         Action::WebAt { pane: g.pane(), url }
     },
     |g| {
+        let target = g.rng.pick(&[LocalTarget::ThisMac, LocalTarget::Network]);
+        let (pane, id) = (g.pane(), g.rng.below(4) as u64);
+        Action::LocalAsk { pane, id, site: g.text(), target, users: g.rng.coin(), now: g.m.now }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        let answer = g.rng.pick(&[LocalAnswer::Allow, LocalAnswer::Block, LocalAnswer::NotNow]);
+        Action::LocalAnswer { pane, id, answer }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        Action::LocalGone { pane, id }
+    },
+    |g| Action::LocalKept { pane: g.pane(), kept: g.rng.coin() },
+    |g| Action::LocalForget { pane: g.pane() },
+    |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
@@ -1831,6 +1893,12 @@ const MAKERS: &[Make] = &[
             ..Default::default()
         }),
         at: g.time(),
+    },
+    |g| Action::LayoutSaved { on: g.rng.coin() },
+    |g| Action::CommentReply {
+        task: g.task(),
+        comment: g.rng.below(6) as u32,
+        text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
     },
     |g| Action::AgentMemory {
         id: g.task(),
@@ -2265,7 +2333,7 @@ const MAKERS: &[Make] = &[
         let step = match g.rng.below(11) {
             9 => CameraStep::Tour,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
-            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300. },
+            1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
             3 => CameraStep::Grab,
             4 => CameraStep::Let,
@@ -2452,6 +2520,12 @@ const MAKERS: &[Make] = &[
         Action::ViewerSaved { file, save: g.rng.below(12) as u64, saved }
     },
     |g| {
+        let stamp = g.rng.coin().then(|| [g.rng.below(3) as u64, 1, 0]);
+        let files: Vec<String> = g.m.buffers.keys().cloned().collect();
+        let file = if files.is_empty() || g.rng.one_in(8) { g.file_path() } else { g.rng.pick(&files) };
+        Action::ViewerRecovered { file, text: std::sync::Arc::from(g.rng.pick(VIEWER_TEXTS)), stamp }
+    },
+    |g| {
         use crate::caret::Choice;
         let choice = g.rng.pick(&[Choice::Mine, Choice::Theirs, Choice::Diff]);
         Action::ViewerConflict { pane: g.file_pane(), choice }
@@ -2590,29 +2664,73 @@ const MAKERS: &[Make] = &[
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
         let quote = (0..=n + u32::from(g.rng.one_in(6))).map(|i| format!("+line {i}")).collect();
         let lines = g.rng.coin().then_some([a + 1, a + n + 1]);
-        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines }
+        Action::DiffCommentQuote { pane: g.file_pane(), rows: [a, a + n], quote, lines, on: None }
     },
     |g| {
         let moved = (0..g.rng.below(3))
             .map(|_| {
                 let at = g.rng.below(50) as u32;
                 let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
-                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None }
+                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None, on: None }
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
+    },
+    |g| {
+        use crate::model::pr_comments::Of;
+        let other = Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let of = g.m.prs_viewed().into_iter().next().unwrap_or(other);
+        let rel = g.m.viewers.keys().filter_map(|pane| g.m.pane(*pane)).find_map(|pane| match &pane.kind {
+            Kind::File { path } => path.strip_prefix(&of.root)?.strip_prefix('/').map(String::from),
+            _ => None,
+        });
+        let said = crate::pr_threads::Said { by: None, pending: g.rng.coin(), words: "words".into() };
+        let thread = crate::pr_threads::Thread {
+            id: "T".into(),
+            path: rel.unwrap_or_default(),
+            resolved: g.rng.coin(),
+            turns: g.rng.coin(),
+            lines: None,
+            said: vec![said],
+            more: 0,
+            quote: None,
+        };
+        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin() }
+    },
+    |g| {
+        let at = g.rng.below(50) as u32;
+        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
+    },
+    |g| {
+        let other =
+            crate::model::pr_comments::Of { root: g.repo_path(), number: 7, slug: "o/r".into(), head: g.text() };
+        let turns = if g.rng.coin() { Ok(g.rng.coin()) } else { Err("GitHub refused it".to_string()) };
+        Action::ThreadResolved { of: other, thread: "T".into(), resolved: g.rng.coin(), turns }
+    },
+    |_| Action::ReviewSubmit,
+    |_| Action::ReviewDiscard,
+    |g| {
+        use crate::model::pr_post::Outcome;
+        let left = g.rng.coin().then(|| "R".to_string());
+        let failed = Outcome::Failed { why: "gh failed".into(), left };
+        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
     |g| {
+        use crate::model::threads::{Audience, ThreadAct};
         let act = g.rng.pick(&[
             ThreadAct::Focus,
             ThreadAct::Reply,
             ThreadAct::Fold,
             ThreadAct::Close,
+            ThreadAct::Resolve,
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
+            ThreadAct::To(Audience::Pr),
             ThreadAct::Tall,
         ]);
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
@@ -2656,7 +2774,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
-                r#"{"editor": {"vim": true}}"#,
+                r#"{"editor": {"vim": true, "relative_numbers": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
@@ -4322,6 +4440,8 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+    ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
     check_page_uses(m)?;
     check_history(m)?;
     check_ax_mode(m)?;
@@ -5108,6 +5228,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -5621,7 +5742,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
             buffer.is_some()
         );
         if let (Some(c), Some(b)) = (&view.caret, buffer) {
-            ensure!(m.features.on(crate::features::Feature::Editor) && !view.diff, "viewer {id} has a caret");
+            ensure!(!view.diff, "viewer {id} has a caret");
             for end in [c.anchor, c.head] {
                 ensure!(b.snap(end) == end, "viewer {id}'s caret at {end}, no boundary of {:?}", b.text());
             }
@@ -6524,7 +6645,7 @@ impl Run {
             Action::SettingAccept { revision } | Action::SettingDecline { revision } => m.setting_row_on_show(revision),
             _ => false,
         };
-        // The keyboard viewer's caret and top before a key (`editor`).
+        // The keyboard viewer's caret and top before a key.
         let caret_place = |m: &Model| {
             let id = m.keyboard_viewer()?;
             let view = m.viewer(id)?;
@@ -7629,9 +7750,6 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
-        // And who sees the comment being typed, and its height.
-        let thread_own = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
-        let mark_own = mark_own || (typing && thread_own);
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -8182,6 +8300,15 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
+                // Posted by the user's yes alone, one at a time.
+                Effect::ReviewPost { submission, .. } => ensure!(
+                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
+                    "{origin:?}'s {action:?} posted a review"
+                ),
+                Effect::ThreadResolve { .. } => ensure!(
+                    user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} resolved a thread"
+                ),
                 // A quote asked for the comment being written on the selection, of its rows.
                 Effect::CommentQuote { pane, rows } => {
                     let writing = matches!(&m.mark_input, Some(MarkInput::Comment { pane: on, .. }) if on == pane);
@@ -8751,6 +8878,12 @@ impl Run {
                     let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
                     ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
+                // A site is let onto this Mac, blocked or forgotten by the user alone.
+                Effect::LocalAnswer { answer, .. } => {
+                    let theirs = user && matches!(action, Action::LocalAnswer { .. });
+                    ensure!(theirs || *answer == LocalAnswer::NotNow, "{origin:?}'s {action:?} answered {answer:?}");
+                }
+                Effect::LocalForget { .. } => ensure!(user, "{origin:?}'s {action:?} forgot a site's answer"),
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
                     // An agent ends its own task's alone.
@@ -8965,6 +9098,7 @@ impl Run {
                 }
                 Effect::Told { text } => {
                     let cloned = origin != Origin::Socket && matches!(action, Action::CloneDone { .. });
+                    let back = origin != Origin::Socket && matches!(action, Action::ViewerRecovered { .. });
                     // Where an ask moved, and what its answer did there.
                     let asked = (user
                         && matches!(
@@ -8987,6 +9121,7 @@ impl Run {
                             ))
                             || answered
                             || cloned
+                            || back
                             || asked
                             || matches!(action, Action::ModelsRead { .. }),
                         "{origin:?} is told {text:?}"
@@ -9159,6 +9294,7 @@ impl Run {
                     let listed = listed_flags.iter().any(|(f, was)| f == feature && was != on);
                     ensure!(user && listed, "{origin:?}'s {action:?} wrote the flag {feature:?} {on}")
                 }
+                Effect::Yanked { .. } => ensure!(user, "{origin:?}'s {action:?} yanked"),
                 // A program's text reaches the clipboard only by the user's answer, or a pane they
                 // let copy always; never one past the cap.
                 Effect::CopyText { text } => {
@@ -9825,6 +9961,10 @@ fn code(sent: &Envelope) -> String {
         "Ref",
         "PageStop",
         "Anchored",
+        "Placed",
+        "Thread",
+        "Said",
+        "Of",
         "Tokens",
         "ModelTokens",
         "Worker",
@@ -9835,6 +9975,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
+        ("outcome", "crate::model::pr_post::Outcome"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
@@ -10566,14 +10707,15 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
-/// A comment's To while a workspace's name is typed keeps what is typed, as the model means it to
-/// (seed 1256, with `DoneBack`'s maker).
+/// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
+/// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).
 #[test]
-fn a_comments_to_keeps_the_name_being_typed() {
+fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
+    use crate::model::threads::{Audience, ThreadAct};
     replay(&[
-        Action::WorkbookNew { uid: "made-up".into() }.into(),
-        Action::WorkbookEdit { workbook: 1 }.into(),
-        Action::Thread { pane: 7, thread: 4, act: ThreadAct::To(Audience::Me) }.into(),
+        Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
+        Action::TabEdit { tab: Some(1) }.into(),
+        Action::Thread { pane: 1, thread: 2, act: ThreadAct::To(Audience::Pr) }.into(),
     ])
     .unwrap();
 }

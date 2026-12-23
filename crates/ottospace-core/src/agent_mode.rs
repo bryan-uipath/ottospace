@@ -383,6 +383,9 @@ pub struct AgentMode {
     /// The web pages tasks' agents use now, by page and task: live off show too (`Model::web_paints`).
     #[serde(skip)]
     pub using: BTreeMap<(PaneId, TaskId), PageUse>,
+    /// How many times the user stopped each task's agent (`Model::stops`).
+    #[serde(skip)]
+    pub stops: BTreeMap<TaskId, u64>,
 }
 
 impl Default for AgentMode {
@@ -402,6 +405,7 @@ impl Default for AgentMode {
             opened: BTreeMap::new(),
             landed: BTreeMap::new(),
             using: BTreeMap::new(),
+            stops: BTreeMap::new(),
         }
     }
 }

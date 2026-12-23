@@ -22,6 +22,18 @@ read and posted, with back-and-forth navigation.
   through it (`comments-mockup.html`). Code lenses use the same inset later.
   A bracket in the gutter runs beside the lines a comment is for and turns into it. No header row:
   who sees it and its state sit at the right of its first line, its actions on the reply's row.
+- **The agent answers** in the comment (`comment_reply`, by the number its message gives), only the task's it was
+  last sent to, never closing it. No notice: its turn's end is one already.
+- **Kept** in `layout.json`, with their workspace: they live and go as it does. A number is not given twice (until Start Fresh), so an
+  agent's late answer cannot reach another comment.
+- **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
+  back, and pressed twice would change what others see.
+- **After a crash** unsaved text is back, not offered: over the file as one change, so ⌘Z is the answer no. Kept in
+  `~/.ottospace/unsaved`, a file each, by the one instance that holds `routines.lock`; let go by a save, a close or
+  a yes to the quit question that named it, never by a client's quit or a signal. Until it is in the editor, what is on
+  disk stays, for good if its file is never opened again.
+- **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
+  replaces what was copied elsewhere (⌘V pastes that).
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
   `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
 - **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull
@@ -32,8 +44,13 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
-- **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
-  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
+- **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
+  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+
+- **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
+  insets are the same. Placed by side and line at the head read, only where the line still has the text it
+  was written on (`diffHunk`). Outdated ones are not drawn yet: Review is to list them.
 
 ## Proposed (owner to confirm)
 
@@ -102,7 +119,7 @@ read and posted, with back-and-forth navigation.
   fixed argv, user-started only.
 - **Needs you**: one item per PR with threads awaiting the user, never one per comment.
 
-## Stack (flag `editor`, each PR shippable, core tests + e2e + pictures)
+## Stack (its flag, `editor`, retired; each PR shippable, core tests + e2e + pictures)
 
 | # | PR | Evidence |
 |---|---|---|
@@ -117,7 +134,7 @@ read and posted, with back-and-forth navigation.
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |
 | 9 | `feat(review)`: PR threads inline, read; CLAUDE.md gh read rule | `OTTOSPACE_GH` fixture; shot |
 | 10 | `feat(review)`: threads in needs-you; hand a thread to the agent | e2e fixture PR |
-| 11 | `feat(review)`: post replies, comments, resolve as one pending review | stand-in `gh` records argv; nothing posted in tests |
+| 11 | `feat(review)`: post replies and comments as one pending review; then resolve, on its own | stand-in `gh` records argv; nothing posted in tests |
 
 1–3 alone are a usable editor. 3 is the point of no return: the viewer starts writing files.
 

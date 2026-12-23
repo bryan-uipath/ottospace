@@ -54,7 +54,7 @@ temp folder, `/bin/sh` terminals, no apps, no repositories or sessions of the us
                        display's refresh sets a floor the app cannot go under (a frame: 16.7 ms at
                        60 Hz, 13.3 at 75, 8.3 at 120); the app's share must stay under one 120 Hz frame.
 
-  editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer (`editor`) at CI's window:
+  editor typing        100 keys typed into a made-up 2 MB Rust file in a viewer at CI's window:
                        each key's request to its reply, which waits for the frame that draws it (ms),
                        p50 / p95 / max. Reported, no threshold.
 
@@ -714,7 +714,7 @@ def editor_typing(binary, scratch):
     path = os.path.join(scratch, "typed.rs")
     with open(path, "w") as f:
         f.write("".join(f"fn sow_{n}() -> u32 {{\n    let seed = \"kale\";\n    {n}\n}}\n\n" for n in range(40_000))[:2_000_000])
-    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674", "OTTOSPACE_FEATURES": "editor"})
+    inst = launch(binary, {"OTTOSPACE_E2E_WINDOW": "1024x674"})
     try:
         inst.ok({"cmd": "open_file", "path": path})
         if not inst.wait("the file read", lambda: shot.path_get(inst.state(), "state.viewers.1.cursor") is not None,
