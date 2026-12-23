@@ -10547,6 +10547,11 @@ fn code(sent: &Envelope) -> String {
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
             }
+            // A card's: a struct, and whose it is a `Subject`, a field `MarkOf` names otherwise.
+            _ if token == "CardId" => out += "crate::model::chat::CardId",
+            _ if field.as_deref() == Some("of") && outer.last() == Some(&Some("card".into())) => {
+                out += &format!("Subject::{token}")
+            }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
             _ if c.is_uppercase()
