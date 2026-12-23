@@ -34267,6 +34267,8 @@ impl Rig {
 
 impl Drop for Rig {
     fn drop(&mut self) {
+        // First: a failure's folder shows its worker as it was.
+        self.otto = None;
         self.run = None;
         let _ = std::fs::remove_dir_all(&self.home);
         let _ = std::fs::remove_dir_all(&self.wdir);
