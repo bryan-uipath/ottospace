@@ -193,15 +193,21 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } => {
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        w.offline_limit = offline_limit;
+                        (w.offline_limit, w.limits) = (offline_limit, limits);
                         (w.link, w.vitals) = (Link::Up, None);
+                        let there = |t: &crate::tasks::Task| t.machine == Some(worker);
+                        for chat in &mut self.chats {
+                            if chat.subject.task().and_then(|id| self.tasks.get(id)).is_some_and(there) {
+                                chat.transcript.limits.relinked();
+                            }
+                        }
                     }
                     // A disk of no size is none said; never more free than its size.
                     Said::Vitals(vitals) => {
@@ -863,6 +869,7 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: None,
         }
     }
@@ -1275,6 +1282,7 @@ mod tests {
             aliases: Vec::new(),
             policy_rev: 2,
             offline_limit: 0,
+            limits: false,
         };
         // Another worker's word for it is refused, whole.
         assert!(m.update(said(hello.clone()).sent_by(Origin::Worker(WorkerId(3)))).is_empty());
@@ -2200,6 +2208,7 @@ mod tests {
             aliases,
             policy_rev: 2,
             offline_limit: 0,
+            limits: false,
         };
         m.update(said(hello));
         assert_eq!((m.workers[0].vitals.clone(), m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));

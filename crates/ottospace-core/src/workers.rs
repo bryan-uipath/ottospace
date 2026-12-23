@@ -187,6 +187,8 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
+    /// It can say its runners' usage limits: an older worker cannot.
+    pub limits: bool,
     /// The provider's machine it is, reached over SSH this Mac keeps up.
     pub host: Option<crate::hosts::HostId>,
 }
@@ -316,6 +318,7 @@ pub enum Said {
         aliases: Vec<String>,
         policy_rev: u64,
         offline_limit: u64,
+        limits: bool,
     },
     Vitals(Vitals),
 }
@@ -616,6 +619,7 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: None,
         }
     }

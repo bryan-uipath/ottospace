@@ -583,7 +583,7 @@ impl Gen<'_> {
             let aliases: Vec<String> = (0..self.rng.below(3)).map(|_| self.name(REPOS)).collect();
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit }
+            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits: self.rng.coin() }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -660,11 +660,13 @@ impl Gen<'_> {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: self.rng.coin().then(|| self.host_id()),
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit } = self.said() {
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } = self.said() {
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
+            worker.limits = limits;
         }
         worker
     }

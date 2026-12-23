@@ -679,6 +679,7 @@ impl Workspace {
                             aliases: hello.aliases,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
+                            limits: hello.version >= ottospace_link::msg::LIMITS,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -1307,6 +1308,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        limits: false,
         host: p.host.clone(),
     }
 }

@@ -1032,6 +1032,7 @@ impl Workspace {
             t.said,
             turn,
             verb,
+            t.waiting().map(|(open, more)| (open.since, &open.label, more)),
             still,
             chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone()),
             read.count(),
@@ -2092,7 +2093,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
-            "working": view.working.is_some(),
+            "working": view.working.as_ref().is_some_and(|working| !working.waits),
+            // Its turn over, a background task runs; never the task's words.
+            "waiting": view.working.as_ref().is_some_and(|working| working.waits),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.
