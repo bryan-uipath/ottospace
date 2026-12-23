@@ -27405,6 +27405,11 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
     folded(json!([1, 2]), all - 92 - 96, 0);
     otto.user_key("z R");
     folded(Value::Null, all, 0);
+    // The other side as the page, by `gb` or the header; nothing moves.
+    let before = |reply: &Value| (view(reply, pane)["before"].clone(), view(reply, pane)["top"].clone());
+    assert_eq!(before(&otto.user_key("g b")), (json!(true), json!(0)));
+    let after = otto.control(&format!("diff-after:{pane}"));
+    assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
 }
 
 /// The editor's caret in a viewer: a click puts it, ⇧ arrows select, ⌘A all, ⌘C copies

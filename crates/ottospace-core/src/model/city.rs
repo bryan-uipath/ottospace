@@ -3017,6 +3017,7 @@ src/main.rs:9:loop
                 added: 2,
                 removed: 1,
                 cut: false,
+                gone: false,
                 folds: vec![],
             },
         );

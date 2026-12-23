@@ -2502,6 +2502,7 @@ const MAKERS: &[Make] = &[
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
         let read = match g.rng.below(11) {
@@ -2514,7 +2515,7 @@ const MAKERS: &[Make] = &[
             6 => Read::Broken,
             7 | 8 => {
                 let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
-                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, folds }
+                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
@@ -8811,11 +8812,17 @@ impl Run {
                         && matches!(&action, Action::RemoteAnswer { task: t, .. } | Action::RemoteMessage { task: t, .. } | Action::RemoteStop { task: t } | Action::RemoteSendNow { task: t } if Subject::Task(*t) == *task);
                     // Or Ask's message to it: the user's own words, or ↵ on the dispatcher's proposal.
                     let device = device || asks(task);
-                    // Or its queue's next, a device's that waited for the start, now it has started.
+                    // Or its queue's next, a device's that waited for the start, now it has started, or
+                    // for the turn, now it is over.
                     // Or the user's message that waited on the start (`Chat::queued`).
-                    let held = matches!(&action, Action::AgentStarted { task: t, .. } if t == task)
-                        && (task.task().is_some_and(|id| queued_before.contains(&id))
-                            || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some()));
+                    let queued = task.task().is_some_and(|id| queued_before.contains(&id));
+                    let held = match &action {
+                        Action::AgentStarted { task: t, .. } if t == task => {
+                            queued || chats_before.iter().any(|c| c.subject == *task && c.queued.is_some())
+                        }
+                        Action::AgentEvents { task: t, .. } if t == task => queued,
+                        _ => false,
+                    };
                     // Or `continue`, the user's Resume after a limit, come due on ottospace's own clock.
                     let resumed = origin == Origin::System
                         && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
@@ -14837,6 +14844,45 @@ fn a_devices_message_may_wait_on_the_read_its_tasks_resume_needs() {
         )
         .sent_by(Origin::System),
         Action::RemoteMessage { task: 55, text: "rebase it".into() }.sent_by(device),
+    ])
+    .unwrap();
+}
+
+/// Seed 209: a device's message queued while a turn runs goes once it is over.
+#[test]
+fn seed_209_a_devices_queued_message_goes_at_the_turns_end() {
+    replay(&[
+        Action::TaskAdd {
+            title: "a".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 }.sent_by(Origin::System),
+        Action::RemoteMessage { task: 2, text: "go on".into() }.sent_by(Origin::Remote(crate::model::remote::Grants {
+            read: true,
+            answer: true,
+            start: true,
+            control: true,
+        })),
+        Action::AgentEvents {
+            task: Subject::Task(2),
+            events: vec![Said::TurnFinished { outcome: Outcome::Interrupted }],
+            at: 1,
+        }
+        .sent_by(Origin::System),
     ])
     .unwrap();
 }

@@ -225,13 +225,16 @@ pub enum Read {
     Unreadable,
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
     /// line), the row each hunk starts at, the lines added and removed, and whether it was cut
-    /// (`review::MAX_ROWS`); `folds`, its unchanged stretches (`review::Patch::stretches`).
+    /// (`review::MAX_ROWS`); `gone`, the file is removed; `folds`, its unchanged stretches
+    /// (`review::Patch::stretches`).
     Diff {
         rows: u32,
         hunks: Vec<u32>,
         added: u32,
         removed: u32,
         cut: bool,
+        #[serde(default, skip_serializing)]
+        gone: bool,
         #[serde(default, skip_serializing)]
         folds: Vec<[u32; 2]>,
     },
@@ -280,6 +283,12 @@ pub struct Viewer {
     /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
     #[serde(skip)]
     pub past: Option<bool>,
+    /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+    /// The page the user turned to: else a removed file's is what it was.
+    #[serde(skip)]
+    pub side: Option<bool>,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]
