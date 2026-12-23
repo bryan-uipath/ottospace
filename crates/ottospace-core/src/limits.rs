@@ -15,6 +15,8 @@ pub const EVERY_MS: u64 = 2 * 60_000;
 pub const AGAIN_MS: u64 = 15_000;
 /// A reading older than this is drawn dimmed.
 pub const STALE_MS: u64 = 10 * 60_000;
+/// The most windows kept of an account: a worker may name any.
+const MAX_WINDOWS: usize = 4;
 /// Only ottospace's own clock asks an agent for its limits.
 pub const CLOCKS: &str = "only ottospace reads an agent's limits";
 
@@ -59,8 +61,13 @@ impl Limits {
             self.untold |= whole;
             return;
         }
-        self.windows.retain(|(w, _)| !whole && windows.iter().all(|new| new.mins != w.mins));
-        self.windows.extend(windows.into_iter().map(|w| (w, now)));
+        self.windows.retain(|_| !whole);
+        for window in windows {
+            self.windows.retain(|(w, _)| w.mins != window.mins);
+            self.windows.push((window, now));
+        }
+        // The last said stay.
+        self.windows.drain(..self.windows.len().saturating_sub(MAX_WINDOWS));
         self.windows.sort_by_key(|(w, _)| w.mins);
     }
 
@@ -260,6 +267,9 @@ mod tests {
         assert!(!limits.wanted(NOW + EVERY_MS, EVERY_MS) && limits.windows.len() == 2, "what a turn said is kept");
         limits.read(vec![window(10_080, 72., 900)], true, NOW + 3);
         assert_eq!(said(&limits), [(10_080, 72, 3)], "a window its plan has no more");
+        limits.read((1..100).map(|mins| window(mins, 1., 0)).collect(), false, NOW + 4);
+        limits.read(vec![window(5, 1., 0), window(5, 2., 0)], false, NOW + 5);
+        assert_eq!(said(&limits), [(5, 2, 5), (97, 1, 4), (98, 1, 4), (99, 1, 4)], "a few, each once");
     }
 
     #[test]

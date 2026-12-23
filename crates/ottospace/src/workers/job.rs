@@ -147,8 +147,6 @@ impl Default for Jobs {
 /// The worker's job lists in a row that may lack a job it ran before this Mac asks it again: the
 /// first after a connection may come before what it replays.
 const MISSES: u8 = 2;
-/// The most usage windows taken of a worker's reading.
-const MAX_WINDOWS: usize = 4;
 
 /// Its record's state now; a change is the task's to keep.
 fn set(j: &mut Job, state: JobState, changes: &mut Vec<(TaskId, Option<Kept>)>) {
@@ -408,7 +406,7 @@ impl Jobs {
             }
             M::Limits { windows, whole, .. } => {
                 let window = |w: msg::Window| Window::new(w.mins, w.used.into(), w.resets);
-                let windows = windows.into_iter().take(MAX_WINDOWS).filter_map(window).collect();
+                let windows = windows.into_iter().filter_map(window).collect();
                 say(j, Event::Windows { windows, whole });
             }
             M::Exited { code, signal, .. } => {
