@@ -18,7 +18,8 @@ use crate::runner::RunnerId;
 use crate::tasks::State;
 
 /// A day, for the ranges of the Elsewhere group.
-pub const DAY_MS: u64 = 86_400_000;
+pub const DAY_MS: u64 = 24 * HOUR_MS;
+pub const HOUR_MS: u64 = 3_600_000;
 
 /// The most sessions listed (after those that are a task's or hidden are left out), the most
 /// kept of what the shell read, and the longest label shown.

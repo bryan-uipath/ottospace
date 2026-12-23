@@ -94,6 +94,8 @@ pub enum Item {
     Devtools(Axis),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
+    /// A web pane's ⋯: what agents may do in its profile (`web_profiles`).
+    ProfileRules,
     /// A web pane's ⋯, while its site has an answer kept (`local_access`): it asks again.
     LocalForget,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
@@ -189,6 +191,7 @@ impl Item {
             Item::Devtools(Axis::Right) => "devtools_right",
             Item::Devtools(Axis::Down) => "devtools_below",
             Item::CookieImport => "cookie_import",
+            Item::ProfileRules => "profile_rules",
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
@@ -246,6 +249,7 @@ impl Item {
             Item::Devtools(Axis::Right) => "Open DevTools right",
             Item::Devtools(Axis::Down) => "Open DevTools below",
             Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::ProfileRules => "Agent Permissions…",
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
@@ -448,12 +452,16 @@ impl Model {
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
                 // A page with no address yet has no DevTools (`web_tools_of`).
-                Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport],
-                Some(Kind::Web { .. }) if self.local_kept.contains(id) => {
-                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport, Item::LocalForget]
-                }
+                Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport, Item::ProfileRules],
+                Some(Kind::Web { .. }) if self.local_kept.contains(id) => &[
+                    Item::Devtools(Axis::Right),
+                    Item::Devtools(Axis::Down),
+                    Item::CookieImport,
+                    Item::ProfileRules,
+                    Item::LocalForget,
+                ],
                 Some(Kind::Web { .. }) => {
-                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport]
+                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport, Item::ProfileRules]
                 }
                 _ => &[],
             },
@@ -640,12 +648,11 @@ impl Model {
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
-            // On the row of the space on show; never Home's own, nor Decisions'.
-            MenuOf::Tab(id) => self.space_tabs(self.space()).iter().any(|at| {
-                self.tabs
-                    .get(*at)
-                    .is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB && tab.space != Owner::Decisions)
-            }),
+            // On the row of the space on show; never Home's own.
+            MenuOf::Tab(id) => self
+                .space_tabs(self.space())
+                .iter()
+                .any(|at| self.tabs.get(*at).is_some_and(|tab| tab.id == *id && tab.id != HOME_TAB)),
         };
         there && !self.menu_items(of).is_empty()
     }
@@ -702,8 +709,8 @@ impl Model {
     fn snooze_at(&self, how: For) -> Option<u64> {
         match how {
             For::NeedsYou => None,
-            For::Hour => Some(self.now.saturating_add(crate::filed::HOUR_MS)),
-            For::Hours3 => Some(self.now.saturating_add(3 * crate::filed::HOUR_MS)),
+            For::Hour => Some(self.now.saturating_add(crate::sessions::HOUR_MS)),
+            For::Hours3 => Some(self.now.saturating_add(3 * crate::sessions::HOUR_MS)),
             For::Tomorrow => crate::later::Clock::Tomorrow.at(self.now, &self.zone),
         }
     }
@@ -795,6 +802,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Pane(_), Item::Devtools(axis)) => return Some(Action::WebTools { axis: *axis }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
+            (MenuOf::Pane(pane), Item::ProfileRules) => return Some(Action::ProfileRulesOpen { pane: *pane }),
             (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
@@ -919,6 +927,7 @@ impl Model {
                 }
             }
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ Action::ProfileRulesOpen { .. } => self.profile_rules_act(action, effects),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),

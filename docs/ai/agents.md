@@ -126,36 +126,11 @@ mediates them to one refined answer. Each agent's conversation is visible in the
     - Two tags or more: no handover yet. Sent as typed; the composer's hint says, until the next
       key, that a call of several agents comes later (step 12).
     A client's ↵ hands nothing over: `HandoffContinue` is the user's.
-12. Several agents: a call. Decided (task 467): only a message that tags two or more agents is
-    special; one tag is step 11's handover. Proposed, to settle before code:
-    - Two or more tags on a message (`@bob @ana`) start a call. The mediator is the agent selected
-      in the picker: the new-task box's agent for a new task, the task's own agent (step 10's pick)
-      in a running conversation. Each tagged agent is a worker: they iterate and cross-talk until
-      the mediator comes up with the result.
-    - Round 0, apart: each member gets the question and the task's brief, in its own session, and
-      answers without seeing the others (no anchoring).
-    - Cross-talk, at most 2 rounds: a board (a task-scoped channel) through the task's MCP server:
-      `board_post` (`to`: an agent or all; `text`) and `board_read` (`since`). Each member reads the
-      others' answers, critiques, revises, and posts. The mediator ends a round early when they agree.
-    - The mediator's synthesis is the reply the user sees: one answer, where they disagreed, its
-      recommendation.
-    - The task view: the mediator's conversation as now, a lane per member (its own conversation,
-      in its colour) and the board, each readable; the members are read-only from there.
-    - The board drawn as itself, never as a tool call: a `board_post` is a message in its author's
-      colour (name, to whom, the text), as a chat's; a `board_read` a quiet line ("read 3 from Ana,
-      Bob"). The same in each lane, the mediator's conversation and the board's own view.
-    - Core: `Task.call` (mediator, members, round, the board's posts); `Action::CallPost`,
-      `Action::CallRound`; `Effect`s start or message each member. A post is agent-written:
-      quoted and labelled untrusted to every other agent, never a reason for a tool.
-    - Members write and run code: each in a worktree of its own, branched from the task's, so it
-      may prototype and test without touching another's. The mediator's is the task's checkout; its
-      synthesis takes what it chooses from theirs (a member's branch, named on the board). The
-      member worktrees go when the call ends, as the task's do; their branches stay until then.
-    - At most 4 members a call (decided). Open: a cap on turns per round, for cost; whether the
-      board outlives the call (proposal: kept in the task, read with `board_read`).
-    - A post shares `session_send`'s message record, fence and look (`docs/ai/session-send.md`
-      §5, #1339); its gate (a member of the active call, in a cross-talk round) and its delivery (stored,
-      pulled with `board_read`, turns started by `CallRound` alone) are the board's own.
+12. Several agents: a call. `@bob @ana …` calls each tagged agent as a hidden member of the task; they answer
+    apart, cross-talk on a board for at most 2 rounds, and the agent in the picker, the mediator, makes the
+    change and answers. One tag is step 11's handover. Design, decisions and order: [agents-call.md](agents-call.md).
+    A post shares `session_send`'s message record, fence and look (`docs/ai/session-send.md` §5); its gate and
+    delivery are the board's own.
 13. Later: a call view, as a video call's: every agent of a task in one place, a tile each in its
     colour (what it does now, its last words), and one line that talks to them all at once, or to
     one by its tile. Built on step 12's call and board.

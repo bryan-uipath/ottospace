@@ -106,6 +106,8 @@ pub enum Command {
         forward: bool,
         count: Option<u32>,
     },
+    /// `za`: the thread here folded, or open again; `zM`, `zR`: every one.
+    Fold(Option<bool>),
     /// None of vim's here: what was typed is dropped.
     Unbound,
 }
@@ -118,6 +120,8 @@ pub struct Vim {
     g: bool,
     /// `]` (true) or `[` typed: `n` is next.
     bracket: Option<bool>,
+    /// `z` typed: `a`, `M` or `R` folds.
+    z: bool,
     /// `/` (true) or `?` typed, and what follows it until ↵.
     typing: Option<(bool, String)>,
     /// The last search and its way, for `n` and `N`.
@@ -173,6 +177,15 @@ impl Vim {
                 _ => Command::Unbound,
             };
         }
+        if std::mem::take(&mut self.z) {
+            self.count = None;
+            return match key {
+                "a" => Command::Fold(None),
+                "M" | "R" => Command::Fold(Some(key == "M")),
+                "escape" => Command::Cleared,
+                _ => Command::Unbound,
+            };
+        }
         let count = self.count;
         let digit = key.parse::<u32>().ok().filter(|_| key.len() == 1);
         match (digit, key) {
@@ -193,6 +206,10 @@ impl Vim {
             }
             (_, "]" | "[") if !self.g => {
                 self.bracket = Some(key == "]");
+                return Command::Pending;
+            }
+            (_, "z") if !self.g => {
+                self.z = true;
                 return Command::Pending;
             }
             (_, "/" | "?") if !self.g => {
@@ -238,14 +255,23 @@ impl Vim {
 
     /// Drops what is typed of a command (another pane took the keys).
     pub fn clear(&mut self) {
-        (self.count, self.g, self.bracket, self.typing) = (None, false, None, None);
+        (self.count, self.g, self.bracket, self.z, self.typing) = (None, false, None, false, None);
     }
 
     /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`.
     pub fn pending(&self) -> Option<String> {
         let count = self.count.map(|n| n.to_string()).unwrap_or_default();
         let bracket = self.bracket.map_or("", |forward| if forward { "]" } else { "[" });
-        let shown = format!("{count}{}{bracket}", if self.g { "g" } else { "" });
+        let shown = format!(
+            "{count}{}{bracket}",
+            if self.g {
+                "g"
+            } else if self.z {
+                "z"
+            } else {
+                ""
+            }
+        );
         (!shown.is_empty() && self.typing.is_none()).then_some(shown)
     }
 
