@@ -315,14 +315,13 @@ default ("keep default the permissions to see + act like we added to agent mode"
 - **Live behind.** Chromium's hidden page takes no input, paints nothing and slows its timers, so
   a task's agent stopped when the user went to another task. Each use served (`PageUsed`, See or
   more, its page open) makes the page live (`AgentMode::using`, by page and task, `Effect::WebPaints`,
-  before the use reaches the page) and keeps it so off show: a use in a turn, until that turn (and the background tasks it left) ends or 5 minutes pass with no
-  other; a use outside one (an agent whose turns are not seen), 1 minute, the longest `web_wait`.
+  before the use reaches the page) and keeps it so off show: a use in a turn, until that turn
+  (and the background tasks it left) ends or 5 minutes pass with no other; a use outside one (an agent whose turns are not seen), 1 minute, the longest `web_wait`.
   Off ends it at once. A page no task uses is hidden as before, and one never on show is not
   opened. Its paints draw no frame of the window (`Frame::behind`). Cost, a page animating all of
   1200x900: 6% of a core in Chromium's GPU process and 3% in its renderer (a dev build), so no cap
   and no lower frame rate. The keyboard and what is on show never move: behind, a
-  page's `confirm` is answered no, its file picker cancelled, and it may be left without asking
-  (`Asks`, `Files`). The status bar says `1 page behind`.
+  page's file picker is cancelled (`Files`). The status bar says `1 page behind`.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

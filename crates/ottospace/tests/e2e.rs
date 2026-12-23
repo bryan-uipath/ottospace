@@ -17298,7 +17298,9 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     // The click's words come by a frame and a timer; the page's own log says when it was hidden.
     let (port, seen) = page_server_seen(
         "<h1>made-up page</h1><input aria-label='Made-up field'><button onclick=\"requestAnimationFrame(() => \
-         setTimeout(() => say('made-up clicked'), 50))\">Made-up button</button><div id=log></div>\
+         setTimeout(() => say('made-up clicked'), 50))\">Made-up button</button>\
+         <button onclick=\"pick.click()\">Made-up file</button><input id=pick type=file hidden \
+         oncancel=\"say('made-up no file')\"><div id=log></div>\
          <div style='height:3000px'></div><script>\
          const say = words => document.getElementById('log').insertAdjacentHTML('beforeend', `<p>${words}</p>`);\
          document.addEventListener('visibilitychange', () => say('made-up ' + document.visibilityState));\
@@ -17372,10 +17374,10 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
     shows("made-up scrolled");
     let typed = ask(json!({"cmd": "web_eval", "expression": "document.querySelector('input').value"}));
     assert!(typed.to_string().contains("made-up words"), "{typed}");
-    // A question of the page's opens nothing over the user: no, at once.
-    std::thread::sleep(Duration::from_millis(400));
-    let asked = ask(json!({"cmd": "web_eval", "expression": "'made-up ' + confirm('made-up?')"}));
-    assert!(asked.to_string().contains("made-up false"), "{asked}");
+    // A file picker would open over the user: cancelled at once.
+    let picker = found(&tree, "Made-up file").unwrap();
+    ask(json!({"cmd": "web_click", "ref": picker}));
+    shows("made-up no file");
     let shot = ask(json!({"cmd": "pane_snapshot"}));
     let png = std::fs::read(shot["captured"]["path"].as_str().expect("a path")).unwrap();
     assert!(png.starts_with(b"\x89PNG"), "a PNG");

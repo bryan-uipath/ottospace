@@ -1926,51 +1926,12 @@ mod cef_pages {
         }
     }
 
-    // A page live off show asks the user nothing: a dialog would open over what they are doing. Its
-    // `alert` and `confirm` are answered no at once; it may leave a page that asks to stay.
-    wrap_jsdialog_handler! {
-        struct Asks { painter: Painter }
-
-        impl JsdialogHandler {
-            fn on_jsdialog(
-                &self,
-                _browser: Option<&mut Browser>,
-                _origin_url: Option<&CefString>,
-                _dialog_type: JsdialogType,
-                _message_text: Option<&CefString>,
-                _default_prompt_text: Option<&CefString>,
-                _callback: Option<&mut JsdialogCallback>,
-                suppress_message: Option<&mut ::std::os::raw::c_int>,
-            ) -> ::std::os::raw::c_int {
-                if self.painter.frame.borrow().behind && let Some(suppress) = suppress_message {
-                    *suppress = 1;
-                }
-                0
-            }
-
-            fn on_before_unload_dialog(
-                &self,
-                _browser: Option<&mut Browser>,
-                _message_text: Option<&CefString>,
-                _is_reload: ::std::os::raw::c_int,
-                callback: Option<&mut JsdialogCallback>,
-            ) -> ::std::os::raw::c_int {
-                match callback.filter(|_| self.painter.frame.borrow().behind) {
-                    Some(callback) => {
-                        callback.cont(1, None);
-                        1
-                    }
-                    None => 0,
-                }
-            }
-        }
-    }
-
+    // A page live off show opens no file picker over what the user is doing: none is chosen. (Its
+    // `alert` and `confirm` Chromium cancels itself: off-screen, they have no window.)
     wrap_dialog_handler! {
         struct Files { painter: Painter }
 
         impl DialogHandler {
-            // As `Asks`: no file picker over the user's work; none is chosen.
             fn on_file_dialog(
                 &self,
                 _browser: Option<&mut Browser>,
@@ -2000,16 +1961,11 @@ mod cef_pages {
             display_handler: DisplayHandler,
             context_menu_handler: ContextMenuHandler,
             keyboard_handler: KeyboardHandler,
-            jsdialog_handler: JsdialogHandler,
             dialog_handler: DialogHandler,
             request_handler: Option<RequestHandler>,
         }
 
         impl Client {
-            fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
-                Some(self.jsdialog_handler.clone())
-            }
-
             fn dialog_handler(&self) -> Option<DialogHandler> {
                 Some(self.dialog_handler.clone())
             }
@@ -3700,7 +3656,6 @@ mod cef_pages {
             Shapes::new(painter.clone(), chat),
             Menus::new(painter.clone()),
             Keys::new(Host),
-            Asks::new(painter.clone()),
             Files::new(painter.clone()),
             Some(match local.clone() {
                 Some((url, images)) => Local::new(url, !chat, images, painter),
