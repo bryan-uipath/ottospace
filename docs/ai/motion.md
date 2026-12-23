@@ -22,6 +22,9 @@ moved. Each animation had its own clock, so nothing could say.
    one that draws elsewhere.
 4. `stop(Why::..)` if it cannot play. Dropped or replaced while it plays, it says `cut` itself.
 
+`end()`: over before its length, for one whose length is only the most it may take (the new-task box
+waiting for its pane's page).
+
 `fades()`: under Reduce Motion it plays too, for one that then only fades (Done's ✓).
 
 What slides in and back out is a `Slide`, not a `Clock`: `frame(anim, shown, why_not, ms, window)` each

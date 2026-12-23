@@ -102,9 +102,16 @@ impl Clock {
         if share < 1. {
             return Some(share);
         }
-        (self.started, self.done) = (false, true);
-        note(self.anim, self.pane, Phase::End, None);
+        self.end();
         None
+    }
+
+    /// Played out: at its length, or sooner where that is only the most it may take.
+    pub(crate) fn end(&mut self) {
+        if self.playing() {
+            note(self.anim, self.pane, Phase::End, None);
+        }
+        (self.started, self.done) = (false, true);
     }
 
     /// `step` now, and the window's next frame until it is over; none while nothing has begun it.
