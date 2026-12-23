@@ -5,8 +5,7 @@
 #   osi                             an install updates osi with it
 #   BUILD                           version, commit and commit date, one key=value per line
 #   SHA256SUMS                      checksums of the four files above
-# `--app <ottospace.app>`: packs that app (`scripts/ci-sign`'s, signed) instead of bundling one; the
-# binary must be built already.
+# `--app <ottospace.app>`: packs that app (`scripts/ci-sign`'s, signed) instead of bundling one.
 # `scripts/osi` reads these names: change them in both places.
 set -euo pipefail
 
@@ -37,10 +36,9 @@ export OTTOSPACE_BUILD_DATE="$date"
 
 version="$(cargo pkgid -p ottospace)"
 version="${version##*[#@]}"
-target="$(cargo metadata --format-version 1 --no-deps | plutil -extract target_directory raw -)"
 
 # The build must say which commit it is; a stale cached binary would not.
-line="$("$target/release/ottospace" --version)"
+line="$("$app/Contents/MacOS/ottospace" --version)"
 echo "$line"
 case "$line" in
   *"$OTTOSPACE_COMMIT"*) ;;
@@ -50,11 +48,11 @@ esac
 mkdir -p "$out"
 name="ottospace-$target_triple-web"
 files=("$name.app.zip" "$name.dmg" osi)
+# Whatever an earlier run left, a lite build's files too: SHA256SUMS would not list them.
+rm -f "$out/ottospace-$target_triple"*
 # ditto keeps the bundle layout and its signature intact.
-rm -f "$out/$name.app.zip"
 ditto -c -k --keepParent "$app" "$out/$name.app.zip"
 # For a browser download: drag to Applications. osi installs from the zip.
-rm -f "$out/$name.dmg"
 scripts/dmg/build "$app" "$out/$name.dmg"
 # The zip has no room for osi: beside it, for an install to update osi with.
 cp "$root/scripts/osi" "$out/osi"

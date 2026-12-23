@@ -28,21 +28,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  scripts:
-    # install.sh and osi against fixture builds in a temp directory, before main publishes. No
-    # network. scripts.yml runs it on a pull request that changes what the test reads.
-    if: github.event_name == 'push'
-    runs-on: macos-26
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Test osi
-        run: scripts/test-osi.sh
-
   web:
     if: github.event_name == 'push' || (contains(github.event.pull_request.labels.*.name, 'pr-build-web') && (github.event.action != 'labeled' || github.event.label.name == 'pr-build-web'))
     runs-on: macos-26
@@ -61,6 +46,12 @@ jobs:
         with:
           ref: ${{ env.COMMIT }}
           persist-credentials: false
+      # install.sh and osi against fixture builds in a temp directory, before main publishes. In this
+      # job, not one of its own: a second runner that never comes would drop a finished build.
+      # scripts.yml runs it on a pull request that changes what the test reads.
+      - name: Test osi
+        if: github.event_name == 'push'
+        run: scripts/test-osi.sh
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal
@@ -127,7 +118,7 @@ jobs:
     # made. BUILD and SHA256SUMS go up as BUILD-web and SHA256SUMS-web: main-latest's own BUILD,
     # SHA256SUMS, .tar.gz and .app.zip are the last lite build's, kept for lite installs on osi 8 or
     # older, which update from nothing else (docs/ai/install-and-update.md). Never replace or delete those.
-    needs: [scripts, web]
+    needs: web
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -160,16 +151,16 @@ jobs:
             # A run that finishes late must not replace a newer build. Publish when this commit
             # is ahead of the published one, or is the same one (a re-run after a failed upload).
             # After a rewrite of main neither holds: then only the tip publishes.
-            was="$(gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p BUILD-web -O - | sed -n 's/^commit=//p')"
-            rel="$(gh api "repos/$GITHUB_REPOSITORY/compare/$was...$GITHUB_SHA" --jq .status || echo unknown)"
+            # The tag says what is published, not BUILD-web: a failed upload can leave none.
+            rel="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TAG...$GITHUB_SHA" --jq .status)"
             if [ "$rel" != ahead ] && [ "$rel" != identical ]; then
               tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
               if [ "$rel" = behind ] || [ "$tip" != "$GITHUB_SHA" ]; then
-                echo "$GITHUB_SHA is $rel the published build $was, main is at $tip: not publishing."
+                echo "$GITHUB_SHA is $rel $TAG, main is at $tip: not publishing."
                 exit 0
               fi
             fi
-            # Move the tag, then replace the files, BUILD-web (what a late run compares with) last.
+            # Move the tag, then replace the files.
             # osi checks every file against SHA256SUMS-web, so an install during the replacement
             # fails and changes nothing.
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true --silent

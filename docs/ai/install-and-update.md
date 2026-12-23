@@ -306,7 +306,6 @@ so one commit always gives one line.
 
 These cannot be checked until the workflows have run on GitHub:
 
-- `build.yml` at all, and `scripts/package.sh` end to end: no release build was made locally.
 - The checkout of a pull request's head commit, for a fork in particular. No fork pull request exists.
 - `publish-main`: it first runs after this is merged. Creating the release, moving the tag with
   the workflow token, replacing assets.
