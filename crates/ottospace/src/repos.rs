@@ -84,7 +84,11 @@ pub fn head_log(checkout: &Path) -> Option<u64> {
 
 /// A checkout's index as last written (its time and size, mixed): staging moves it, the file not.
 pub fn index_stamp(checkout: &Path) -> Option<u64> {
-    let meta = fs::metadata(git_dir(checkout)?.join("index")).ok()?;
+    stamp(fs::metadata(git_dir(checkout)?.join("index")).ok()?)
+}
+
+/// A file's time and size, mixed.
+pub(crate) fn stamp(meta: fs::Metadata) -> Option<u64> {
     let at = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some((at.as_nanos() as u64) ^ meta.len().rotate_left(48))
 }

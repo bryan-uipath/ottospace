@@ -67,14 +67,18 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
 pub const MOVES: u32 = 3;
+/// The first version that takes `ReadLimits`: an older worker would end the session.
+pub const LIMITS: u32 = 4;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
+/// The most commits an `Offer` names.
+pub const MAX_OFFER: usize = 256;
 
 /// What a moved task's agent works on, its commits by their whole hex names. `commit`: the checkout as it
 /// was, changes not committed included; `head`: the commit under those (`commit` itself with none).
@@ -204,6 +208,11 @@ pub enum ToWorker {
     Stop {
         job: JobId,
     },
+    /// Ask the job's runner for its account's usage limits (`LIMITS` or later). From then on, on this
+    /// connection, the worker says them (`ToMain::Limits`), as turns say them too.
+    ReadLimits {
+        job: JobId,
+    },
     /// Events up to `seq` are in.
     Ack {
         job: JobId,
@@ -254,6 +263,14 @@ pub struct Vitals {
     pub jobs: Vec<JobId>,
 }
 
+/// One window of the runner's plan: its length, percent used, when it starts again (ms since 1970).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub mins: u64,
+    pub used: u8,
+    pub resets: Option<u64>,
+}
+
 /// One pending approval, resent after every reconnect.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
@@ -283,6 +300,11 @@ pub enum ToMain {
     Took {
         job: JobId,
         n: u32,
+    },
+    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    Landed {
+        job: JobId,
+        branch: String,
     },
     Rejected {
         job: JobId,
@@ -318,6 +340,14 @@ pub enum ToMain {
     Survivors {
         job: JobId,
         pids: Vec<u32>,
+    },
+    /// The runner's usage limits, only to a main that asked on this connection: an older one ends the
+    /// session at it. Not an `Ev`, never replayed: the next read says them again. `whole`: all its
+    /// plan has; whole and empty, it cannot say.
+    Limits {
+        job: JobId,
+        windows: Vec<Window>,
+        whole: bool,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

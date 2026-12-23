@@ -17,7 +17,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
+use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
@@ -684,6 +684,38 @@ fn pairing_a_job_reconnect_and_resume() {
     }
 }
 
+/// The runner's usage limits: said only to a main that asked on this connection (an older one would
+/// end the session at them), and never replayed.
+#[test]
+fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
+    let (mut w, mut conn) = World::started("limits", 3_600_000, false);
+    let fx = w.dir.0.join("fixtures");
+    let usage = r#"{"type":"control_response","response":{"subtype":"success","request_id":"{ID}","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":43},"seven_day":{"utilization":5}}}}}"#;
+    std::fs::write(fx.join("usage.jsonl"), format!("{usage}\n")).unwrap();
+    let turn = std::fs::read_to_string(fx.join("turn1.jsonl")).unwrap();
+    let said = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.44}}}}"#;
+    std::fs::write(fx.join("turn1.jsonl"), turn.replacen('\n', &format!("\n{said}\n"), 1)).unwrap();
+    let job = JobId("j1".into());
+    w.start(&mut conn, "j1");
+    let limits = |m: &ToMain| matches!(m, ToMain::Limits { .. });
+    let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    assert!(!seen.iter().any(limits), "its turn said them, but no one asked: {seen:#?}");
+    let whole = |m: &ToMain| matches!(m, ToMain::Limits { whole: true, .. });
+    let ask = |conn: &mut Conn| {
+        conn.send(&ToWorker::ReadLimits { job: job.clone() });
+        conn.until(whole, 10)
+    };
+    let window = |mins, used| msg::Window { mins, used, resets: None };
+    let want = ToMain::Limits { job: job.clone(), windows: vec![window(300, 43), window(10_080, 5)], whole: true };
+    let kept = |windows| ToMain::Limits { job: job.clone(), windows, whole: false };
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 44)]), want.clone()], "what its turn said first");
+    drop(conn);
+    let mut conn = w.accept();
+    let again = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    assert!(!again.iter().any(limits), "not replayed: {again:#?}");
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 43), window(10_080, 5)]), want]);
+}
+
 #[test]
 fn a_start_outside_the_policy_is_rejected() {
     let (w, mut conn) = World::started("reject", 3_600_000, false);
@@ -1243,6 +1275,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
     }
     conn.send(&start(Some(work.clone())));
     conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    conn.until(|m| matches!(m, ToMain::Landed { branch, .. } if branch == "ottospace/fix-the-thing"), 10);
 
     let made = w.work.join(".ottospace/worktrees/fix-the-thing");
     assert_eq!(git(&made, &["rev-parse", "HEAD"]), head, "its changes are not committed there");

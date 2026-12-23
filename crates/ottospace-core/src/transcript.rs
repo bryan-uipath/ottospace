@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::Serialize;
 
-use crate::activity::{Activity, Dial, Is, Pulse, Station};
+use crate::activity::{Activity, Dial, FileAct, Is, Pulse, Station};
 use crate::ask::{Chosen, Form, FormShape, Question};
 use crate::diff::{Diff, DiffShape};
 use crate::gist::{self, Gist};
@@ -164,6 +164,17 @@ pub enum Event {
         id: Option<String>,
         status: Status,
         summary: Text,
+    },
+    /// Its agent will be woken at `at`, in place of any wake of the same `slot` (`"wakeup"`, or a
+    /// schedule's id). `reason`: its words, for the drawer alone.
+    Wakes {
+        slot: String,
+        at: u64,
+        reason: Text,
+    },
+    /// That wake was cancelled, or fired (its turn starts next). `None`: a schedule's, the one due.
+    WakeOver {
+        slot: Option<String>,
     },
     /// The CLI's own notification (`system/notification`): its text.
     Note {
@@ -326,6 +337,10 @@ impl Call {
 #[serde(rename_all = "snake_case", tag = "notice")]
 pub enum Notice {
     Interrupted,
+    /// The wake its agent set did not come: its time passed (`LATE_MS`), or its process `ended` first.
+    NoWake {
+        ended: bool,
+    },
     Failed {
         kind: String,
     },
@@ -380,6 +395,12 @@ pub enum Notice {
     },
     /// Its task is not started yet: under its first message, drawn before it is sent (`Transcript::preview`).
     Paused,
+    /// Its task goes to another machine with its work (`Model::task_move`). `to`: its name, drawn only.
+    Move {
+        #[serde(skip)]
+        to: String,
+        stage: MoveStage,
+    },
     /// A message was sent in the terminal that runs the watched session.
     MessageElsewhere,
     /// A message of before, as its session's file has it (`Transcript::past`).
@@ -471,6 +492,47 @@ impl By {
             Some("permissionPromptTool") => return None,
             _ => By::Other,
         })
+    }
+}
+
+/// How far a task's move to another machine is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "at")]
+pub enum MoveStage {
+    /// Its agent saves a handoff first.
+    Asking,
+    Sending,
+    /// `commits`: those the machine lacked. `files`: changed, not committed. `branch`: there, once it says.
+    Moved {
+        commits: usize,
+        files: usize,
+        #[serde(skip)]
+        branch: Option<String>,
+    },
+    Failed {
+        #[serde(skip)]
+        why: String,
+    },
+}
+
+/// A move's row in words: `Moved to atlas · 2 commits, 3 uncommitted files · on branch ottospace/fix`.
+pub fn move_text(to: &str, stage: &MoveStage) -> String {
+    let some = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    match stage {
+        MoveStage::Asking => format!("Moving to {to}: the agent here saves a handoff first."),
+        MoveStage::Sending => format!("Moving to {to}: sending its work…"),
+        MoveStage::Failed { why } => format!("Not moved to {to}: {why}. It is still here: Resume goes on."),
+        MoveStage::Moved { commits, files, branch } => {
+            let went: Vec<String> =
+                [some(*commits, "commit"), some(*files, "uncommitted file")].into_iter().flatten().collect();
+            let went = if went.is_empty() { "nothing was changed here".into() } else { went.join(", ") };
+            let on = branch.as_ref().map_or(String::new(), |branch| format!(" · on branch {branch}"));
+            format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here")
+        }
     }
 }
 
@@ -627,19 +689,6 @@ pub struct Item {
     /// file read anew).
     pub born: u64,
     pub entry: Entry,
-}
-
-impl Item {
-    /// What its row shows, in short: its revision, its bytes, a call's state, a reply still
-    /// streaming. A row standing in whose look changed is drawn again (`shown_rows`).
-    pub fn look(&self) -> (u64, usize, Option<Call>, bool) {
-        let (state, streaming) = match &self.entry {
-            Entry::Tool { state, task, .. } => (Some(state.with(*task)), false),
-            Entry::Assistant { streaming, .. } => (None, *streaming),
-            _ => (None, false),
-        };
-        (self.rev, self.entry.bytes(), state, streaming)
-    }
 }
 
 /// A run of calls drawn as one row (`groups`): its items (`at..end` of those given), each of its
@@ -1052,7 +1101,11 @@ pub struct Transcript {
     subs: Vec<Face>,
     /// Subtasks started and not yet ended, by the call that started them: a background shell
     /// outlives its turn, and the agent goes on when it ends. At most `MAX_SUBS`, the newest.
-    open: Vec<String>,
+    open: Vec<Open>,
+    /// When its agent is woken, by its own timers: they end with its process. At most `MAX_SUBS`.
+    wakes: Vec<Wake>,
+    /// When its last turn ended: a sleep's length counts from there (`sleeps_long`).
+    rested: u64,
     /// What its agent read and searched lately: the code city's brief effects.
     pub glances: Glances,
     /// Where its time went, by station: the header's matrix hover.
@@ -1069,6 +1122,39 @@ pub struct Transcript {
 
 /// The most sub-agent calls kept.
 const MAX_SUBS: usize = 64;
+
+/// The most characters kept of what a running subtask says it is.
+const MAX_WAIT_LABEL: usize = 200;
+
+/// A subtask that runs: the call that started it, what it is (the agent's words, one line, may be
+/// empty) and since when. Its words go to the page alone, never in the state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    id: String,
+    pub label: String,
+    pub since: u64,
+}
+
+/// A wake its agent set: when, and why (its words, one line, may be empty; to the page alone,
+/// never in the state).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    slot: String,
+    pub at: u64,
+    pub reason: String,
+    /// When its time was first seen past with no turn running (`wake_tick`).
+    due: Option<u64>,
+}
+
+/// The slot of the one wake `ScheduleWakeup` sets: a second call replaces it.
+pub const WAKEUP: &str = "wakeup";
+
+/// A sleep at least this long is Sleeping; a shorter one stays Running, so a loop that polls
+/// every few minutes does not move its row each time.
+pub const SLEEP_MS: u64 = 5 * 60_000;
+
+/// A wake this late is not coming: its task needs the user.
+pub const LATE_MS: u64 = 2 * 60_000;
 
 /// A sub-agent its agent started, as the header's faces show it: `kind` its type (`Explore`),
 /// `about` its description in one line, when it started and ended. Untrusted: never in the state.
@@ -1109,7 +1195,19 @@ impl Face {
 pub struct SubAgent<'a> {
     pub id: &'a str,
     pub station: Option<Station>,
+    /// What that call does, if on files (none: not known).
+    pub act: Option<FileAct>,
     pub at: Option<&'a str>,
+    pub work: Option<Work>,
+}
+
+/// What a call does to its file, for the rows on its roof in the code city.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// `now`: it runs, or ended less than `HOLD_MS` ago (most reads are too short to see).
+    Read { now: bool },
+    /// Lines, as its card counts them.
+    Edit { added: usize, removed: usize },
 }
 
 /// The most running shell calls whose lines are kept.
@@ -1120,8 +1218,9 @@ pub const MAX_KINDS: usize = 8;
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
-    pub fn preview(text: &str, images: Vec<Pasted>) -> Self {
-        let mut t = Transcript { preview: true, ..Default::default() };
+    /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
+    pub fn preview(text: &str, images: Vec<Pasted>, after: u64) -> Self {
+        let mut t = Transcript { preview: true, revision: after, ..Default::default() };
         t.push(Entry::User { text: Text::new(text), images });
         t.push(Entry::Notice(Notice::Paused));
         t
@@ -1284,6 +1383,11 @@ impl Transcript {
         self.activity.running_station()
     }
 
+    /// What that call does, if on files.
+    pub fn calling_act(&self) -> Option<FileAct> {
+        self.activity.running_act()
+    }
+
     /// A call of its agent runs now.
     pub fn calling(&self) -> bool {
         self.activity.running_label().is_some()
@@ -1297,16 +1401,38 @@ impl Transcript {
 
     /// The sub-agents its agent runs now (its own `Agent`/`Task` calls), each with its newest
     /// running call: its station and, a file's, its label (for the code city's small icons).
-    pub fn sub_agents(&self) -> Vec<SubAgent<'_>> {
+    pub fn sub_agents(&self, now: u64) -> Vec<SubAgent<'_>> {
         let running = self.subs.iter().filter(|face| face.parent.is_none() && self.activity.runs(&face.id));
         running
             .map(|face| {
                 let newest = self.activity.newest_of(Some(&face.id));
                 let station = newest.map(|(_, station, _)| station);
                 let at = newest.filter(|(_, station, _)| *station == Station::Files).map(|(.., label)| label);
-                SubAgent { id: &face.id, station, at }
+                let work = at.and_then(|at| self.work(at, now, |by| by == Some(&face.id)));
+                SubAgent { id: &face.id, station, act: self.activity.act_of(Some(&face.id)), at, work }
             })
             .collect()
+    }
+
+    /// What the newest call at the file `label` does to it, of those started by one `by` takes (a
+    /// call's parent; none: the agent itself). A call that failed did nothing.
+    pub fn work(&self, label: &str, now: u64, by: impl Fn(Option<&str>) -> bool) -> Option<Work> {
+        self.items.iter().rev().find_map(|item| match &item.entry {
+            Entry::Tool { parent, label: at, tool, state, diff, ended, .. }
+                if at == label && *state != Call::Failed && by(parent.as_deref()) =>
+            {
+                match (diff, tool.as_str()) {
+                    // A patch of several files is labelled by its first.
+                    (Some(diff), _) => diff.files.first().map(|f| Work::Edit { added: f.added, removed: f.removed }),
+                    (None, "Read") => {
+                        let held = ended.is_some_and(|at| now < at + crate::activity::HOLD_MS);
+                        Some(Work::Read { now: *state == Call::Running || held })
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
     }
 
     /// The sub-agents `of` started (`None`: the agent's own) for the header's faces: the running
@@ -1332,6 +1458,53 @@ impl Transcript {
     /// A subtask it started still runs.
     pub fn waits_on_subtasks(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
+    pub fn goes_on(&self) -> bool {
+        self.waits_on_subtasks() || self.sleeping().is_some()
+    }
+
+    /// Its turn is over, but a background task runs and it goes on when that ends: the newest
+    /// such task, and how many more. None while a turn runs or a card waits.
+    pub fn waiting(&self) -> Option<(&Open, usize)> {
+        let newest = self.open.last().filter(|_| self.live && !self.busy())?;
+        Some((newest, self.open.len() - 1))
+    }
+
+    /// Its turn is over with nothing running, and it wakes itself: the soonest wake. None while a
+    /// background task runs (`waiting`), a card waits, or its last turn failed (the user's to settle).
+    pub fn sleeping(&self) -> Option<&Wake> {
+        let rests = self.live && !self.busy() && self.open.is_empty() && self.pulse() == Pulse::Idle;
+        self.wakes.iter().min_by_key(|wake| wake.at).filter(|_| rests)
+    }
+
+    /// When it wakes, if that was `SLEEP_MS` or more away as its turn ended. Judged from there: it
+    /// does not change as the time nears.
+    pub fn sleeps_long(&self) -> Option<u64> {
+        self.sleeping().map(|wake| wake.at).filter(|at| at.saturating_sub(self.rested) >= SLEEP_MS)
+    }
+
+    /// When `wake_tick` has something to do next.
+    pub(crate) fn wake_due(&self) -> Option<u64> {
+        self.sleeping().map(|wake| wake.due.map_or(wake.at, |due| due.saturating_add(LATE_MS)))
+    }
+
+    /// Its wake's time came: noted, and `LATE_MS` on with no turn, given up. True if so. Counted
+    /// from when it was seen past, so a Mac just out of sleep gives the agent's own timer its time.
+    pub(crate) fn wake_tick(&mut self, now: u64) -> bool {
+        if self.wake_due().is_none_or(|at| at > now) {
+            return false;
+        }
+        let Some(first) = (0..self.wakes.len()).min_by_key(|&n| self.wakes[n].at) else { return false };
+        if self.wakes[first].due.is_none() {
+            self.wakes[first].due = Some(now);
+            return false;
+        }
+        // Its other timers are no better trusted: with one left, the task would stay Sleeping.
+        self.wakes.clear();
+        self.push(Entry::Notice(Notice::NoWake { ended: false }));
+        true
     }
 
     /// How many sub-agents it keeps.
@@ -1377,6 +1550,11 @@ impl Transcript {
     pub fn own_call(&self) -> Option<(Station, &str, Option<&str>)> {
         let (id, station, label) = self.activity.newest_of(None)?;
         Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
+    }
+
+    /// What `own_call`'s does, if on files.
+    pub fn own_act(&self) -> Option<FileAct> {
+        self.activity.act_of(None)
     }
 
     /// A session's file followed for a code city, read-only (`Model::follows`).
@@ -1443,8 +1621,9 @@ impl Transcript {
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
         // Its stream's events are timed as they come, no longer by its file's records.
         self.recorded = None;
-        // Subtasks a past process started end with it.
+        // Subtasks a past process started end with it, and its timers.
         self.open.clear();
+        self.wakes.clear();
         self.stop_tasks(None);
         // Calls a watched file never ended are not this process's.
         self.activity.settle(None, 0);
@@ -1463,6 +1642,38 @@ impl Transcript {
             self.items.pop_back();
         }
         self.push(Entry::Notice(Notice::Resumed { here, ended }));
+    }
+
+    /// Its task's move, a row: the one that says it is being sent becomes how that went.
+    pub(crate) fn moving(&mut self, to: &str, stage: MoveStage) {
+        let entry = Entry::Notice(Notice::Move { to: to.to_string(), stage });
+        let sending = |item: &Item| matches!(item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Sending, .. }));
+        let Some(at) = self.items.iter().rposition(sending) else { return self.push(entry) };
+        self.put(at, entry);
+    }
+
+    /// The branch its work is on there: on its move's row.
+    pub(crate) fn moved_branch(&mut self, name: &str) {
+        let moved =
+            |item: &Item| matches!(&item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Moved { .. }, .. }));
+        let Some(at) = self.items.iter().rposition(moved) else { return };
+        let Entry::Notice(Notice::Move { to, stage: MoveStage::Moved { commits, files, branch } }) =
+            &self.items[at].entry
+        else {
+            return;
+        };
+        if branch.as_deref() != Some(name) {
+            let stage = MoveStage::Moved { commits: *commits, files: *files, branch: Some(name.to_string()) };
+            let entry = Entry::Notice(Notice::Move { to: to.clone(), stage });
+            self.put(at, entry);
+        }
+    }
+
+    fn put(&mut self, at: usize, entry: Entry) {
+        let rev = self.stamp();
+        let Some(item) = self.items.get_mut(at) else { return };
+        self.bytes = (self.bytes + entry.bytes()).saturating_sub(item.entry.bytes());
+        (item.rev, item.entry) = (rev, entry);
     }
 
     /// A use of an app pane by this conversation's task, as ottospace saw it: a row, and one use
@@ -1646,7 +1857,7 @@ impl Transcript {
             },
             Event::ToolStart { id, parent, tool, station, label, detail, diff, gist } => {
                 self.settle();
-                self.activity.start_of(&id, parent.as_deref(), station, &label, at);
+                self.activity.start_of(&id, parent.as_deref(), &tool, station, &label, at);
                 self.spent.start(&id, parent.as_deref(), station, &label, self.time(at));
                 self.glances.start(&id, &tool, station, detail.text());
                 // A watched file's sub-agent start names no parent (`Some("")`): no face. One id is
@@ -1743,8 +1954,10 @@ impl Transcript {
             }
             // The call that started it runs on in its row; with no row, a note says so.
             Event::Subtask { id, description } => {
-                if let Some(id) = id.clone().filter(|id| !self.open.contains(id)) {
-                    self.open.push(id);
+                if let Some(id) = id.clone().filter(|id| !self.open.iter().any(|open| open.id == *id)) {
+                    let label = crate::working::waits_on(Some(description.text())).unwrap_or_default();
+                    let label = label.chars().take(MAX_WAIT_LABEL).collect();
+                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at) });
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
@@ -1753,12 +1966,27 @@ impl Transcript {
                 }
             }
             Event::SubtaskEnded { id, status, summary } => {
-                self.open.retain(|open| Some(open) != id.as_ref());
+                self.open.retain(|open| Some(&open.id) != id.as_ref());
                 // Only a completed one says nothing more: a failure or a stop keeps its why.
                 let when = self.time(at);
                 if !self.task(id.as_deref(), Task::Ended(status), when) || status != Status::Completed {
                     self.aside(Entry::Note { note: NoteKind::Ended { status }, text: summary })
                 }
+            }
+            Event::Wakes { slot, at, reason } => {
+                self.wakes.retain(|wake| wake.slot != slot);
+                let reason = crate::working::waits_on(Some(reason.text())).unwrap_or_default();
+                let reason = reason.chars().take(MAX_WAIT_LABEL).collect();
+                self.wakes.push(Wake { slot, at, reason, due: None });
+                let over = self.wakes.len().saturating_sub(MAX_SUBS);
+                self.wakes.drain(..over);
+            }
+            Event::WakeOver { slot: Some(slot) } => self.wakes.retain(|wake| wake.slot != slot),
+            // Not said which: only one already due, or a repeating schedule's fire would end another's.
+            Event::WakeOver { slot: None } => {
+                let due = |wake: &Wake| wake.slot != WAKEUP && wake.at <= at;
+                let first = (0..self.wakes.len()).filter(|&n| due(&self.wakes[n])).min_by_key(|&n| self.wakes[n].at);
+                first.map(|n| self.wakes.remove(n));
             }
             // It may come mid-reply: the turn goes on.
             Event::Peer { name, text } => self.aside(Entry::Peer { name, text }),
@@ -1812,6 +2040,8 @@ impl Transcript {
                 self.settle();
                 self.end_calls(self.time(at));
                 (self.turn, self.cards) = (None, VecDeque::new());
+                self.rested = at;
+                self.wakes.iter_mut().for_each(|wake| wake.due = None);
                 let failed = match &outcome {
                     Outcome::Failed { kind } => Some(kind.clone()),
                     _ => None,
@@ -1836,10 +2066,16 @@ impl Transcript {
                 let when = self.time(at);
                 self.settle();
                 self.end_calls(when);
+                // Asked before `live` ends: only one that slept has a wake to miss.
+                let slept = self.sleeping().is_some();
                 (self.turn, self.cards, self.live) = (None, VecDeque::new(), false);
                 self.open.clear();
+                self.wakes.clear();
                 self.stop_tasks(when);
                 let by_user = std::mem::take(&mut self.stopping);
+                if slept && !by_user {
+                    self.push(Entry::Notice(Notice::NoWake { ended: true }));
+                }
                 // An end the user did not ask for, by a code or a signal, is the dial's error.
                 let fault = match (code, signal) {
                     (_, Some(signal)) => Some(format!("signal {signal}")),
@@ -2111,39 +2347,6 @@ pub struct CardShape {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn an_items_look_changes_when_a_call_ends_or_a_reply_grows() {
-        let call = |state| Item {
-            id: 1,
-            rev: 0,
-            born: 0,
-            entry: Entry::Tool {
-                id: "t".into(),
-                parent: None,
-                tool: "Bash".into(),
-                label: "ls".into(),
-                detail: Text::default(),
-                state,
-                task: None,
-                diff: None,
-                gist: None,
-                output: None,
-                since: None,
-                ended: None,
-            },
-        };
-        assert_ne!(call(Call::Running).look(), call(Call::Done).look());
-        let reply = |text: &str, streaming| Item {
-            id: 2,
-            rev: 0,
-            born: 0,
-            entry: Entry::Assistant { text: Text::new(text), streaming },
-        };
-        assert_ne!(reply("a", true).look(), reply("ab", true).look());
-        assert_ne!(reply("ab", true).look(), reply("ab", false).look());
-        assert_eq!(reply("ab", false).look(), reply("ab", false).look());
-    }
-
     /// `c` a call, `s` a sub-agent's call (its `Agent` call the last `c`), `o` a resumed sub-agent's
     /// (its `Agent` call far back), `x` a failed call, `r` a running one, `t` text.
     fn run(of: &str) -> Vec<Item> {
@@ -2953,6 +3156,63 @@ mod tests {
         transcript.send("secret words", 0);
         let summary = serde_json::to_string(&transcript.summary()).unwrap();
         assert!(!summary.contains("secret"), "{summary}");
+    }
+
+    #[test]
+    fn a_files_work_is_its_newest_calls() {
+        let mut t = Transcript { watched: true, ..Transcript::default() };
+        let start = |id: &str, parent: Option<&str>, tool: &str, diff| Event::ToolStart {
+            id: id.into(),
+            parent: parent.map(str::to_string),
+            tool: tool.into(),
+            station: crate::activity::Station::Files,
+            label: "a.rs".into(),
+            detail: Text::default(),
+            diff,
+            gist: None,
+        };
+        let input = serde_json::json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b\nc"});
+        let edit = || crate::diff::claude("Edit", &input);
+        let any = |_: Option<&str>| true;
+        assert_eq!(t.work("a.rs", 0, any), None);
+        t.fold(start("r", None, "Read", None), 1);
+        assert_eq!((t.work("a.rs", 9, any), t.work("b.rs", 9, any)), (Some(Work::Read { now: true }), None));
+        t.fold(start("s", Some("sub"), "Edit", edit()), 2);
+        let edited = Some(Work::Edit { added: 2, removed: 1 });
+        assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), edited);
+        // The agent's own is still its read.
+        assert_eq!(t.work("a.rs", 9, |by| by.is_none()), Some(Work::Read { now: true }));
+        // An edit that failed changed nothing.
+        t.fold(Event::ToolEnd { id: "s".into(), failed: true, output: None }, 3);
+        assert_eq!(t.work("a.rs", 9, any), Some(Work::Read { now: true }));
+        assert_eq!(t.work("a.rs", 9, |by| by == Some("sub")), None);
+        // A patch of several files: the first's lines alone, the file it is labelled by.
+        let mut patch = edit().unwrap();
+        patch.files.push(crate::diff::File { removed: 90, ..patch.files[0].clone() });
+        t.fold(start("p", None, "Edit", Some(patch)), 4);
+        assert_eq!(t.work("a.rs", 9, any), edited);
+    }
+
+    #[test]
+    fn a_read_plays_until_just_after_it_ends() {
+        let mut t = Transcript { live: true, ..Transcript::default() };
+        t.fold(
+            Event::ToolStart {
+                id: "r".into(),
+                parent: None,
+                tool: "Read".into(),
+                station: crate::activity::Station::Files,
+                label: "a.rs".into(),
+                detail: Text::default(),
+                diff: None,
+                gist: None,
+            },
+            1_000,
+        );
+        t.fold(Event::ToolEnd { id: "r".into(), failed: false, output: None }, 2_000);
+        let at = |now| t.work("a.rs", now, |_| true);
+        assert_eq!(at(2_000 + crate::activity::HOLD_MS - 1), Some(Work::Read { now: true }));
+        assert_eq!(at(2_000 + crate::activity::HOLD_MS), Some(Work::Read { now: false }));
     }
 
     /// An edit's card stays with its call; the state has its counts, never a line or its path.

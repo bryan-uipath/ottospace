@@ -16,6 +16,7 @@ use gpui::{
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
+use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
@@ -37,10 +38,27 @@ mod task_box;
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
+        .replace("{{TOOL_ICONS}}", &tool_icons())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
         .replace("{{NONCE}}", nonce)
+}
+
+/// The app's tool icons (`assets/icons/tool-*.svg`) as the page's symbols, each by the page's name for it.
+pub(crate) fn tool_icons() -> String {
+    let named = |tool: &'static str| match tool {
+        "agents" => "agent",
+        "skills" => "skill",
+        tool => tool,
+    };
+    let symbol = |tool| {
+        let svg = gpui::AssetSource::load(&crate::Assets, &crate::dial::tool_icon(tool)).ok()??;
+        let svg = std::str::from_utf8(&svg).ok()?.replace("#000", "currentColor");
+        let drawn = svg.split_once('>')?.1.trim_end().strip_suffix("</svg>")?;
+        Some(format!(r#"<symbol id="i-{}" viewBox="0 0 16 16">{drawn}</symbol>"#, named(tool)))
+    };
+    crate::dial::tools().filter_map(symbol).collect()
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
@@ -138,6 +156,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The new-task box's snapshots whose pictures the page has, by their id (`snapshot_crop`).
+    snapshots: std::collections::HashSet<String>,
     /// The looks whose pictures the page has, by their entry's id.
     looks: std::collections::HashSet<u64>,
     /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
@@ -375,9 +395,11 @@ fn row_id(row: &Row) -> u64 {
 
 impl Workspace {
     /// The images of `subject`'s message `id` (or its look's picture), if it has some.
-    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
-        let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
-        Some(item.entry.images().to_vec()).filter(|images| !images.is_empty())
+    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<chat_page::Picture>> {
+        let t = self.page_transcript(subject)?.0;
+        let item = t.items().find(|item| item.id == id)?;
+        Some(chat_page::pictures(item, chat_page::captured(&self.model, subject, t).as_ref()))
+            .filter(|images| !images.is_empty())
     }
 }
 
@@ -495,6 +517,25 @@ impl Workspace {
         page_notice("Chromium is not running".into(), [summary], why.to_string(), relaunch).into_any_element()
     }
 
+    /// Picture `n` of reply `id`, as its click (its sneak label `chat-picture:<key>:<id>:<n>`).
+    pub(crate) fn reply_picture(
+        &mut self,
+        subject: &Subject,
+        id: u64,
+        n: usize,
+        cmd: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
+        let mut all = Vec::new();
+        crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
+        let pictures = self.shown_pictures(&blocks);
+        if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
+            self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, cmd, window, cx);
+        }
+    }
+
     /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {
@@ -598,8 +639,8 @@ impl Workspace {
             && self.chat_page_foots(subject)
     }
 
-    /// The page is where `subject` is drawn, though it may still load: never the native drawer
-    /// meanwhile, nor as the drawer slides closed. Not once it stopped (`page_stop_body`).
+    /// The page is where `subject` is drawn, though it may still load, or the drawer
+    /// slide closed. Not once it stopped (`page_stop_body`).
     pub(crate) fn chat_page_draws(&self, subject: &Subject) -> bool {
         self.chat_page_foots(subject) && self.page_stop_at(None).is_none()
     }
@@ -609,7 +650,7 @@ impl Workspace {
         self.chat_page_placed(subject) && self.chat_page_shown()
     }
 
-    /// The page painted the conversation it holds, at its size: it shows in place of the native drawer.
+    /// The page painted the conversation it holds, at its size: it shows, its cover gone.
     pub(crate) fn chat_page_shown(&self) -> bool {
         self.page_shown(ChatHost::Talk)
     }
@@ -948,6 +989,7 @@ impl Workspace {
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: talk && self.model.talk_switch(subject),
             effort: self.model.effort_chip(subject).filter(|_| talk),
+            picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -965,6 +1007,18 @@ impl Workspace {
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
+    }
+
+    /// The chips of a task not started (`Model::start_picks`).
+    fn start_chips(&self, subject: &Subject) -> Vec<chat_page::StartChip> {
+        let picks = subject.task().map(|id| self.model.start_picks(id)).unwrap_or_default();
+        let chip = |(pick, label): (StartPick, String)| chat_page::StartChip {
+            id: pick.control(),
+            label,
+            title: pick.title(),
+            tip: pick.tip(),
+        };
+        picks.into_iter().map(chip).collect()
     }
 
     /// `field` as the page draws it; `keyed`: it may have the keyboard (the `talk` field has it).
@@ -1032,6 +1086,7 @@ impl Workspace {
             t.said,
             turn,
             verb,
+            (t.waiting().map(|(open, more)| (open.since, &open.label, more)), t.sleeping().map(|w| (w.at, &w.reason))),
             still,
             chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone()),
             read.count(),
@@ -1125,9 +1180,16 @@ impl Workspace {
                     Some((item.id, self.model.call_link(subject, item, repo.as_deref())?))
                 };
                 let links: Vec<_> = transcript.items().filter_map(row).collect();
+                let captured = chat_page::captured(&self.model, subject, transcript);
                 for row in &mut rows {
-                    // An agent's message, sent or received: its row is the message.
                     let id = row_id(row);
+                    // The task's first message: its captures under it too.
+                    if let Row::You { images, .. } = row
+                        && let Some((_, captures)) = captured.as_ref().filter(|(at, _)| *at == id)
+                    {
+                        images.extend(captures.iter().cloned());
+                    }
+                    // An agent's message, sent or received: its row is the message.
                     if let Some(at) = messages.iter().position(|message| message.id == id) {
                         *row = Row::Message(messages.swap_remove(at));
                     }
@@ -1294,7 +1356,7 @@ impl Workspace {
 
     /// A look's picture made small, once it is read.
     fn look_thumb(&self, look: &ottospace_core::transcript::LookPicture) -> Option<&gpui::Image> {
-        let path = crate::conversation::message_image(&crate::config::images_dir()?, &look.image);
+        let path = crate::conversation::message_image(&chat_page::Picture::Pasted(look.image.clone()))?;
         match self.drawer.page_thumbs.get(&path)? {
             crate::conversation::Thumb::Ready(read) => Some(read),
             _ => None,
@@ -1353,20 +1415,29 @@ impl Workspace {
                 // The words are in the blocks.
                 value.as_object_mut().map(|row| row.remove("text"));
             }
-            // Each image under its words, by its place: null until it is read (the page draws its number).
+            // Each image under its words, by its place: null until it is read (the page draws its number);
+            // a capture not read, false (nothing drawn: it may have no picture).
             Row::You { images, .. } if !images.is_empty() => {
-                let Some(dir) = crate::config::images_dir() else { return value };
                 let pics: Vec<Value> = images
                     .iter()
                     .map(|image| {
-                        let path = crate::conversation::message_image(&dir, image);
+                        let unread =
+                            if matches!(image, chat_page::Picture::Pasted(_)) { Value::Null } else { json!(false) };
+                        let Some(path) = crate::conversation::message_image(image) else { return unread };
+                        // A capture once its click can show it: its big picture is read apart.
+                        let big = matches!(self.drawer.thumbs.get(&path), Some(crate::conversation::Thumb::Ready(_)));
+                        if !big && !unread.is_null() {
+                            return unread;
+                        }
                         let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
-                            return Value::Null;
+                            return unread;
                         };
                         pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
                     })
                     .collect();
-                value["pics"] = json!(pics);
+                if pics.iter().any(|pic| *pic != json!(false)) {
+                    value["pics"] = json!(pics);
+                }
             }
             // Whether each look's picture is read: the row is drawn again as it comes (`new_looks`).
             Row::Uses { looks, .. } => {
@@ -1379,6 +1450,10 @@ impl Workspace {
                 let word = divider(notice).map(|(word, _)| word);
                 value["text"] = json!(word.map_or_else(|| notice_text(notice), str::to_string));
                 value["divider"] = json!(word.is_some());
+                // A move to another machine stands out: whose words follow changes there.
+                if let ottospace_core::transcript::Notice::Move { stage, .. } = notice {
+                    value["move"] = json!(stage);
+                }
             }
             _ => {}
         }
@@ -1449,7 +1524,7 @@ impl Workspace {
 
     /// Over `subject`'s page until it painted the conversation at its size: the ground, then
     /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
-    /// stretched frame, nor the native drawer flashing before the page.
+    /// stretched frame.
     pub(crate) fn chat_cover(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let shown = self.chat_page_shown();
         let (loading, begins) = self.drawer.page.borrow_mut().cover(&crate::talk::key(subject), shown);
@@ -1801,7 +1876,7 @@ impl Workspace {
         if sent.echo == Some(serial) {
             sent.drew = Some(std::time::Instant::now());
         }
-        // Under the native drawer still: its paint may have come before this, and an idle
+        // Under its cover still: its paint may have come before this, and an idle
         // page paints no other. One more, so it shows.
         let covered = serial >= sent.began && sent.painted < sent.began;
         drop(sent);
@@ -1884,6 +1959,11 @@ impl Workspace {
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
+            Ask::StartPick(pick) => {
+                if let Some(id) = task {
+                    self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
+                }
+            }
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -1892,6 +1972,7 @@ impl Workspace {
             Ask::Offer("offer-resume-cancel") => {
                 drop(self.dispatch(Action::TalkResume { on: false }, Origin::User, window, cx))
             }
+            Ask::Offer("offer-wake") => drop(self.dispatch(Action::TalkWake, Origin::User, window, cx)),
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
@@ -1904,13 +1985,7 @@ impl Workspace {
                 if let Some(images) = self.message_images_of(subject, id) {
                     return self.open_message_image(&images, n, window, cx);
                 }
-                let Some(blocks) = self.drawer.looks.get(subject).and_then(|look| look.blocks(id)) else { return };
-                let mut all = Vec::new();
-                crate::conversation::images(&blocks, &mut |path| all.push(path.to_string()));
-                let pictures = self.shown_pictures(&blocks);
-                if let Some(path) = all.get(n).filter(|path| pictures.contains(path)).cloned() {
-                    self.open_picture(&Links::Chat(subject.clone()), &path, &pictures, cmd, window, cx);
-                }
+                self.reply_picture(subject, id, n, cmd, window, cx);
             }
             Ask::DiffPath { id, file, cmd } => {
                 let repo = self.repo_of(subject);
@@ -1947,7 +2022,7 @@ impl Workspace {
                         crate::conversation::codes(&blocks, &mut |code| all.push(code.to_string()));
                         all.into_iter().nth(n)
                     }
-                    // As drawn; the input cleaned as the native Copy's (`tool_part`).
+                    // As drawn; the input cleaned.
                     (CopyOf::Input | CopyOf::Output, _) => self.sent_at(host).and_then(|sent| {
                         let call = chat_page::shown_call(sent.view.as_ref()?, id)?;
                         match of {
@@ -2035,7 +2110,7 @@ impl Workspace {
                 drop(self.dispatch(Action::TalkMention { act }, Origin::User, window, cx));
             }
             // The new-task box's (`task_box`): a conversation's view has none.
-            Ask::Open | Ask::More(_) | Ask::Worktree | Ask::Tool(_) | Ask::Chip(_) => {}
+            Ask::Open | Ask::More(_) | Ask::Over(_) | Ask::Sheet | Ask::Tag(_) | Ask::Switch | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {
                     self.dispatch(Action::PrOpen { path, browser }, Origin::User, window, cx);
@@ -2092,7 +2167,11 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
-            "working": view.working.is_some(),
+            "working": view.working.as_ref().is_some_and(|working| !working.waits && working.wakes.is_none()),
+            // Its turn over, a background task runs; never the task's words.
+            "waiting": view.working.as_ref().is_some_and(|working| working.waits),
+            // It sleeps until its own wake; never why.
+            "asleep": view.working.as_ref().is_some_and(|working| working.wakes.is_some()),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.

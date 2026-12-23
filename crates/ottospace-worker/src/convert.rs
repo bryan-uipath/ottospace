@@ -23,6 +23,11 @@ pub(crate) enum Carried {
         code: Option<i32>,
         signal: Option<i32>,
     },
+    /// Not an event of the job's: said to a main that asked, never replayed.
+    Limits {
+        windows: Vec<msg::Window>,
+        whole: bool,
+    },
     /// Not carried yet (side questions, the account's `Limit`), or for the local log alone (`Race`).
     Dropped,
 }
@@ -81,11 +86,18 @@ pub(crate) fn carry(event: Event) -> Carried {
                 ottospace_core::transcript::Outcome::Failed { kind } => format!("failed:{kind}"),
             },
         },
+        Event::Windows { windows, whole } => {
+            let window =
+                |w: ottospace_core::limits::Window| msg::Window { mins: w.mins, used: w.used, resets: w.resets };
+            return Carried::Limits { windows: windows.into_iter().map(window).collect(), whole };
+        }
         Event::SideStarted { .. }
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }
         | Event::Limit { .. }
-        | Event::Windows { .. }
+        // The link has no such event: a worker's sleeping agent waits for its user, as before.
+        | Event::Wakes { .. }
+        | Event::WakeOver { .. }
         | Event::Race(_) => {
             return Carried::Dropped;
         }

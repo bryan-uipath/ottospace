@@ -4,8 +4,8 @@ Status: decided by the owner 2026-12-06; shipped behind the flag `web_conversati
 Mockup: `ottospace-conversation.html` (the conversation design pass), sections 1 to 5.
 
 The conversation drawer is drawn by Chromium (the web build's CEF, `web.rs`), from a page bundled
-in the app. The terminal, the explorer and the editor stay native. The lite build (no Chromium)
-keeps the native drawer; it is removed later, not by this work.
+in the app. The terminal, the explorer and the editor stay native. The lite build and its
+native transcript are gone (#1062).
 
 Why: the mockup's look (phosphor glows, the shimmer, scanlines, raised cards, the composer's glow
 ring and its glowing block caret) is CSS. Native GPUI drew none of it, and each would be a renderer
@@ -76,11 +76,11 @@ of its own.
 - Links open only through the native link rules (`open_link`): the page names a link by index.
 - Only the user's input reaches the page; a socket client's events do not.
 
-## The lite build
+## Without Chromium
 
-No Chromium: `chat_page_on()` is false, the native drawer draws as today. Without Chromium
-(lite, or the web build with Chromium not started) nothing changes
-(`web_conversation_without_chromium_keeps_the_native_drawer`).
+There is no native transcript (#1062). Where Chromium did not start, the transcript's place says why,
+with Relaunch where it may help; the header, cards and composer are drawn natively, as for a page
+that stopped.
 
 ## Decided (Bryan, 2026-12-06)
 

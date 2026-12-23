@@ -11,6 +11,8 @@ const BREATH: f32 = 2.8;
 const FALL: f32 = 1.5;
 const WAVE: f32 = 1.8;
 const THINK: f32 = 1.4;
+/// Shorter than a read's file is held: each row lights once.
+const READ: f32 = 1.3;
 const TALK: f32 = 2.4;
 /// A ping, then a rest: needs-you may wait hours.
 const RADAR: f32 = 4.5;
@@ -77,7 +79,7 @@ impl Marks<'_> {
 
     /// Busy, no call or mood to show: a ring round its icon (`side` wide) breathes.
     pub(super) fn busy(&mut self, at: Point<Pixels>, side: f32, colour: Hsla) {
-        let mark = self.mark("busy", at, rounded(side + 7., side + 7., side / 4. + 3.), BREATH);
+        let mark = self.mark("busy", at, ring(side / 2. + 3.5, 0., TAU), BREATH);
         (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 1.5)), 0.35);
         self.plays(vec![
             Track(Of::Opacity, vec![(0., 0.1), (0.5, 0.6), (1., 0.1)]),
@@ -165,6 +167,18 @@ impl Marks<'_> {
         }
     }
 
+    /// It reads its file: each row of code on its roof (`rows`, their tops in the window) lights in
+    /// turn. Still, the picture's own rows say it. `who` tells its sub-agents' apart.
+    pub(super) fn reads(&mut self, who: &str, rows: &[[Point<Pixels>; 4]], colour: Hsla) {
+        for (k, face) in rows.iter().enumerate().take(if self.calm { 0 } else { rows.len() }) {
+            let points = face.iter().map(|p| [(p.x - face[0].x).into(), (p.y - face[0].y).into()]).collect();
+            let mark = self.mark(&format!("row{k}{who}"), face[0], points, READ);
+            (mark.closed, mark.fill, mark.opacity) = (true, Some(rgba(colour)), 0.);
+            let turn = k as f32 / rows.len() as f32;
+            self.plays(vec![Track(Of::Opacity, late(&[(0., 0.), (0.08, 0.95), (0.3, 0.), (1., 0.)], turn))]);
+        }
+    }
+
     /// A message just sent to it: a ring draws in to its icon, once. `at` names the message.
     pub(super) fn sent(&mut self, middle: Point<Pixels>, side: f32, colour: Hsla, at: u64) {
         if self.calm {
@@ -249,6 +263,7 @@ mod tests {
         marks.thinks(at, colour);
         marks.talks(at, colour);
         marks.radar(at, round(12.), colour);
+        marks.reads("", &[[at; 4]; 6], colour);
         for mark in &out {
             for Track(of, keys) in &mark.tracks {
                 assert!(*of != Of::Opacity || keys.iter().any(|key| key.1 >= 0.5), "{} never seen", mark.key);
@@ -278,6 +293,7 @@ mod tests {
         let (at, colour) = (point(px(50.), px(50.)), Hsla::from(rgb(theme::TEXT)));
         let mut marks = Marks { out: &mut out, key: "a".into(), calm: true, origin: Point::default() };
         marks.sent(at, ICON, colour, 1);
+        marks.reads("", &[[at; 4]; 6], colour);
         assert!(marks.out.is_empty(), "only a motion: nothing to hold still");
         marks.busy(at, ICON, colour);
         marks.beam(at, at + point(px(0.), px(90.)), colour);

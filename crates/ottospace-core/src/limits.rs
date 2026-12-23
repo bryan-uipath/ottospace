@@ -7,6 +7,7 @@ use crate::features::Feature;
 use crate::model::Model;
 use crate::talk::Subject;
 use crate::transcript::View;
+use crate::workers::{Link, Worker};
 
 /// A shown conversation's limits are read this often.
 pub const EVERY_MS: u64 = 2 * 60_000;
@@ -14,6 +15,8 @@ pub const EVERY_MS: u64 = 2 * 60_000;
 pub const AGAIN_MS: u64 = 15_000;
 /// A reading older than this is drawn dimmed.
 pub const STALE_MS: u64 = 10 * 60_000;
+/// The most windows kept of an account: a worker may name any.
+pub const MAX_WINDOWS: usize = 4;
 /// Only ottospace's own clock asks an agent for its limits.
 pub const CLOCKS: &str = "only ottospace reads an agent's limits";
 
@@ -58,9 +61,24 @@ impl Limits {
             self.untold |= whole;
             return;
         }
-        self.windows.retain(|(w, _)| !whole && windows.iter().all(|new| new.mins != w.mins));
-        self.windows.extend(windows.into_iter().map(|w| (w, now)));
+        self.windows.retain(|_| !whole);
+        for window in windows {
+            self.windows.retain(|(w, _)| w.mins != window.mins);
+            self.windows.push((window, now));
+            // The oldest reading goes, as each comes: a long list costs no more than its length.
+            if self.windows.len() > MAX_WINDOWS
+                && let Some(oldest) = (0..self.windows.len()).min_by_key(|n| self.windows[*n].1)
+            {
+                self.windows.remove(oldest);
+            }
+        }
         self.windows.sort_by_key(|(w, _)| w.mins);
+    }
+
+    /// Its worker's link is new: asked again, even one that could not say, as the worker says a turn's
+    /// readings only once asked on this link.
+    pub fn relinked(&mut self) {
+        (self.asked, self.untold) = (None, false);
     }
 
     fn wanted(&self, now: u64, every: u64) -> bool {
@@ -126,6 +144,10 @@ fn name(mins: u64) -> String {
 pub struct Shown {
     /// `Claude Code`, `Codex`.
     pub runner: &'static str,
+    /// The worker its agent runs on, by name.
+    pub machine: Option<String>,
+    /// That worker is too old to say.
+    pub older: bool,
     pub bars: Vec<Bar>,
     /// When its oldest window was read.
     pub at: Option<u64>,
@@ -140,8 +162,8 @@ impl Shown {
 }
 
 impl Model {
-    /// The conversation the bar's limits are of: the focused pane's, else the one shown open. Its
-    /// agent runs here, drawn natively: one in a terminal or on a worker says none (yet).
+    /// The conversation the bar's limits are of: the focused pane's, else the one shown open. It is
+    /// drawn natively: one in a terminal says none (yet).
     fn limits_subject(&self) -> Option<&Subject> {
         let focused = self.status_pane().and_then(|pane| match &pane.kind {
             crate::model::Kind::Conversation { subject } => Some(subject),
@@ -152,8 +174,14 @@ impl Model {
         let open = || self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task).filter(|s| front(s));
         let subject = focused.or_else(open)?;
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
-        let here = live && self.talk_view(subject) == View::Native && !self.on_worker(subject);
-        (self.features.on(Feature::UsageLimits) && here).then_some(subject)
+        let native = live && self.talk_view(subject) == View::Native;
+        (self.features.on(Feature::UsageLimits) && native).then_some(subject)
+    }
+
+    /// The worker `subject`'s agent runs on.
+    fn limits_worker(&self, subject: &Subject) -> Option<&Worker> {
+        let machine = self.tasks.get(subject.task().filter(|_| self.on_worker(subject))?)?.machine?;
+        self.workers.iter().find(|w| w.id == machine)
     }
 
     /// The limits the status bar shows at `now`. Before the first reading: both windows, empty.
@@ -166,13 +194,23 @@ impl Model {
         };
         let at = limits.windows.iter().map(|(_, at)| *at).min();
         let stale = at.is_some_and(|at| now.saturating_sub(at) >= STALE_MS);
-        Some(Shown { runner: self.runner_of(subject)?.spec().display, bars, at, stale })
+        let worker = self.limits_worker(subject);
+        let machine = worker.map(|w| w.name.clone());
+        let older = worker.is_some_and(|w| w.link == Link::Up && !w.limits);
+        Some(Shown { runner: self.runner_of(subject)?.spec().display, machine, older, bars, at, stale })
+    }
+
+    /// The shown conversation, if its agent can be asked: a worker's with its link up, not too old.
+    fn limits_asked_of(&self) -> Option<&Subject> {
+        let asked =
+            |s: &&Subject| !self.on_worker(s) || self.limits_worker(s).is_some_and(|w| w.link == Link::Up && w.limits);
+        self.limits_subject().filter(asked)
     }
 
     /// Whether the shown conversation's limits are due a read (`Action::LimitsAsk`): at once when
     /// it comes on show, then every `EVERY_MS`.
     pub fn limits_wanted(&self, now: u64) -> bool {
-        let subject = self.limits_subject();
+        let subject = self.limits_asked_of();
         let limits = subject.and_then(|s| self.chat(s)).map(|chat| &chat.transcript.limits);
         let changed = subject != self.limits_seen.as_ref();
         self.features.on(Feature::UsageLimits) && (changed || limits.is_some_and(|limits| limits.wanted(now, EVERY_MS)))
@@ -180,7 +218,7 @@ impl Model {
 
     /// Marks the read asked for; whose it is, if one is due.
     pub(crate) fn limits_ask(&mut self, now: u64) -> Option<Subject> {
-        let subject = self.limits_subject().cloned();
+        let subject = self.limits_asked_of().cloned();
         let every = if subject == self.limits_seen { EVERY_MS } else { AGAIN_MS };
         self.limits_seen = subject.clone();
         let limits = &mut self.chat_mut(subject.as_ref()?)?.transcript.limits;
@@ -239,13 +277,26 @@ mod tests {
         assert!(!limits.wanted(NOW + EVERY_MS, EVERY_MS) && limits.windows.len() == 2, "what a turn said is kept");
         limits.read(vec![window(10_080, 72., 900)], true, NOW + 3);
         assert_eq!(said(&limits), [(10_080, 72, 3)], "a window its plan has no more");
+        limits.read((1..100).map(|mins| window(mins, 1., 0)).collect(), false, NOW + 4);
+        limits.read(vec![window(5, 1., 0), window(5, 2., 0)], false, NOW + 5);
+        assert_eq!(said(&limits), [(5, 2, 5), (97, 1, 4), (98, 1, 4), (99, 1, 4)], "a few, each once");
+        limits.read(vec![window(5, 3., 0)], false, NOW + 6);
+        limits.read(vec![window(200, 1., 0)], false, NOW + 7);
+        assert!(said(&limits).contains(&(5, 3, 6)), "the oldest reading goes, not the shortest window");
     }
 
     #[test]
     fn the_fuller_window_is_the_one_a_narrow_bar_keeps() {
         let shown = |a: Option<u8>, b: Option<u8>| {
             let bar = |mins, used| Bar { used, ..Bar::empty(mins) };
-            let shown = Shown { runner: "Codex", bars: vec![bar(300, a), bar(10_080, b)], at: None, stale: false };
+            let shown = Shown {
+                runner: "Codex",
+                machine: None,
+                older: false,
+                bars: vec![bar(300, a), bar(10_080, b)],
+                at: None,
+                stale: false,
+            };
             shown.fuller().map(|bar| bar.name.clone()).unwrap()
         };
         assert_eq!([shown(Some(38), Some(71)), shown(Some(90), Some(71)), shown(None, None)], ["wk", "5h", "5h"]);
