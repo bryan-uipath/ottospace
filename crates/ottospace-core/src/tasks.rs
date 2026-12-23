@@ -595,6 +595,10 @@ pub struct Task {
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bug_saved: bool,
+    /// Not started, and its start makes a new worktree first: the user's choice at its composer
+    /// (`Model::start_pick`). One filed for a time keeps it there (`Later::worktree`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fresh: Option<crate::later::Fresh>,
     /// A job the dispatcher ran with a tool (`DispatcherJob`): done, its own group while done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dispatched: bool,
@@ -845,6 +849,30 @@ impl Task {
     /// Hidden from the inbox until this time (milliseconds since 1970): its Later comes back then.
     pub fn snoozed_until(&self) -> Option<u64> {
         self.later.as_ref().filter(|later| later.then == Then::Back).and_then(Later::at)
+    }
+
+    /// The new worktree it starts in, if one was chosen: its time's, else its own.
+    pub(crate) fn new_worktree(&self) -> Option<&crate::later::Fresh> {
+        match &self.later {
+            Some(later) if later.then == crate::later::Then::Start => later.worktree.as_ref(),
+            _ => self.fresh.as_ref(),
+        }
+    }
+
+    pub(crate) fn set_new_worktree(&mut self, fresh: Option<crate::later::Fresh>) {
+        match &mut self.later {
+            Some(later) if later.then == crate::later::Then::Start => (later.worktree, self.fresh) = (fresh, None),
+            _ => self.fresh = fresh,
+        }
+    }
+
+    /// `later` in place of its time, which it returns. A new worktree chosen stays chosen: snoozed,
+    /// a timed task's moves onto the task; Undo gives it back to its time.
+    fn put_later(&mut self, later: Option<Later>) -> Option<Later> {
+        let fresh = self.new_worktree().cloned();
+        let before = std::mem::replace(&mut self.later, later);
+        self.set_new_worktree(fresh);
+        before
     }
 
     /// Its snooze ends. A time to start is no snooze: it stays.
@@ -1182,6 +1210,7 @@ impl Tasks {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
@@ -1526,7 +1555,7 @@ impl Tasks {
     /// one before it. A time to start is replaced: snoozed, it starts nothing (Undo puts it back).
     pub fn snooze(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() != Some(until)) {
-            self.undo = Some(Undo::Snooze { id, before: task.later.replace(Later::back_at(until)) });
+            self.undo = Some(Undo::Snooze { id, before: task.put_later(Some(Later::back_at(until))) });
         }
     }
 
@@ -1534,7 +1563,7 @@ impl Tasks {
     /// to start (`Model::remote_snooze_check` refuses it).
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
-            task.later = Some(Later::back_at(until));
+            task.put_later(Some(Later::back_at(until)));
         }
     }
 
@@ -1572,7 +1601,9 @@ impl Tasks {
         let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = undo;
         let task = self.get_mut(id)?;
         match undo {
-            Undo::Snooze { before, .. } => task.later = before,
+            Undo::Snooze { before, .. } => {
+                task.put_later(before);
+            }
             Undo::Hold { before, .. } => task.state = before,
             Undo::Dismiss { .. } => task.dismissed = false,
         }
@@ -1893,6 +1924,7 @@ mod tests {
             routine_draft: false,
             agent_draft: None,
             bug_saved: false,
+            fresh: None,
             dispatched: false,
             verdict: None,
             report: None,

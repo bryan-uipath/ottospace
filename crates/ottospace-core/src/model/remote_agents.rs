@@ -97,6 +97,8 @@ impl Model {
             Pulse::NeedsYou => {
                 (Presence::Waiting, Some(if asking { WaitsFor::Question } else { WaitsFor::Permission }))
             }
+            // A background task it started runs: it goes on when that ends.
+            Pulse::Idle if t.waiting().is_some() => (Presence::Working, None),
             Pulse::Idle => (Presence::Waiting, Some(WaitsFor::Turn)),
             // A turn that failed: its process runs on, the next turn the user's.
             Pulse::Error if t.live => (Presence::Waiting, Some(WaitsFor::Turn)),

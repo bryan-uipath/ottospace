@@ -132,7 +132,7 @@ impl Model {
             let tail = tail(&member.name);
             let branch = self.free_pair(&repo, &root, seed, &[], &tail);
             let making = Making { from: Some(from), tail, ..Making::new(task, repo, root, branch, seed) };
-            self.ask_worktree(making, effects);
+            self.make_worktree(making, effects);
         }
         self.views.retain(|(of, _)| *of != Subject::Task(id));
         self.views.push((Subject::Task(id), View::Native));

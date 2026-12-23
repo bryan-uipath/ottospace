@@ -131,7 +131,7 @@ impl Model {
         };
         let base = crate::repos::branch_for(&title, |base| taken(&format!("{base}-{tag}")));
         let branch = format!("{base}-{tag}");
-        self.ask_worktree(Making { bug: true, ..Making::new(id, repo, root, branch, 0) }, effects);
+        self.make_worktree(Making { bug: true, ..Making::new(id, repo, root, branch, 0) }, effects);
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.
