@@ -100,13 +100,16 @@ Three readings of green, red and grey:
 - **Kind**: feature, fix, other. Free: the city reads it already.
 - **Checks**: passed, failed, not run. Needs GitHub.
 
-Recommended: Lines, behind the city.
+Picked by the owner (2026-12-23): behind the city, as hazy synthwave mountains, the org's or repository's icon as the
+sun on the horizon ([mockup](commits/mountains.html)). A peak a commit, as tall as the lines it changed; the far ridge
+is the months before. In the city's picture, so buildings hide it and nothing moves at rest. Open: which reading of the
+colours, and where the icon comes from (a file in the repository, else GitHub's avatar, read once and kept).
 
 ## Order
 
 1. An index (#1467, done).
 2. Controls as icons; the tour as an offer; follow's faults (#1472, done).
 3. Agents' motion on Core Animation (#1480).
-4. Layers, the commit bars among them.
+4. Layers, the commit mountains among them.
 5. Every worktree's agents on the repository's checkout, then pull requests.
 6. Rain, once one is picked.
