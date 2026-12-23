@@ -204,7 +204,8 @@ mod tests {
         for (place, calls) in [("/code/app/src", true), ("/code/other", false)] {
             let mut m = boxed("@bob @alice fix ~/x/");
             m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: place.into(), repo: None });
-            assert_eq!(m.box_called().is_ok(), calls, "{place}");
+            m.update(Action::ComposeSubmit { open: false });
+            assert_eq!(!m.tasks.list.is_empty(), calls, "{place}: {:?}", m.compose_note());
         }
     }
 
@@ -214,8 +215,11 @@ mod tests {
         enter(&mut m);
         // In that task's workspace, with no repository named.
         m.update(Action::OpenCompose { text: "@bob @alice fix more".into() });
-        assert!(m.box_called().is_ok(), "{:?}", m.box_called());
+        let names = Some(m.known.names.clone());
+        let line = "@bob @alice fix more".to_string();
+        system(&mut m, Action::SetKnown { line, typing: None, names, paths: Vec::new(), entries: Vec::new() });
         m.update(Action::ComposeSubmit { open: false });
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (2, None));
         assert_eq!(m.tasks.list.last().and_then(|task| task.dir()).map(String::as_str), Some("/code/app"));
     }
 
@@ -228,6 +232,7 @@ mod tests {
         assert_ne!(runs, crate::later::Runs::of(m.tasks.get(1).unwrap()));
         let agent = crate::model::start_picks::StartPick::Agent;
         let at = m.start_rows(1, agent).iter().position(|row| row.name == "carol").unwrap();
+        m.by_user = true;
         m.start_pick(1, agent, at, &mut Vec::new());
         let task = m.tasks.get(1).unwrap();
         assert_eq!((task.agent.as_deref(), task.line.as_deref()), (Some("carol"), Some("@bob @alice >app fix it")));
