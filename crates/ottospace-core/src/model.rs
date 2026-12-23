@@ -9417,6 +9417,8 @@ impl Model {
             inspector.filtering = false;
         }
         self.settle_inspector_pane(&mut effects);
+        // Its pane going can bring another tab's slots on show: they pair in this step too (seed 1510).
+        self.settle_slots(&mut effects);
         let rows = self.list_rows();
         let followed = selected.and_then(|row| rows.iter().position(|r| *r == row));
         // Its row is gone, or the move was the user's: stay at the same place, on a row.
