@@ -20193,7 +20193,7 @@ mod tests {
         // Nothing wrong: nothing to dispatch.
         read(&mut m, "{}");
         assert_eq!((m.update(dispatch()), m.tasks.list.len()), (vec![], 0));
-        read(&mut m, r#"{"editor": {"vim": true}, "opacity": "high", "workers": "made-up-secret"}"#);
+        read(&mut m, r#"{"made_up": {"vim": true}, "opacity": "high", "workers": "made-up-secret"}"#);
         // An agent starts only by the user's hand.
         for origin in [Origin::Socket, Origin::System] {
             assert_eq!(m.refusal(&dispatch(), origin), Some(SETTINGS_USERS));
@@ -20210,7 +20210,7 @@ mod tests {
         });
         let (body, cwd) = told.expect("its agent starts");
         assert_eq!(cwd.as_deref(), Some("/o"));
-        for said in ["/o/settings.json", "editor: no such setting", "opacity: "] {
+        for said in ["/o/settings.json", "made_up: no such setting", "opacity: "] {
             assert!(body.contains(said), "{said}: {body}");
         }
         // A private value a problem quotes is not in the task.
