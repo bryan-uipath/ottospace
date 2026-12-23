@@ -37,7 +37,7 @@ pub(crate) const ACTIONS: usize = 3;
 
 /// One card as drawn.
 pub(crate) struct Card {
-    /// Its colours and glyph (`ui::notice_line`).
+    /// Its edge's and glyph's colour (`ui::notice_line`).
     pub(crate) level: notice::Level,
     pub(crate) glyph: &'static str,
     pub(crate) title: Option<SharedString>,
@@ -74,7 +74,7 @@ fn card(card: Card) -> Div {
     let mut actions = card.actions;
     actions.truncate(ACTIONS);
     // Occluded: a click on its body does not reach the pane under it.
-    ui::notice_line(card.level, card.glyph, words.child(line))
+    let drawn = ui::notice_line(card.level, card.glyph, words.child(line))
         .occlude()
         .w_full()
         // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
@@ -87,8 +87,9 @@ fn card(card: Card) -> Div {
             spread_radius: px(-4.),
         }])
         .children(actions)
-        .child(card.close)
-        .children(card.marks)
+        .child(card.close);
+    // Marked from outside its border: its panel is as tall as its mark, else the border is cut off.
+    div().relative().w_full().child(drawn).children(card.marks)
 }
 
 /// An invisible child that tells `over` whether the pointer is over its parent. Not `on_hover`:

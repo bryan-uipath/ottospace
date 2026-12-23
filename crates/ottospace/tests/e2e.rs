@@ -25550,6 +25550,8 @@ fn a_click_between_two_cards_reaches_the_pane_under_the_toast() {
     });
     // The second card over the first.
     let (first, second) = (rect(&two["toast"]["cards"][0]["rect"]), rect(&two["toast"]["cards"][1]["rect"]));
+    // With its border: over a live app its panel is made this tall, and would cut the border off.
+    assert_eq!(first[3], 34., "the whole card's height");
     let gap = [first[0] + first[2] / 2., (second[1] + second[3] + first[1]) / 2.];
     assert!(first[1] - (second[1] + second[3]) >= 4., "a gap between {second:?} and {first:?}");
     let pane = rect(&two["frames"]["2"]);
