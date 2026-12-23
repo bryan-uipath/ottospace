@@ -68,7 +68,8 @@ place of its own, so it is kept apart: `Tasks::members`, beside `Tasks::list`, i
 ## Worktrees
 
 - One a member, made before it starts (a session's folder is fixed at its start), from the task's checkout with
-  its uncommitted tracked work (`AddWorktree { from }`). Untracked files stay behind: members are told which.
+  its uncommitted tracked work as one commit over its HEAD (`AddWorktree { from }`; the checkout is only
+  read; one with conflicts is refused). Untracked files stay behind: members are told which.
 - Under 20 GB free the call runs, and members are told not to build.
 - Clean ones go before the mediator starts. Branches are kept at Done.
 

@@ -352,6 +352,7 @@ impl Model {
             root,
             fresh: true,
             restore: false,
+            from: None,
         });
         (making.asked, making.branch) = (path, branch);
         self.making.push(making);
@@ -424,7 +425,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
     }
 
     /// A new task's worktree is made at `path`: the task works there (and its workspace's

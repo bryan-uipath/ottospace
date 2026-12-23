@@ -144,7 +144,7 @@ impl Model {
             refused,
         };
         self.making.push(making);
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: true, restore: false, from: None });
     }
 
     /// A worktree asked for at `asked` is a bug report's: its repository need not be listed.
@@ -310,6 +310,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(m.bug_worktree(path) && !m.bug_worktree("/elsewhere"));
@@ -364,6 +365,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         assert!(effects.contains(&asked), "{effects:?}");
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })));
