@@ -15158,14 +15158,16 @@ fn a_native_conversation_streams_asks_and_switches_to_the_terminal_and_back() {
     assert_eq!((&card["tool"], &card["cut"]), (&json!("Bash"), &json!(false)), "{card}");
     // Copy on the code block, while it is in view: the code, to the clipboard (a test run's own).
     // In a short window (CI's) Copy is above the view: scrolled up to it, then back down.
-    let body = otto.call(json!({"cmd": "state"}))["drawer"]["body"].clone();
-    let over = [body[0].as_f64().unwrap() + 100., body[1].as_f64().unwrap() + 20.];
+    let body = rect(&otto.call(json!({"cmd": "state"}))["drawer"]["body"]);
+    // The middle: the page draws its header at the top of its place.
+    let over = at(body, 0.5, 0.4);
     let copy_in_view =
         |o: &Otto| o.controls().into_iter().find(|(id, _)| id.starts_with("chat-code-copy:1:")).map(|(_, f)| f);
     let wheel = |dy: f64| {
         let (x, y) = (over[0], over[1]);
         otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": dy, "precise": true, "as": "user"}))
     };
+    otto.wait_for("the page", |o| o.controls().iter().any(|(id, _)| id.starts_with("chat-row:1:")).then_some(()));
     let mut copy = copy_in_view(&otto);
     for _ in 0..20 {
         if copy.is_some() {
