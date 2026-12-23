@@ -1447,6 +1447,8 @@ says so.
   review under your GitHub account. `x` takes an answer back, Discard all of them, each with Undo. Nothing goes
   if the pull request has new commits (open its diff again: comments still on their lines go with it), if you have an
   unfinished review on GitHub, or if GitHub refuses any part: then all is kept here. Only you submit.
+  A push does not lose a draft: it is found again by its text, `outdated` where that is gone or there twice. One with
+  no place on the pull request now stays a draft, and the question says so.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else

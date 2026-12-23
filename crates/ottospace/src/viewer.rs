@@ -28,6 +28,7 @@ use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::pr_comments::Remote;
+use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
@@ -1820,7 +1821,7 @@ impl Workspace {
                 files.push(name);
             }
         }
-        let said = format!("{n} comment{} · {}", if n == 1 { "" } else { "s" }, files.join(" · "));
+        let said = format!("{} · {}", counted(n), files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
         let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
@@ -1837,6 +1838,15 @@ impl Workspace {
             .child(div().flex_1().min_w_0().text_color(rgb(theme::TEXT)).child(crate::cut_text(said)))
             .child(send)
             .child(discard)
+    }
+
+    /// The tray's Undo, beside what else it holds.
+    fn comments_back(&self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        self.model.space_discarded()?;
+        let undo = tray_button("Undo", false, &self.marks, crate::Mark::CommentTray(2));
+        Some(undo.on_click(
+            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx))),
+        ))
     }
 
     /// The tray's part for a pull request (`pr_post`): how many wait for it and Submit review, or
@@ -2132,10 +2142,25 @@ impl Workspace {
     /// Where the comments written here are, by what they quote.
     fn own_anchor(&self, pane: PaneId) -> Option<Action> {
         let texts = self.row_texts(pane, None)?;
+        let patch = match &self.viewers.get(&pane)?.body {
+            Body::Diff(patch, _) => Some(patch),
+            _ => None,
+        };
+        // A pull request's by its line numbers, at their commit; at another, by what it quotes.
+        let at = |c: &DiffComment| {
+            if !c.for_pr() {
+                return ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
+            }
+            let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
+            match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
+                Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+                None => ottospace_core::model::diff_comments::anchor_alone(&c.quote, &texts),
+            }
+        };
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
             .filter(|c| c.github.is_none())
             .map(|c| {
-                let rows = ottospace_core::model::diff_comments::anchor(&c.quote, &texts, c.rows);
+                let rows = at(c);
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
                 let on = rows.and_then(|rows| self.rows_on(pane, rows));
                 ottospace_core::model::diff_comments::Anchored { id: c.id, rows, lines, on }
@@ -2145,7 +2170,7 @@ impl Workspace {
                 was.is_some_and(|c| {
                     let spot = self.model.comment_spot(pane, to.on);
                     let moved = to.rows != Some(c.rows) || c.outdated || to.lines != c.lines;
-                    moved || (c.spot != spot && (spot.is_some() || c.spot.as_ref().is_some_and(|s| s.lines.is_some())))
+                    moved || (c.spot != spot && (!c.for_pr() || to.on.is_some()))
                 })
             })
             .collect();
@@ -2169,16 +2194,12 @@ impl Workspace {
         } else if let Some(review) = self.review_tray(cx) {
             let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(cx));
             let gap = agents.is_none().then(|| div().flex_1());
-            div().flex().flex_1().min_w_0().gap_2().children(agents).child(review).children(gap).into_any_element()
+            let row = div().flex().flex_1().min_w_0().gap_2().children(agents).child(review);
+            row.children(self.comments_back(cx)).children(gap).into_any_element()
         } else if !self.model.space_comments().is_empty() {
-            self.comment_tray(cx).into_any_element()
+            self.comment_tray(cx).children(self.comments_back(cx)).into_any_element()
         } else if let Some(gone) = self.model.space_discarded() {
-            let n = gone.count;
-            let said = format!("{n} comment{} closed", if n == 1 { "" } else { "s" });
-            let undo =
-                tray_button("Undo", false, &self.marks, crate::Mark::CommentTray(2)).on_click(cx.listener(
-                    |this, _, window, cx| drop(this.dispatch(Action::DiffCommentsUndo, this.input, window, cx)),
-                ));
+            let said = format!("{} closed", counted(gone.count));
             div()
                 .flex()
                 .flex_1()
@@ -2186,7 +2207,7 @@ impl Workspace {
                 .gap_2()
                 .text_color(rgb(theme::MUTED))
                 .child(said)
-                .child(undo)
+                .children(self.comments_back(cx))
                 .into_any_element()
         } else {
             return None;
@@ -2778,21 +2799,18 @@ struct Label {
 
 impl Label {
     fn of(c: &DiffComment) -> Self {
-        let state =
-            match c.to {
-                _ if c.outdated => "outdated",
-                Audience::Me => "",
-                Audience::Pr if c.for_pr() || c.answered() => {
-                    if c.spot.as_ref().is_some_and(|spot| spot.lines.is_none()) { "not on its lines" } else { "draft" }
-                }
-                Audience::Pr => match &c.github {
-                    Some(on) if on.pending => "not submitted",
-                    Some(on) if on.resolved => "resolved",
-                    _ => "",
-                },
-                Audience::Agent if c.waits() => "draft",
-                Audience::Agent => "sent",
-            };
+        let state = match c.to {
+            _ if c.outdated => "outdated",
+            Audience::Me => "",
+            Audience::Pr if c.for_pr() || c.answered() => "draft",
+            Audience::Pr => match &c.github {
+                Some(on) if on.pending => "not submitted",
+                Some(on) if on.resolved => "resolved",
+                _ => "",
+            },
+            Audience::Agent if c.waits() => "draft",
+            Audience::Agent => "sent",
+        };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
         Label { to, state: state.into() }

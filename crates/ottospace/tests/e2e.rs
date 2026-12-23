@@ -27183,7 +27183,8 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
     let [a, b] = of_line[..] else { panic!("{chips:?}") };
     assert!(a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0], "chips over each other: {chips:?}");
     // A commit not pushed: the lines are no longer those GitHub numbered.
-    store_commit(&app, "// more\n");
+    let was = std::fs::read_to_string(app.join("src/store.rs")).unwrap();
+    store_commit(&app, &format!("{was}// more\n"));
     otto.wait_for("no threads", |o| (threads(o) == json!([])).then_some(()));
 }
 
@@ -27239,14 +27240,14 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     });
     let sent: Vec<Value> = posted().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     let input = |n: usize| sent[n]["variables"]["input"].clone();
-    assert_eq!(sent.len(), 4, "looked, made, answered, submitted: {sent:?}");
+    assert_eq!(sent.len(), 5, "looked, made, answered, looked, submitted: {sent:?}");
     assert_eq!(input(1)["threads"][0]["body"], "SECRET");
     assert_eq!(input(1)["threads"][0]["path"], "src/store.rs");
     assert_eq!(
         (input(2)["pullRequestReviewThreadId"].clone(), input(2)["body"].clone()),
         (json!("A"), json!("answer"))
     );
-    assert_eq!(input(3)["event"], "COMMENT");
+    assert_eq!(input(4)["event"], "COMMENT");
     // Nothing is left to post.
     let drawn = look(&otto);
     let (_, view) = drawn["viewers"].as_object().unwrap().iter().next().unwrap();

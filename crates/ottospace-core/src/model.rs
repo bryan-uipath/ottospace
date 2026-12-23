@@ -14547,8 +14547,8 @@ impl Model {
                 tab.space = home;
             }
         }
+        let mut renamed = unbound.clone();
         for (from, to) in unbound {
-            Self::rename_comments(&mut self.diff_comments, &from, &to);
             Self::rename_space(&mut self.spaces, &from, to);
         }
         self.unlinked.retain(|(id, ..)| tasks.get(*id).is_some());
@@ -14566,7 +14566,7 @@ impl Model {
                 && self.tabs.iter().any(|tab| tab.space == Owner::Task { id })
             {
                 self.workbooks.bind(book, Some(id));
-                Self::rename_comments(&mut self.diff_comments, &home, &Owner::Task { id });
+                renamed.push((home.clone(), Owner::Task { id }));
                 Self::rename_space(&mut self.spaces, &home, Owner::Task { id });
             }
         }
@@ -14581,6 +14581,7 @@ impl Model {
         if self.talk.as_ref().is_some_and(|talk| !live(&talk.task)) {
             self.talk = None;
         }
+        renamed.iter().for_each(|(from, to)| self.rename_comments(from, to));
     }
 
     /// Adds a task, filed at the time of the last `Tick`, if there was one.
@@ -14728,7 +14729,7 @@ impl Model {
                     tab.space = to.clone();
                 }
                 self.workbooks.bind(book, Some(id));
-                Self::rename_comments(&mut self.diff_comments, &from, &to);
+                self.rename_comments(&from, &to);
                 Self::rename_space(&mut self.spaces, &from, to);
                 self.regroup();
             }
@@ -14752,10 +14753,12 @@ impl Model {
     }
 
     /// A workspace renamed in place (`rename_space`): its comments go with it.
-    fn rename_comments(comments: &mut [diff_comments::DiffComment], from: &Owner, to: &Owner) {
-        for comment in comments.iter_mut().filter(|c| c.space == *from) {
-            comment.space = to.clone();
-        }
+    fn rename_comments(&mut self, from: &Owner, to: &Owner) {
+        let going = self.posting.iter_mut().chain(self.review_left.iter_mut().map(|left| &mut left.submission));
+        let replies = self.pr_replies.iter_mut().chain(going.flat_map(|going| &mut going.replies));
+        let own = self.diff_comments.iter_mut().map(|c| &mut c.space).chain(replies.map(|reply| &mut reply.space));
+        own.filter(|space| *space == from).for_each(|space| *space = to.clone());
+        self.comments_discarded.iter_mut().for_each(|gone| gone.rename(from, to));
     }
 
     /// What is remembered of joined tasks is of spaces there are: again once the row is settled,
@@ -18210,7 +18213,7 @@ mod tests {
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
             Action::ReviewDiscard,
-            Action::ReviewPosted { outcome: pr_post::Outcome::Posted },
+            Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,

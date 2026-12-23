@@ -80,6 +80,14 @@ impl Model {
         })
     }
 
+    /// The comment written again or answered in the field.
+    pub(super) fn typed_on(&self) -> Option<u32> {
+        match &self.mark_input {
+            Some(MarkInput::Comment { comment, .. }) => *comment,
+            _ => None,
+        }
+    }
+
     /// The thread in focus in viewer `pane`.
     pub fn focused_thread(&self, pane: PaneId) -> Option<&DiffComment> {
         let (id, _) = self.viewers.get(&pane)?.thread?;

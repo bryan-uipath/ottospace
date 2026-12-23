@@ -23,7 +23,7 @@ pub struct Spot {
     pub of: Of,
     /// The file, from the repository's top.
     pub path: String,
-    /// None: its rows are not lines of the diff at the pull request's commit.
+    /// At `of.head`. None: its rows are no lines of the diff there.
     pub lines: Option<Lines>,
 }
 
@@ -38,12 +38,21 @@ pub struct Reply {
     pub words: String,
 }
 
+impl Reply {
+    /// One in no workspace yet.
+    pub fn new(of: Of, path: &str, thread: &str, words: &str) -> Self {
+        Self { space: Owner::Home, of, path: path.into(), thread: thread.into(), words: words.into() }
+    }
+}
+
 /// A new comment as it is posted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fresh {
     pub id: u32,
     pub path: String,
     pub lines: Lines,
+    /// The text of its last line: what GitHub must have there too.
+    pub text: String,
     pub words: String,
 }
 
@@ -54,6 +63,8 @@ pub struct Submission {
     pub of: Of,
     pub fresh: Vec<Fresh>,
     pub replies: Vec<Reply>,
+    /// The file of each that cannot be posted, and stays the user's.
+    pub stays: Vec<String>,
 }
 
 impl Submission {
@@ -61,7 +72,6 @@ impl Submission {
         self.fresh.len() + self.replies.len()
     }
 
-    /// `3 comments`.
     pub fn counted(&self) -> String {
         counted(self.count())
     }
@@ -84,14 +94,11 @@ pub struct Left {
 /// What came of posting a review.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    Posted,
-    /// The one left before had gone through after all: nothing else was posted.
-    Earlier,
+    /// On GitHub, and no more than it: of this one, or of the one left before, which had gone
+    /// through after all.
+    Posted(Submission),
     /// Nothing is known to show on GitHub. `left`: the review that may be there.
-    Failed {
-        why: String,
-        left: Option<String>,
-    },
+    Failed { why: String, left: Option<String> },
 }
 
 /// What the user wrote for one pull request, as the tray counts it.
@@ -107,7 +114,8 @@ impl Drafts<'_> {
     }
 }
 
-fn counted(n: usize) -> String {
+/// `3 comments`.
+pub fn counted(n: usize) -> String {
     format!("{n} comment{}", if n == 1 { "" } else { "s" })
 }
 
@@ -129,16 +137,21 @@ impl DiffComment {
 }
 
 impl Model {
+    /// `pr_post`, which needs the threads.
+    fn posts(&self) -> bool {
+        self.features.on(Feature::PrPost) && self.features.on(Feature::PrThreads)
+    }
+
     /// The pull request comments in viewer `pane` may go to: its threads were read there.
     fn viewer_posts(&self, pane: PaneId) -> Option<(Of, bool)> {
-        let of = self.viewer_pr(pane).filter(|_| self.features.on(Feature::PrPost))?;
+        let of = self.viewer_pr(pane).filter(|_| self.posts())?;
         self.pr_threads.iter().find(|(read, ..)| *read == of).map(|(of, _, mine)| (of.clone(), *mine))
     }
 
     /// Where a comment on `lines` of viewer `pane`'s diff would be posted.
     pub fn comment_spot(&self, pane: PaneId, lines: Option<Lines>) -> Option<Spot> {
         let (of, _) = self.viewer_posts(pane)?;
-        let path = self.file_path(pane)?.strip_prefix(of.root.trim_end_matches('/'))?.strip_prefix('/')?.to_string();
+        let path = of.within(&self.file_path(pane)?)?.to_string();
         Some(Spot { of, path, lines })
     }
 
@@ -175,11 +188,10 @@ impl Model {
         let Some(c) = self.diff_comments.iter().find(|c| c.id == id) else { return };
         let Some(on) = &c.github else { return };
         let (space, of, thread) = (c.space.clone(), on.of.clone(), on.thread.clone());
-        let path = c.path.strip_prefix(of.root.trim_end_matches('/')).unwrap_or(&c.path);
-        let path = path.trim_start_matches('/').to_string();
+        let path = of.within(&c.path).unwrap_or(&c.path).to_string();
         self.pr_replies.retain(|reply| reply.space != space || reply.thread != thread);
         if !words.is_empty() {
-            self.pr_replies.push(Reply { space, of, path, thread, words: words.into() });
+            self.pr_replies.push(Reply { space, ..Reply::new(of, &path, &thread, words) });
         }
         self.redraw_replies();
     }
@@ -206,13 +218,13 @@ impl Model {
 
     /// Thread `c` is the user's to write in now.
     pub fn writes(&self, c: &DiffComment) -> bool {
-        (c.github.is_none() || self.features.on(Feature::PrPost)) && !self.being_posted(c)
+        (c.github.is_none() || self.posts()) && !self.being_posted(c)
     }
 
     /// What the user wrote for a pull request in the workspace on show: the focused viewer's, else
     /// the first there is.
     pub fn review_drafts(&self) -> Option<Drafts<'_>> {
-        if !self.features.on(Feature::PrPost) {
+        if !self.posts() {
             return None;
         }
         let space = self.space();
@@ -230,8 +242,8 @@ impl Model {
         Some(Drafts { of, fresh, replies })
     }
 
-    /// Those as one review at the pull request's commit now. `Err`: why it cannot be posted; none:
-    /// there are none.
+    /// Those as one review at the pull request's commit now, less any that cannot go: they stay.
+    /// `Err`: none can, and why; none: there are none.
     pub fn submission(&self) -> Option<Result<Submission, String>> {
         let drafts = self.review_drafts()?;
         let mut of = drafts.of.clone();
@@ -239,20 +251,37 @@ impl Model {
         if let Some(head) = open.and_then(|pr| pr.head_ref_oid.clone()) {
             of.head = head;
         }
-        let fresh = drafts.fresh.iter().map(|c| {
+        let file = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+        let (mut stays, mut why) = (Vec::new(), None);
+        let mut fresh = Vec::new();
+        for c in drafts.fresh {
             let spot = c.spot.as_ref().filter(|spot| !c.outdated && spot.of.head == of.head);
-            let on = spot.and_then(|spot| Some((spot.path.clone(), spot.lines?)));
-            let (path, lines) = on.ok_or_else(|| {
-                let file = c.shown.rsplit('/').next().unwrap_or(&c.shown);
-                format!("A comment on {file} is not on the lines PR #{} has now: open its diff, or close it", of.number)
-            })?;
-            Ok(Fresh { id: c.id, path, lines, words: c.said.join("\n\n") })
-        });
-        let fresh = match fresh.collect::<Result<Vec<_>, String>>() {
-            Ok(fresh) => fresh,
-            Err(why) => return Some(Err(why)),
-        };
-        Some(Ok(Submission { of, fresh, replies: drafts.replies.into_iter().cloned().collect() }))
+            if let Some((spot, lines)) = spot.and_then(|spot| Some((spot, spot.lines?))) {
+                let text = c.quote.last().map(|row| row.chars().skip(1).collect()).unwrap_or_default();
+                fresh.push(Fresh { id: c.id, path: spot.path.clone(), lines, text, words: c.said.join("\n\n") });
+                continue;
+            }
+            stays.push(file(&c.shown));
+            why.get_or_insert_with(|| {
+                let (file, number) = (file(&c.shown), of.number);
+                format!("A comment on {file} is not on the lines PR #{number} has now: open its diff, or close it")
+            });
+        }
+        // Those of its threads read last; none: not known. A cut read (`MAX_THREADS`) misses some.
+        let read = self.pr_threads.iter().find(|(read, ..)| same_pr(read, &of)).map(|(_, threads, _)| threads);
+        let read = read.filter(|threads| threads.len() < crate::pr_threads::MAX_THREADS);
+        let there = |reply: &&Reply| read.is_none_or(|threads| threads.iter().any(|t| t.id == reply.thread));
+        let (replies, gone): (Vec<&Reply>, Vec<&Reply>) = drafts.replies.into_iter().partition(there);
+        for reply in gone {
+            stays.push(file(&reply.path));
+            why.get_or_insert_with(|| {
+                format!("Your reply on {} is to a thread PR #{} no longer has", file(&reply.path), of.number)
+            });
+        }
+        if let Some(why) = why.filter(|_| fresh.is_empty() && replies.is_empty()) {
+            return Some(Err(why));
+        }
+        Some(Ok(Submission { of, fresh, replies: replies.into_iter().cloned().collect(), stays }))
     }
 
     /// Submit review: asked first, with what it would post.
@@ -290,8 +319,7 @@ impl Model {
                 let text = format!("PR #{number}: {why}. Your comments are kept");
                 return effects.push(Effect::Notice { text });
             }
-            (Outcome::Earlier, Some(was)) => was.submission,
-            (Outcome::Posted | Outcome::Earlier, _) => going,
+            (Outcome::Posted(posted), _) => posted,
         };
         // Written again since: still the user's to post.
         let gone = |c: &DiffComment| posted.fresh.iter().any(|f| f.id == c.id && f.words == c.said.join("\n\n"));
@@ -460,7 +488,7 @@ mod tests {
         m.update(Action::ReviewSubmit);
         m.update(Action::ReviewDiscard);
         assert!(m.confirm.is_none() && m.review_drafts().is_some_and(|d| d.count() == 2));
-        let effects = posted(&mut m, Outcome::Posted);
+        let effects = posted(&mut m, Outcome::Posted(going));
         assert_eq!(effects, [Effect::Told { text: "2 comments posted to PR #7".into() }]);
         assert!(m.review_drafts().is_none() && m.posting.is_none());
         assert_eq!(m.drawn_comments(pane).iter().map(|c| c.said.len()).collect::<Vec<_>>(), [1]);
@@ -483,7 +511,7 @@ mod tests {
             posted(&mut m, failed());
         }
         submit(&mut m);
-        posted(&mut m, Outcome::Earlier);
+        posted(&mut m, Outcome::Posted(first));
         let words: Vec<_> = m.review_drafts().unwrap().fresh.iter().map(|c| c.said[0].clone()).collect();
         assert_eq!(words, ["two"]);
         assert_eq!(submit(&mut m).1, None);
@@ -508,6 +536,111 @@ mod tests {
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let (going, _) = submit(&mut m);
         assert_eq!((going.of.head, Some(going.fresh[0].lines)), (head, on(11)));
+    }
+
+    /// The one new comment there is.
+    fn draft(m: &Model) -> DiffComment {
+        m.diff_comments.iter().find(|c| c.for_pr()).unwrap().clone()
+    }
+
+    #[test]
+    fn a_draft_written_again_keeps_its_lines() {
+        let (mut m, pane) = posts(false);
+        write(&mut m, pane, 9, "one");
+        m.update(Action::MarkSubmit);
+        let was = draft(&m);
+        // `r`, with no new quote.
+        m.update(Action::Thread { pane, thread: was.id, act: ThreadAct::Reply });
+        m.update(Action::FieldEdit { edit: Edit::Insert(" two".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!(draft(&m), DiffComment { said: vec!["one two".into()], ..was });
+    }
+
+    #[test]
+    fn a_draft_is_never_another_pull_requests() {
+        let (mut m, pane) = posts(false);
+        write(&mut m, pane, 9, "one");
+        m.update(Action::MarkSubmit);
+        let was = draft(&m);
+        // The same diff, another's now.
+        let mut spot = was.spot.clone().unwrap();
+        spot.of.number = 8;
+        m.diff_comments.iter_mut().find(|c| c.id == was.id).unwrap().spot = Some(spot.clone());
+        assert!(m.viewer_comments(pane).iter().all(|c| c.id != was.id));
+        let moved = vec![Anchored { id: was.id, rows: Some([1, 1]), lines: None, on: on(1) }];
+        m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
+        assert_eq!((draft(&m).spot, draft(&m).rows), (Some(spot), was.rows));
+    }
+
+    #[test]
+    fn an_answer_typed_while_its_thread_goes_is_kept() {
+        for push in [false, true] {
+            let (mut m, pane) = posts(true);
+            keys(&mut m, "escape ] n r");
+            m.update(Action::FieldEdit { edit: Edit::Insert("because".into()) });
+            if push {
+                m.update(prs(&HEAD.replace('0', "f")).sent_by(Origin::System));
+            } else {
+                placed(&mut m, pane, &[]);
+            }
+            m.update(Action::MarkSubmit);
+            let kept: Vec<_> = m.pr_replies.iter().map(|on| (on.thread.as_str(), on.words.as_str())).collect();
+            assert_eq!(kept, [("A", "because")], "{push}");
+            assert!(m.diff_comments.iter().all(|c| c.github.is_some()), "no comment of its own");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_posted_stays_and_holds_up_nothing() {
+        let (mut m, pane) = posts(false);
+        reply(&mut m, "because");
+        write(&mut m, pane, 9, "one");
+        m.update(Action::MarkSubmit);
+        // Its thread deleted on GitHub.
+        read(&mut m, pane, vec![thread("B", false, &["hm"])]);
+        let (going, _) = submit(&mut m);
+        assert_eq!((going.count(), going.stays.clone()), (1, vec!["a.rs".to_string()]));
+        posted(&mut m, Outcome::Posted(going));
+        assert_eq!(m.review_drafts().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
+        assert!(matches!(m.submission(), Some(Err(why)) if why.contains("no longer has")));
+    }
+
+    #[test]
+    fn only_what_went_through_is_taken_from_the_drafts() {
+        let (mut m, pane) = posts(false);
+        reply(&mut m, "because");
+        write(&mut m, pane, 9, "one");
+        m.update(Action::MarkSubmit);
+        let (going, _) = submit(&mut m);
+        posted(&mut m, Outcome::Posted(Submission { replies: Vec::new(), ..going }));
+        assert_eq!(m.review_drafts().map(|d| (d.fresh.len(), d.replies.len())), Some((0, 1)));
+    }
+
+    #[test]
+    fn answers_go_with_their_workspace() {
+        let (mut m, pane) = posts(false);
+        reply(&mut m, "because");
+        write(&mut m, pane, 9, "one");
+        m.update(Action::MarkSubmit);
+        submit(&mut m);
+        let (from, to) = (m.space().clone(), Owner::Task { id: 9 });
+        m.comments_stash(from.clone(), Vec::new(), m.pr_replies.clone());
+        m.rename_comments(&from, &to);
+        let going = m.posting.iter().flat_map(|going| &going.replies);
+        assert!(m.pr_replies.iter().chain(going).all(|on| on.space == to) && m.diff_comments[1].space == to);
+        assert_eq!(m.comments_discarded[0].space, to);
+    }
+
+    #[test]
+    fn an_undo_has_a_threads_last_answer() {
+        let (mut m, _) = posts(true);
+        for words in ["first", "second"] {
+            reply(&mut m, words);
+            keys(&mut m, "x");
+        }
+        assert_eq!(m.space_discarded().map(|gone| gone.count), Some(1));
+        m.update(Action::DiffCommentsUndo);
+        assert_eq!(m.pr_replies.iter().map(|on| on.words.as_str()).collect::<Vec<_>>(), ["second"]);
     }
 
     #[test]

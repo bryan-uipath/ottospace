@@ -245,8 +245,15 @@ impl Workspace {
             Some(review) => {
                 let (what, them) = if review.count() == 1 { ("goes", "it") } else { ("go", "them") };
                 let (n, slug) = (review.counted(), &review.of.slug);
-                format!("{n} {what} to {slug} as one review, under your GitHub account. Others see {them} at once.")
-                    .into()
+                let mut said = format!(
+                    "{n} {what} to {slug} as one review, under your GitHub account. Others see {them} at once."
+                );
+                if let Some(file) = review.stays.first() {
+                    let (stay, n) = (review.stays.len(), review.of.number);
+                    let where_ = if stay == 1 { format!("on {file} stays") } else { "stay".into() };
+                    said += &format!(" {stay} more {where_} a draft: PR #{n} no longer has its lines or thread.");
+                }
+                said.into()
             }
             None => purpose.into(),
         };

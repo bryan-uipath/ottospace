@@ -17,8 +17,8 @@ case "$*" in *--input*)
     *deletePullRequestReview*) echo '{"data":{"deletePullRequestReview":{"pullRequestReview":{"id":"R"}}}}' ;;
     *addPullRequestReviewThreadReply*) echo '{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C"}}}}' ;;
     *addPullRequestReview*) echo '{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R","comments":{"totalCount":1}}}}}' ;;
-    *headRefOid*) printf '{"data":{"repository":{"pullRequest":{"id":"P","headRefOid":"%s","reviews":{"nodes":[]}}}}}\n' "$(cat "$kept")" ;;
-    *) echo '{"data":{"node":{"state":"PENDING"}}}' ;;
+    *states:PENDING*) printf '{"data":{"repository":{"pullRequest":{"id":"P","headRefOid":"%s","reviews":{"nodes":[]}}}}}\n' "$(cat "$kept")" ;;
+    *) printf '{"data":{"node":{"state":"PENDING","pullRequest":{"headRefOid":"%s"}}}}\n' "$(cat "$kept")" ;;
   esac
   exit 0 ;;
 esac

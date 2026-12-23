@@ -44,20 +44,18 @@ impl Reader {
         std::thread::spawn(move || {
             let mut gh: Option<PathBuf> = None;
             for job in inbox {
-                gh = gh.or_else(|| crate::prs::gh().ok());
+                let found = gh.take().map_or_else(crate::prs::gh, Ok);
                 let (posted, of) = match job {
                     Job::Read(of) => (None, of),
                     Job::Post(submission, left) => {
-                        let outcome = match &gh {
-                            Some(gh) => crate::review_post::post(gh, &submission, left.as_ref()),
-                            None => Outcome::Failed {
-                                why: "gh is not here or not signed in".into(),
-                                left: left.map(|left| left.review),
-                            },
+                        let outcome = match &found {
+                            Ok(gh) => crate::review_post::post(gh, &submission, left.as_ref()),
+                            Err(why) => Outcome::Failed { why: why.to_string(), left: left.map(|left| left.review) },
                         };
                         (Some(outcome), submission.of)
                     }
                 };
+                gh = found.ok();
                 let threads = gh.as_ref().and_then(|gh| read(gh, &of));
                 if done.send(Done { posted, of, threads }).is_err() {
                     return;

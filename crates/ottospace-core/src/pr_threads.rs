@@ -189,7 +189,7 @@ pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
 }
 
 /// The text of a hunk's last line: GitHub ends it at the one commented on.
-fn hunk_end(hunk: &str) -> Option<String> {
+pub fn hunk_end(hunk: &str) -> Option<String> {
     let last = hunk.lines().rfind(|line| !line.starts_with('\\'))?;
     let last = last.trim_end_matches('\r');
     // An empty context line, as `review::parse` reads one.
@@ -208,6 +208,13 @@ fn said(c: wire::Comment) -> Said {
 /// with other text than was commented on.
 /// The diff must end at the commit the threads were read at (`Page::head`).
 pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
+    let at = rows_of(thread.lines?, rows)?;
+    let same = |quote: &String| matches!(&rows[at[1] as usize], Row::Line { text, .. } if text == quote);
+    thread.quote.as_ref().is_some_and(same).then_some(at)
+}
+
+/// The rows of `rows` that `lines` are.
+pub fn rows_of([first, last]: Lines, rows: &[Row]) -> Option<[u32; 2]> {
     let row = |(side, line): (Side, u32)| {
         let on = |row: &Row| match (row, side) {
             (Row::Line { old, .. }, Side::Left) => *old == Some(line),
@@ -216,12 +223,10 @@ pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
         };
         rows.iter().position(on).map(|at| at as u32)
     };
-    let [first, last] = thread.lines?;
     let last = row(last)?;
     // GitHub's start may be stale, even past the end (seen: 584 to 512): then its last line alone.
     let first = row(first).filter(|first| *first <= last).unwrap_or(last);
-    let same = |quote: &String| matches!(&rows[last as usize], Row::Line { text, .. } if text == quote);
-    thread.quote.as_ref().is_some_and(same).then_some([first, last])
+    Some([first, last])
 }
 
 #[cfg(test)]

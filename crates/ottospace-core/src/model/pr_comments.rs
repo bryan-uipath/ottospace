@@ -21,6 +21,13 @@ pub struct Of {
     pub head: String,
 }
 
+impl Of {
+    /// `path` from the repository's top.
+    pub(super) fn within<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.root.trim_end_matches('/'))?.strip_prefix('/')
+    }
+}
+
 /// What a comment from GitHub has besides its rows and words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Remote {
@@ -86,7 +93,7 @@ impl Model {
     pub fn viewer_pr_threads(&self, pane: PaneId) -> Option<(Of, Vec<&Thread>)> {
         let of = self.viewer_pr(pane)?;
         let path = self.file_path(pane)?;
-        let rel = path.strip_prefix(of.root.trim_end_matches('/'))?.strip_prefix('/')?;
+        let rel = of.within(&path)?;
         let (_, threads, _) = self.pr_threads.iter().find(|(read, ..)| *read == of)?;
         Some((of, threads.iter().filter(|t| t.path == rel).collect()))
     }
@@ -110,7 +117,15 @@ impl Model {
             .collect();
         let had = self.viewer_comments(pane).into_iter().filter(|c| c.github.is_some());
         let had: Vec<DiffComment> = had.cloned().collect();
-        self.diff_comments.retain(|c| had.iter().all(|had| had.id != c.id));
+        // One gone while its answer is typed stays until that is kept.
+        let typed = self.typed_on().filter(|id| {
+            let thread = had.iter().find(|c| c.id == *id).and_then(|c| c.github.as_ref()).map(|on| &on.thread);
+            thread.is_some_and(|thread| each.iter().all(|(at, _)| at.thread != *thread))
+        });
+        self.diff_comments.retain(|c| typed == Some(c.id) || had.iter().all(|had| had.id != c.id));
+        if let Some(c) = self.diff_comments.iter_mut().find(|c| typed == Some(c.id)) {
+            c.rows = c.rows.map(|row| row.min(last.saturating_sub(1)));
+        }
         let Some(place) = self.comment_place(pane) else { return };
         for (at, thread) in each {
             let was = had.iter().find(|c| c.github.as_ref().is_some_and(|g| g.thread == thread.id));
@@ -149,9 +164,10 @@ impl Model {
         if self.pr_threads.is_empty() && self.diff_comments.iter().all(|c| c.github.is_none()) {
             return;
         }
-        let viewed = self.prs_viewed();
+        let (viewed, typed) = (self.prs_viewed(), self.typed_on());
         self.pr_threads.retain(|(of, ..)| viewed.contains(of));
-        self.diff_comments.retain(|c| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of)));
+        let stays = |c: &DiffComment| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of));
+        self.diff_comments.retain(|c| stays(c) || typed == Some(c.id));
     }
 }
 

@@ -2656,7 +2656,8 @@ const MAKERS: &[Make] = &[
         use crate::model::pr_post::Outcome;
         let left = g.rng.coin().then(|| "R".to_string());
         let failed = Outcome::Failed { why: "gh failed".into(), left };
-        Action::ReviewPosted { outcome: g.rng.pick(&[Outcome::Posted, Outcome::Earlier, failed]).clone() }
+        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
     |_| Action::DiffCommentsDiscard,
