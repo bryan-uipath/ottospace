@@ -422,17 +422,24 @@ impl Model {
         self.desktop.pending.push(Pending { app: app.into(), region, seen, by_user, reads: 0 });
     }
 
+    /// The front window on the desktop of `app`, or of the app with this bundle id: they are listed
+    /// front to back.
+    pub(super) fn desktop_window(&self, app: &str, bundle: Option<&str>) -> Option<u32> {
+        let of = |w: &&Window| names(w, app) || bundle.is_some_and(|bundle| names(w, bundle));
+        self.desktop.windows.iter().find(of).map(|w| w.id)
+    }
+
     /// The user's click on `app` in the side rail: to the front, its front window filling the rail's
     /// display, or its first one once it opens.
-    pub(super) fn app_to_rail(&mut self, app: String, effects: &mut Vec<Effect>) {
-        // The windows are listed front to back.
-        let front = self.desktop.windows.iter().find(|w| names(w, &app)).map(|w| w.id);
+    pub(super) fn app_to_rail(&mut self, app: String, bundle: Option<String>, effects: &mut Vec<Effect>) {
+        let front = self.desktop_window(&app, bundle.as_deref());
+        let known = bundle.as_deref().unwrap_or(&app);
         match (front, self.side_rail_fill()) {
             (Some(id), Some(to)) => {
-                self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(&app));
+                self.desktop.pending.retain(|p| !p.app.eq_ignore_ascii_case(known));
                 self.arrange(vec![(id, to)], true, effects);
             }
-            _ => self.place_new(&app, None, true),
+            _ => self.place_new(known, None, true),
         }
         effects.push(Effect::OpenApp { app, front: true });
     }

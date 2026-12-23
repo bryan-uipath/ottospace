@@ -22746,6 +22746,52 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     assert_eq!(rail(&otto.call(displays("right"))), is(0, "left", true, true));
 }
 
+/// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
+/// id: its file and its name differ.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
+    let root = support::temp("side-rail-apps");
+    let app = root.join("apps/Made Up Editor.app/Contents");
+    std::fs::create_dir_all(&app).unwrap();
+    let plist = r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.editor</string></dict></plist>"#;
+    std::fs::write(app.join("Info.plist"), plist).unwrap();
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    std::fs::write(root.join("home/settings.json"), r#"{"rail_apps": ["Made Up Editor", "Not There"]}"#).unwrap();
+    let otto = Otto::launch_with(
+        "side-rail-apps",
+        &[
+            ("OTTOSPACE_FEATURES", "side_rail"),
+            ("OTTOSPACE_REDUCE_MOTION", "1"),
+            ("OTTOSPACE_HOME", root.join("home").to_str().unwrap()),
+            ("OTTOSPACE_APPS_DIRS", root.join("apps").to_str().unwrap()),
+        ],
+    );
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    let window = |id: u32, app: &str, front: bool| {
+        let frame = json!({"x": 10.0, "y": 100.0, "w": 600.0, "h": 400.0});
+        json!({"id": id, "pid": id * 10, "app": app, "name": "Editor", "frame": frame, "title": "", "front": front})
+    };
+    let windows = [window(1, "com.example.mail", true), window(2, "com.example.editor", false)];
+    otto.call(json!({"cmd": "desktop_fixture", "windows": windows}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let at = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+    at("side-rail:app-1");
+    let [x, y, w, h] = at("side-rail:app-0");
+    click_with(&otto, [x + w / 2., y + h / 2.], &[], true);
+    let frames = otto.wait_for("the editor moved", |o| {
+        let listed = o.call(json!({"cmd": "windows"}));
+        let frame = |at: usize| listed["windows"][at]["frame"].clone();
+        (frame(1)["x"] == 1600.0).then(|| [frame(0), frame(1)])
+    });
+    assert_eq!(frames[1], json!({"x": 1600.0, "y": 0.0, "w": 1920.0, "h": 1080.0}));
+    assert_eq!(frames[0]["w"], 600.0, "no other app's window moves");
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]

@@ -3132,7 +3132,7 @@ const MAKERS: &[Make] = &[
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
-            3 => Act::App { at: g.rng.below(3) },
+            3 => Act::App { at: g.rng.below(3), bundle: None },
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
     },

@@ -7,7 +7,7 @@ use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSImageInterpolation,
     NSRunningApplication, NSWorkspace,
 };
-use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 
 /// The icon of the running app `pid`, drawn `pixels` wide and high, so the shell can show it
 /// pixel for pixel. AppKit scales it from the icon's nearest size, which is far smoother than
@@ -70,6 +70,12 @@ pub fn apps_in(folders: &[PathBuf]) -> Vec<(String, PathBuf)> {
 pub fn app_of_bundle(bundle: &str) -> Option<PathBuf> {
     let url = NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(bundle))?;
     PathBuf::from(url.path()?.to_string()).canonicalize().ok()
+}
+
+/// The bundle id of the app at `path`: `com.microsoft.VSCode`.
+pub fn bundle_id(path: &Path) -> Option<String> {
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))?;
+    Some(bundle.bundleIdentifier()?.to_string())
 }
 
 /// Where an app is installed: by its bundle id if it has one, else by its name where apps
@@ -138,6 +144,7 @@ mod tests {
         // A name is not a path, and its letters may be typed in any case.
         let calculator = super::app_path("calculator").expect("Calculator is part of macOS");
         assert_eq!(calculator.file_name().and_then(|name| name.to_str()), Some("Calculator.app"));
+        assert_eq!(super::bundle_id(&calculator).as_deref(), Some("com.apple.calculator"));
         assert!(super::png_of_app(&calculator, 48).is_some_and(|png| png.starts_with(b"\x89PNG")));
         assert_eq!((super::app_path("../Calculator"), super::app_path("No Such App 9")), (None, None));
         assert_eq!(super::bundle_of(-1), None);

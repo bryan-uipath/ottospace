@@ -186,15 +186,21 @@ impl Workspace {
     /// to two seconds old): an agent never moves the window the user just went to.
     fn read_front_now(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
-        let (skip, titled) = self.desktop_skip_titled();
+        let (skip, _) = self.desktop_skip_titled();
         let front = ottospace_mac::on_screen::front_window(&skip).filter(|id| {
             let pid = self.model.desktop().windows().iter().find(|w| w.id == *id).map(|w| w.pid);
             only.is_none_or(|only| pid == Some(only))
         });
         let known = self.model.desktop().windows().iter().find(|w| w.front).map(|w| w.id);
-        if front == known {
-            return;
+        if front != known {
+            self.read_desktop_now(window, cx);
         }
+    }
+
+    /// Reads the desktop's windows here and now: which of an app's is in front, or whether it has any.
+    pub(crate) fn read_desktop_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(only) = movable(self.host_only) else { return };
+        let (skip, titled) = self.desktop_skip_titled();
         let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
         self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
     }

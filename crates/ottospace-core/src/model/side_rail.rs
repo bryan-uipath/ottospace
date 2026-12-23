@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::displays::Display;
-use super::{Effect, Model, Origin};
+use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
 
@@ -36,7 +36,7 @@ pub enum Side {
 }
 
 /// What happens to the rail. One action (`Action::SideRail`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
     /// Where the pointer is (global, top left origin), at `now` ms of the shell's clock. System's.
@@ -47,8 +47,9 @@ pub enum Act {
     /// window. The user's.
     Box { beside: bool },
     /// A pinned app's icon (its place in `side_rail_apps`): opened if it is not, brought to the front, its
-    /// front window filling the rail's display. The user's.
-    App { at: usize },
+    /// front window filling the rail's display; in a pane, that pane is gone to. `bundle`: its id, as installed
+    /// (`Visual Studio Code` runs as `Code`). The user's.
+    App { at: usize, bundle: Option<String> },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -143,6 +144,17 @@ impl Model {
         &self.side_rail.apps
     }
 
+    /// The pane to go to for the app at `at`: one holds a window of it, and none is on the desktop.
+    pub fn side_rail_app_pane(&self, at: usize, bundle: Option<&str>) -> Option<super::PaneId> {
+        let app = self.side_rail.apps.get(at)?;
+        if self.desktop_window(app, bundle).is_some() {
+            return None;
+        }
+        let same = |named: &str| named.eq_ignore_ascii_case(app) || bundle.is_some_and(|b| b == named);
+        let holds = |kind: &Kind| matches!(kind, Kind::App { name, bundle, .. } if same(name) || bundle.as_deref().is_some_and(same));
+        self.panes.iter().find(|pane| holds(&pane.kind)).map(|pane| pane.id)
+    }
+
     /// Where an app fills the rail's display: beside the rail while that is pinned.
     pub(super) fn side_rail_fill(&self) -> Option<Frame> {
         let rail = self.side_rail()?;
@@ -234,7 +246,7 @@ impl Model {
         Some(Target { display: at, frame: self.side_rail_area(at), swap: self.main_display() == Some(at) })
     }
 
-    pub(super) fn side_rail_refusal(&self, act: Act, origin: Origin) -> Option<&'static str> {
+    pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
             Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin | Act::Box { .. } | Act::App { .. } | Act::Drop { .. } => {
@@ -264,11 +276,15 @@ impl Model {
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
-            Act::App { at } => {
-                if self.side_rail().is_some()
-                    && let Some(app) = self.side_rail.apps.get(at).cloned()
-                {
-                    self.app_to_rail(app, effects);
+            Act::App { at, bundle } => {
+                if self.side_rail().is_none() {
+                    return;
+                }
+                if let Some(pane) = self.side_rail_app_pane(at, bundle.as_deref()) {
+                    self.list = None;
+                    self.act(Action::Focus { pane }, effects);
+                } else if let Some(app) = self.side_rail.apps.get(at).cloned() {
+                    self.app_to_rail(app, bundle, effects);
                 }
             }
             Act::Box { beside: false } => self.side_rail.boxed = false,
@@ -333,7 +349,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Action;
     use crate::model::displays::Display;
 
     fn display(uid: &str, x: f64, y: f64) -> Display {
@@ -523,6 +538,10 @@ mod tests {
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System))
     }
 
+    fn app(at: usize) -> Act {
+        Act::App { at, bundle: None }
+    }
+
     fn moved(effects: &[Effect]) -> Vec<(u32, Frame)> {
         let moves =
             effects.iter().filter_map(|e| if let Effect::MoveWindows { moves } = e { Some(moves) } else { None });
@@ -536,29 +555,56 @@ mod tests {
         assert_eq!(m.side_rail_apps(), ["Slack", "Zoom"]);
         windows(&mut m, vec![window(1, "Zoom"), window(2, "Slack"), window(3, "Slack")]);
         let open = Effect::OpenApp { app: "Slack".into(), front: true };
-        let effects = user(&mut m, Act::App { at: 0 });
+        let effects = user(&mut m, app(0));
         assert!(effects.contains(&open));
         assert_eq!(moved(&effects), [(2, Frame::new(-1920., 30., 1920., 1050.))]);
         // There already: only brought to the front. Placed once: moved by the user, it stays.
-        assert_eq!(user(&mut m, Act::App { at: 0 }), [open.clone()]);
+        assert_eq!(user(&mut m, app(0)), [open.clone()]);
         assert_eq!(moved(&windows(&mut m, vec![window(2, "Slack")])), []);
         // A pinned rail (at the left here) keeps its room.
         user(&mut m, Act::Pin);
-        assert_eq!(moved(&user(&mut m, Act::App { at: 0 })), [(2, Frame::new(-1868., 30., 1868., 1050.))]);
-        assert_eq!(user(&mut m, Act::App { at: 9 }), []);
+        assert_eq!(moved(&user(&mut m, app(0))), [(2, Frame::new(-1868., 30., 1868., 1050.))]);
+        assert_eq!(user(&mut m, app(9)), []);
+    }
+
+    #[test]
+    fn an_app_is_known_by_its_bundle_id_and_one_in_a_pane_is_gone_to() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Visual Studio Code".into()]);
+        let act = Act::App { at: 0, bundle: Some("com.example.Code".into()) };
+        let kind = crate::model::Kind::App {
+            window: 5,
+            title: String::new(),
+            bundle: Some("com.example.Code".into()),
+            name: "Code".into(),
+        };
+        m.update(Action::NewTab.sent_by(Origin::User));
+        let split = |kind| Action::Split { axis: crate::layout::Axis::Right, kind }.sent_by(Origin::User);
+        m.update(split(Kind::Terminal));
+        let first = m.focused;
+        m.update(Action::Adopt { kind, beside: first, seen: None }.sent_by(Origin::User));
+        let held = m.pane_holding(5).unwrap();
+        m.update(Action::Focus { pane: first.unwrap() }.sent_by(Origin::User));
+        // Its only window is the pane's: that is not taken.
+        assert_eq!(m.side_rail_app_pane(0, Some("com.example.Code")), Some(held));
+        assert!(!user(&mut m, act.clone()).iter().any(|e| matches!(e, Effect::OpenApp { .. })));
+        assert_eq!(m.focused, Some(held));
+        // Another on the desktop comes first.
+        windows(&mut m, vec![window(6, "Code")]);
+        assert_eq!(moved(&user(&mut m, act)), [(6, Frame::new(-1920., 30., 1920., 1050.))]);
     }
 
     #[test]
     fn an_app_with_no_window_goes_there_once_it_has_one() {
         let (mut m, displays) = two();
         m.side_rail.pin_apps(&["Slack".into()]);
-        assert_eq!(user(&mut m, Act::App { at: 0 }), [Effect::OpenApp { app: "Slack".into(), front: true }]);
+        assert_eq!(user(&mut m, app(0)), [Effect::OpenApp { app: "Slack".into(), front: true }]);
         assert_eq!(moved(&windows(&mut m, vec![window(1, "Zoom")])), []);
         let fills = Frame::new(-1920., 30., 1920., 1050.);
         assert_eq!(moved(&windows(&mut m, vec![window(1, "Zoom"), window(2, "Slack")])), [(2, fills)]);
         // The display unplugged: no rail. The pins outlive it.
         on(&mut m, &displays[1..], "b");
-        assert_eq!(user(&mut m, Act::App { at: 0 }), []);
+        assert_eq!(user(&mut m, app(0)), []);
         assert_eq!(m.side_rail_apps(), ["Slack"]);
     }
 
@@ -568,7 +614,7 @@ mod tests {
         let why = |act, origin| m.refusal(&Action::SideRail(act), origin);
         let drop = Act::Drop { x: 0., y: 0., window: Frame::new(0., 0., 1., 1.) };
         for origin in [Origin::Socket, Origin::System] {
-            assert_eq!((why(Act::Pin, origin), why(drop, origin)), (Some(USERS_ALONE), Some(USERS_ALONE)));
+            assert_eq!((why(Act::Pin, origin), why(drop.clone(), origin)), (Some(USERS_ALONE), Some(USERS_ALONE)));
         }
         assert_eq!(why(Act::Pointer { x: 0., y: 0., now: 0 }, Origin::Socket), Some(SHELLS_ALONE));
         let off = crate::features::Features::default();
