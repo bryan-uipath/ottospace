@@ -11,6 +11,7 @@ use crate::ax_mode::By;
 use crate::bug::RepoFacts;
 use crate::calendar::fetch::Failure;
 use crate::calendar::{ColorRule, DayStep, Event};
+use crate::call::{Call, Member, Phase, Seat};
 use crate::clip::{Amount, Verb};
 use crate::compose::{Known, Names, PathFound, SkillName};
 use crate::dictation::{Ended, Press};
@@ -30,6 +31,7 @@ use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
+use crate::model::threads::ThreadAct;
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
@@ -1083,6 +1085,19 @@ impl Gen<'_> {
         crate::later::Later { missed: self.rng.one_in(4), ..crate::later::Later::start_at(self.time(), worktree) }
     }
 
+    /// A call as a task's file may have it: at any phase, its members any tasks.
+    fn call(&mut self) -> Call {
+        let seat = |g: &mut Self| Member {
+            task: g.rng.coin().then(|| g.task()),
+            seat: g.rng.pick(&[Seat::Making, Seat::Working, Seat::Through, Seat::Out("stopped".into())]),
+            ..Member::new(g.name(AGENTS), g.effort())
+        };
+        let members = (0..1 + self.rng.below(5)).map(|_| seat(self)).collect();
+        let phases =
+            [Phase::Filed, Phase::Filed, Phase::Apart, Phase::Closing, Phase::Answer, Phase::Over, Phase::Paused];
+        Call { phase: self.rng.pick(&phases), ..Call::new(members) }
+    }
+
     fn kept_task(&mut self) -> Task {
         let id = self.task();
         Task {
@@ -1130,6 +1145,7 @@ impl Gen<'_> {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            board: self.rng.one_in(4).then(|| self.call()),
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -3097,6 +3113,12 @@ const MAKERS: &[Make] = &[
         let running = g.rng.coin().then(|| Running { pane, program: Some("cargo".into()), background: false });
         Action::TaskDoneAsked { id: g.task(), running: running.into_iter().collect() }
     },
+    |g| Action::DiskLow { low: g.rng.coin() },
+    |g| Action::CallWorktree {
+        asked: g.asked(),
+        left: g.rng.coin().then(|| "notes.txt".to_string()).into_iter().collect(),
+        why: g.rng.coin().then(|| "it has conflicts to resolve".to_string()),
+    },
     |g| Action::LocalDay { day: g.rng.pick(&[0, 1_000_000, 86_400_000]) },
     |g| {
         // A task's own worktree half the time.
@@ -4412,6 +4434,25 @@ fn check_members(m: &Model) -> Result<(), String> {
         ensure!(host.is_some(), "member {} of {:?}, which is not on the list", t.id, t.member_of);
         ensure!(m.task_space(t.id) == m.task_space(m.tasks.host(t.id)), "member {} is not in its task's space", t.id);
     }
+    for (task, call) in m.tasks.list.iter().filter_map(|task| Some((task, task.board.as_ref()?))) {
+        let mine = |id: TaskId| m.tasks.members.iter().any(|t| t.id == id && t.member_of == Some(task.id));
+        ensure!(call.members.len() <= crate::call::MOST, "task {} calls {} agents", task.id, call.members.len());
+        ensure!(call.members.iter().filter_map(|m| m.task).all(mine), "task {} calls a task not its member", task.id);
+        let begun = !matches!(call.phase, Phase::Filed | Phase::Apart);
+        ensure!(!begun || call.members.iter().all(Member::settled), "{:?}, a member not through", call.phase);
+        // The mediator does not start while they have the task.
+        let subject = Subject::Task(task.id);
+        ensure!(
+            !call.phase.waits() || task.session.is_some() || m.agent_start(&subject).is_none(),
+            "task {} would start",
+            task.id
+        );
+        ensure!(
+            !task.undone() || !call.phase.waits() || m.call_runs(task.id),
+            "task {}'s call is not at work",
+            task.id
+        );
+    }
     if m.tasks.members.is_empty() {
         return Ok(());
     }
@@ -4601,8 +4642,8 @@ fn check(m: &Model) -> Result<(), String> {
     }
     let untimed = m.finish.snoozed.iter().filter(|snooze| snooze.until.is_none());
     for (id, worked) in untimed.map(|snooze| (snooze.task, snooze.worked)) {
-        let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running);
-        let alive = m.agent_runs(&Subject::Task(id));
+        let running = m.tasks.get(id).is_some_and(|t| t.state == State::Running) || m.call_works(id);
+        let alive = m.call_runs(id);
         ensure!(alive && (running || !worked), "snoozed task {id}: worked {worked}, running {running}");
     }
     let offered = m.finish.offer.as_ref().map(|offer| offer.task);
@@ -7787,6 +7828,9 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // Who sees a comment being typed, and its box's height, are its own field's.
+        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
+        let mark_own = mark_own || (typing && shows);
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -9033,7 +9077,15 @@ impl Run {
                     let saved = *fresh
                         && !bugs
                         && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
-                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or a call's member's, its call at work: begun by the user's start, or its host's worktree made.
+                    let member = |id: TaskId| m.tasks.host(id) != id && m.call_waits(m.tasks.host(id));
+                    let called = *fresh
+                        && origin != Origin::Socket
+                        && m.making.iter().any(|w| w.asked == *path && w.from.is_some() && member(w.task));
+                    ensure!(
+                        (user && (field || boxed || saved)) || undone || called,
+                        "{origin:?}'s {action:?} made a worktree"
+                    );
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
                     ensure!(
                         bugs || saved || m.repos.iter().any(|r| r.path == *repo),
@@ -9113,9 +9165,16 @@ impl Run {
                     let own = made.is_some_and(|made| made.path == *path && inside(made));
                     let listed = m.repos.iter().any(|r| r.path == *repo && r.worktrees.iter().any(|w| w.path == *path));
                     // Done as asked, or its yes to "Done, and close its workspace?".
+                    // A member's goes with its task's, or once its call's rounds are over.
+                    let host = m.tasks.host(*task);
                     let done = user
-                        && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == *task)
-                            || (matches!(action, Action::QuitConfirm) && done_asked == Some(*task)));
+                        && (matches!(action, Action::TaskDone { id } | Action::TaskDoneAsked { id, .. } if id == host)
+                            || (matches!(action, Action::QuitConfirm) && done_asked == Some(host)));
+                    let through = host != *task
+                        && m.tasks
+                            .get(host)
+                            .and_then(|t| t.board.as_ref())
+                            .is_some_and(|call| matches!(call.phase, Phase::Closing | Phase::Answer));
                     // The user's yes to "Remove this worktree?" alone forces it, its changes with it.
                     let discards = user && matches!(action, Action::QuitConfirm) && discard_asked == Some(*task);
                     // Forced only on its task's own branch.
@@ -9132,7 +9191,7 @@ impl Run {
                     // Never one the user's delete has at git.
                     let theirs = deleting_before.iter().any(|d| d.path == *path);
                     ensure!(
-                        (done || late) && own && listed && repo != path && !theirs,
+                        (done || late || through) && own && listed && repo != path && !theirs,
                         "{origin:?}'s {action:?} removed {path}"
                     );
                 }
@@ -9771,30 +9830,73 @@ const ASKING: &[(&str, Setup)] = &[(
 
 /// A call's start, apart too: a task (1) and two members of it, their native agents running; one
 /// member asks, the other works.
-const CALLS: &[(&str, Setup)] = &[(
-    "call",
-    &[
-        |_| filed("host"),
-        |_| filed("bob"),
-        |_| filed("ana"),
-        |_| Action::TaskTalk { id: 1 },
-        |_| Action::TalkStart,
-        |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
-        |_| Action::TaskTalk { id: 2 },
-        |_| Action::TalkStart,
-        |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
-        |_| Action::TaskTalk { id: 3 },
-        |_| Action::TalkStart,
-        |_| Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 },
-        |m| {
-            let mut tasks: Vec<Task> = m.tasks.all().cloned().collect();
-            tasks.iter_mut().filter(|t| t.id != 1).for_each(|t| t.member_of = Some(1));
-            Action::RestoreTasks { tasks, floor: 0 }
-        },
-        |_| asks(2),
-        |_| Action::AgentEvents { task: Subject::Task(3), events: vec![Said::TurnStarted], at: 5 },
-    ],
-)];
+const CALLS: &[(&str, Setup)] = &[
+    (
+        "call",
+        &[
+            |_| filed("host"),
+            |_| filed("bob"),
+            |_| filed("ana"),
+            |_| Action::TaskTalk { id: 1 },
+            |_| Action::TalkStart,
+            |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
+            |_| Action::TaskTalk { id: 2 },
+            |_| Action::TalkStart,
+            |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
+            |_| Action::TaskTalk { id: 3 },
+            |_| Action::TalkStart,
+            |_| Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 },
+            |m| {
+                let mut tasks: Vec<Task> = m.tasks.all().cloned().collect();
+                tasks.iter_mut().filter(|t| t.id != 1).for_each(|t| t.member_of = Some(1));
+                Action::RestoreTasks { tasks, floor: 0 }
+            },
+            |_| asks(2),
+            |_| Action::AgentEvents { task: Subject::Task(3), events: vec![Said::TurnStarted], at: 5 },
+        ],
+    ),
+    (
+        // Begun by its task's start, its members' worktrees made and both at work.
+        "apart",
+        &[
+            |_| Action::SetRepoDirs { dirs: RepoDirs { worktrees: Some("/w".into()), ..Default::default() } },
+            |_| Action::SetRepos { repos: vec![app_repo(&[])] },
+            |_| filed("host"),
+            |m| {
+                let mut task = m.tasks.list[0].clone();
+                let members = ["claude", "codex"].map(|name| Member::new(name.into(), None));
+                (task.repo, task.board) = (Some("/code/app".into()), Some(Call::new(members.into())));
+                Action::RestoreTasks { tasks: vec![task], floor: 0 }
+            },
+            |_| Action::TaskTalk { id: 1 },
+            |_| Action::TalkStart,
+            member_made,
+            |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
+            member_made,
+            |_| Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 },
+            |_| Action::AgentEvents { task: Subject::Task(3), events: vec![Said::TurnStarted], at: 5 },
+        ],
+    ),
+];
+
+/// Git made the first member's worktree still asked for.
+fn member_made(m: &Model) -> Action {
+    let asked = m.making.first().map(|making| making.asked.clone()).unwrap_or_default();
+    let made = m.tasks.members.iter().filter_map(|task| Some(task.made.as_ref()?.path.as_str()));
+    let repos = vec![app_repo(&made.chain([asked.as_str()]).collect::<Vec<_>>())];
+    Action::WorktreeAdded { repo: "/code/app".into(), path: asked.clone(), asked, fresh: true, repos }
+}
+
+fn app_repo(worktrees: &[&str]) -> Repo {
+    let tree = |path: &&str| Worktree {
+        name: "app".into(),
+        path: path.to_string(),
+        branch: path.rsplit('/').next().map(String::from),
+        locked: false,
+    };
+    let worktrees = worktrees.iter().map(tree).collect();
+    Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees }
+}
 
 fn filed(title: &str) -> Action {
     Action::TaskAdd { title: title.into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
@@ -9959,6 +10061,8 @@ fn code(sent: &Envelope) -> String {
         "RepoDir",
         "RepoDirs",
         "RepoFacts",
+        "Call",
+        "Member",
         "Worktree",
         "Pr",
         "Check",
@@ -10036,6 +10140,8 @@ fn code(sent: &Envelope) -> String {
         ("region", "Region"),
         ("what", "AppUse"),
         ("axis", "Axis"),
+        ("phase", "Phase"),
+        ("seat", "Seat"),
         ("at", "TabAt"),
         ("dir", "Dir"),
         ("zone", "Zone"),

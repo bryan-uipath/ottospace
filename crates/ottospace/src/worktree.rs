@@ -29,6 +29,8 @@ pub struct Made {
     pub fresh: bool,
     /// A new task's, refused for a branch a ref has: the core may ask for another.
     pub taken: bool,
+    /// The untracked files of the checkout it starts from (`from`), left out of it.
+    pub left: Vec<String>,
     pub result: Result<String, String>,
 }
 
@@ -64,8 +66,9 @@ pub fn start(
             warm.place(target);
         }
         let taken = fresh && made.as_ref().is_err_and(|why| *why == taken_said(&branch));
+        let left = from.as_ref().filter(|_| made.is_ok()).map(|from| untracked(Path::new(from))).unwrap_or_default();
         let result = made.map(|target| target.to_string_lossy().into_owned());
-        let _ = done.send(Made { repo, asked: path, fresh, taken, result });
+        let _ = done.send(Made { repo, asked: path, fresh, taken, left, result });
         ottospace_mac::wake::post();
     });
 }
@@ -261,6 +264,12 @@ fn tip(repo: &Path, from: &Path) -> Result<String, String> {
 }
 
 /// What git says there, its last newline off, or why it could not.
+/// The files of the checkout at `dir` git does not track nor ignore, from its top.
+fn untracked(dir: &Path) -> Vec<String> {
+    let said = git_out(dir, &["ls-files", "--others", "--exclude-standard", "-z"]).unwrap_or_default();
+    said.split('\0').filter(|path| !path.is_empty()).map(String::from).collect()
+}
+
 fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = crate::child::git(dir);
     command.args(args);
@@ -662,6 +671,7 @@ mod tests {
         fs::write(&hook, "#!/bin/sh\ntouch hooked\n").unwrap();
         fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let made = make("dirty").unwrap();
+        assert_eq!(untracked(&from), ["secret", "untracked"], "said to who works in it");
         fs::remove_file(&hook).unwrap();
         assert!(!from.join("hooked").exists(), "a hook ran");
         // `git worktree add` runs the user's hooks in the new one, as ever.

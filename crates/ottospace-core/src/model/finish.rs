@@ -67,6 +67,8 @@ pub struct Finishing {
     pub(crate) fell_back: Vec<(TaskId, Vec<crate::workbook::WorkbookId>)>,
     /// Done tasks opened again whose worktree git adds back: their session goes on once it is.
     pub(crate) resume: Vec<TaskId>,
+    /// The calls whose members' worktrees were asked to go before the mediator starts (`rounds`).
+    pub(crate) cleaned: Vec<TaskId>,
 }
 
 /// A task the user snoozed. `worked`: its agent has worked since; `mark`: the first item of its
@@ -224,7 +226,8 @@ impl Model {
                 self.put_task_away(id, State::Done, effects);
                 // Its workspace first: a terminal of it in the worktree has closed by then.
                 let (hid, book) = self.close_done_space(id, effects).unzip();
-                let kept = self.remove_worktree(id, effects);
+                let own = self.remove_worktree(id, effects);
+                let kept = own.into_iter().chain(self.members_clean(id, effects)).reduce(|a, b| format!("{a} · {b}"));
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
                 self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
@@ -487,7 +490,7 @@ impl Model {
     /// a dirty one: `WorktreeRemoved` says), unless another task works there or a terminal is in
     /// it, which keeps it. The repository's own checkout and a worktree it did not make are never
     /// touched. `Some`: why it was kept.
-    fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
+    pub(super) fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
         let (made, kept) = self.done_worktree(id)?;
         if let Some(why) = kept {
             return Some(why.said().into());
@@ -592,6 +595,9 @@ impl Model {
         let Some(made) = self.tasks.get(id).and_then(|t| t.made.clone()).filter(|made| made.path == path) else {
             return;
         };
+        if self.tasks.host(id) != id {
+            return self.member_removed(id, made, kept, effects);
+        }
         // Kept: the Done line says why. Its line gone (an Undo, its time up): git's answer is no
         // act of the user's, so no notice.
         if let Some(why) = kept {
@@ -620,8 +626,38 @@ impl Model {
         }
     }
 
+    /// What git did with a member's: gone, or kept, which its task's Done line says. No question: its
+    /// changes are the mediator's to have read, and its tab's to look at.
+    fn member_removed(
+        &mut self,
+        id: TaskId,
+        made: crate::tasks::Made,
+        kept: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let host = self.tasks.host(id);
+        if let Some(why) = kept {
+            let said = self.member_kept(id, &why);
+            if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == host) {
+                offer.kept = Some(offer.kept.take().map_or(said.clone(), |was| format!("{was} · {said}")));
+            }
+            return;
+        }
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.made = Some(crate::tasks::Made { removed: true, ..made });
+        }
+        effects.push(Effect::ReadRepos);
+    }
+
     /// The task's own worktree made after its Done (git was still at it): removed as Done would.
     pub(super) fn late_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // A member's, its call over meanwhile: nothing was made in it.
+        if self.tasks.host(id) != id {
+            if self.call_phase(self.tasks.host(id)).is_none_or(|phase| !phase.waits()) {
+                self.remove_worktree(id, effects);
+            }
+            return;
+        }
         if self.put_away(id) && self.tasks.get(id).is_some_and(|t| t.state == State::Done) {
             let kept = self.remove_worktree(id, effects);
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {

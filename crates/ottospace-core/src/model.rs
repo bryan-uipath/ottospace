@@ -3091,6 +3091,18 @@ pub enum Action {
     LocalDay {
         day: u64,
     },
+    /// The disk is nearly full, or no longer (`call::LOW_DISK`): a call's members are told not to
+    /// build. The shell's.
+    DiskLow {
+        low: bool,
+    },
+    /// What git says of the worktree asked for at `asked` from a task's checkout (a call's member's),
+    /// before the made or failed one: the untracked files left out, and why it was refused. The shell's.
+    CallWorktree {
+        asked: String,
+        left: Vec<String>,
+        why: Option<String>,
+    },
     /// What `git worktree remove` did with the worktree at `path`, a done task's own (`task`) or
     /// the user's Delete worktree… (none): removed (`kept` none), or kept and why ("Kept the
     /// worktree: 3 uncommitted changes"). `changes`: kept for this many uncommitted changes
@@ -4504,6 +4516,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::OverlayDismiss
             | Action::TalkKeys { on: false }
@@ -5312,6 +5326,8 @@ impl Action {
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
+            | Action::DiskLow { .. }
+            | Action::CallWorktree { .. }
             | Action::TalkToggle
             | Action::TalkKeys { .. }
             | Action::TalkResize { .. }
@@ -6503,6 +6519,7 @@ pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
 mod review;
+mod rounds;
 pub mod slots;
 pub mod threads;
 mod transcribe;
@@ -6773,6 +6790,9 @@ pub struct Model {
     /// When the local day began (`LocalDay`): Done today's start. 0: not told.
     #[serde(skip)]
     pub(crate) local_day: u64,
+    /// The disk is nearly full (`DiskLow`).
+    #[serde(skip)]
+    pub(crate) low_disk: bool,
     /// Tasks whose name was asked for this run (`settle_names`), answered or not: none is asked twice.
     #[serde(skip)]
     naming: Vec<TaskId>,
@@ -7447,6 +7467,7 @@ impl Default for Model {
             undo_offer: None,
             finish: finish::Finishing::default(),
             local_day: 0,
+            low_disk: false,
             naming: Vec::new(),
             needs_asked: Vec::new(),
             needs_lines: Vec::new(),
@@ -8425,6 +8446,9 @@ impl Model {
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+            Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                Some(rounds::SHELLS_ALONE)
+            }
             // A removed directory cannot be brought back: only the user asks, and answers.
             Action::WorktreeDelete { .. } | Action::WorktreesDelete => Some(repos::DELETE_USERS),
             Action::WorktreeLock { .. } => Some(repos::LOCK_USERS),
@@ -8970,6 +8994,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -9761,6 +9786,10 @@ impl Model {
                         .map(|m| m.task)
                         .collect();
                     self.city_due.retain(|(id, given)| *given || !unstarted.contains(id));
+                    for making in self.making.iter().filter(|m| fresh && m.asked == asked).cloned().collect::<Vec<_>>()
+                    {
+                        self.call_refused(making.task, making.why.as_deref().unwrap_or("git refused it"));
+                    }
                     self.making.retain(|making| !fresh || making.asked != asked);
                     self.readded(&asked, false, effects);
                 }
@@ -9823,6 +9852,7 @@ impl Model {
             }
             Action::Tick { now } => {
                 let kept = self.list_row();
+                self.call_tick(self.now, now);
                 self.now = now;
                 // A hide past its least time that a new ask ends: ended now, kept no more.
                 if !self.hidden.is_empty() {
@@ -11708,6 +11738,8 @@ impl Model {
                 self.talk_to(Subject::Task(id), false, effects)
             }
             Action::LocalDay { day } => self.local_day = day,
+            Action::DiskLow { low } => self.low_disk = low,
+            Action::CallWorktree { asked, left, why } => self.call_worktree(&asked, &left, why),
             action @ (Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
@@ -11893,6 +11925,9 @@ impl Model {
                 }
             }
             Action::TaskStop { id } => {
+                if let Some(task) = id.task() {
+                    self.call_stop(task, effects);
+                }
                 // A resume waiting on its read is asked for no more, nor a switch of view.
                 self.awaiting.retain(|subject| *subject != id);
                 self.resume_reads.retain(|task| Subject::Task(*task) != id);
@@ -12375,6 +12410,10 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // A call's: its mediator waits for the members, a member starts only while they work.
+            Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.session.is_none()) && !self.call_lets(*id) => {
+                None
+            }
             // Its machine is being deleted: no task starts there.
             Subject::Task(id) if self.tasks.get(*id).and_then(|t| t.machine).is_some_and(|w| self.leaving(w)) => None,
             // A worker's task starts there once (the shell sends it, plan §7); once it ran, nothing
@@ -12433,6 +12472,7 @@ impl Model {
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
+                        let body = joined(body, self.call_words(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
                         if (task.routine_draft || task.agent_draft.is_some()) && authoring.is_none() {
@@ -12652,6 +12692,10 @@ impl Model {
     /// a task ottospace started: a runner that records no live holder (Codex) is trusted to be ours.
     fn resume_agents(&mut self, effects: &mut Vec<Effect>) {
         for task in std::mem::take(&mut self.resume_left) {
+            // A call cut by the quit is paused: no agent of it goes on by itself.
+            if self.call_phase(self.tasks.host(task)) == Some(crate::call::Phase::Paused) {
+                continue;
+            }
             let subject = Subject::Task(task);
             let Some((runner, id)) = self.session_of(&subject).filter(|_| !self.talk_live(&subject)) else { continue };
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
@@ -12956,6 +13000,12 @@ impl Model {
             agents::Start::New(launch) => Some(launch.runner),
             agents::Start::Resume { .. } => None,
         };
+        // A call's: its members first, its own agent once they are through.
+        if let Some(id) = subject.task().filter(|_| runner.is_some())
+            && self.call_takes(id, effects)
+        {
+            return;
+        }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).
         let added = match &start {
@@ -17778,6 +17828,8 @@ mod tests {
         Action::WorktreesDelete,
         Action::WorktreeLock { .. },
         Action::LocalDay { .. },
+        Action::DiskLow { .. },
+        Action::CallWorktree { .. },
         Action::TalkToggle,
         Action::OverlayDismiss,
         Action::TalkKeys { .. },
@@ -18495,6 +18547,8 @@ mod tests {
             Action::WorktreesDelete,
             Action::WorktreeLock { path: String::new(), lock: true },
             Action::LocalDay { day: 0 },
+            Action::DiskLow { low: true },
+            Action::CallWorktree { asked: text(), left: Vec::new(), why: None },
             Action::TalkToggle,
             Action::OverlayDismiss,
             Action::TalkFront { task: 1 },
@@ -19688,6 +19742,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
@@ -30285,6 +30342,9 @@ mod tests {
                     Action::RestoreEvidence { .. } if origin == Origin::Socket => Some(crate::evidence::SHELLS_ALONE),
                     Action::EvidenceOpen { .. } => Some(crate::evidence::USERS_ALONE),
                     Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
+                    Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
+                        Some(rounds::SHELLS_ALONE)
+                    }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)

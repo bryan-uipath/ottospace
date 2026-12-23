@@ -879,7 +879,7 @@ impl Model {
     /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
     /// natively, and idles, with no subtask or side question open; its session is known; nothing
     /// was said since.
-    fn limit_stopped(&self, subject: &Subject) -> bool {
+    pub(super) fn limit_stopped(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
         let Some(runner) = self.runner_of(subject) else { return false };

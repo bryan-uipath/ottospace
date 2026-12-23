@@ -512,6 +512,15 @@ pub struct Task {
     /// agent's `state`. `None`: none does.
     #[serde(skip)]
     pub call: Option<State>,
+    /// The call its line's tags make, its agent the mediator: who is in it, where it is, and what they
+    /// posted. The state has no word of it; its file has all (`file_json`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::call::seen",
+        deserialize_with = "crate::call::kept"
+    )]
+    pub board: Option<crate::call::Call>,
     /// Images pasted in the new-task box for its first message: kept until it is cleaned away or
     /// gone, then removed (`Model::settle_images`). The state has their count.
     #[serde(default, skip_serializing_if = "Vec::is_empty", serialize_with = "count", deserialize_with = "valid_each")]
@@ -679,6 +688,9 @@ impl Task {
         }
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
+        }
+        if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
+            fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
         }
         value
     }
@@ -1097,6 +1109,13 @@ impl Tasks {
             task.member_of = task.member_of.filter(|id| *id < task.id && hosts.contains(id));
         }
         (self.members, self.list) = tasks.into_iter().partition(|task| task.member_of.is_some());
+        self.members.iter_mut().for_each(|task| task.board = None);
+        for task in &mut self.list {
+            let (host, members) = (task.id, &self.members);
+            if let Some(call) = &mut task.board {
+                call.restored(|id| members.iter().any(|member| member.id == id && member.member_of == Some(host)));
+            }
+        }
         self.undo = None;
     }
 
@@ -1143,6 +1162,7 @@ impl Tasks {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
@@ -1169,6 +1189,25 @@ impl Tasks {
             extra: Default::default(),
         });
         self.next_id
+    }
+
+    /// A member of `host`'s call: its title, words and place, no place on the list.
+    pub(crate) fn add_member(&mut self, host: &Task) -> TaskId {
+        let id = self.add(host.title.clone(), host.priority, State::Captured);
+        if let Some(task) = self.list.pop() {
+            self.members.push(Task {
+                member_of: Some(host.id),
+                repo: host.repo.clone(),
+                line: host.line.clone(),
+                body: host.body.clone(),
+                filed_by: host.filed_by,
+                images: host.images.clone(),
+                refs: host.refs.clone(),
+                created: host.created,
+                ..task
+            });
+        }
+        id
     }
 
     /// Filed from the box's routine line: its agent writes a routine's file.
@@ -1834,6 +1873,7 @@ mod tests {
             to_answer: Default::default(),
             asks: false,
             call: None,
+            board: None,
             images: Vec::new(),
             created: None,
             session: None,
