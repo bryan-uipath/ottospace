@@ -70,7 +70,12 @@ impl Model {
         let mut over = Vec::new();
         for (at, task) in self.tasks.list.iter_mut().enumerate() {
             let was = std::mem::replace(&mut task.call, calls.get(at).copied().flatten());
-            if was.is_some() && task.call.is_none() && task.routine.is_some() && task.state == State::NeedsYou {
+            if was.is_some()
+                && task.call.is_none()
+                && !task.dismissed
+                && task.routine.is_some()
+                && task.state == State::NeedsYou
+            {
                 over.push(task.id);
             }
         }

@@ -104,8 +104,10 @@ impl Model {
 
     /// Task `id`, or a member of it, has a question, a message or a setting for the user to answer.
     pub(crate) fn asks_user(&self, id: TaskId) -> bool {
-        self.waiting.iter().any(|w| self.tasks.host(w.task) == id)
-            || self.tasks.get(id).into_iter().chain(self.call(id)).any(|task| task.asks)
+        let Some(task) = self.tasks.get(id) else { return false };
+        // A member's never ends its task's snooze for a time.
+        let of_member = || task.snoozed_until().is_none() && self.call(id).any(|task| task.asks);
+        self.waiting.iter().any(|w| self.tasks.host(w.task) == id) || task.asks || of_member()
     }
 
     /// After every step: the age of each waiting card is kept, and which tasks have a message or a
