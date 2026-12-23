@@ -26831,7 +26831,6 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(thread(&otto.user_key("z a"), "folded"), false);
     assert!(!otto.drawn().to_string().contains("SECRET"), "a comment's words in the state");
     // A client's `x` closes nothing; the user's does, and Undo brings it back whole.
-    otto.user_key("g g ] n");
     otto.raw(&json!({"cmd": "key", "keys": "x"}).to_string());
     assert_eq!(thread(&otto.call(json!({"cmd": "state"})), "said"), 5);
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));

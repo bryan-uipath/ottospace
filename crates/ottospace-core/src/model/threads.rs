@@ -204,7 +204,7 @@ impl Model {
     }
 
     /// `za` (`None`): the thread in focus, else the first on the caret's (or the selection's) line,
-    /// folded or open again. `zM`, `zR`: every thread of the view.
+    /// folded, or open again and in focus. `zM`, `zR`: every thread of the view.
     pub(super) fn threads_fold(&mut self, pane: PaneId, all: Option<bool>) {
         let Some(view) = self.viewers.get(&pane) else { return };
         let at = self.viewer_on(pane).unwrap_or(view.insets.row(view.top));
@@ -217,6 +217,12 @@ impl Model {
         };
         for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
             c.folded = all.unwrap_or(!c.folded);
+        }
+        // Opened by `za`, it is in focus again: `r` and `x` are its own.
+        if let (None, &[id]) = (all, &ids[..])
+            && self.diff_comments.iter().any(|c| c.id == id && !c.folded)
+        {
+            self.thread_focus(pane, id);
         }
     }
 
@@ -365,6 +371,9 @@ mod tests {
         assert_eq!((folded(&m), m.focused_thread(pane).map(|c| c.id)), (vec![false, true], Some(1)));
         keys(&mut m, "z a");
         assert!(m.focused_thread(pane).is_none(), "folded, not in focus");
+        keys(&mut m, "z a");
+        assert!(m.focused_thread(pane).is_some(), "open again, in focus");
+        keys(&mut m, "z a");
         keys(&mut m, "z R");
         assert_eq!(folded(&m), [false, false]);
         // `z` then another key: that key's own.
