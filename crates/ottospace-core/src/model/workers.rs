@@ -954,6 +954,8 @@ mod tests {
             alias,
             prompt,
             policy_rev: 1,
+            effort: None,
+            told: None,
             stage: state,
             stopped: false,
         })

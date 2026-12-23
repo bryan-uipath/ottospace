@@ -131,12 +131,14 @@ pub(crate) struct Jobs {
     /// Changes taken, not yet on disk (`saved`): no `Start` is written meanwhile, so a quit never
     /// leaves a job the worker has kept as unsent.
     saving: bool,
+    /// Each worker's `Hello.version`, as it last connected.
+    versions: HashMap<WorkerId, u32>,
 }
 
 impl Default for Jobs {
     fn default() -> Self {
         let (out, asked) = channel();
-        Self { jobs: HashMap::new(), out, asked, changes: Vec::new(), saving: false }
+        Self { jobs: HashMap::new(), out, asked, changes: Vec::new(), saving: false, versions: HashMap::new() }
     }
 }
 
@@ -166,6 +168,8 @@ impl Jobs {
             mode: None,
             prompt: record.prompt.clone(),
             policy_rev: rev,
+            effort: record.effort.clone(),
+            told: record.told.clone(),
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -276,6 +280,7 @@ impl Jobs {
         let mut out = Vec::new();
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
+        let older = self.versions.get(&worker).is_none_or(|v| *v < msg::TELLS);
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -283,10 +288,22 @@ impl Jobs {
             if !j.answered && (j.again || !j.sent) {
                 // Kept as sent before it is: written once that is on disk, at a later call.
                 if j.record.stage == JobState::Unsent {
+                    if older {
+                        untold(j);
+                    }
                     set(j, JobState::Sent, &mut self.changes);
                     continue;
                 }
                 if saving {
+                    continue;
+                }
+                // Kept as sent to a newer worker, which may have it: this one would journal another job.
+                if older && (j.record.effort.is_some() || j.record.told.is_some()) {
+                    if connected {
+                        let text =
+                            "Waiting: the worker now runs an older ottospace than this task was sent to. Update it.";
+                        drop(j.tx.send(Event::Note { text: note(text) }));
+                    }
                     continue;
                 }
                 out.push(j.start.clone());
@@ -315,8 +332,9 @@ impl Jobs {
         out
     }
 
-    /// `worker`'s policy revision now, from its `Hello`: what an answer is bound to.
-    pub(crate) fn hello(&mut self, worker: WorkerId, rev: u64) {
+    /// `worker`'s policy revision now, from its `Hello`: what an answer is bound to; and its version.
+    pub(crate) fn hello(&mut self, worker: WorkerId, rev: u64, version: u32) {
+        self.versions.insert(worker, version);
         self.jobs.values_mut().filter(|j| j.worker == worker).for_each(|j| j.rev = rev);
     }
 
@@ -422,6 +440,23 @@ impl Jobs {
     fn has(&self, job: &JobId) -> bool {
         self.jobs.contains_key(job)
     }
+}
+
+/// An older worker would drop these unsaid: taken out, for good (the same job again must ask the same),
+/// and said.
+fn untold(j: &mut Job) {
+    let ToWorker::Start { effort, told, .. } = &mut j.start else { return };
+    let what = match (told.take(), effort.take()) {
+        (None, None) => return,
+        (Some(_), None) => "Its agent's instructions and skills stay",
+        (None, Some(_)) => "Its effort stays",
+        (Some(_), Some(_)) => "Its agent's instructions, skills and effort stay",
+    };
+    (j.record.effort, j.record.told) = (None, None);
+    let text = format!(
+        "{what} on this Mac: the worker is an older one. Update it (Set up again…, for a machine of a provider)."
+    );
+    drop(j.tx.send(Event::Note { text: note(&text) }));
 }
 
 /// The worker closed `ticket` (the runner withdrew it, the policy changed, the screen locked):
@@ -631,6 +666,8 @@ mod tests {
             mode: None,
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: None,
+            told: None,
         }
     }
 
@@ -644,6 +681,8 @@ mod tests {
             alias,
             prompt,
             policy_rev: 1,
+            effort: None,
+            told: None,
             stage: state,
             stopped: false,
         }
@@ -653,6 +692,36 @@ mod tests {
     fn on_disk(jobs: &mut Jobs) {
         jobs.take_changes();
         jobs.saved();
+    }
+
+    #[test]
+    fn an_older_worker_is_sent_no_instructions_or_effort_and_it_is_said() {
+        for (version, sent) in [(msg::TELLS - 1, false), (msg::TELLS, true)] {
+            let mut jobs = Jobs::default();
+            let (effort, told) = (Some("high".to_string()), Some("Be brief.".to_string()));
+            let record = Kept { effort: effort.clone(), told: told.clone(), ..kept("j", JobState::Unsent) };
+            let remote = jobs.start(WorkerId(1), 1, record);
+            on_disk(&mut jobs);
+            jobs.hello(WorkerId(1), 1, version);
+            assert!(jobs.outgoing(WorkerId(1), true).is_empty(), "kept as sent first");
+            // What is kept is what was sent: a retry must ask the same.
+            let changes = jobs.take_changes();
+            let record = changes.last().and_then(|(_, record)| record.clone()).expect("kept");
+            jobs.saved();
+            let want = if sent { (effort, told) } else { (None, None) };
+            assert_eq!((record.effort, record.told), want);
+            let out = jobs.outgoing(WorkerId(1), false);
+            let [ToWorker::Start { effort, told, .. }] = &out[..] else { panic!("{out:?}") };
+            assert_eq!((effort.clone(), told.clone()), want);
+            assert_eq!(remote.events.try_iter().count(), usize::from(!sent), "said once");
+            // Unanswered, and back as an older one: what it was sent is not sent otherwise.
+            jobs.hello(WorkerId(1), 1, msg::TELLS - 1);
+            assert_eq!(jobs.outgoing(WorkerId(1), true).len(), usize::from(!sent));
+            assert!(jobs.outgoing(WorkerId(1), false).is_empty());
+            assert_eq!(remote.events.try_iter().count(), usize::from(sent), "said");
+            jobs.hello(WorkerId(1), 1, msg::TELLS);
+            assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
+        }
     }
 
     #[test]
@@ -771,7 +840,7 @@ mod tests {
         let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Unsent));
         jobs.outgoing(WorkerId(1), false);
         jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("a".into()) });
-        jobs.hello(WorkerId(1), 4);
+        jobs.hello(WorkerId(1), 4, msg::VERSION);
         assert_eq!(jobs.heard(WorkerId(1), asked("a", vec![pending(7, 1)])), []);
         let Ok(Event::Permission { ticket, tool, label, detail, cut: false, questions, .. }) =
             remote.events().try_recv()

@@ -1,4 +1,4 @@
-# The editor's motion (`editor` flag, on in its settings), for `--record`: the caret glides on
+# The editor's motion, for `--record`: the caret glides on
 # arrows and word moves, a long line's end scrolls the view sideways to the caret, ⌘↓ and ⌘↑ ease
 # the whole way, page down eases, ⇧↓ selects with the caret. Made-up code.
 {"cmd": "open_file", "path": "{ROOT}/code/seabirds.rs"}

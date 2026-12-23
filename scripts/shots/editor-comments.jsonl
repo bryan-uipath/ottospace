@@ -1,4 +1,4 @@
-# Comment threads in an editable file (`editor`, `editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field;
+# Comment threads in an editable file (`editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field;
 # one of the user's alone; one sent and answered, in focus; then one folded to its chip; then lines typed above them all. Made-up code.
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/code/tides.rs"}

@@ -340,6 +340,13 @@ pub enum Request {
         #[serde(default)]
         scope: Option<String>,
     },
+    /// An answer in the thread of a comment the user sent the live task named by the caller's pass:
+    /// `comment` its number in the message (`[comment 12]`). The reply is `{"ok":true}`; its words
+    /// are never in the state. Only the user closes a comment.
+    CommentReply {
+        comment: u32,
+        text: String,
+    },
     /// A task's handoff, its words labelled untrusted: `{"ok":true,"task":7,"handoff":{"untrusted":
     /// true,"warning":"..","at":..,"runner":"..","replaced":..,"summary":"..",..}}` (`null`: none
     /// saved), not the state. Read-only. `id` as `task_brief`'s; a task's agent reads only its own.
@@ -735,11 +742,26 @@ pub enum Request {
         node: u64,
     },
     /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
+    /// `replace`: in place of what it holds (empty: cleared).
     WebType {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
         text: String,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// On a web pane (`web_devtools` flag), each step at its single request's grant: `steps`
+    /// (`web_steps::Step`, 1 to 20) in order, each once its target is there, enabled and not
+    /// covered, until one fails or `timeout_ms` is up (default 30000, at most 60000). The reply is
+    /// `{"ok":true,"pane":1,"task":2,"captured":{"untrusted":true,"warning":"..","steps":[{"do":
+    /// "click","ref":12,"role":"button","title":"Run","ms":40}]}}`, one of `steps` for each done; one that failed adds
+    /// `"failed":{"step":3,"do":"wait","why":".."}`, and `matches` and the page's `tree` to `captured`.
+    WebSteps {
+        pane: PaneId,
+        steps: Vec<ottospace_core::web_steps::Step>,
+        #[serde(default)]
+        timeout_ms: Option<u64>,
     },
     /// A key pressed in the page: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `up`,
     /// `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
