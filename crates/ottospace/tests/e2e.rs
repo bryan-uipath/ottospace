@@ -19983,7 +19983,6 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     otto.user_key("cmd-n");
     otto.wait_for("the box", |o| drawn(o, "compose-start"));
     otto.user_key("@ b o b space > a p p space s l o w space l o g i n");
-    otto.wait_for("one tag read", |o| drawn(o, "compose-start"));
     assert!(drawn(&otto, "compose-call").is_none(), "one agent is no call");
     otto.user_key("space @ a l i c e space");
     let steps = rect(&otto.wait_for("the call's steps", |o| drawn(o, "compose-call")));

@@ -173,6 +173,9 @@ pub struct Runs {
     pub machine: Option<crate::workers::WorkerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// The agents its call starts, each with its effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<(String, Option<String>)>,
 }
 
 impl Runs {
@@ -199,6 +202,9 @@ impl Runs {
             later: task.later.clone(),
             machine: task.machine,
             alias: task.alias.clone(),
+            calls: (task.board.iter().flat_map(|call| &call.members))
+                .map(|m| (m.name.clone(), m.effort.clone()))
+                .collect(),
         }
     }
 }

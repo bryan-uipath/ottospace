@@ -118,7 +118,7 @@ the call began, so another's note does not reach it.
 
 1. A task may be a member of another, kept apart from the list; then its cards and state on its task.
 2. A new worktree may start from a checkout.
-3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done. Built.
+3. Two tags call several agents (flag `calls`): the box, members, apart, the mediator, tabs, caps, Stop, Done.
 4. The board and cross-talk. Before it ships: replay five finished tasks, apart alone against apart plus
    cross-talk, judged blind. No difference: stop at 3.
 5. The board drawn as itself, native and page.

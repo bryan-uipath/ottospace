@@ -17,16 +17,16 @@ pub struct BoxCall {
 }
 
 impl Model {
-    /// `draft`, read from the box's line, calls its agents: only the user's own words do. Not a quick
-    /// note's, nor a routine's or an agent's line, which one agent writes.
+    /// `draft`, read from the box's line, tags several agents to call. Not a quick note's, nor a routine's
+    /// or an agent's line, which one agent writes.
     pub(super) fn box_calls(&self, draft: &Draft) -> bool {
         let task = self.quick.is_none() && !self.compose_routine && self.compose_agent.is_none();
-        self.features.on(Feature::Calls) && draft.agents.len() > 1 && task && !self.compose_theirs
+        self.features.on(Feature::Calls) && draft.agents.len() > 1 && task
     }
 
     /// The call the box's line makes, as the box says it.
     pub fn compose_call(&self) -> Option<BoxCall> {
-        let draft = self.compose_draft().filter(|draft| self.box_calls(draft))?;
+        let draft = self.compose_draft().filter(|draft| self.box_calls(draft) && !self.compose_theirs)?;
         let names: Vec<&str> = draft.agents.iter().map(|(name, _)| name.as_str()).collect();
         let mediator = draft.agent.as_deref().unwrap_or(self.default_agent());
         let agents = names.len() + 1;
@@ -40,26 +40,35 @@ impl Model {
         })
     }
 
-    /// Why ↵ does not start the box's call; its line stays.
-    pub(super) fn box_call_refused(&self) -> Option<&'static str> {
-        let draft = self.compose_draft().filter(|draft| self.box_calls(draft))?;
-        if !self.by_user {
-            return Some("only the user calls several agents");
+    /// The agents ↵ calls, each with its effort; none: the line calls nobody. `Err`: why it does not, the
+    /// line kept.
+    pub(super) fn box_called(&self) -> Result<Vec<(String, Option<String>)>, &'static str> {
+        let Some(draft) = self.compose_draft().filter(|draft| self.box_calls(draft)) else { return Ok(Vec::new()) };
+        // Each agent is a turn the user pays: a client's words, or its ↵, call none.
+        if !self.by_user || self.compose_theirs {
+            return Err("only a line you wrote calls several agents: write it again");
         }
         if draft.agents.len() > call::MOST {
-            return Some(TOO_MANY);
+            return Err(TOO_MANY);
         }
         if draft.machine.is_some() {
-            return Some("a call runs on this Mac: pick this Mac, or tag one agent");
+            return Err("a call runs on this Mac: pick this Mac, or tag one agent");
         }
-        // Each needs a worktree of a repository.
-        let place = match self.compose_taken() {
-            Some(taken) => Some(taken.place.clone()),
-            None => draft.repo.as_deref().and_then(|name| self.repo_named(name)).or(self.box_shared_place().0),
+        if !self.compose_plan().is_some_and(|plan| plan.starts) {
+            return Err("the picked agent cannot start: pick another to answer");
+        }
+        // Each needs a worktree of a repository: the folder the task will have, as `call_begin` finds it.
+        let taken = self.compose_taken().map(|taken| taken.place.clone());
+        let named = || draft.repo.as_deref().and_then(|name| self.repo_named(name));
+        let shared = || {
+            let (repo, folder) = self.box_shared_place();
+            folder.or(repo)
         };
-        let listed =
-            |place: String| self.repos.iter().any(|repo| super::worktrees::paths(repo).any(|path| *path == place));
-        (!place.is_some_and(listed)).then_some("a call needs a repository, for its agents' worktrees: pick one")
+        let dir = taken.or_else(named).or_else(shared);
+        match dir.is_some_and(|dir| self.checkout_at(&dir).is_some()) {
+            true => Ok(draft.agents),
+            false => Err("a call needs a repository, for its agents' worktrees: pick one"),
+        }
     }
 }
 
@@ -110,7 +119,8 @@ mod tests {
         let effects = enter(&mut m);
         let task = m.tasks.get(1).unwrap();
         let call = task.board.as_ref().unwrap();
-        assert_eq!((task.title.as_str(), task.agent.as_deref()), ("why is login slow? fix it", None));
+        // Its mediator is the one the box said, whatever the default is by then.
+        assert_eq!((task.title.as_str(), task.agent.as_deref()), ("why is login slow? fix it", Some("claude")));
         let members: Vec<_> = call.members.iter().map(|m| (m.name.as_str(), m.effort.as_deref(), &m.seat)).collect();
         assert_eq!(members, [("bob", None, &Seat::Making), ("alice", Some("high"), &Seat::Making)]);
         assert!(call.no_builds && call.phase == Phase::Apart && m.compose.is_none());
@@ -179,6 +189,48 @@ mod tests {
         let mut m = boxed("@bob @alice >app fix it");
         m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::Socket));
         assert!(m.tasks.list.is_empty(), "a client calls nobody");
+        m.compose_theirs = true;
+        assert_eq!((enter(&mut m), m.compose_call()), (vec![], None), "nor do its words, by the user's ↵");
+        assert!(m.compose_note().is_some_and(|why| why.starts_with("only a line you wrote")));
+        m.compose_theirs = false;
+        system(&mut m, Action::SetSavedAgents { saved: vec![Saved::new("ana".into(), None, None, "x")], dir: None });
+        m.compose_picked.agent = Some("ana".into());
+        assert_eq!(enter(&mut m), []);
+        assert!(m.compose_note().is_some_and(|why| why.starts_with("the picked agent cannot start")));
+    }
+
+    #[test]
+    fn a_folder_in_the_repository_is_its_checkout_and_one_outside_is_none() {
+        for (place, calls) in [("/code/app/src", true), ("/code/other", false)] {
+            let mut m = boxed("@bob @alice fix ~/x/");
+            m.compose_folder = Some(super::super::Taken { typed: "~/x/".into(), place: place.into(), repo: None });
+            assert_eq!(m.box_called().is_ok(), calls, "{place}");
+        }
+    }
+
+    #[test]
+    fn a_call_for_later_keeps_the_workspaces_repository() {
+        let mut m = boxed("@bob @alice >app fix it");
+        enter(&mut m);
+        // In that task's workspace, with no repository named.
+        m.update(Action::OpenCompose { text: "@bob @alice fix more".into() });
+        assert!(m.box_called().is_ok(), "{:?}", m.box_called());
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(m.tasks.list.last().and_then(|task| task.dir()).map(String::as_str), Some("/code/app"));
+    }
+
+    #[test]
+    fn a_filed_calls_agents_are_consented_to_and_its_mediator_picked_apart() {
+        let mut m = boxed("@bob @alice >app fix it");
+        m.update(Action::ComposeSubmit { open: false });
+        let runs = crate::later::Runs::of(m.tasks.get(1).unwrap());
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().members[0].name = "eve".into();
+        assert_ne!(runs, crate::later::Runs::of(m.tasks.get(1).unwrap()));
+        let agent = crate::model::start_picks::StartPick::Agent;
+        let at = m.start_rows(1, agent).iter().position(|row| row.name == "carol").unwrap();
+        m.start_pick(1, agent, at, &mut Vec::new());
+        let task = m.tasks.get(1).unwrap();
+        assert_eq!((task.agent.as_deref(), task.line.as_deref()), (Some("carol"), Some("@bob @alice >app fix it")));
     }
 
     #[test]

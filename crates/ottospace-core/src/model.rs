@@ -10366,11 +10366,13 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
-                if let Some(why) = self.box_call_refused() {
-                    self.compose_note = Some(why.into());
-                    return;
-                }
-                let called = self.compose_draft().filter(|draft| self.box_calls(draft)).map(|draft| draft.agents);
+                let called = match self.box_called() {
+                    Ok(called) => called,
+                    Err(why) => {
+                        self.compose_note = Some(why.into());
+                        return;
+                    }
+                };
                 let line = self.compose_line().cloned().unwrap_or_default();
                 // Images only where the agent the line now names takes them (another `@agent` since
                 // the paste): else said, and dropped.
@@ -10409,9 +10411,12 @@ impl Model {
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
                     }
-                    if let Some(agents) = called {
-                        // Never too many: `box_call_refused`.
-                        let _ = self.call_file(id, agents);
+                    if !called.is_empty() {
+                        // Never too many (`box_called`). Its place also when filed for later: its agents need it.
+                        let _ = self.call_file(id, called);
+                        if shares {
+                            self.share_place(id);
+                        }
                     }
                     self.compose = None;
                     self.compose_reset();
@@ -13282,7 +13287,9 @@ impl Model {
         draft.repo = draft.repo.take().or_else(|| repo.clone());
         // A call's tags are its members: the picker's agent is the mediator.
         if self.box_calls(draft) {
-            (draft.agent, draft.effort) = (None, None);
+            // Kept by name: the default may change while the members work.
+            draft.agent = Some(agent.as_deref().unwrap_or(self.default_agent()).to_string());
+            draft.effort = None;
         }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());

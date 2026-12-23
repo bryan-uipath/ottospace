@@ -211,7 +211,9 @@ impl Model {
     /// it no longer uses (`>app` once in another repository).
     fn untag(&mut self, id: TaskId, mark: char) {
         use crate::compose::{Part, parts};
-        let Some(task) = self.tasks.get_mut(id) else { return };
+        // A call's `@` tags are its members: they stay.
+        let kept = |task: &&mut Task| mark == '@' && task.board.is_some();
+        let Some(task) = self.tasks.get_mut(id).filter(|task| !kept(task)) else { return };
         let Some(line) = task.line.take() else { return };
         // A repository only a worker has (`alias`) is a tag too.
         let mut filed = task.clone();

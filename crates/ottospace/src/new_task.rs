@@ -571,9 +571,9 @@ impl Workspace {
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
-    fn compose_button(&self, quick: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn compose_button(&self, quick: bool, call: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let when = self.model.compose_choices().and_then(|c| c.when);
-        let label = if quick { "File ↵" } else { start_label(when.as_deref(), self.model.compose_call().is_some()) };
+        let label = if quick { "File ↵" } else { start_label(when.as_deref(), call) };
         ui::button("compose-start", ui::Button::Primary(label.into()), ui::State::Rest)
             .flex_none()
             .whitespace_nowrap()
@@ -641,6 +641,7 @@ impl Workspace {
                 )
         });
         let quick = self.model.quick_pills().is_some();
+        let call = self.model.compose_call();
         let line = div()
             .relative()
             .min_h(px(44.))
@@ -667,10 +668,9 @@ impl Workspace {
                 .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
                 .child(div().flex_1())
                 .children(self.agent_picker(cx))
-                .child(self.compose_button(quick, cx)),
+                .child(self.compose_button(quick, call.is_some(), cx)),
         };
         // A call's steps, as the page draws them: who does what, and what it costs by the status line.
-        let call = self.model.compose_call();
         let steps = call.as_ref().map(|call| {
             let step = |(name, what): &(&'static str, String)| {
                 div()

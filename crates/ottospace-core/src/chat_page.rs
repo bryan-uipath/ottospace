@@ -3068,7 +3068,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "new-task-box" | "compose-edge" => true,
         "place-box" => task.idle,
         "compose-start" => foot.start.is_some(),
-        "compose-call" => foot.task.as_ref().is_some_and(|task| task.call.is_some()),
+        "compose-call" => task.call.is_some(),
         "pick:worktree" => task.place.is_some(),
         _ => task.tools.iter().any(|tool| tool.id == name) || task.chips.iter().any(|chip| chip.id == name),
     }

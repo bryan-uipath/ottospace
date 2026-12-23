@@ -417,23 +417,21 @@ fn knows<'a>(
 pub fn read(line: &str, listed: impl Fn(char, &str) -> bool, pointed: impl Fn(&str) -> bool, known: &Known) -> Draft {
     let found = |typed: &str| known.paths.iter().find(|path| path.typed == typed);
     let mut draft = parse(line, knows(listed, pointed, known));
-    // A saved agent's own `@` stays in its name (`ana@high.md`).
-    fn whole_or_split<'a>(names: &[String], tagged: &'a str) -> (&'a str, Option<&'a str>) {
-        match spelled(names, tagged) {
+    let tagged: Vec<(String, Option<String>)> = (draft.agents.iter())
+        .filter_map(|(typed, _)| agent(&known.names, typed))
+        .map(|tagged| match spelled(&known.names.agents, &tagged) {
+            // A saved agent's own `@` stays in its name (`ana@high.md`).
             Some(_) => (tagged, None),
-            None => crate::agents::split(tagged),
-        }
-    }
-    let split = |typed: &str| {
-        let tagged = agent(&known.names, typed)?;
-        let (agent, effort) = whole_or_split(&known.names.agents, &tagged);
-        Some((agent.to_string(), effort.map(str::to_string)))
-    };
-    let last = draft.agent.as_deref().and_then(split);
-    (draft.agent, draft.effort) = last.map_or((None, None), |(agent, effort)| (Some(agent), effort));
+            None => {
+                let (agent, effort) = crate::agents::split(&tagged);
+                (agent.to_string(), effort.map(str::to_string))
+            }
+        })
+        .collect();
+    (draft.agent, draft.effort) = tagged.last().cloned().map_or((None, None), |(agent, level)| (Some(agent), level));
     let mut agents: Vec<(String, Option<String>)> = Vec::new();
-    for (agent, effort) in draft.agents.iter().filter_map(|(typed, _)| split(typed)) {
-        if !agents.iter().any(|(seen, _)| *seen == agent) {
+    for (agent, effort) in tagged {
+        if !agents.iter().any(|(seen, _)| seen.eq_ignore_ascii_case(&agent)) {
             agents.push((agent, effort));
         }
     }
