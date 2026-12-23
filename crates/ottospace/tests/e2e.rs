@@ -22449,6 +22449,69 @@ fn a_tasks_split_opens_in_its_own_workspace_never_beside_the_users_pane() {
     drop(otto);
 }
 
+/// A task's agent types into, presses keys in and closes its own workspace's panes alone, and the state
+/// it gets has no text of another's terminal; with no pass, any pane, as before.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
+    let (_root, record, env) = native_setup("task-scope", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("task-scope", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    let file = record.join("pass");
+    let pass_of = |task: u64| -> String {
+        let _ = std::fs::remove_file(&file);
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(task);
+        otto.wait_for("its pass", |_| {
+            std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+        })
+    };
+    let second = pass_of(2);
+    let first = pass_of(1);
+    let newest = |s: &Value| -> u64 {
+        s["terminals"].as_object().unwrap().keys().filter_map(|id| id.parse().ok()).max().expect("a terminal")
+    };
+    let theirs = newest(&otto.call(json!({"cmd": "split", "pass": second})));
+    let mine = newest(&otto.call(json!({"cmd": "split", "pass": first})));
+    assert_ne!(mine, theirs);
+    for (pane, said) in [(mine, "mine"), (theirs, "theirs")] {
+        otto.call(json!({"cmd": "type", "pane": pane, "text": format!("echo {said}-$((6*7))\r")}));
+        otto.call(json!({"cmd": "wait", "pane": pane, "pattern": format!("^{said}-42$"), "timeout_ms": 40000}));
+    }
+    // Task 1's agent: its own terminal, never task 2's.
+    let typed = otto.call(json!({"cmd": "type", "pane": mine, "text": "echo own-$((1+1))\r", "pass": first}));
+    assert_eq!(typed["ok"], true);
+    otto.call(json!({"cmd": "wait", "pane": mine, "pattern": "^own-2$", "timeout_ms": 40000}));
+    let refused = |request: Value| {
+        let reply = otto.raw(&request.to_string());
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("not in task")), "{request}: {reply}");
+    };
+    refused(json!({"cmd": "type", "pane": theirs, "text": "echo no\r", "pass": first}));
+    refused(json!({"cmd": "close", "pane": theirs, "pass": first}));
+    // Nor brings it into its own workspace, where it could.
+    refused(json!({"cmd": "drop_pane", "source": theirs, "target": mine, "zone": "left", "pass": first}));
+    let place = otto.call(json!({"cmd": "state"}))["state"]["active"].clone();
+    refused(json!({"cmd": "move_pane", "pane": theirs, "tab": place, "pass": first}));
+    // The user is in task 1's terminal: task 2's agent's key and unnamed `close_tab` would reach it.
+    otto.user_click(at(otto.bounds(&[mine])[0], 0.5, 0.5));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "normal");
+    refused(json!({"cmd": "key", "keys": "x", "pass": second}));
+    refused(json!({"cmd": "swap", "dir": "left", "pass": second}));
+    refused(json!({"cmd": "close_tab", "pass": second}));
+    // The state: task 2's terminal has no text for task 1's agent; with no pass, all of it.
+    let s = otto.call(json!({"cmd": "state", "pass": first}));
+    let (own, other) = (&s["terminals"][mine.to_string()], &s["terminals"][theirs.to_string()]);
+    assert_eq!((&own["withheld"], &other["withheld"]), (&Value::Null, &json!(true)));
+    assert!(own.to_string().contains("mine-42") && !s.to_string().contains("theirs-42"), "{other}");
+    assert!(otto.call(json!({"cmd": "state"})).to_string().contains("theirs-42"));
+    // Its own, closed.
+    let s = otto.call(json!({"cmd": "close", "pane": mine, "pass": first}));
+    assert!(s["terminals"][mine.to_string()].is_null() && !s["terminals"][theirs.to_string()].is_null());
+    drop(otto);
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]

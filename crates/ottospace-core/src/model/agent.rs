@@ -392,10 +392,10 @@ impl Model {
         (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
-    /// Whether `caller` may read terminal pane `pane` (`capture`, `wait`): a task's agent (its pass)
-    /// only a pane of its own workspace, so its tools that run unasked read nothing of another
-    /// task's or of the user's elsewhere; a made-up or dead pass nothing. With no pass, as before:
-    /// any same-user client reads every terminal in `state` anyway.
+    /// Whether `caller` may read, type into or close pane `pane` (`capture`, `wait`, `type`, `close`): a
+    /// task's agent (its pass) only a pane of its own workspace, never another task's or the user's
+    /// elsewhere; a made-up or dead pass nothing. With no pass, any same-user client may. A guard against
+    /// slips, no boundary: an agent can drop its pass.
     pub fn pane_access(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
         match caller {
             Caller::Anyone => Ok(()),
@@ -404,8 +404,37 @@ impl Model {
                 let space = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
                 let own = space.is_some_and(|tab| tab.space == self.task_space(task));
                 own.then_some(()).ok_or_else(|| {
-                    format!("pane {pane} is not in task {task}'s workspace: a task's agent reads only its own panes")
+                    format!("pane {pane} is not in task {task}'s workspace: a task's agent reaches only its own panes")
                 })
+            }
+        }
+    }
+
+    /// Whether `caller` may close the tab at `index` (`close_tab`; none: the one on show), as `pane_access`.
+    pub fn tab_access(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
+        match caller {
+            Caller::Anyone => Ok(()),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Task(task) => {
+                let own =
+                    self.tabs.get(index.unwrap_or(self.active)).is_none_or(|tab| tab.space == self.task_space(task));
+                own.then_some(()).ok_or_else(|| {
+                    format!("that tab is not in task {task}'s workspace: a task's agent reaches only its own tabs")
+                })
+            }
+        }
+    }
+
+    /// Whether `caller` may press a key or move the focused pane now: only while the user is in a pane
+    /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too). In no pane, no
+    /// task's agent: the key would be ottospace's.
+    pub fn key_access(&self, caller: Caller) -> Result<(), String> {
+        match (self.focused, caller) {
+            (Some(pane), _) => self.pane_access(pane, caller),
+            (None, Caller::Anyone) => Ok(()),
+            (None, Caller::Unknown) => Err(STALE_PASS.into()),
+            (None, Caller::Task(task)) => {
+                Err(format!("the user is in no pane: task {task}'s agent presses no key there"))
             }
         }
     }

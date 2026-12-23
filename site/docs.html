@@ -332,7 +332,7 @@ review the export PR &gt;canvas-app @codex $code-review /src/export</pre>
   <p><code>ottospace skill</code> prints the guide for coding agents: ottospace's MCP tools, and rules for using them safely. <code>ottospace skill --socket</code> prints every request with an example, and what the state fields mean. Both always match the installed version. To make it a Claude Code skill:</p>
   <pre class="block"><span class="p">$ </span>mkdir -p ~/.claude/skills/ottospace
 <span class="p">$ </span>ottospace skill --stub &gt; ~/.claude/skills/ottospace/SKILL.md</pre>
-  <p class="note"><b>Treat the socket like a shell.</b> <code>type</code> sends keys to a terminal, so it can run anything you can. Every state reply includes the visible text of every terminal pane. Let an agent use it only as you would let it use your shell.</p>
+  <p class="note"><b>Treat the socket like a shell.</b> <code>type</code> sends keys to a terminal, so it can run anything you can. Every state reply includes the visible text of every terminal pane; one to an agent ottospace started for a task, only its own workspace's. Let an agent use it only as you would let it use your shell.</p>
 
   <h3 id="hosting">How app windows are hosted</h3>
   <p>macOS cannot move another app's window inside ottospace's own window. ottospace does the next best thing:</p>
