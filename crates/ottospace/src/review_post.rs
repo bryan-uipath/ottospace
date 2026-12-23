@@ -420,7 +420,7 @@ mod tests {
         let review = Submission { replies: vec![reply], ..review() };
         // An answer with no comment: taken back.
         let none = r#"{"data":{"addPullRequestReviewThreadReply":{"comment":null}}}"#;
-        let (outcome, _) = posting("null", &review, false, &[LOOKED, MADE, none, PENDING, DELETED]);
+        let (outcome, _) = posting("no-comment", &review, false, &[LOOKED, MADE, none, PENDING, DELETED]);
         assert!(matches!(outcome, Outcome::Failed { left: None, .. }), "{outcome:?}");
         // Submitted on GitHub before the reply was in it: that one stays the user's.
         let (outcome, _) = posting("part", &review, false, &[LOOKED, MADE, "", THERE]);
