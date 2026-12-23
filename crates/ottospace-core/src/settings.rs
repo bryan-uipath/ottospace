@@ -1364,6 +1364,35 @@ pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> 
     with_value(text, "dictation", &serde_json::Value::Object(keys))
 }
 
+/// `text` with web profile `name`'s rule in `web_profiles` set: its `about`, the other profiles and
+/// every other key as they were. Keys that name it twice (`Work`, `work`) become one.
+pub fn with_profile_rule(
+    text: &str,
+    name: &str,
+    (agents, devtools, reach): crate::profile_rules::Rule,
+) -> Result<String, String> {
+    use crate::agent_mode::{ProfileRule, profile_key};
+    let mut rules = match object(text)?.remove("web_profiles") {
+        None | Some(serde_json::Value::Null) => serde_json::Map::new(),
+        Some(serde_json::Value::Object(rules)) => rules,
+        Some(_) => return Err("`web_profiles` is not an object: { \"work\": { \"agents\": \"see\" } }".into()),
+    };
+    // One wrong rule turns every profile Off: said, never written beside.
+    for rule in rules.values() {
+        serde_json::from_value::<ProfileRule>(rule.clone()).map_err(|err| format!("`web_profiles`: {err}"))?;
+    }
+    let keys: Vec<String> = rules.keys().filter(|key| profile_key(key).as_deref() == Some(name)).cloned().collect();
+    // Every key that names it goes, its first `about` kept.
+    let gone: Vec<serde_json::Value> = keys.iter().filter_map(|key| rules.remove(key)).collect();
+    let about = gone.iter().filter_map(|rule| rule.get("about")).find(|about| !about.is_null()).cloned();
+    let mut rule = serde_json::json!({ "agents": agents, "devtools": devtools, "reach": reach });
+    if let Some(about) = about {
+        rule["about"] = about;
+    }
+    rules.insert(keys.first().cloned().unwrap_or_else(|| name.to_string()), rule);
+    with_value(text, "web_profiles", &serde_json::Value::Object(rules))
+}
+
 /// `text` with `workers.interfaces` set to `interfaces`: its port, and every other key, as they were.
 pub fn with_workers_interfaces(text: &str, interfaces: &[String]) -> Result<String, String> {
     let mut keys = match object(text)?.remove("workers") {

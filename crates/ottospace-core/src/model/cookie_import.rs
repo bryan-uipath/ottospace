@@ -235,7 +235,7 @@ mod tests {
         use crate::row_menu::{Item, MenuOf};
         let mut m = Model::default();
         let pane = web(&mut m);
-        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::CookieImport]);
+        assert_eq!(m.menu_items(&MenuOf::Pane(pane)), [Item::CookieImport, Item::ProfileRules]);
         m.update(Action::RowMenu { row: MenuOf::Pane(pane), dots: None, keys: true });
         let effects = m.update(Action::RowMenuChoose { index: None });
         assert!(effects.contains(&Effect::CookieSources { id: 1, source: None }), "{effects:?}");

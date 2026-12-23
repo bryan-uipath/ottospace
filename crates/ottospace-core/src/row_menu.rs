@@ -92,6 +92,8 @@ pub enum Item {
     Snooze(For),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
+    /// A web pane's ⋯: what agents may do in its profile (`web_profiles`).
+    ProfileRules,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
@@ -183,6 +185,7 @@ impl Item {
             Item::Snooze(For::Hours3) => "snooze_3_hours",
             Item::Snooze(For::Tomorrow) => "snooze_tomorrow",
             Item::CookieImport => "cookie_import",
+            Item::ProfileRules => "profile_rules",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
@@ -237,6 +240,7 @@ impl Item {
             Item::Snooze(For::Hours3) => "3 hours",
             Item::Snooze(For::Tomorrow) => "Tomorrow",
             Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::ProfileRules => "Agent Permissions…",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
@@ -437,7 +441,7 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Web { .. }) => &[Item::CookieImport],
+                Some(Kind::Web { .. }) => &[Item::CookieImport, Item::ProfileRules],
                 _ => &[],
             },
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
@@ -777,6 +781,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotSwap(with)) => return Some(Action::SlotSwap { pane: *pane, with: *with }),
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
+            (MenuOf::Pane(pane), Item::ProfileRules) => return Some(Action::ProfileRulesOpen { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.
@@ -894,6 +899,7 @@ impl Model {
             | Action::SlotSwap { .. }
             | Action::SlotResort { .. }) => self.slot_act(action, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            action @ Action::ProfileRulesOpen { .. } => self.profile_rules_act(action, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).

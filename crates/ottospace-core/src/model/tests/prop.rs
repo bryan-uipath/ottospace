@@ -1783,6 +1783,12 @@ const MAKERS: &[Make] = &[
         Action::CookieImportFailed { id: g.cookie_import_id(), failed: failure }
     },
     |_| Action::CookieImportClose,
+    |g| Action::ProfileRulesOpen { pane: g.pane() },
+    |g| Action::ProfileRulesMove { delta: g.rng.pick(&[-1, 1, i32::MIN, i32::MAX]) },
+    |g| Action::ProfileRulesStep { delta: g.rng.pick(&[-1, 1, i32::MIN, i32::MAX]) },
+    |g| Action::ProfileRulesPick { row: g.rng.pick(&crate::profile_rules::Row::ALL), option: g.index(3) },
+    |_| Action::ProfileRulesSave,
+    |_| Action::ProfileRulesClose,
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -3739,6 +3745,7 @@ const WAYS_OUT: &[Action] = &[
     Action::ClosePalette,
     Action::CloneClose { cancel: false },
     Action::CookieImportClose,
+    Action::ProfileRulesClose,
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -6223,6 +6230,7 @@ impl Run {
         let continuing = m.continuing.clone();
         let runs_here = m.runs_here.clone();
         let import_before = m.cookie_import.is_some();
+        let rules_before = m.profile_rules.clone();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -8871,6 +8879,12 @@ impl Run {
                         m.cookie_import.is_none() || again,
                         "{action:?} dropped Chrome's copy with the dialog open"
                     );
+                }
+                // Only the user's Save widens what agents may do, and only to what the dialog showed.
+                Effect::SaveProfileRule { profile, rule } => {
+                    let shown = rules_before.as_ref().is_some_and(|d| (&d.profile, &d.rule) == (profile, rule));
+                    let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
+                    ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {rule:?}");
                 }
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });

@@ -246,13 +246,7 @@ pub struct ProfileView {
 pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, ProfileRule> {
     let mut rules: BTreeMap<String, ProfileRule> = BTreeMap::new();
     for (key, rule) in given {
-        let name = match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
-            true => DEFAULT_PROFILE.to_string(),
-            false => match crate::model::web::profile_name(key) {
-                Some(name) => name,
-                None => continue,
-            },
-        };
+        let Some(name) = profile_key(key) else { continue };
         let kept = rules.entry(name).or_insert_with(|| rule.clone());
         kept.agents = least(kept.agents, rule.agents);
         kept.devtools = least(kept.devtools, rule.devtools);
@@ -260,6 +254,14 @@ pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, 
         kept.reach = Some(kept.reach.unwrap_or_default().min(rule.reach.unwrap_or_default()));
     }
     rules
+}
+
+/// The profile a `web_profiles` key names, as panes keep it (` Work` is `work`); none: no pane can have it.
+pub fn profile_key(key: &str) -> Option<String> {
+    match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
+        true => Some(DEFAULT_PROFILE.to_string()),
+        false => crate::model::web::profile_name(key),
+    }
 }
 
 /// The stricter of two settings: either one unset, the other.

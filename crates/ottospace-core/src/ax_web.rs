@@ -289,10 +289,9 @@ enum Reach {
 }
 
 /// Refused at reach `public`.
-const NOT_INTERNET: &str =
-    "not on the internet: this page's profile has reach public (web_profiles in the settings, the user's to change)";
+const NOT_INTERNET: &str = "not on the internet: this page's profile has reach public (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯)";
 /// Refused at reach `local` (the default).
-const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings, the user's to change)";
+const NOT_LOOPBACK: &str = "on the local network: this page's profile has reach local, not network (web_profiles in the settings: the user changes it in Agent Permissions…, in the pane's ⋯)";
 /// Refused at any reach.
 const UNREAD: &str = "a host that cannot be read as an address";
 /// Refused at any reach.
@@ -349,10 +348,9 @@ fn is_web(url: &str) -> bool {
     ["http://", "https://"].iter().any(|s| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s)))
 }
 
-pub const DEVTOOLS_OFF: &str =
-    "this page's profile takes no script (its `devtools` is off): ask the user to set it in `web_profiles`";
+pub const DEVTOOLS_OFF: &str = "this page's profile takes no script (its `devtools` is off): ask the user to change DevTools in Agent Permissions…, in the pane's ⋯ (`web_profiles`)";
 pub const DEVTOOLS_LOCAL: &str = "this page's profile takes script only on a page on this Mac (`devtools: local`): \
-     run it on a localhost page, or ask the user to set `devtools: on` in `web_profiles`";
+     run it on a localhost page, or ask the user to set DevTools to Any site in Agent Permissions…, in the pane's ⋯ (`web_profiles`)";
 pub const DEVTOOLS_WEB: &str = "this page has no web address of its own (http, https): no script runs in it";
 
 /// The longest `web_eval` expression, and result (its JSON).
