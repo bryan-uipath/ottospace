@@ -92,6 +92,7 @@ pub struct Settings {
     pub terminal: Terminal,
     /// The file editor's keys: `{ "vim": true }` opens a file in vim's Normal mode
     /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
+    /// `"relative_numbers": true`: lines numbered from the caret's. Default: off.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -474,12 +475,15 @@ fn not_a_model(id: &str) -> String {
     format!("{id} is not a model name: letters, digits, `.`, `-` and `_`, at most {}", crate::agents::MAX_MODEL)
 }
 
-/// `editor`: the file editor's keys.
+/// `editor`: the file editor's keys and line numbers.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Editor {
     #[serde(default)]
     pub vim: bool,
+    /// Lines numbered from the caret's, which keeps its own number.
+    #[serde(default)]
+    pub relative_numbers: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

@@ -23,6 +23,12 @@ impl Model {
         self.doc(pane).map(|doc| &doc.buffer)
     }
 
+    /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.
+    pub fn viewer_counts_from(&self, pane: PaneId) -> Option<usize> {
+        let caret = self.viewer(pane).filter(|_| self.relative_numbers)?.caret.as_ref()?;
+        Some(self.viewer_buffer(pane)?.line_of(caret.head))
+    }
+
     /// What ⌘C copies: the focused viewer's selection, while not empty.
     pub fn viewer_copy(&self) -> Option<(PaneId, &str)> {
         let id = self.keyboard_viewer()?;
@@ -480,6 +486,23 @@ mod tests {
         assert_eq!(at(&m, id), Some((TEXT.len(), TEXT.len())));
         point(&mut m, 0, 4, Pointer::Down { clicks: 2, shift: false });
         assert_eq!(m.viewer_copy(), Some((id, "main")));
+    }
+
+    #[test]
+    fn relative_numbers_count_from_the_carets_line_by_the_setting() {
+        let (mut m, id) = opened(3);
+        text(&mut m, id, TEXT);
+        keys(&mut m, &["down"]);
+        assert_eq!(m.viewer_counts_from(id), None);
+        let set = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        };
+        set(&mut m, r#"{"editor": {"relative_numbers": true}}"#);
+        assert_eq!(m.viewer_counts_from(id), Some(1));
+        keys(&mut m, &["down"]);
+        assert_eq!(m.viewer_counts_from(id), Some(2));
+        set(&mut m, "{}");
+        assert_eq!(m.viewer_counts_from(id), None);
     }
 
     #[test]

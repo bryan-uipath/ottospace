@@ -7192,6 +7192,9 @@ pub struct Model {
     /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
     #[serde(skip)]
     pub(crate) vim: bool,
+    /// Lines numbered from the caret's (`editor.relative_numbers`).
+    #[serde(skip)]
+    pub(crate) relative_numbers: bool,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7568,6 +7571,7 @@ impl Default for Model {
             viewers: Default::default(),
             buffers: Default::default(),
             vim: false,
+            relative_numbers: false,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -16263,6 +16267,7 @@ impl Model {
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
+            self.relative_numbers = started.editor.relative_numbers;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16298,6 +16303,7 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
+        self.relative_numbers = settings.editor.relative_numbers;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());

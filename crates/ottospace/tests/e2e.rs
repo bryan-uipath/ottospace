@@ -26942,6 +26942,25 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
     });
 }
 
+/// `editor.relative_numbers`: lines numbered from the caret's, which keeps its own; each move counts
+/// again, and a diff or the setting off numbers lines as they are.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_lines_are_numbered_from_the_carets_by_the_setting() {
+    let home = user_folder("relative-numbers", r#"{"editor": {"relative_numbers": true}}"#);
+    let file = home.join("lib.rs");
+    std::fs::write(&file, "a\nb\nc\nd\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, _) = editor_viewer_with("relative-numbers", &file, 4, &env);
+    let numbers = |reply: &Value| reply["viewers"]["2"]["numbers"].clone();
+    assert_eq!(numbers(&otto.drawn()), json!([[0, 1], [1, 1], [2, 2], [3, 3], [4, 4]]));
+    assert_eq!(numbers(&otto.user_key("down down")), json!([[0, 2], [1, 1], [2, 3], [3, 1], [4, 2]]));
+    std::fs::write(home.join("settings.json"), "{}").unwrap();
+    otto.wait_for("their own numbers", |o| {
+        (numbers(&o.drawn()) == json!([[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]])).then_some(())
+    });
+}
+
 /// The editor: letters type into a viewer, ⌘Z undoes, the user's ⌘S writes the file
 /// through its symlink (a client's writes nothing); a write by another while clean reads again,
 /// while dirty shows the conflict foot and saves nothing until Keep mine or Take theirs.

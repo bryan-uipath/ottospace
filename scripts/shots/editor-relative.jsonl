@@ -1,0 +1,8 @@
+# Lines numbered from the caret's (`editor.relative_numbers`, vim's keys), which keeps its own number. Made-up code.
+{"write":"home/settings.json","text":"{\"editor\": {\"vim\": true, \"relative_numbers\": true}}\n","first":true}
+{"cmd":"open_file","path":"{REPO}/scripts/shots/editor-vim/code/orbit.rs"}
+{"until":"state.viewers.1.most","exists":true}
+{"settle":300}
+{"cmd":"key","keys":"1 4 G w w","as":"user"}
+{"settle":500}
+{"shot":"numbers"}
