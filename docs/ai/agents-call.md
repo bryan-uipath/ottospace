@@ -72,6 +72,10 @@ through, `agent_start` starts no mediator. A member is always drawn from its age
 `conversation_view` says: a terminal's turn end is not seen. In a task of no listed repository no member gets a
 worktree, so the mediator does it alone and says so.
 
+A turn that failed or was stopped is no post. No worktree is asked to go under an agent not gone yet, nor one
+switched from its own branch; ignored files go with a clean one, and members are told so. A member's memory is as
+the call began, so another's note does not reach it.
+
 ## The board
 
 - Kept in the task's file; it outlives the call, read-only. Never in the state: a post is an agent's words.

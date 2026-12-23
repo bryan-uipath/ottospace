@@ -237,7 +237,7 @@ impl Model {
         if was == 0 || past == 0 {
             return;
         }
-        let asks = self.asking();
+        let asks = self.carded_tasks();
         let calls = self.tasks.list.iter_mut().filter_map(|task| task.board.as_mut());
         for call in calls.filter(|call| call.phase == Phase::Apart) {
             for member in call.members.iter_mut().filter(|member| member.seat == Seat::Working) {
@@ -249,7 +249,7 @@ impl Model {
     }
 
     /// The tasks whose agent waits on the user's answer to a card.
-    fn asking(&self) -> Vec<TaskId> {
+    fn carded_tasks(&self) -> Vec<TaskId> {
         let asks = self.chats.iter().filter(|chat| chat.transcript.live && !chat.transcript.cards.is_empty());
         asks.filter_map(|chat| chat.subject.task()).collect()
     }
@@ -257,7 +257,7 @@ impl Model {
     /// When a call next needs a tick, though no agent says a thing: a member's time is counted in ticks
     /// of `MOST_TICK_MS` at most, and the mediator waits `CLOSE_MS` at most.
     pub(super) fn call_ends(&self) -> Option<u64> {
-        let asks = self.asking();
+        let asks = self.carded_tasks();
         let ends = self.tasks.list.iter().filter(|task| !task.dismissed).filter_map(|task| {
             let call = task.board.as_ref()?;
             match call.phase {
@@ -791,7 +791,7 @@ mod tests {
     fn done_stops_the_members_and_names_the_worktree_it_keeps() {
         let (mut m, paths) = working();
         let effects = m.update(Action::TaskDone { id: 1 });
-        assert_eq!(gives_back(&effects), [], "never under an agent not gone yet");
+        assert!(gives_back(&effects).is_empty(), "never under an agent not gone yet");
         assert!(
             effects.contains(&Effect::StopAgent { task: BOB }) && effects.contains(&Effect::StopAgent { task: ALICE })
         );
@@ -848,7 +848,7 @@ mod tests {
         says(&mut m, ALICE, "the cost");
         gone(&mut m, BOB);
         assert_eq!(gives_back(&gone(&mut m, ALICE)), [2, 3]);
-        assert_eq!(gives_back(&m.update(Action::TaskDone { id: 1 })), []);
+        assert!(gives_back(&m.update(Action::TaskDone { id: 1 })).is_empty());
     }
 
     /// Restart, then Done before the old agent has gone: it does not come back on a done task.
