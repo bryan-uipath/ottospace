@@ -9,7 +9,6 @@ use ottospace_core::motion::Anim;
 use ottospace_core::theme;
 
 use crate::look::rgb;
-
 use crate::motion::Clock;
 use crate::{Workspace, dial};
 
