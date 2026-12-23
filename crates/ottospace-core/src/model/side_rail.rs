@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::displays::Display;
 use super::{Effect, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -53,6 +54,9 @@ pub struct SideRail {
     pinned: bool,
     /// Since when the pointer is at the edge (in), or off the rail (out).
     since: Option<u64>,
+    /// The displays as last read with their bars shown: while ottospace fills its own, macOS says no
+    /// display has any (`docs/ai/fill-display.md`).
+    areas: Vec<Display>,
 }
 
 /// The rail as the shell draws it.
@@ -70,6 +74,8 @@ pub struct Shown {
 /// Where a drop at a point takes the rail.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Target {
+    /// Its place in `displays`.
+    pub display: usize,
     /// The display's area.
     pub frame: Frame,
     /// ottospace is there: the two swap.
@@ -97,14 +103,22 @@ fn carried(window: Frame, from: Frame, to: Frame) -> Frame {
     Frame::new(x.round(), y.round(), w.round(), h.round())
 }
 
-fn holds(frame: Frame, x: f64, y: f64) -> bool {
-    (frame.x..frame.x + frame.w).contains(&x) && (frame.y..frame.y + frame.h).contains(&y)
-}
-
 impl Model {
     fn side_rail_display(&self) -> Option<usize> {
         let uid = self.side_rail.display.as_ref()?;
         self.displays.iter().position(|d| d.uid == *uid)
+    }
+
+    /// Display `at`'s area beside its menu bar and Dock.
+    fn side_rail_area(&self, at: usize) -> Frame {
+        let display = &self.displays[at];
+        let same = |d: &&Display| d.uid == display.uid && d.frame == display.frame;
+        self.side_rail.areas.iter().find(same).unwrap_or(display).usable()
+    }
+
+    /// The Curtain comes down over it: a wait under way ends.
+    pub(crate) fn side_rail_covered(&mut self) {
+        self.side_rail.since = None;
     }
 
     /// The rail, while its flag is on and a display is free for it. None under the Curtain.
@@ -114,7 +128,7 @@ impl Model {
         }
         let display = self.side_rail_display()?;
         let SideRail { side, out, pinned, .. } = self.side_rail;
-        let area = self.displays[display].usable();
+        let area = self.side_rail_area(display);
         let x = match side {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
@@ -130,26 +144,38 @@ impl Model {
         })
     }
 
-    /// The pointer's next moves matter, though none comes: a wait runs, or the rail is out.
+    /// A wait runs: it ends with no move of the pointer.
     pub fn side_rail_waits(&self) -> bool {
-        self.side_rail().is_some_and(|rail| !rail.pinned && (rail.out || self.side_rail.since.is_some()))
+        self.side_rail.since.is_some() && self.side_rail().is_some_and(|rail| !rail.pinned)
+    }
+
+    /// Where a move of the pointer matters: in the area at rest, out of it (`false`) while out.
+    pub fn side_rail_wakes(&self) -> Option<(Frame, bool)> {
+        let rail = self.side_rail().filter(|rail| !rail.pinned)?;
+        Some((self.side_rail_zone(rail), !rail.out))
+    }
+
+    /// Out, the rail; in, the display's own edge, which stops the pointer. A Dock between them is
+    /// the rail's while it is out: called from past it, it does not go back at once.
+    fn side_rail_zone(&self, rail: Shown) -> Frame {
+        let (edge, at) = (self.displays[rail.display].frame, rail.frame);
+        let (from, to) = match rail.side {
+            Side::Left => (edge.x, if rail.out { at.x + at.w } else { edge.x + EDGE }),
+            Side::Right => (if rail.out { at.x } else { edge.x + edge.w - EDGE }, edge.x + edge.w),
+        };
+        Frame { x: from, w: to - from, ..at }
     }
 
     /// Whether the pointer is on the rail (out), or at its edge (in).
     fn side_rail_at(&self, rail: Shown, x: f64, y: f64) -> bool {
-        let edge = match rail.side {
-            _ if rail.out => rail.frame,
-            Side::Left => Frame { w: EDGE, ..rail.frame },
-            Side::Right => Frame { x: rail.frame.x + WIDTH - EDGE, w: EDGE, ..rail.frame },
-        };
-        holds(edge, x, y)
+        self.side_rail_zone(rail).contains(x, y)
     }
 
     /// Where the rail goes if dropped at a point; none on its own display, or off them all.
     pub fn side_rail_target(&self, x: f64, y: f64) -> Option<Target> {
         let rail = self.side_rail()?.display;
-        let at = self.displays.iter().position(|d| holds(d.frame, x, y)).filter(|at| *at != rail)?;
-        Some(Target { frame: self.displays[at].usable(), swap: self.main_display() == Some(at) })
+        let at = self.displays.iter().position(|d| d.frame.contains(x, y)).filter(|at| *at != rail)?;
+        Some(Target { display: at, frame: self.side_rail_area(at), swap: self.main_display() == Some(at) })
     }
 
     pub(super) fn side_rail_refusal(&self, act: Act, origin: Origin) -> Option<&'static str> {
@@ -183,15 +209,14 @@ impl Model {
             Act::Drop { x, y, window } => {
                 let (Some(target), Some(rail)) = (self.side_rail_target(x, y), self.side_rail()) else { return };
                 if !target.swap {
-                    let at = self.displays.iter().find(|d| d.usable() == target.frame);
-                    self.side_rail.display = at.map(|d| d.uid.clone());
+                    self.side_rail.display = Some(self.displays[target.display].uid.clone());
                     self.side_rail_side();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
                     return;
                 }
                 // ottospace goes; the rail takes its display once the shell says it is there
                 // (`side_rail_follow`), as when the user drags ottospace over themselves.
-                let to = self.displays[rail.display].usable();
+                let to = self.side_rail_area(rail.display);
                 let filled = self.fill_display;
                 self.fill_ended(effects);
                 effects.push(Effect::MoveMain { to: if filled { to } else { carried(window, target.frame, to) } });
@@ -209,10 +234,14 @@ impl Model {
     /// The displays changed, or ottospace went to another; it was on `was`. The rail keeps its
     /// display unless ottospace is there now: then it takes the one ottospace left.
     pub(super) fn side_rail_follow(&mut self, was: Option<&str>) {
+        let areas = std::mem::take(&mut self.side_rail.areas);
+        let kept = |d: &Display| areas.iter().find(|a| self.fill_display && a.uid == d.uid && a.frame == d.frame);
+        self.side_rail.areas = self.displays.iter().map(|d| kept(d).unwrap_or(d).clone()).collect();
         // Its window is on none (minimized): nothing to be far from.
         let Some(main) = self.main_display.clone().filter(|_| self.main_display().is_some()) else {
             if self.side_rail_display().is_none() {
-                self.side_rail = SideRail { pinned: self.side_rail.pinned, ..SideRail::default() };
+                let SideRail { pinned, ref mut areas, .. } = self.side_rail;
+                self.side_rail = SideRail { pinned, areas: std::mem::take(areas), ..SideRail::default() };
             }
             return;
         };
@@ -222,8 +251,8 @@ impl Model {
         let any = || self.displays.iter().map(|d| d.uid.as_str()).find(|uid| *uid != main);
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
-            let SideRail { side, pinned, .. } = self.side_rail;
-            self.side_rail = SideRail { out: pinned && to.is_some(), display: to, side, pinned, since: None };
+            self.side_rail.out = self.side_rail.pinned && to.is_some();
+            (self.side_rail.display, self.side_rail.since) = (to, None);
         }
         self.side_rail_side();
     }
@@ -306,9 +335,42 @@ mod tests {
         at(&mut m, -1920., 0);
         assert!(m.side_rail_minds(-1000., 500.) && m.side_rail_waits());
         assert!(at(&mut m, -1920., DWELL_MS));
-        assert!(!m.side_rail_minds(-1900., 500.) && m.side_rail_minds(-1000., 500.) && m.side_rail_waits());
+        // Out with the pointer on it, nothing waits: only a move off it matters.
+        assert!(!m.side_rail_minds(-1900., 500.) && m.side_rail_minds(-1000., 500.) && !m.side_rail_waits());
+        assert_eq!(m.side_rail_wakes().map(|(area, within)| (area.w, within)), Some((WIDTH, false)));
         user(&mut m, Act::Pin);
         assert!(!m.side_rail_minds(-1000., 500.) && !m.side_rail_waits());
+    }
+
+    #[test]
+    fn a_dock_at_the_far_edge_is_past_the_rail_and_the_screens_edge_calls_it() {
+        let (mut m, mut displays) = two();
+        displays[0].visible = Some(Frame::new(-1850., 30., 1850., 1050.));
+        on(&mut m, &displays, "b");
+        assert_eq!(m.side_rail().unwrap().frame.x, -1850.);
+        assert!(!at(&mut m, -1849., 0) && !at(&mut m, -1849., 1000));
+        assert!(!at(&mut m, -1920., 2000) && at(&mut m, -1920., 2000 + DWELL_MS));
+        assert!(at(&mut m, -1920., 3000) && at(&mut m, -1920., 3000 + LEAVE_MS));
+    }
+
+    #[test]
+    fn filled_the_rail_keeps_clear_of_the_bars_macos_no_longer_says() {
+        let (mut m, mut displays) = two();
+        m.fill_display = true;
+        displays.iter_mut().for_each(|d| d.visible = Some(d.frame));
+        on(&mut m, &displays, "b");
+        assert_eq!(m.side_rail().unwrap().frame.y, 30.);
+        m.fill_display = false;
+        on(&mut m, &displays, "b");
+        assert_eq!(m.side_rail().unwrap().frame.y, 0.);
+    }
+
+    #[test]
+    fn the_curtain_ends_a_wait() {
+        let (mut m, _) = two();
+        at(&mut m, -1920., 1000);
+        m.side_rail_covered();
+        assert!(!at(&mut m, -1920., 9000));
     }
 
     #[test]

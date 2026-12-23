@@ -510,6 +510,17 @@ pub unsafe fn rail_panel(ns_view: *mut c_void) {
     );
 }
 
+/// The view's window back from the Dock, if it is minimized there.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
+pub unsafe fn unminimize(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window().filter(|window| window.isMiniaturized()) {
+        window.deminiaturize(None);
+    }
+}
+
 /// Whether the view's window lets every click through to what is under it.
 ///
 /// # Safety

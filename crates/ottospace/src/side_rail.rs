@@ -9,8 +9,9 @@ use ottospace_core::model::overlay::SLIDE_MS;
 use ottospace_core::model::side_rail::{Act, SLIVER, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::{Action, Origin, theme};
-use ottospace_mac::wheel;
+use ottospace_mac::{input, wheel};
 
+use crate::ask_panel::test_run;
 use crate::motion::Slide;
 use crate::{Workspace, float_panel, loop_ms, ns_view};
 
@@ -32,9 +33,12 @@ pub(crate) struct SideRail {
     moves: bool,
     /// Whether its panel lets clicks through, as last set.
     through: Option<bool>,
-    pressed: Option<Press>,
+    /// In the order they came.
+    pressed: Vec<Press>,
     /// The user holds the rail, and where the pointer is.
     held: Option<[f64; 2]>,
+    /// Where it was let go: the pointer may be elsewhere by the next tick.
+    released: Option<[f64; 2]>,
     /// The pointer's moves are heard.
     listens: bool,
     drawn: String,
@@ -42,44 +46,54 @@ pub(crate) struct SideRail {
     pub(crate) main_moves: usize,
 }
 
-fn test_run() -> bool {
-    std::env::var_os("OTTOSPACE_E2E").is_some()
-}
-
 impl Workspace {
     /// The rail needs each frame: it slides, is held, or waits on the pointer.
     pub(crate) fn side_rail_busy(&self) -> bool {
         let rail = &self.side_rail;
-        rail.moves || rail.held.is_some() || rail.pressed.is_some() || !test_run() && self.model.side_rail_waits()
+        rail.moves || rail.held.is_some() || !rail.pressed.is_empty() || !test_run() && self.model.side_rail_waits()
     }
 
     /// Each tick: what was pressed, where the pointer is, then the panels.
     pub(crate) fn side_rail_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
-        match self.side_rail.pressed.take() {
-            Some(Press::Comment) => {
-                self.error = self.comment_start(Origin::User, false, window, cx).err();
-            }
-            Some(Press::NewTask) => {
-                self.with_origin(Origin::User, |this| this.new_task(window, cx));
-                // The box is in ottospace's window: it comes forward with it.
-                if !test_run() {
-                    cx.activate(true);
-                }
-            }
-            Some(Press::Pin) => {
-                self.dispatch(Action::SideRail(Act::Pin), Origin::User, window, cx);
-            }
-            None => {}
+        // With no rail (the Curtain, a display gone) what was pressed or slid is over.
+        if self.model.side_rail().is_none() {
+            let rail = &mut self.side_rail;
+            (rail.held, rail.released, rail.moves) = (None, None, false);
+            rail.pressed.clear();
+        }
+        for press in std::mem::take(&mut self.side_rail.pressed) {
+            self.side_rail_press(press, window, cx);
         }
         if test_run() {
             return;
         }
         if self.model.side_rail().is_some() {
             self.side_rail_pointer(window, cx);
-        } else {
-            self.side_rail.held = None;
         }
         self.sync_side_rail(cx);
+    }
+
+    fn side_rail_press(&mut self, press: Press, window: &Window, cx: &mut Context<Self>) {
+        match press {
+            Press::Comment => {
+                self.error = self.comment_start(Origin::User, false, window, cx).err();
+                cx.notify();
+            }
+            Press::NewTask => {
+                self.with_origin(Origin::User, |this| this.new_task(window, cx));
+                // The box is in ottospace's window: it comes forward with it.
+                if !test_run() {
+                    if let Some(view) = ns_view(window) {
+                        // SAFETY: GPUI's own view, on the main thread.
+                        unsafe { ottospace_mac::window::unminimize(view) };
+                    }
+                    cx.activate(true);
+                }
+            }
+            Press::Pin => {
+                self.dispatch(Action::SideRail(Act::Pin), Origin::User, window, cx);
+            }
+        }
     }
 
     /// The pointer, read while it matters: near the edge, off the rail, or holding it.
@@ -89,15 +103,17 @@ impl Workspace {
         }
         let at = wheel::pointer();
         if self.side_rail.held.is_some() {
-            self.side_rail.held = Some([at.x, at.y]);
-            if wheel::pressed() {
+            let released = self.side_rail.released.take();
+            if released.is_none() && input::left_button_down() {
+                self.side_rail.held = Some([at.x, at.y]);
                 return;
             }
             self.side_rail.held = None;
+            let [x, y] = released.unwrap_or([at.x, at.y]);
             // SAFETY: GPUI's own view, on the main thread.
             let placed = ns_view(window).and_then(|view| unsafe { ottospace_mac::window::placement(view) });
             if let Some(placed) = placed {
-                let drop = Act::Drop { x: at.x, y: at.y, window: placed.window };
+                let drop = Act::Drop { x, y, window: placed.window };
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
         } else if self.model.side_rail_minds(at.x, at.y) {
@@ -108,8 +124,7 @@ impl Workspace {
 
     fn sync_side_rail(&mut self, cx: &mut Context<Self>) {
         let shown = self.model.side_rail();
-        let edge = shown.filter(|rail| !rail.out).map(|rail| rail.frame);
-        wheel::wake_in(edge.map(|f| [f.x, f.y, f.w, f.h]));
+        wheel::wake_on(self.model.side_rail_wakes());
         let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
         let drawn = format!("{shown:?} {target:?} {}", self.model.comment.is_some());
         let redraw = drawn != self.side_rail.drawn;
@@ -123,7 +138,8 @@ impl Workspace {
             self.side_rail.through = None;
             return;
         };
-        let through = !shown.is_some_and(|rail| rail.out);
+        // On its way back in, a button still seen still takes its click.
+        let through = !shown.is_some_and(|rail| rail.out) && !self.side_rail.moves;
         if self.side_rail.through != Some(through) {
             self.side_rail.through = Some(through);
             cx.defer(move |cx: &mut App| {
@@ -166,7 +182,10 @@ impl Workspace {
         let rail = self.model.side_rail()?;
         let calm = crate::dial::calm().then_some(Why::ReduceMotion);
         let (share, moves) = self.side_rail.slide.frame(Anim::SideRail, rail.out, calm, SLIDE_MS, window);
-        self.side_rail.moves = moves;
+        // In at last: the next tick lets clicks through.
+        if std::mem::replace(&mut self.side_rail.moves, moves) && !moves {
+            ottospace_mac::wake::post();
+        }
         let left = rail.side == Side::Left;
         let (width, hidden) = (WIDTH as f32, (1. - share) * WIDTH as f32);
         let grip = div().w(px(18.)).h(px(5.)).border_t_1().border_b_1().border_color(rgb(theme::MUTED));
@@ -191,10 +210,13 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
                     let at = wheel::pointer();
+                    this.side_rail.released = None;
                     this.side_rail.held = (!test_run()).then_some([at.x, at.y]);
                     ottospace_mac::wake::post();
                 }),
             )
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.side_rail_let_go()))
             .child(div().h(px(14.)).flex_none().flex().items_center().child(grip))
             .child(self.side_rail_cell(
                 "comment",
@@ -219,6 +241,14 @@ impl Workspace {
         let view = div().relative().size_full().overflow_hidden().child(sliver.opacity(0.8 * (1. - share)));
         // Out of sight it takes no click.
         Some(view.when(share > 0., |view| view.child(column)).into_any_element())
+    }
+
+    fn side_rail_let_go(&mut self) {
+        if self.side_rail.held.is_some() {
+            let at = wheel::pointer();
+            self.side_rail.released = Some([at.x, at.y]);
+            ottospace_mac::wake::post();
+        }
     }
 
     /// Its label is under its icon: a tooltip would be cut at the panel's edge.
@@ -252,7 +282,7 @@ impl Workspace {
             .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, _| {
-                this.side_rail.pressed = Some(press);
+                this.side_rail.pressed.push(press);
                 ottospace_mac::wake::post();
             }))
     }
