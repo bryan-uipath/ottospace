@@ -954,6 +954,8 @@ enum Mark {
     /// `drawn_caret_rect` and `trail_rect`.
     ViewerDrawn(PaneId),
     ViewerTrail(PaneId),
+    /// The glow at the edge past which a viewer's caret was scrolled: a test run's `caret_glow_rect`.
+    ViewerGlow(PaneId),
     /// A viewer's conflict foot's Keep mine (0), Take theirs (1), Show diff (2): a test run's
     /// `viewers[n].conflict_rects`.
     Conflict(PaneId, u8),
@@ -2991,6 +2993,7 @@ impl Workspace {
                             Mark::ViewerCaret(pane.id),
                             Mark::ViewerDrawn(pane.id),
                             Mark::ViewerTrail(pane.id),
+                            Mark::ViewerGlow(pane.id),
                             Mark::ViewerPlus(pane.id),
                         ]
                         .contains(mark)
@@ -3323,6 +3326,11 @@ impl Workspace {
                     }
                 }
                 // Carried out with its pane's `Opened`, before the shell starts.
+                Effect::HostClone { host, remote } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
+                    }
+                }
                 Effect::HostSignCheck { host, ask } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());

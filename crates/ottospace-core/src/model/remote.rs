@@ -405,7 +405,7 @@ impl Model {
         self.tasks.get(task)?;
         let chat = self.chat(&Subject::Task(task))?;
         // A preview (`settle_preview`) is nothing said yet.
-        let items: Vec<&transcript::Item> = chat.transcript.items().filter(|_| !chat.transcript.preview).collect();
+        let items = transcript::drawn(chat.transcript.items().filter(|_| !chat.transcript.preview).collect());
         let groups = transcript::groups(&items, |_| false);
         let found = groups.iter().find(|found| items[found.items.start].id == group)?;
         let call = |item: &&transcript::Item| {
@@ -435,7 +435,7 @@ impl Model {
             let native = self.talk_view(&Subject::Task(task)) == transcript::View::Native;
             return Some(Conversation { task, native, live: false, doing: None, entries, draft, queued, held });
         };
-        let items: Vec<&transcript::Item> = chat.transcript.items().collect();
+        let items = transcript::drawn(chat.transcript.items().collect());
         let groups = transcript::groups(&items, |_| false);
         let mut entries = Vec::new();
         let mut at = 0;

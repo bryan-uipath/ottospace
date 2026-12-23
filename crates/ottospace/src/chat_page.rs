@@ -337,7 +337,8 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 fn row_id(row: &Row) -> u64 {
     match row {
         Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
-        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
+        Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
+        Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
         Row::Message(message) => message.id,
     }
@@ -959,7 +960,7 @@ impl Workspace {
             (item.id, item.rev, opened).hash(&mut hasher);
             // A message says where it is now, and its ends' names and colour as they are.
             if let Some(message) = chat_page::message_row(&self.model, subject, item) {
-                (message.who, message.colour, message.status).hash(&mut hasher);
+                (message.who, message.colour, message.status, message.asks).hash(&mut hasher);
             }
             // A call's row says how what it leads to stands.
             self.model.call_link(item, None).hash(&mut hasher);
@@ -1899,6 +1900,9 @@ impl Workspace {
             }
             // Ask's card's alone (`ask_slip`): a conversation's page draws none.
             Ask::Slip { .. } => {}
+            Ask::Draft { draft, choice } => {
+                self.dispatch(Action::SessionSendDecide { draft, choice }, self.input, window, cx);
+            }
             Ask::Dispatch { ask, act } => {
                 let task = self.sent_at(host).and_then(|sent| Some(sent.view.as_ref()?.dispatched.as_ref()?.task));
                 let action = match act {
@@ -1941,6 +1945,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "says": count(|row| matches!(row, Row::Say { .. })),
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
+            // Runs of the task's uses of an app pane.
+            "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
             "working": view.working.is_some(),

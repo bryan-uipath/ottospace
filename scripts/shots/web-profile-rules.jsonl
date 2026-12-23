@@ -9,7 +9,7 @@
 {"click":"slot-dots:2"}
 {"settle":300}
 {"shot":"menu"}
-{"click":"row-menu:1"}
+{"click":"row-menu:3"}
 {"settle":300}
 {"shot":"dialog"}
 {"cmd":"key","keys":"down right","as":"user"}
