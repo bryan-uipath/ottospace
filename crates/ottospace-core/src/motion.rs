@@ -27,6 +27,13 @@ pub enum Anim {
     /// A new task's city easing into its pane; any other ease of a city's camera.
     CityGlide,
     CityCamera,
+    /// What is open from the left rail, and the drawer, sliding out of its rail or back.
+    LeftSlide,
+    DrawerSlide,
+    /// The drawer pulled out wider, or back.
+    DrawerWidth,
+    /// Zoom-out, both ways.
+    Zoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -36,6 +43,8 @@ pub enum Phase {
     Start,
     /// Begun again while it played.
     Restart,
+    /// Sent back the way it came while it played: it goes on from where it was.
+    Turn,
     End,
     /// Replaced, or what it moved went away, while it played.
     Cut,

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::Window;
 use ottospace_core::PaneId;
+use ottospace_core::model::overlay::{slide, travel};
 use ottospace_core::motion::{Anim, Log, Moment, Phase, Why};
 
 thread_local! {
@@ -128,6 +129,58 @@ impl Drop for Clock {
     }
 }
 
+/// What slides in and back out, or zooms so: turned midway, it goes back from where it is.
+pub(crate) struct Slide {
+    anim: Anim,
+    /// Where it was (milliseconds in), and since when it moves. `None`: at rest.
+    from: f32,
+    since: Option<Instant>,
+    opening: bool,
+}
+
+impl Slide {
+    /// Out of sight.
+    pub(crate) fn new(anim: Anim) -> Self {
+        Self { anim, from: 0., since: None, opening: false }
+    }
+
+    /// Whether it is in, or on its way in.
+    pub(crate) fn open(&self) -> bool {
+        self.opening
+    }
+
+    /// Its share in at `now` (0 out of sight, 1 at rest), and whether it still moves. A close plays
+    /// the opening backwards. `at_once`: why it does not play. `ms`: how long the whole slide lasts.
+    pub(crate) fn step(&mut self, now: Instant, shown: bool, at_once: Option<Why>, ms: f32) -> (f32, bool) {
+        let at = self.since.map_or(self.from, |since| {
+            travel(self.from, now.saturating_duration_since(since).as_secs_f32() * 1000., self.opening, ms)
+        });
+        let (moved, turned) = (self.since.is_some(), shown != self.opening);
+        let rest = if shown { ms } else { 0. };
+        self.opening = shown;
+        if at_once.is_some() || at == rest {
+            (self.from, self.since) = (rest, None);
+            if moved || turned {
+                note(self.anim, None, if at_once.is_some() { Phase::GaveUp } else { Phase::End }, at_once);
+            }
+        } else if turned {
+            (self.from, self.since) = (at, Some(now));
+            note(self.anim, None, if moved { Phase::Turn } else { Phase::Start }, None);
+        }
+        let moves = self.since.is_some();
+        (slide(if moves { at } else { rest }, ms), moves)
+    }
+
+    /// `step` now, and the window's next frame while it moves.
+    pub(crate) fn frame(&mut self, shown: bool, at_once: Option<Why>, ms: f32, window: &Window) -> (f32, bool) {
+        let (share, moves) = self.step(Instant::now(), shown, at_once, ms);
+        if moves {
+            window.request_animation_frame();
+        }
+        (share, moves)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +231,33 @@ mod tests {
         assert_eq!(phases(), [(Phase::GaveUp, Some(Why::ReduceMotion))]);
     }
 
+    #[test]
+    fn a_slide_plays_once_each_way_and_turns_from_where_it_is() {
+        let (t, ms) = (Instant::now(), |n| Duration::from_millis(n));
+        let mut slide = Slide::new(Anim::Zoom);
+        let mut step = |at, shown| slide.step(t + ms(at), shown, None, 200.);
+        assert_eq!(step(0, false), (0., false));
+        assert_eq!(step(0, true), (0., true));
+        let half = step(100, true).0;
+        // Sent back: from where it was, and as long back.
+        assert_eq!(step(100, false), (half, true));
+        assert_eq!(step(200, false), (0., false));
+        assert_eq!(step(900, false), (0., false));
+        step(1000, true);
+        assert_eq!((step(1200, true), step(5000, true)), ((1., false), (1., false)));
+        use Phase::{End, Start, Turn};
+        assert_eq!(phases().iter().map(|(phase, _)| *phase).collect::<Vec<_>>(), [Start, Turn, End, Start, End]);
+    }
+
+    #[test]
+    fn a_slide_that_may_not_play_is_there_at_once() {
+        let (t, mut slide) = (Instant::now(), Slide::new(Anim::LeftSlide));
+        let calm = Some(Why::ReduceMotion);
+        assert_eq!(slide.step(t, true, calm, 200.), (1., false));
+        assert_eq!(slide.step(t + OVER, true, calm, 200.), (1., false));
+        assert_eq!(phases(), [(Phase::GaveUp, calm)], "said once");
+    }
+
     /// The files that ask for animation frames themselves, and how often: from before the clock.
     /// Only ever lowered: a new animation plays on `Clock`.
     const OWN_CLOCKS: &[(&str, usize)] = &[
@@ -185,13 +265,11 @@ mod tests {
         ("city/roof.rs", 1),
         ("fly.rs", 1),
         ("ghost.rs", 1),
-        ("main.rs", 4),
+        ("main.rs", 3),
         ("notices.rs", 1),
-        ("overlays.rs", 1),
         ("scrollbar.rs", 1),
         ("seal.rs", 1),
         ("viewer.rs", 2),
-        ("zoom.rs", 1),
     ];
 
     #[test]

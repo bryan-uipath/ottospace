@@ -8,7 +8,7 @@ moved. Each animation had its own clock, so nothing could say.
 
 ## The parts
 
-- `ottospace_core::motion`: `Anim` (every animation's name), `Phase` (`start`, `restart`, `end`, `cut`,
+- `ottospace_core::motion`: `Anim` (every animation's name), `Phase` (`start`, `restart`, `turn`, `end`, `cut`,
   `gave_up`), `Why`, and the `Log` of the last moments. Enums and numbers: no field can hold text.
 - `crates/ottospace/src/motion.rs`: `Clock`, the clock. The bug brief reads its log (`recent`), and
   `{"cmd":"trace"}` shows the same moments as `"ev":"motion"`.
@@ -21,6 +21,9 @@ moved. Each animation had its own clock, so nothing could say.
    for the next frame; `None` once it is over. `step(now, calm)` is the same without the frame, for
    one that draws elsewhere.
 4. `stop(Why::..)` if it cannot play. Dropped or replaced while it plays, it says `cut` itself.
+
+What slides in and back out is a `Slide`, not a `Clock`: `frame(shown, why_not, ms, window)` each
+frame, with whether it should be in. Sent back midway it goes on from where it is, noted as `turn`.
 
 ## Reading a report
 

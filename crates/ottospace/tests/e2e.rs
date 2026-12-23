@@ -7057,6 +7057,37 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
 }
 
+/// The sidebar and zoom-out each play once a toggle, by the clock's own log: no restart, no cut, none
+/// for a pin or an unpin. Under Reduce Motion neither starts.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn each_slide_plays_once_a_toggle() {
+    let toggles = |otto: &Otto, over: &str| {
+        let plays = |anim: &str, times: usize| {
+            otto.wait_for(&format!("{anim} over"), |o| {
+                (o.motions(anim).iter().filter(|phase| *phase == over).count() == times).then_some(())
+            });
+        };
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.user_key("cmd-shift-l");
+        plays("left_slide", 1);
+        for _ in 0..2 {
+            otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+        }
+        otto.user_key("cmd-shift-l");
+        plays("left_slide", 2);
+        otto.user_key("cmd-|");
+        plays("zoom", 1);
+        otto.user_key("enter");
+        plays("zoom", 2);
+        [otto.motions("left_slide"), otto.motions("zoom")]
+    };
+    let twice = ["start", "end", "start", "end"];
+    assert_eq!(toggles(&Otto::launch("slides-once"), "end"), [twice, twice]);
+    let calm = Otto::launch_with("slides-calm", &[("OTTOSPACE_REDUCE_MOTION", "1")]);
+    assert_eq!(toggles(&calm, "gave_up"), [["gave_up"; 2]; 2]);
+}
+
 /// The open text field as the state gives it: (text, cursor, selection start, selection end).
 fn field(reply: &Value) -> (String, u64, u64, u64) {
     let f = &reply["field"];
@@ -9820,6 +9851,14 @@ impl Otto {
             });
         }
         self.user_start()
+    }
+
+    /// What the shared clock noted of `anim` so far (`motion.rs`): `start`, `end`, `turn`..
+    fn motions(&self, anim: &str) -> Vec<String> {
+        let trace = self.call(json!({"cmd": "trace"}))["trace"].as_str().unwrap_or_default().to_string();
+        let moments = trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let of = moments.filter(|m| m["ev"] == "motion" && m["anim"] == anim);
+        of.filter_map(|m| m["phase"].as_str().map(str::to_string)).collect()
     }
 
     /// `keys` pressed as the user's own, not a client's.
