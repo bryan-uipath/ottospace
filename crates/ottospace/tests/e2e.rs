@@ -21834,7 +21834,7 @@ fn a_session_send_reaches_the_other_agent_only_by_the_users_send() {
     });
     assert_eq!(ask(send("unwanted"))["draft"], 2);
     answer_draft(&otto, 2, "decline");
-    assert_eq!(status(1), "declined");
+    otto.wait_for("it declined", |_| (status(1) == "declined").then_some(()));
     assert!(!prompts().contains("unwanted"));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -21914,7 +21914,7 @@ fn a_session_send_waits_in_a_working_agents_queue() {
     let x = at(otto.control(&format!("talk:queue-remove:{}", ids[1])), 0.5, 0.5);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x[0], "y": x[1], "as": "user"}));
     otto.user_click(x);
-    assert_eq!(status(2), "failed");
+    otto.wait_for("it taken back", |_| (status(2) == "failed").then_some(()));
     otto.wait_for("the queued one written", |_| prompts().contains("made-up two").then_some(()));
     assert_eq!(status(1), "delivered");
     assert!(!prompts().contains("made-up three"));
@@ -21967,7 +21967,7 @@ fn a_session_send_to_a_terminal_session_is_copied_never_typed() {
     otto.click(at(copy, 0.5, 0.5), 1);
     assert_eq!(status(), "pending", "a client's click took it");
     otto.user_click(at(copy, 0.5, 0.5));
-    assert_eq!(status(), "copied");
+    otto.wait_for("it copied", |_| (status() == "copied").then_some(()));
     let shown = || otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string()).to_string();
     assert!(!shown().contains("made-up cause"), "typed into the user's terminal");
     assert!(!std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("from-agent"));
