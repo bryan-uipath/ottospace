@@ -453,6 +453,8 @@ impl Gen<'_> {
     fn menu_row(&mut self) -> MenuOf {
         match self.rng.below(10) {
             0 if self.rng.coin() => MenuOf::RowSnooze(self.task()),
+            1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
+            1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
                 let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
                 keys.push("@made-up".into());
@@ -617,9 +619,10 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(3) {
+        match self.rng.below(4) {
             0 => Ask::Connect(self.host_id()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
+            2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
         }
     }
@@ -2061,7 +2064,6 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
-    |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
     |_| Action::MachinesPair,
@@ -5599,6 +5601,7 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Front(pane, _) => m.shown_panes().contains(pane) && m.agent_front(*pane).is_some(),
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
             // The selected space, with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
@@ -6695,6 +6698,15 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // The conversations with a pane in the tab on show, also behind another in its stack; and what is drawn.
+        let paned = |m: &Model, subject: &Subject| m.talk_pane(subject).is_some();
+        let talks_paned: Vec<Subject> = (m.panes.iter())
+            .filter_map(|pane| match &pane.kind {
+                Kind::Conversation { subject } if paned(m, subject) => Some(subject.clone()),
+                _ => None,
+            })
+            .collect();
+        let laid_before = (m.layout.clone(), m.focused);
         // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
         let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
         let moved_proposals: Vec<(TaskId, Routed)> =
@@ -7549,8 +7561,12 @@ impl Run {
                     | Action::RemoteRoutines
             )
         {
+            // A put-away task keeps its pane: brought back, its conversation is the space's again, nothing drawn anew.
+            let back = talk_before.is_none()
+                && (m.layout.clone(), m.focused) == laid_before
+                && m.talk.as_ref().is_some_and(|talk| !talk.keys && (!talk.open || talks_paned.contains(&talk.task)));
             ensure!(
-                m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
+                (m.talk == talk_before || back) && tab_now == tab_before && tabs_now == tabs_before,
                 "{origin:?}'s {action:?} changed the view"
             );
         }
@@ -8118,7 +8134,8 @@ impl Run {
                     )
                 }
                 Effect::WorkerForget(worker) => {
-                    let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
+                    let removed =
+                        matches!(action, Action::HostDo { ask: crate::hosts::Ask::Remove(w) } if w == *worker);
                     // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
                     let ended = matches!(
                         action,
@@ -10902,6 +10919,29 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
+#[test]
+fn seed_123_a_remote_message_to_a_held_task_leaves_the_view_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::RemoteMessage { task: 1, text: "rebase it".into() }.sent_by(Origin::Remote(
+            crate::model::remote::Grants { read: true, answer: true, start: true, control: false },
+        )),
+    ])
+    .unwrap();
+}
 
 /// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
 /// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).
