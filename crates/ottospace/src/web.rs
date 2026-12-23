@@ -742,6 +742,11 @@ mod cef_pages {
             let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
             near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
         }
+
+        /// Laid out, and its newest paint is not its whole picture (`fits`; `skip`): one is to come.
+        fn owed(&self) -> bool {
+            self.laid && (self.skipped > 0 || !self.fits())
+        }
     }
 
     /// Chromium reads the page's size and scale again (`view_rect`, `screen_info`).
@@ -1210,11 +1215,9 @@ mod cef_pages {
                     crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
-                    // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
-                    frame.waiting = stale.then_some(0);
-                    if !stale {
-                        frame.asks = 0;
-                    }
+                    // Owed (stale, or shown past `SKIPS`): begin frames go on (`pace`, on show only)
+                    // until its whole picture paints.
+                    (frame.waiting, frame.asks) = if frame.owed() { (Some(0), frame.asks) } else { (None, 0) };
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1246,8 +1249,6 @@ mod cef_pages {
             return false;
         }
         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
-        let (seq, skipped) = (frame.seq, frame.skipped);
-        crate::chat_trace::mark("cef_skip", || serde_json::json!({ "seq": seq, "skipped": skipped }));
         let wait = frame.chat.then(|| {
             (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
             hold(frame.begun, REFRESH)
@@ -2275,6 +2276,7 @@ mod cef_pages {
                         main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
                     }
                     if shown {
+                        page.frame.borrow_mut().asks = 0;
                         begin(page);
                     }
                 }
@@ -2444,7 +2446,8 @@ mod cef_pages {
     fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
-        (f.waiting, f.asks) = (Some(0), 0);
+        // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
+        f.waiting = f.waiting.filter(|sent| f.owed() && *sent < WAIT).or(Some(0));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2489,11 +2492,9 @@ mod cef_pages {
     fn pace(page: &Page) -> Option<f64> {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
-        let owed = frame.laid && !page.hidden && frame.stopped.is_none() && (frame.skipped > 0 || !frame.fits());
+        let owed = frame.owed() && !page.hidden && frame.stopped.is_none();
         if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
             (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
-            let asks = frame.asks;
-            crate::chat_trace::mark("cef_ask", || serde_json::json!({ "asks": asks }));
             drop(frame);
             resync(&host);
             host.invalidate(PaintElementType::default());
@@ -3131,6 +3132,9 @@ mod cef_pages {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);
                             (frame.size, frame.scale, frame.laid) = (size, scale, true);
+                            if changed {
+                                frame.asks = 0;
+                            }
                             changed
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
