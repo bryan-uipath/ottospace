@@ -65,7 +65,9 @@ impl LiveLayer {
         self.view.setHidden(false);
     }
 
+    /// Hidden, and nothing on it moves: the next `show` says its marks again.
     pub fn hide(&self) {
+        self.motions.show(&[], self.layer.contentsScale());
         self.view.setHidden(true);
     }
 

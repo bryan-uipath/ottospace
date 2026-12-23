@@ -2354,7 +2354,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   or its name matches two buildings, hovering over the city's middle as high as a beam (above
   the hints if they cover it, else under). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
-  words only, never run. While a call of it runs one thing moves: a ring breathes round its roof or its icon,
+  words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it
   thinks, a bubble writing lines while it replies (all still under Reduce Motion). A terminal session's line is not read: it hovers.
   What it reads and searches plays once over the picture: a read (`Read`, or `cat`, `head`, `sed`

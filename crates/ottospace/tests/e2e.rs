@@ -31275,15 +31275,20 @@ fn city_motions(state: &Value) -> u64 {
     state["counts"]["city_motions"].as_u64().unwrap()
 }
 
-/// The city is painted no more than now and then for a second, whatever moves over it: what moves
-/// is the window server's. (Each request paints once; a conversation on show may too.)
+/// The city asks for no frame for a second, whatever moves over it: what moves is the window
+/// server's. Its paints less those the conversation's shimmer and the top row's mark asked for (a
+/// request paints once; the pulse's old timer was 15 a second).
 fn assert_city_rests(otto: &Otto, what: &str) {
-    let paints = || otto.call(json!({"cmd": "state"}))["city"]["paints"].as_u64().unwrap();
+    let paints = || {
+        let state = otto.call(json!({"cmd": "state"}));
+        let asked = |count: &str| state["counts"][count].as_i64().unwrap();
+        state["city"]["paints"].as_i64().unwrap() - asked("shimmer_frames") - asked("space_pulse_frames")
+    };
     let (start, before) = (Instant::now(), paints());
     std::thread::sleep(Duration::from_secs(1));
-    let (painted, ms) = (paints() - before, start.elapsed().as_millis() as u64);
+    let (painted, ms) = (paints() - before, start.elapsed().as_millis() as i64);
     eprintln!("{what}: {painted} paints in {ms} ms");
-    assert!(painted * 1000 < 20 * ms, "{what}: {painted} paints in {ms} ms");
+    assert!(painted * 1000 < 8 * ms, "{what}: {painted} paints in {ms} ms");
 }
 
 /// A running call draws round its agent's icon: a shell line's beam falling from it, a network

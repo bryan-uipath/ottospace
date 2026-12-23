@@ -2,7 +2,7 @@
 //! plays them in the window server, so a mark that breathes for as long as an agent works asks the
 //! app for no frame. The caller says what is there; a motion that only moved keeps its beat.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use objc2::rc::Retained;
@@ -55,6 +55,7 @@ pub struct Mark {
 pub(crate) struct Motions {
     host: Retained<CALayer>,
     marks: RefCell<HashMap<String, (Retained<CAShapeLayer>, Mark)>>,
+    scale: Cell<CGFloat>,
 }
 
 impl Motions {
@@ -64,7 +65,7 @@ impl Motions {
         host.setGeometryFlipped(true);
         host.setMasksToBounds(true);
         under.addSublayer(&host);
-        Self { host, marks: RefCell::default() }
+        Self { host, marks: RefCell::default(), scale: Cell::new(1.) }
     }
 
     pub(crate) fn resize(&self, w: CGFloat, h: CGFloat) {
@@ -88,6 +89,10 @@ impl Motions {
                 }
                 stays
             });
+            // Another display's scale: every mark is drawn sharp there, moving on where it is.
+            if self.scale.replace(scale) != scale {
+                held.values().for_each(|(layer, _)| layer.setContentsScale(scale));
+            }
             for mark in marks {
                 let was = held.get(&mark.key);
                 if was.is_some_and(|(_, was)| was == mark) {
@@ -122,8 +127,8 @@ impl Motions {
     }
 }
 
-/// How many marks move now: `Motions::show`'s, their animations not over.
 impl Motions {
+    /// How many marks move now: `show`'s, their animations not over.
     pub(crate) fn moving(&self) -> usize {
         self.marks.borrow().values().filter(|(layer, _)| layer.animationKeys().is_some_and(|keys| !keys.is_empty())).count()
     }
@@ -190,4 +195,11 @@ fn play(layer: &CAShapeLayer, n: usize, Track(of, keys): &Track, mark: &Mark) {
     let as_animation: &CAAnimation = &animation;
     as_animation.setPreferredFrameRateRange(rate);
     layer.addAnimation_forKey(&animation, Some(&NSString::from_str(&n.to_string())));
+}
+
+/// The live layer may outlive its view, held by the city's painter: its marks do not.
+impl Drop for Motions {
+    fn drop(&mut self) {
+        at_once(|| self.host.removeFromSuperlayer());
+    }
 }

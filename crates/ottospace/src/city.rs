@@ -4258,6 +4258,8 @@ fn agents(
     let mut icons = Vec::new();
     // Each agent's motions: under the window on the live layer, which plays them with no frame here.
     let mut moves = Vec::new();
+    // With no live layer the window paints the marks, still.
+    let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
@@ -4300,8 +4302,9 @@ fn agents(
         let colour = Hsla::from(rgb(agent.colour));
         // Its beam and glowing roof are in the picture (`city_gpu::perches`).
         let mut motion =
-            motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm, origin: bounds.origin };
-        // One that needs the person: its radar, flat on its roof (round its icon at none).
+            motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
+        // One motion at a time. One that needs the person: its radar alone, flat on its roof (round its
+        // icon at none).
         if agent.needs {
             // On its glowing slab's top, not under it.
             let top = |b: &scene::Block| [b.top()[0], crate::city_gpu::roof_top(b), b.top()[2]];
@@ -4310,10 +4313,10 @@ fn agents(
             let (at, ring) = on_roof.unwrap_or_else(|| (shown, motions::round(RING)));
             motion.radar(at, ring, Hsla::from(rgb(theme::task(Group::NeedsYou))));
         }
-        // One motion at a time: its call's, in its station's colour as on the dial; else what it does
-        // between calls; else that it is busy.
+        // Else its call's, in its station's colour as on the dial; else what it does between calls; else
+        // that it is busy.
         let hue = |station| Hsla::from(rgb(theme::station(station)));
-        let effect = match agent.station {
+        let effect = match agent.station.filter(|_| !agent.needs) {
             Some(Station::Shell) => {
                 let to = foot.or_else(|| to_window([mark.at[0], 0., mark.at[2]]));
                 let from = point(shown.x, rect.bottom());
@@ -4328,6 +4331,7 @@ fn agents(
         let ink = Hsla::from(rgb(theme::TEXT));
         match (effect, agent.mood) {
             (Some(_), _) => {}
+            _ if agent.needs => {}
             (_, Some(Mood::Thinking)) => motion.thinks(point(shown.x, rect.top() - px(6.)), ink),
             (_, Some(Mood::Talking)) => motion.talks(point(rect.right() + px(3.), rect.top() - px(2.)), ink),
             (_, Some(Mood::Sent)) => motion.sent(shown, ICON, colour, agent.sent_at.unwrap_or(0)),

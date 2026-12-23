@@ -39,14 +39,7 @@ fn rounded(w: f32, h: f32, r: f32) -> Vec<[f32; 2]> {
 
 /// `keys` played `late` (a share of the cycle) after the cycle starts, wrapped round its end.
 fn late(keys: &[(f32, f32)], late: f32) -> Vec<(f32, f32)> {
-    let at = |t: f32| {
-        let k = keys.iter().rposition(|key| key.0 <= t).unwrap_or(0);
-        match (keys[k], keys.get(k + 1)) {
-            ((a, from), Some(&(b, to))) if b > a => from + (to - from) * (t - a) / (b - a),
-            ((_, v), _) => v,
-        }
-    };
-    let turned = at((1. - late).rem_euclid(1.));
+    let turned = ottospace_core::seal::keys((1. - late).rem_euclid(1.), keys);
     let mut moved: Vec<_> =
         keys.iter().filter(|key| key.0 < 1.).map(|(t, v)| ((t + late).rem_euclid(1.), *v)).collect();
     moved.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -84,11 +77,8 @@ impl Marks<'_> {
 
     /// Busy, no call or mood to show: a ring round its icon (`side` wide) breathes.
     pub(super) fn busy(&mut self, at: Point<Pixels>, side: f32, colour: Hsla) {
-        if self.calm {
-            return;
-        }
         let mark = self.mark("busy", at, rounded(side + 7., side + 7., side / 4. + 3.), BREATH);
-        (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 1.5)), 0.);
+        (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 1.5)), 0.35);
         self.plays(vec![
             Track(Of::Opacity, vec![(0., 0.1), (0.5, 0.6), (1., 0.1)]),
             Track(Of::Scale, vec![(0., 0.97), (0.5, 1.05), (1., 0.97)]),
@@ -106,11 +96,10 @@ impl Marks<'_> {
         self.mark("way", from, line.clone(), FALL).line = Some((rgba(colour.opacity(0.28)), 1.));
         // Its glow, wide and faint, then the drop. Both about 26 points long whatever the way's length.
         let long = (26. / way[0].hypot(way[1])).min(0.6);
-        for (name, width, alpha) in [("glow", 6., 0.22), ("drop", 2., 1.)] {
-            // Still, the way alone shows.
-            let rest = if self.calm { 0. } else { 1. };
-            let mark = self.mark(name, from, line.clone(), FALL);
-            (mark.line, mark.opacity) = (Some((rgba(colour.opacity(alpha)), width)), rest);
+        // Still, the way alone shows.
+        let falls = [("glow", 6., 0.22), ("drop", 2., 1.)];
+        for (name, width, alpha) in falls.into_iter().take(if self.calm { 0 } else { 2 }) {
+            self.mark(name, from, line.clone(), FALL).line = Some((rgba(colour.opacity(alpha)), width));
             self.plays(vec![
                 Track(Of::Start, vec![(0., 0.), (long * 0.6, 0.), (0.62, 1.), (1., 1.)]),
                 Track(Of::End, vec![(0., 0.), (0.62 * (1. - long * 0.6), 1.), (1., 1.)]),
@@ -192,10 +181,12 @@ impl Marks<'_> {
     /// It needs the person: an amber ring stays (on its roof, `ring` seen through the camera; else
     /// round its icon), and every few seconds one wave leaves it.
     pub(super) fn radar(&mut self, at: Point<Pixels>, ring: Vec<[f32; 2]>, colour: Hsla) {
-        for name in ["still", "ping"] {
+        for (name, opacity) in [("still", 0.75), ("ping", 0.)] {
+            if self.calm && name == "ping" {
+                return;
+            }
             let mark = self.mark(name, at, ring.clone(), RADAR);
-            (mark.closed, mark.line) = (true, Some((rgba(colour), 2.)));
-            mark.opacity = if name == "still" { 0.75 } else { 0. };
+            (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 2.)), opacity);
         }
         self.plays(vec![
             Track(Of::Scale, vec![(0., 1.), (0.4, 1.9), (1., 1.9)]),
@@ -217,7 +208,7 @@ fn rgba(colour: Hsla) -> Colour {
 /// `marks` painted in the window, as they are at rest: for a place with no live layer.
 pub(super) fn paint_still(marks: &[Mark], origin: Point<Pixels>, window: &mut Window) {
     let hsla = |[r, g, b, a]: Colour, opacity: f32| Hsla::from(gpui::Rgba { r, g, b, a: a * opacity });
-    for mark in marks.iter().filter(|mark| mark.opacity > 0. && !mark.once) {
+    for mark in marks {
         let at = origin + point(px(mark.at[0]), px(mark.at[1]));
         let trace = |mut path: PathBuilder, colour, window: &mut Window| {
             for (n, [x, y]) in mark.points.iter().enumerate() {
@@ -260,6 +251,7 @@ mod tests {
         marks.radar(at, round(12.), colour);
         for mark in &out {
             for Track(of, keys) in &mark.tracks {
+                assert!(*of != Of::Opacity || keys.iter().any(|key| key.1 >= 0.5), "{} never seen", mark.key);
                 let times: Vec<f32> = keys.iter().map(|key| key.0).collect();
                 assert!(
                     times.is_sorted() && times[0] == 0. && times[times.len() - 1] == 1.,
@@ -285,14 +277,16 @@ mod tests {
         let mut out = Vec::new();
         let (at, colour) = (point(px(50.), px(50.)), Hsla::from(rgb(theme::TEXT)));
         let mut marks = Marks { out: &mut out, key: "a".into(), calm: true, origin: Point::default() };
-        marks.busy(at, ICON, colour);
         marks.sent(at, ICON, colour, 1);
         assert!(marks.out.is_empty(), "only a motion: nothing to hold still");
+        marks.busy(at, ICON, colour);
         marks.beam(at, at + point(px(0.), px(90.)), colour);
         marks.waves(at, colour);
         marks.thinks(at, colour);
         marks.talks(at, colour);
         marks.radar(at, round(12.), colour);
-        assert!(!out.is_empty() && out.iter().all(|mark| mark.tracks.is_empty()));
+        assert!(out.iter().all(|mark| mark.tracks.is_empty() && mark.opacity > 0.), "still, and each seen");
+        let of = |name: &str| out.iter().filter(|mark| mark.key == format!("a:{name}")).count();
+        assert_eq!(["busy", "way", "drop", "still", "ping"].map(of), [1, 1, 0, 1, 0]);
     }
 }
