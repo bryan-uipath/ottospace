@@ -156,6 +156,7 @@ mod new_task;
 mod notices;
 mod overlays;
 mod pane_record;
+mod pane_slide;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -1427,6 +1428,7 @@ struct Workspace {
     /// The side overlays' slides in.
     slides: overlays::Slides,
     all_clear: all_clear::AllClear,
+    pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -2419,6 +2421,7 @@ impl Workspace {
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
             all_clear: all_clear::AllClear::default(),
+            pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -10873,7 +10876,7 @@ impl Workspace {
     fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
             Node::Leaf(id) => match self.model.pane(*id) {
-                Some(pane) => self.render_pane(pane, cx).into_any_element(),
+                Some(pane) => self.pane_revealed(*id, self.render_pane(pane, cx).into_any_element()),
                 None => div().into_any_element(),
             },
             Node::Split { axis, ratio, a, b } => {
@@ -12967,6 +12970,7 @@ impl Render for Workspace {
         let (zoom, covered) = self.render_zoom(window, cx);
         // The tab on show: the live tree.
         let panes = Instant::now();
+        let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
         self.all_clear_step(window);
@@ -13131,6 +13135,7 @@ impl Render for Workspace {
                                                     .children(home)
                                                     .children(behind)
                                                     .children(tree)
+                                                    .children(slide)
                                                     .child(self.zoom_area())
                                                     .children(zoom),
                                             ),
