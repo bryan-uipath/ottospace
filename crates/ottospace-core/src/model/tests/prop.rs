@@ -101,6 +101,17 @@ const CARET_KEYS: &[&str] = &[
 ];
 /// Vim's keys in an editable viewer (`editor.vim`): modes, motions, counts, a search typed.
 const VIM_KEYS: &[&str] = &[
+    "f",
+    "F",
+    "t",
+    "T",
+    ";",
+    ",",
+    "W",
+    "B",
+    "E",
+    "{",
+    "}",
     "i",
     "a",
     "A",

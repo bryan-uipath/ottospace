@@ -52,6 +52,22 @@ pub enum Motion {
     Word,
     Back,
     End,
+    /// `W`, `B`, `E`: the same, a word ending at blanks alone.
+    BigWord,
+    BigBack,
+    BigEnd,
+    /// `f`, `F`, `t`, `T` and a character: onto the `count`th on the line, or just short of it
+    /// (`till`). `again`: `;` or `,`.
+    Find {
+        to: char,
+        forward: bool,
+        till: bool,
+        again: bool,
+    },
+    /// `}`, `{`: the next empty line past this paragraph, or the one before it.
+    Paragraph {
+        forward: bool,
+    },
     /// `0`, `^`, `$`: the line's start, its first non-blank, its last character.
     LineStart,
     FirstNonBlank,
@@ -122,6 +138,10 @@ pub struct Vim {
     bracket: Option<bool>,
     /// `z` typed: `a`, `M` or `R` folds.
     z: bool,
+    /// `f`, `F`, `t` or `T` typed: the next key is the character it goes to.
+    find: Option<char>,
+    /// The last of those and its character, for `;` and `,`.
+    found: Option<(char, char)>,
     /// `/` (true) or `?` typed, and what follows it until ↵.
     typing: Option<(bool, String)>,
     /// The last search and its way, for `n` and `N`.
@@ -169,6 +189,19 @@ impl Vim {
             }
             return Command::Pending;
         }
+        if let Some(by) = self.find.take() {
+            let count = self.count.take();
+            let mut chars = key.chars();
+            let to = match (key, chars.next(), chars.next()) {
+                ("escape", ..) => return Command::Cleared,
+                ("space", ..) => ' ',
+                ("tab", ..) => '\t',
+                (_, Some(to), None) => to,
+                _ => return Command::Unbound,
+            };
+            self.found = Some((by, to));
+            return Command::Move { motion: find_by(by, to, false), count };
+        }
         if let Some(forward) = self.bracket.take() {
             let count = self.count.take();
             return match key {
@@ -208,6 +241,10 @@ impl Vim {
                 self.bracket = Some(key == "]");
                 return Command::Pending;
             }
+            (_, "f" | "F" | "t" | "T") if !self.g => {
+                self.find = key.chars().next();
+                return Command::Pending;
+            }
             (_, "z") if !self.g => {
                 self.z = true;
                 return Command::Pending;
@@ -231,6 +268,16 @@ impl Vim {
             "w" => Motion::Word,
             "b" => Motion::Back,
             "e" => Motion::End,
+            "W" => Motion::BigWord,
+            "B" => Motion::BigBack,
+            "E" => Motion::BigEnd,
+            "}" | "{" => Motion::Paragraph { forward: key == "}" },
+            // The last `f` again; `,` the other way.
+            ";" | "," => {
+                let Some((by, to)) = self.found else { return Command::Unbound };
+                let turned = if by.is_lowercase() { by.to_ascii_uppercase() } else { by.to_ascii_lowercase() };
+                find_by(if key == ";" { by } else { turned }, to, true)
+            }
             "0" => Motion::LineStart,
             "^" => Motion::FirstNonBlank,
             "$" => Motion::LineEnd,
@@ -256,14 +303,16 @@ impl Vim {
     /// Drops what is typed of a command (another pane took the keys).
     pub fn clear(&mut self) {
         (self.count, self.g, self.bracket, self.z, self.typing) = (None, false, None, false, None);
+        self.find = None;
     }
 
-    /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`.
+    /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`, `2f`.
     pub fn pending(&self) -> Option<String> {
         let count = self.count.map(|n| n.to_string()).unwrap_or_default();
         let bracket = self.bracket.map_or("", |forward| if forward { "]" } else { "[" });
+        let find = self.find.map(String::from).unwrap_or_default();
         let shown = format!(
-            "{count}{}{bracket}",
+            "{count}{}{bracket}{find}",
             if self.g {
                 "g"
             } else if self.z {
@@ -279,6 +328,11 @@ impl Vim {
     pub fn search(&self) -> Option<String> {
         self.typing.as_ref().map(|(forward, text)| format!("{}{text}", if *forward { '/' } else { '?' }))
     }
+}
+
+/// `by` (`f`, `F`, `t`, `T`) to `to`.
+fn find_by(by: char, to: char, again: bool) -> Motion {
+    Motion::Find { to, forward: by.is_lowercase(), till: matches!(by, 't' | 'T'), again }
 }
 
 /// The last line vim goes to: not the empty one after a final line break.
@@ -344,7 +398,17 @@ pub fn moved(
     let (line, last) = (buffer.line_of(at), last_line(buffer));
     let start = buffer.line_start(line);
     let column = buffer.text()[start..at.max(start)].graphemes(true).count();
-    let repeat = |step: fn(&str, usize) -> usize| (0..times).fold(at, |p, _| step(buffer.text(), p));
+    let repeat = |step: fn(&str, usize, Kinds) -> usize, kinds: Kinds| {
+        let mut p = at;
+        for _ in 0..times {
+            let to = step(buffer.text(), p, kinds);
+            if to == p {
+                break;
+            }
+            p = to;
+        }
+        p
+    };
     let to = match motion {
         Motion::Left => {
             let before = buffer.text()[start..at].grapheme_indices(true).rev().nth(times - 1);
@@ -362,9 +426,27 @@ pub fn moved(
             let at = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
             return (normal_at(buffer, buffer.line_start(to) + at), Some(want));
         }
-        Motion::Word => repeat(word_start),
-        Motion::Back => repeat(word_back),
-        Motion::End => repeat(word_end),
+        Motion::Word => repeat(word_start, kind),
+        Motion::Back => repeat(word_back, kind),
+        Motion::End => repeat(word_end, kind),
+        Motion::BigWord => repeat(word_start, big_kind),
+        Motion::BigBack => repeat(word_back, big_kind),
+        Motion::BigEnd => repeat(word_end, big_kind),
+        Motion::Find { to, forward, till, again } => {
+            // Next to it already, `;` after a `t` goes on to the one after, as in vim.
+            let skip = again && till && times == 1;
+            match found(buffer, at, to, forward, till, times, skip) {
+                Some(to) => to,
+                None => return (at, goal),
+            }
+        }
+        Motion::Paragraph { forward } => match paragraph(buffer, line, last, forward, times) {
+            // Down from the last paragraph: the text's end.
+            _ if forward && line > last => return (at, goal),
+            Some(to) if forward && to == last => buffer.line_start(to) + buffer.line(to).len(),
+            Some(to) => buffer.line_start(to),
+            None => return (at, goal),
+        },
         Motion::LineStart => start,
         Motion::FirstNonBlank => first_non_blank(buffer, line),
         Motion::LineEnd => {
@@ -413,11 +495,72 @@ fn pair(buffer: &Buffer, at: usize) -> Option<usize> {
     if this == open { (from..text.len()).find(&mut closes) } else { (0..=from).rev().find(&mut closes) }
 }
 
+/// The `times`th `to` on `at`'s line after it, or before it; `till`, the character short of it.
+/// `skip`: the character next to `at` is not looked at.
+fn found(buffer: &Buffer, at: usize, to: char, forward: bool, till: bool, times: usize, skip: bool) -> Option<usize> {
+    let line = buffer.line_of(at);
+    let start = buffer.line_start(line);
+    // Read only as far as the hit: a line may be megabytes. `é` typed as two is an `e`, as in vim.
+    let hit = |chars: &mut dyn Iterator<Item = (usize, &str)>| {
+        let (mut short, mut left) = (at, times);
+        for (n, (i, g)) in chars.enumerate() {
+            if g.starts_with(to) && (n > 0 || !skip) {
+                left -= 1;
+                if left == 0 {
+                    return Some(if till { short } else { i });
+                }
+            }
+            short = i;
+        }
+        None
+    };
+    if forward {
+        let rest = &buffer.text()[at..start + buffer.line(line).len()];
+        return hit(&mut rest.grapheme_indices(true).skip(1).map(|(i, g)| (at + i, g)));
+    }
+    hit(&mut buffer.text()[start..at].grapheme_indices(true).rev().map(|(i, g)| (start + i, g)))
+}
+
+/// The line `times` paragraphs on from `line`: an empty one past a line that is not, or the text's
+/// first or last. `None`: fewer are left (vim then stays).
+fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool, times: usize) -> Option<usize> {
+    let mut at = line.min(last);
+    for left in (0..times).rev() {
+        let mut text = !buffer.line(at).is_empty();
+        loop {
+            let next = if forward { Some(at + 1).filter(|to| *to <= last) } else { at.checked_sub(1) };
+            let Some(next) = next else {
+                if left > 0 {
+                    return None;
+                }
+                break;
+            };
+            at = next;
+            let row = buffer.line(at);
+            text |= !row.is_empty();
+            // A form feed starts a page, and a paragraph.
+            if text && (row.is_empty() || row.starts_with('\u{c}')) {
+                break;
+            }
+        }
+    }
+    Some(at)
+}
+
+/// How a word motion tells characters apart.
+type Kinds = fn(&str) -> u8;
+
+/// `W`'s: blank or not.
+fn big_kind(g: &str) -> u8 {
+    kind(g).min(1)
+}
+
 /// A character's kind for word motions, by its first `char`: 0 blank, 1 punctuation, 2 a word's
 /// (letters, digits, `_`).
 fn kind(g: &str) -> u8 {
     match g.chars().next().unwrap_or(' ') {
-        c if c.is_whitespace() => 0,
+        // A form feed is no blank to vim.
+        c if c.is_whitespace() && !matches!(c, '\u{b}' | '\u{c}') => 0,
         c if c.is_alphanumeric() || c == '_' => 2,
         _ => 1,
     }
@@ -430,7 +573,7 @@ fn empty_line(text: &str, i: usize) -> bool {
 }
 
 /// `w`: the next word's start, or an empty line's; none left, the text's end.
-fn word_start(text: &str, at: usize) -> usize {
+fn word_start(text: &str, at: usize, kind: Kinds) -> usize {
     let mut chars = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g)).peekable();
     let Some((_, first)) = chars.next() else { return at };
     let k = kind(first);
@@ -449,7 +592,7 @@ fn word_start(text: &str, at: usize) -> usize {
 }
 
 /// `b`: the start of the word before `at`, or of an empty line; none, the text's start.
-fn word_back(text: &str, at: usize) -> usize {
+fn word_back(text: &str, at: usize, kind: Kinds) -> usize {
     let mut chars = text[..at].grapheme_indices(true).rev().peekable();
     while let Some(&(i, g)) = chars.peek() {
         if kind(g) != 0 {
@@ -468,11 +611,12 @@ fn word_back(text: &str, at: usize) -> usize {
     start
 }
 
-/// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end).
-fn word_end(text: &str, at: usize) -> usize {
+/// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end);
+/// none left, the text's end.
+fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     let graphemes = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g));
     let mut chars = graphemes.skip(1).skip_while(|(_, g)| kind(g) == 0);
-    let Some((mut end, g)) = chars.next() else { return at };
+    let Some((mut end, g)) = chars.next() else { return text.len() };
     let k = kind(g);
     for (i, g) in chars {
         if kind(g) != k {
@@ -584,6 +728,62 @@ mod tests {
         assert_eq!(go(&none, 0, Motion::Pair, None), 0);
         let ten = Buffer::new(&"x\n".repeat(10));
         assert_eq!([1, 50, 100, 101].map(|n| go(&ten, 4, Motion::Pair, Some(n))), [0, 8, 18, 4]);
+    }
+
+    #[test]
+    fn f_and_t_go_to_a_character_on_the_line_and_semicolon_goes_on() {
+        let b = Buffer::new("a(b, é, c)\n,x\n");
+        let mut vim = Vim::default();
+        let mut at = 0;
+        let type_ = |vim: &mut Vim, at: &mut usize, keys: &[&str]| {
+            for key in keys {
+                if let Command::Move { motion, count } = vim.press(key) {
+                    *at = go(&b, *at, motion, count);
+                }
+            }
+            b.text()[*at..].chars().take(2).collect::<String>()
+        };
+        assert_eq!(vim.press(";"), Command::Unbound, "none yet");
+        assert_eq!(type_(&mut vim, &mut at, &["f", ","]), ", ");
+        assert_eq!(type_(&mut vim, &mut at, &[";"]), ", ");
+        assert_eq!(at, b.text().find(", c").unwrap());
+        assert_eq!(type_(&mut vim, &mut at, &[";"]), ", ", "never onto the next line");
+        assert_eq!((type_(&mut vim, &mut at, &[","]), at), (", ".into(), 3));
+        // `t` stops short of it; `;` goes on from there, `2;` counts the one it is next to.
+        assert_eq!(type_(&mut vim, &mut at, &["0", "t", ","]), "b,");
+        assert_eq!(type_(&mut vim, &mut at, &[";"]), "é,");
+        assert_eq!(type_(&mut vim, &mut at, &["0", "t", ",", "2", ";"]), "é,");
+        assert_eq!(type_(&mut vim, &mut at, &["$", "T", ","]), " c");
+        assert_eq!(type_(&mut vim, &mut at, &[";"]), " é");
+        assert_eq!(type_(&mut vim, &mut at, &["$", "2", "F", "space"]), " é");
+        assert_eq!(type_(&mut vim, &mut at, &["0", "f", "é"]), "é,");
+        // A digit or a command's letter is its character; too many, or Esc: nowhere.
+        assert_eq!(press(&mut vim, &["f", "2"])[1], Command::Move { motion: find_by('f', '2', false), count: None });
+        assert_eq!(press(&mut vim, &["3", "f"]), [Command::Pending, Command::Pending]);
+        assert_eq!((vim.pending().as_deref(), vim.press("escape")), (Some("3f"), Command::Cleared));
+        // Nowhere to go: it stays, and so does `$`'s column.
+        assert_eq!(moved(&b, 0, Some(usize::MAX), find_by('f', ',', false), Some(3)), (0, Some(usize::MAX)));
+        let two = Buffer::new("xe\u{301}y e");
+        assert_eq!(go(&two, 0, find_by('f', 'e', false), None), 1, "an accent of its own");
+    }
+
+    #[test]
+    fn braces_step_by_paragraph_and_big_words_end_at_blanks() {
+        let b = Buffer::new("a\nb\n\n\nc\n  \nd\n\ne f\n");
+        let line = |at: usize, forward: bool, count| b.line_of(go(&b, at, Motion::Paragraph { forward }, count));
+        let start = |line: usize| b.line_start(line);
+        // A run of empty lines is one gap; a line of blanks is none.
+        assert_eq!([line(0, true, None), line(start(2), true, None), line(start(3), true, None)], [2, 7, 7]);
+        assert_eq!([line(start(8), false, None), line(start(7), false, None), line(start(3), false, None)], [7, 3, 0]);
+        assert_eq!((line(0, true, Some(2)), line(0, true, Some(9))), (7, 0), "past the last: it stays");
+        assert_eq!(go(&b, start(8), Motion::Paragraph { forward: true }, None), b.text().find('f').unwrap());
+        assert_eq!(go(&b, b.text().len(), Motion::Paragraph { forward: true }, None), b.text().len(), "`⌘↓`'s row");
+        let b = Buffer::new("foo.bar(x) é-é\n\nend");
+        let at = |s: &str| b.text().find(s).unwrap();
+        assert_eq!(go(&b, 0, Motion::BigWord, None), at("é-é"));
+        assert_eq!(go(&b, 0, Motion::BigWord, Some(2)), at("\nend"), "an empty line is one");
+        assert_eq!(go(&b, 0, Motion::BigEnd, None), at(") "));
+        assert_eq!(go(&b, at("é-é"), Motion::BigBack, None), 0);
     }
 
     #[test]

@@ -28003,6 +28003,14 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     let reply = otto.user_key("escape");
     assert_eq!((mode(&reply), view(&reply, 2)["dirty"].clone()), (json!("normal"), json!(true)));
     assert_eq!(view(&reply, 2)["cursor"], 8, "on the `x` typed");
+    // `f` takes the next key as its character, `;` goes on; `}` the next empty line, here the end.
+    let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
+    assert_eq!(view(&otto.user_key("j 0 f _"), 2)["cursor"], text.find('_').unwrap());
+    assert_eq!(view(&otto.user_key(";"), 2)["cursor"], text.find("_up").unwrap());
+    let reply = otto.user_key("}");
+    assert_eq!(view(&reply, 2)["cursor"], text.trim_end().len() - 1);
+    caret_shows(&otto, "}");
+    otto.user_key("g g");
     // `v` then `e`: both ends' characters in the selection; ⌘C copies them.
     let reply = otto.user_key("0 v e");
     assert_eq!(mode(&reply), "visual");
@@ -28010,7 +28018,6 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
     assert_eq!(mode(&otto.user_key("escape")), "normal");
     // `/` typed, then ↵: the next match.
     assert_eq!(view(&otto.user_key("/ s e c t i o n _ 0 1"), 2)["vim"]["searching"], true);
-    let text = numbered(3000, true).replacen("// START", "// STARTx", 1);
     let reply = otto.user_key("enter");
     assert_eq!(view(&reply, 2)["cursor"], text.find("section_01").unwrap());
     caret_shows(&otto, "a search's match");
