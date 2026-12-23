@@ -3,10 +3,12 @@
 
 use std::time::Duration;
 
-use gpui::{Div, Window, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb};
+use gpui::{Div, Window, div, linear_color_stop, linear_gradient, prelude::*, px, relative};
 use ottospace_core::model::overlay::slide;
 use ottospace_core::motion::Anim;
 use ottospace_core::theme;
+
+use crate::look::rgb;
 
 use crate::motion::Clock;
 use crate::{Workspace, dial};
