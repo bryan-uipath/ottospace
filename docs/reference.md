@@ -1359,7 +1359,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   file against its last commit). ⌘S saves nothing while it asks. One file in two panes (a link
   and its file too) is one text: typing in one shows in the other at once, each its own caret; ●,
   ⌘S, ⌘Z and the foot are the file's. Closing its last pane, quitting, Done or a workspace's ×
-  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. + in the gutter
+  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture. With `editor` on, no Edit where you type in place; a diff's
@@ -1413,7 +1413,7 @@ says so.
 - **Diff comments** in a diff or a file's viewer (not markdown drawn):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
   comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
-  it writes that one again); commented rows have a bar at their left. `]n` / `[n` select the next
+  it writes that one again); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task

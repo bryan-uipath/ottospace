@@ -501,6 +501,10 @@ mod cef_pages {
         seq: u64,
         /// `surface` is our copy (`Copier`), not Chromium's own, reused once its paint returns.
         copied: bool,
+        /// The scale `surface` was painted at: drawn at its own size on a display of another.
+        painted_scale: f32,
+        /// Paints fitted in the page's old size since the last that was not (`SKIPS`).
+        skipped: u8,
         /// The paints so far when its main frame last committed a web address (http, https): a
         /// recording takes only paints after it, never a local file's left on show. None: not on one.
         web_since: Option<u64>,
@@ -518,6 +522,8 @@ mod cef_pages {
         /// until one does (`WAIT`). Chromium serves one at a time and its display may wait for
         /// the renderer (a resize, a slow raster): a frame begun too soon shows nothing.
         waiting: Option<u32>,
+        /// How often its picture was asked for again after `WAIT` with none of its size (`ASKS`).
+        asks: u8,
         /// `size` is its place's, laid out: not the size it opened at.
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
@@ -728,6 +734,9 @@ mod cef_pages {
         relay: Option<(crate::devtools_bridge::Link, u64, Option<Live<Registration>>)>,
     }
 
+    /// The most paints in a row `skip` leaves out.
+    const SKIPS: u8 = 10;
+
     impl Frame {
         /// Its newest paint is of its size, at its scale: drawn, it is not stretched.
         fn fits(&self) -> bool {
@@ -736,6 +745,11 @@ mod cef_pages {
             let want = |points: i32| (points.max(1) as f32 * self.scale).round() as i64;
             let near = |got: usize, points: i32| (got as i64 - want(points)).abs() <= 1;
             near(surface.get_width(), self.size.0) && near(surface.get_height(), self.size.1)
+        }
+
+        /// Laid out, and its newest paint is not its whole picture (`fits`; `skip`): one is to come.
+        fn owed(&self) -> bool {
+            self.laid && (self.skipped > 0 || !self.fits())
         }
     }
 
@@ -1154,6 +1168,9 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
+                if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
+                    return;
+                }
                 let mut buffer: CVPixelBufferRef = std::ptr::null_mut();
                 // SAFETY: CEF's IOSurface, valid for this call; the pixel buffer retains it.
                 let status = unsafe {
@@ -1183,6 +1200,10 @@ mod cef_pages {
                     (false, _) => {
                         (frame.surface, frame.painted) = (buffer, Some(std::time::Instant::now()));
                         frame.copied = copied;
+                        // Of an older size (asked again below), it is as the one before it.
+                        if frame.fits() || frame.painted_scale == 0. {
+                            frame.painted_scale = frame.scale;
+                        }
                         crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
                     }
                     (true, Some(shown)) => shown.1 = buffer,
@@ -1198,8 +1219,9 @@ mod cef_pages {
                     crate::chat_trace::mark("cef_paint", || serde_json::json!({ "seq": seq }));
                     // A paint may have more behind it (a rAF, an image decoded): two more frames.
                     frame.train = frame.train.max(2);
-                    // Stale: begin frames go on (`pace`, on show only) until the asked one paints.
-                    frame.waiting = stale.then_some(0);
+                    // Owed (stale, or shown past `SKIPS`): begin frames go on (`pace`, on show only)
+                    // until its whole picture paints.
+                    (frame.waiting, frame.asks) = if frame.owed() { (Some(0), frame.asks) } else { (None, 0) };
                     // The next as soon as this one is done, a refresh after it began at the soonest: a
                     // frame slower than a refresh (a long page scrolled) is not left a refresh idle.
                     let wait = hold(frame.begun, REFRESH);
@@ -1220,6 +1242,34 @@ mod cef_pages {
                 }
             }
         }
+    }
+
+    /// Whether this paint is the page's new size fitted inside its old one, black at the sides: not
+    /// shown, the last picture stays and Chromium is asked again. Past `SKIPS` in a row it is shown:
+    /// a page is never left on an old picture.
+    fn skip(frame: &RefCell<Frame>, browser: Option<&Browser>, info: &AcceleratedPaintInfo) -> bool {
+        let (all, page) = (&info.extra.visible_rect, &info.extra.content_rect);
+        let fitted = page.width < all.width || page.height < all.height;
+        let mut frame = frame.borrow_mut();
+        frame.skipped = if fitted { frame.skipped.saturating_add(1) } else { 0 };
+        if !fitted || frame.skipped > SKIPS {
+            return false;
+        }
+        crate::freeze::stamp(&crate::freeze::PAGE_PAINT);
+        let wait = frame.chat.then(|| {
+            (frame.train, frame.waiting) = (frame.train.max(2), Some(0));
+            hold(frame.begun, REFRESH)
+        });
+        drop(frame);
+        if let Some(wait) = wait {
+            pace_at(wait);
+        }
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            resync(&host);
+            // Its size may be as it was: a resync alone then paints nothing.
+            host.invalidate(PaintElementType::default());
+        }
+        true
     }
 
     /// Copies Chromium's frames on the GPU into buffers of our own (a pool per size: the page's, a popup's).
@@ -2272,6 +2322,7 @@ mod cef_pages {
                         main.execute_java_script(Some(&format!("window.__shown = {shown}").as_str().into()), None, 0);
                     }
                     if shown {
+                        page.frame.borrow_mut().asks = 0;
                         begin(page);
                     }
                 }
@@ -2435,6 +2486,9 @@ mod cef_pages {
     /// The most begin frames sent after a change while no paint follows (half a second): the
     /// change drew nothing.
     const WAIT: u32 = 30;
+    /// The most times a page on show with no picture of its size is asked for one again, `WAIT`
+    /// apart (10 s): a renderer slower than one `WAIT` (a loaded Mac) left it undrawn for good.
+    const ASKS: u8 = 20;
     /// The least time between a change's begin frame and the last, in seconds: a burst is one.
     const GAP: f64 = 0.004;
 
@@ -2450,7 +2504,8 @@ mod cef_pages {
     fn begin_on(frame: &RefCell<Frame>, host: &BrowserHost) {
         let mut f = frame.borrow_mut();
         f.train = f.train.max(TRAIN);
-        f.waiting = Some(0);
+        // Owed a picture, its count goes on: a pointer moving over it would put off each ask.
+        f.waiting = f.waiting.filter(|sent| f.owed() && *sent < WAIT).or(Some(0));
         let wait = hold(f.sent, GAP);
         drop(f);
         if wait > 0. {
@@ -2495,6 +2550,14 @@ mod cef_pages {
     fn pace(page: &Page) -> Option<f64> {
         let host = page.browser.host()?;
         let mut frame = page.frame.borrow_mut();
+        let owed = frame.owed() && !page.hidden && frame.stopped.is_none();
+        if owed && frame.waiting.is_some_and(|sent| sent >= WAIT) && frame.asks < ASKS {
+            (frame.waiting, frame.asks) = (Some(0), frame.asks + 1);
+            drop(frame);
+            resync(&host);
+            host.invalidate(PaintElementType::default());
+            frame = page.frame.borrow_mut();
+        }
         let waits = frame.waiting.is_some_and(|sent| sent < WAIT);
         // Off show nothing is painted, but its first paint.
         let off = page.hidden && frame.seq > 0;
@@ -3094,7 +3157,10 @@ mod cef_pages {
     /// `page` following its place's size; its newest frame `painted`, or none.
     fn drawn(page: &Page, painted: bool) -> AnyElement {
         let (frame, host) = (page.frame.clone(), page.browser.host().map(Live::new));
-        let surface_now = page.frame.borrow().surface.clone().filter(|_| painted);
+        let surface_now = {
+            let frame = page.frame.borrow();
+            frame.surface.clone().filter(|_| painted).map(|buffer| (buffer, frame.painted_scale))
+        };
         let popup =
             page.frame.borrow().popup.clone().and_then(|(rect, buffer)| Some((rect, buffer?))).filter(|_| painted);
         div()
@@ -3123,6 +3189,9 @@ mod cef_pages {
                             let mut frame = frame.borrow_mut();
                             let changed = (frame.size, frame.scale) != (size, scale);
                             (frame.size, frame.scale, frame.laid) = (size, scale, true);
+                            if changed {
+                                frame.asks = 0;
+                            }
                             changed
                         };
                         // Not while borrowed: Chromium asks `view_rect` and `screen_info` at once.
@@ -3138,8 +3207,12 @@ mod cef_pages {
                 )
                 .size_full(),
             )
-            .when_some(surface_now, |d, buffer| {
-                d.child(div().absolute().inset_0().child(surface(buffer).size_full().object_fit(ObjectFit::Fill)))
+            .when_some(surface_now, |d, (buffer, scale)| {
+                d.child(
+                    canvas(|_, _, _| {}, move |place, _, window, _| paint(place, buffer, scale, window))
+                        .absolute()
+                        .inset_0(),
+                )
             })
             // A `<select>`'s list over the page, where Chromium placed it. Its clicks reach it
             // through the page's: Chromium knows where it is.
@@ -3156,6 +3229,43 @@ mod cef_pages {
                 )
             })
             .into_any_element()
+    }
+
+    /// A page's picture in its place, never stretched (`picture_size`): one of an older size on the
+    /// page's own ground until Chromium paints the new one.
+    fn paint(place: gpui::Bounds<Pixels>, buffer: CVPixelBuffer, scale: f32, window: &mut gpui::Window) {
+        let points = (f32::from(place.size.width), f32::from(place.size.height));
+        let picture = (buffer.get_width(), buffer.get_height());
+        let (w, h) = ottospace_core::model::web::picture_size(points, picture, scale);
+        if (w < points.0 || h < points.1)
+            && let Some(ground) = ground(&buffer)
+        {
+            // Beside it and below it alone: a see-through page keeps what is under it.
+            let below = gpui::size(px(w.min(points.0)), px((points.1 - h).max(0.)));
+            let beside = gpui::size(px((points.0 - w).max(0.)), place.size.height);
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(0.), px(h)), below), ground));
+            window.paint_quad(gpui::fill(gpui::Bounds::new(place.origin + gpui::point(px(w), px(0.)), beside), ground));
+        }
+        window.paint_surface(gpui::Bounds::new(place.origin, gpui::size(px(w), px(h))), buffer);
+    }
+
+    /// The page's ground: its picture's bottom left pixel, clear of its scrollbar.
+    fn ground(buffer: &CVPixelBuffer) -> Option<gpui::Rgba> {
+        use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly as READ;
+        let last = buffer.get_height().checked_sub(1)?;
+        if buffer.lock_base_address(READ) != 0 {
+            return None;
+        }
+        // SAFETY: locked; the first pixel (BGRA) of the last row.
+        let pixel = unsafe {
+            let base = buffer.get_base_address().cast::<u8>();
+            (!base.is_null()).then(|| base.add(last * buffer.get_bytes_per_row()).cast::<[u8; 4]>().read_unaligned())
+        };
+        buffer.unlock_base_address(READ);
+        let [b, g, r, a] = pixel?.map(|v| f32::from(v) / 255.);
+        // Its colours are multiplied by its alpha.
+        let whole = |v: f32| if a > 0. { v / a } else { 0. };
+        Some(gpui::Rgba { r: whole(r), g: whole(g), b: whole(b), a })
     }
 
     /// The main run loop's timer that does Chromium's work, made once Chromium started.
@@ -3618,6 +3728,8 @@ mod cef_pages {
             painted: None,
             scale: SCALE.get(),
             surface: None,
+            painted_scale: 0.,
+            skipped: 0,
             seq: 0,
             copied: false,
             web_since: None,
@@ -3628,6 +3740,7 @@ mod cef_pages {
             begun: None,
             sent: None,
             waiting: None,
+            asks: 0,
             laid: false,
             stopped: None,
             guard: Guard {

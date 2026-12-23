@@ -994,7 +994,7 @@ impl Model {
             }
             Kind::File { path } => {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
-                let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.top);
+                let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 RecordKind::File { path: path.clone(), top }
             }
             Kind::Explorer { root } => RecordKind::Explorer { root: root.clone() },

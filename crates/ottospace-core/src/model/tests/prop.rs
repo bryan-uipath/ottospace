@@ -2432,6 +2432,15 @@ const MAKERS: &[Make] = &[
         Action::ViewerScrolled { pane: g.file_pane(), top: odd.unwrap_or(top), most, page }
     },
     |g| {
+        let one = |g: &mut Gen, id| crate::insets::Inset {
+            id,
+            after: g.rng.below(300) as u32,
+            rows: if g.rng.one_in(8) { u32::MAX } else { g.rng.below(9) as u32 },
+        };
+        let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
+        Action::ViewerInsets { pane: g.file_pane(), insets }
+    },
+    |g| {
         use crate::viewer::Read;
         let read = match g.rng.below(9) {
             0 => Read::Missing,
@@ -6675,11 +6684,18 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = buffer.line_of(after.1) as u32;
+            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            // Or an inset's words fill the view.
+            let end = view.top.saturating_add(view.page.max(1) - 1);
+            let inset = |at: u32| match view.insets.at(at) {
+                crate::insets::Shown::Inset { index, .. } => view.insets.get(index).map(|inset| inset.after),
+                _ => None,
+            };
+            let filled = inset(view.top).is_some() && inset(view.top) == inset(end);
             let pinned = view.most.is_some_and(|most| view.top >= most);
             ensure!(
-                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned,
-                "{action:?}: the caret's line {line} off show, top {} page {} most {:?}",
+                view.page == 0 || (view.top <= line && line < view.top + view.page) || pinned || filled,
+                "{action:?}: the caret's row {line} off show, top {} page {} most {:?}",
                 view.top,
                 view.page,
                 view.most
@@ -8911,13 +8927,13 @@ impl Run {
                         "{action:?} wrote {decision:?}, not what is held"
                     );
                 }
-                // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 // Its pane may have closed; the shell asks `web_paints` (`check_page_uses`).
                 Effect::WebPaints { .. } => {}
+                // A recording starts for a client's ask, of the task's own terminal; one that ends is gone.
                 Effect::PaneRecord { pane, task } => {
                     let held = m.recordings.get(pane).map(|r| r.task);
-                    // At the clock's last ms its cap comes in the same step.
-                    let held = held == Some(*task) || m.now == u64::MAX;
+                    // At the clock's very end its cap is now: ended as it starts.
+                    let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
                     ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
                 Effect::PaneRecordEnd { pane, task, why } => {
@@ -10351,6 +10367,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
