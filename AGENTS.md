@@ -358,6 +358,7 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
+  - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
     caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
     `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);

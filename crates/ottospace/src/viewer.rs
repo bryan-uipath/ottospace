@@ -140,6 +140,8 @@ pub struct FileView {
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
+    /// A test run's: each line on show, from 0, and the number drawn beside it (`viewers[n].numbers`).
+    numbers: RefCell<Vec<[usize; 2]>>,
     /// Where its caret lands, as last painted: the input method's candidate window goes under it.
     pub(crate) caret_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     motion: Rc<Motion>,
@@ -354,6 +356,7 @@ impl FileView {
             text: None,
             live: None,
             styled: RefCell::default(),
+            numbers: RefCell::default(),
             said: None,
             caret_at: Rc::default(),
             motion: Rc::default(),
@@ -1489,6 +1492,12 @@ impl Workspace {
                         this.follow_colours(id);
                         let live = this.viewers.get(&id).and_then(|view| view.live.as_ref());
                         let styled = this.viewers.get(&id).filter(|_| noted.is_some()).map(|view| &view.styled);
+                        let numbers = this.viewers.get(&id).filter(|_| noted.is_some()).map(|view| &view.numbers);
+                        if let Some(numbers) = numbers {
+                            numbers.borrow_mut().clear();
+                        }
+                        // Numbered from the caret's line, which keeps its own.
+                        let from = this.model.viewer_counts_from(id);
                         if let Some(styled) = styled {
                             styled.borrow_mut().clear();
                         }
@@ -1521,6 +1530,11 @@ impl Workspace {
                                 };
                                 styled.borrow_mut().extend(runs.iter().map(span));
                             }
+                            let number = from.map(|from| at.abs_diff(from)).filter(|by| *by > 0).unwrap_or(at + 1);
+                            if let Some(numbers) = numbers {
+                                numbers.borrow_mut().push([at, number]);
+                            }
+                            let counted = if from == Some(at) { theme::TEXT } else { theme::MUTED };
                             let y = shown as f32 * LINE + insets.shift(at as u32);
                             let rides = insets.shift(motion.line.get());
                             let visual = this.model.viewer_visual(id);
@@ -1603,8 +1617,8 @@ impl Workspace {
                                         .w(px(file_numbers(rows)))
                                         .mr(px(NUMBERS_GAP))
                                         .text_right()
-                                        .text_color(rgb(theme::MUTED))
-                                        .child(SharedString::from((at + 1).to_string())),
+                                        .text_color(rgb(counted))
+                                        .child(SharedString::from(number.to_string())),
                                 )
                                 // Its text scrolled sideways (`left`), clipped with its lights.
                                 .child(
@@ -2264,6 +2278,8 @@ impl Workspace {
                 "syntax": colours.as_ref().map(|colours| colours.lang().grammar().name),
                 "marked_rect": marked(id),
                 "styled": std::env::var_os("OTTOSPACE_E2E").map(|_| view.styled.borrow().clone()),
+                "numbers": (std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id))
+                    .then(|| view.numbers.borrow().clone()),
             }),
             _ => serde_json::Value::Null,
         };
