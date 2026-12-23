@@ -1623,7 +1623,7 @@ pub enum Action {
         host: crate::hosts::HostId,
         ask: u64,
         claude: Option<bool>,
-        github: Option<bool>,
+        github: Option<crate::hosts::Gh>,
     },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {

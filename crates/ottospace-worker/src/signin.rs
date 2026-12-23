@@ -48,8 +48,8 @@ pub(crate) fn config(
     Ok((c.config_env, user))
 }
 
-/// Whether a new job of `r` would find a sign-in, as `config` looks; no sign-in is written, as a job may
-/// be starting.
+/// Whether a new job of `r` would find a sign-in, as `config` looks; nothing is written, as a job may be
+/// starting.
 pub(crate) fn ready(home: &Home, r: RunnerId, now: u64) -> Result<bool, String> {
     let c = r.spec().confined.ok_or("not a runner the worker can confine")?;
     let own = dir(home, r.spec().terminal.program)?;

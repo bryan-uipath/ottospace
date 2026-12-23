@@ -107,12 +107,20 @@ impl Login {
     }
 }
 
-/// What is signed in on a machine: the last ask, and the last answers (`None`: none yet; `gh` not there).
+/// A machine's `gh`, as it says without asking GitHub: a token revoked there still counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gh {
+    In,
+    Out,
+    Absent,
+}
+
+/// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
     pub ask: u64,
     pub claude: Option<bool>,
-    pub github: Option<bool>,
+    pub github: Option<Gh>,
 }
 
 /// The providers' machines as the Machines pane shows them.

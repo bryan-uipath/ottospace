@@ -2,7 +2,7 @@
 
 use super::{Action, Effect, Model};
 use crate::compose::Draft;
-use crate::hosts::{Ask as HostAsk, HostId, Login, Stage, Step};
+use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step};
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId};
 use crate::workers::{
@@ -146,15 +146,15 @@ impl Model {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
                 let Some(last) = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask) else { return };
-                let told = [
-                    (&mut last.claude, claude, "Claude is signed in there: tasks can run"),
-                    (&mut last.github, github, "GitHub is signed in there: your private repositories clone too"),
-                ];
-                for (was, now, text) in told {
-                    // Its terminal is gone: the user hears that it worked.
-                    if now.is_some() && std::mem::replace(was, now) == Some(false) && now == Some(true) {
-                        effects.push(Effect::Told { text: text.into() });
-                    }
+                let was = *last;
+                (last.claude, last.github) = (claude.or(was.claude), github.or(was.github));
+                // Its terminal is gone: the user hears that it worked.
+                let mut told = |text: &str| effects.push(Effect::Told { text: text.into() });
+                if (was.claude, claude) == (Some(false), Some(true)) {
+                    told("Claude is signed in there: tasks can run");
+                }
+                if (was.github, github) == (Some(Gh::Out), Some(Gh::In)) {
+                    told("GitHub is signed in there: your private repositories clone too");
                 }
             }
             Action::HostStepped { host, step } => {
@@ -536,14 +536,14 @@ impl Model {
         let signed = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host))?;
         match (signed.claude, signed.github) {
             (Some(false), _) => Some(Login::Claude),
-            (_, Some(false)) => Some(Login::GitHub),
+            (Some(true), Some(Gh::Out)) => Some(Login::GitHub),
             _ => None,
         }
     }
 
     /// Whether the user can sign in on `host` now: set up, running, not being deleted, no other
     /// sign-in open.
-    pub fn host_signs_in(&self, host: &HostId) -> bool {
+    fn host_signs_in(&self, host: &HostId) -> bool {
         self.hosts.signing.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
@@ -575,7 +575,7 @@ impl Model {
 
     /// A terminal at the sign-in on `host`: one at a time.
     fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
-        if self.host_signs_in(&host) {
+        if self.host_login(&host) == Some(login) {
             let pane = self.home_terminal(login.title(), effects);
             self.hosts.signing = Some((pane, host.clone()));
             effects.push(Effect::HostSignIn { pane, host, login });
@@ -1442,7 +1442,7 @@ mod tests {
     /// at it, and its close asks again.
     #[test]
     fn a_machine_set_up_is_signed_in_through_a_terminal() {
-        use crate::hosts::Host;
+        use crate::hosts::{Host, SignedIn};
         let mut m = Model::default();
         let ssh = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
         m.update(Action::SettingsRead { text: ssh.into(), written: false });
@@ -1455,7 +1455,7 @@ mod tests {
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
         let sign = Action::HostSignIn { host: id.clone(), login: Login::Claude };
         let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
-        let answer = |ask, claude| Action::HostSigned { host: id.clone(), ask, claude, github: Some(false) };
+        let answer = |ask, claude| Action::HostSigned { host: id.clone(), ask, claude, github: Some(Gh::Out) };
         user(&mut m, read.clone());
         assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
@@ -1492,8 +1492,14 @@ mod tests {
         let github = |github| Action::HostSigned { host: id.clone(), ask: 3, claude: Some(true), github };
         assert!(shell(&mut m, github(None)).is_empty());
         assert_eq!(m.host_login(&id), Some(Login::GitHub), "not asked: still offered");
-        assert!(matches!(shell(&mut m, github(Some(true)))[..], [Effect::Told { .. }]));
+        assert!(shell(&mut m, github(Some(Gh::Absent))).is_empty());
+        assert_eq!(m.host_login(&id), None, "no gh to sign in");
+        shell(&mut m, github(Some(Gh::Out)));
+        assert!(matches!(shell(&mut m, github(Some(Gh::In)))[..], [Effect::Told { .. }]));
         assert_eq!(m.host_login(&id), None);
+        // A worker too old to say of Claude.
+        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, claude: None, github: Some(Gh::Out) });
+        assert_eq!(m.host_login(&id), None, "Claude's first");
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
         shell(&mut m, answer(3, Some(false)));
         assert_eq!(yes(&m), None, "another machine's now");

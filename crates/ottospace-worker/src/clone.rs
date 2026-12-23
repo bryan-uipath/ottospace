@@ -113,9 +113,13 @@ fn alive(_: u32) -> bool {
 }
 
 fn fetch(remote: &Remote, to: &Path, gone: &AtomicBool) -> Result<(), String> {
-    let mut status = Command::new("gh");
-    status.args(["auth", "status", "--hostname", "github.com"]).env_remove("GH_HOST");
-    let gh = signin::output_within(status).is_some_and(|(ok, _)| ok);
+    // As the main asks (its `SIGNED`): the account in use alone, and no token renewed, as this may be cut
+    // off. A `gh` that does not know the flag renews none.
+    let gh = [&["--no-refresh"][..], &[]].iter().any(|flag| {
+        let mut token = Command::new("gh");
+        token.args(["auth", "token", "--hostname", "github.com"]).args(*flag).env_remove("GH_HOST");
+        signin::output_within(token).is_some_and(|(ok, _)| ok)
+    });
     let mut command = Command::new(if gh { "gh" } else { "git" });
     match gh {
         true => command.args(["repo", "clone", &remote.slug()]).arg(to).args(["--", "--no-recurse-submodules"]),

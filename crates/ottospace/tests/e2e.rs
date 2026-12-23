@@ -32634,14 +32634,13 @@ esac
         "bin/gh",
         r#"case "$2" in
 login) echo "$*" > "$D/gh-login"; echo "Enter the code, then press return"; read -r _; touch "$D/gh-in"; exit ;;
-status) [ -f "$D/gh-in" ]; exit ;;
+token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
 case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
 exec mkdir "$4/.git"
 "#,
     );
-    script("bin/timeout", "shift; exec \"$@\"\n");
     script("bin/sha256sum", "exec shasum -a 256 \"$@\"\n");
     script(
         "bin/systemctl",

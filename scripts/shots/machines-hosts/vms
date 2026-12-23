@@ -8,7 +8,7 @@ if [ "$1" = list ]; then
 fi
 case "$*" in *signed-in*)
   [ -e "{ROOT}/again" ] && echo "signed-in:yes" || echo "signed-in:no"
-  echo "github:no"
+  echo "github:out"
   exit ;;
 esac
 echo "ssh: connect to host atlas: Operation timed out" >&2

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
-use ottospace_core::hosts::{Ask, Host, HostId, Login, Step};
+use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -997,7 +997,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
-                hosts::News::Signed(host, ask, [claude, github]) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
@@ -1265,7 +1265,8 @@ impl Workspace {
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
             let signed = h.signed.get(&a.id).copied().unwrap_or_default();
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": signed.github })
+            let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();

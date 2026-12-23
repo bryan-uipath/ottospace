@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
-use ottospace_core::hosts::{self, Ask, Host, HostId, Login, Stage};
+use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
 
@@ -50,9 +50,10 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
-/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`, `github:yes` or
-/// `no`: nothing with none there, or GitHub out of reach.
-const SIGNED: &str = r#""$b" signed-in claude; if command -v gh >/dev/null; then timeout 20 gh auth status --hostname github.com >/dev/null 2>&1; case $? in 0) echo github:yes ;; 1) echo github:no ;; esac; fi; true"#;
+/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`: `github:in`,
+/// `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
+/// that does not know `--no-refresh` renews none.
+const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
 const SIGN_IN: &str = r#""$b" login claude"#;
 /// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
 const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
@@ -65,7 +66,7 @@ pub(crate) enum News {
     Done(Ask, Result<(), String>),
     Cloned(HostId, Result<(), String>),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
-    Signed(HostId, u64, [Option<bool>; 2]),
+    Signed(HostId, u64, Option<bool>, Option<Gh>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -164,12 +165,19 @@ impl Machines {
         std::thread::spawn(move || {
             let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
             let said = said.unwrap_or_default();
-            let answer = |mark| match said.lines().find_map(|l| l.trim().strip_prefix(mark)) {
+            let answer = |mark| said.lines().find_map(|l| l.trim().strip_prefix(mark));
+            let claude = match answer("signed-in:") {
                 Some("yes") => Some(true),
                 Some("no") => Some(false),
                 _ => None,
             };
-            let _ = tx.send(News::Signed(host, ask, ["signed-in:", "github:"].map(answer)));
+            let github = match answer("github:") {
+                Some("in") => Some(Gh::In),
+                Some("out") => Some(Gh::Out),
+                Some("none") => Some(Gh::Absent),
+                _ => None,
+            };
+            let _ = tx.send(News::Signed(host, ask, claude, github));
             ottospace_mac::wake::post();
         });
     }
