@@ -21260,7 +21260,7 @@ fn a_tasks_first_message_shows_what_it_was_filed_with() {
     pictured(&otto);
     otto.user_key("enter");
     otto.user_key("f i x space i t space > a p p space");
-    otto.user_key("enter");
+    otto.user_key("cmd-shift-enter");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     let thumb = otto.wait_for("its capture under the first message", |o| {
