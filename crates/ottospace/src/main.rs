@@ -12789,10 +12789,7 @@ impl Render for Workspace {
         } else {
             drawer
         };
-        let (drawer, grows) = self.slides.drawer_width(to, pulled, crate::dial::calm());
-        if grows {
-            window.request_animation_frame();
-        }
+        let drawer = self.slides.drawer_width(to, pulled, window);
         self.drawer.width = drawer;
         // The drawer's place and its rail, always: the rail alone while it is collapsed, or an overlay.
         let last = self.slides.kept.take();
