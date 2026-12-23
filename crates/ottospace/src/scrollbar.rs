@@ -216,7 +216,8 @@ impl Bars {
         canvas(
             move |area, window, _| {
                 let (extent, moved_by) = read();
-                let edges = extent.beyond(fade.map_or(0., |fade| fade.within));
+                let within = fade.map_or(0., |fade| fade.within);
+                let (edges, faded) = (extent.beyond(within), extent.faded(within));
                 // Only an area that fades is listed: a terminal's lines run to its edges.
                 if let Some(bar) = laid.0.borrow_mut().get_mut(&laid_id).filter(|_| fade.is_some()) {
                     bar.faded = Some((axis, edges.0, edges.1));
@@ -237,12 +238,12 @@ impl Bars {
                 // pointer there. A press the bar takes is stopped in its own listener.
                 let over = window.insert_hitbox(area, HitboxBehavior::Normal);
                 let bar = window.insert_hitbox(track, HitboxBehavior::Normal);
-                Some((extent, moved_by, thumb, over, bar, edges))
+                Some((extent, moved_by, thumb, over, bar, faded))
             },
             move |area, laid_out, window, cx| {
-                let Some((extent, moved_by, (start, length), over, hitbox, edges)) = laid_out else { return };
+                let Some((extent, moved_by, (start, length), over, hitbox, faded)) = laid_out else { return };
                 if let Some(fade) = fade {
-                    paint_fades(area, axis, edges, fade, window);
+                    paint_fades(area, axis, faded, fade, window);
                 }
                 let track = hitbox.bounds;
                 let (track_start, track_length) =
@@ -431,17 +432,17 @@ impl Fade {
     }
 }
 
-/// The fades at an area's edges with more beyond them (`edges`: start, end): `bg`, the colour
+/// The fades at an area's edges, each as strong as `faded` says (start, end; 0 none): `bg`, the colour
 /// behind the area, clearing into the area over `EDGE_FADE` (at most a quarter of it), its outer
 /// corners rounded by `radius` (start, end) as its panel's. Drawn only: a press or hover goes through to the row under it.
 fn paint_fades(
     area: Bounds<Pixels>,
     axis: Axis,
-    edges: (bool, bool),
+    faded: (f32, f32),
     Fade { bg, radius, through, .. }: Fade,
     window: &mut Window,
 ) {
-    let (solid, clear) = (Hsla::from(rgb(bg)).opacity(1. - through), Hsla::from(rgb(bg)).opacity(0.));
+    let clear = Hsla::from(rgb(bg)).opacity(0.);
     let (w, h) = (area.size.width, area.size.height);
     let depth = px(EDGE_FADE).min(if axis == Axis::Down { h } else { w } / 4.);
     let (s, e) = (px(radius.0).min(depth), px(radius.1).min(depth));
@@ -459,8 +460,9 @@ fn paint_fades(
             (Bounds::new(point(area.right() - depth, area.top()), size(depth, h)), 270., corners(none, e, e, none)),
         ),
     };
-    for (on, (band, angle, round)) in [(edges.0, start), (edges.1, end)] {
-        if on {
+    for (strength, (band, angle, round)) in [(faded.0, start), (faded.1, end)] {
+        if strength > 0. {
+            let solid = Hsla::from(rgb(bg)).opacity((1. - through) * strength);
             let shade = linear_gradient(angle, linear_color_stop(solid, 0.), linear_color_stop(clear, 1.));
             window.paint_quad(fill(band, shade).corner_radii(round));
         }

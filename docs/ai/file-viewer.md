@@ -133,7 +133,7 @@ A pane that shows a file, read only. Owner-approved plan: A the viewer, B a mark
     main thread (its grammar: `Tree::edit` and a parse from the old tree, the lines near the edit
     coloured there; else the lexer) and swapped in. Edits made meanwhile are moved into it. A
     reparse past `BUDGET` keeps the moved colours. A test run's `styled`: the runs on show.
-  - Letters type; the gutter's + (`ViewerComment`) comments on the caret's
+  - Letters type; the gutter's speech bubble (`ViewerComment`) comments on the caret's
     lines through the same composer.
 
 ## What the renderer gets wrong in the fixture (input for C)

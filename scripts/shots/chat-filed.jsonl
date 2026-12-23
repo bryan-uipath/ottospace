@@ -5,7 +5,6 @@
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"mock up the insets >app"}
 {"cmd":"task_new","line":"fix the flicker on resize >app"}
-{"cmd":"settings_propose","key":"tasks_view","value":"project","why":"Your open tasks share two projects."}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}

@@ -24,7 +24,7 @@ const LISTED: usize = 5;
 
 impl Workspace {
     /// ⋯ in a pane's header while its menu offers something (`MenuOf::Pane`): an app pane's or a
-    /// slot's, a web pane's import.
+    /// slot's, a web pane's DevTools and import.
     pub(crate) fn slot_dots(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.model.menu_items(&MenuOf::Pane(pane)).is_empty() {
             return None;

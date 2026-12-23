@@ -1,5 +1,8 @@
 # Human attention: deciding, not hunting
 
+**2026-12-22:** the Decisions workspace (proposal 1) was built and removed: questions are answered in
+their conversations, ⌘J walks them ([decisions.md](decisions.md)).
+
 A design note, 2026-11-19, from a brainstorm with the owner. **Nothing here is built**; the owner
 has not picked among the proposals. The principles (`AGENTS.md` Principles, `README.md`, the site):
 

@@ -96,6 +96,11 @@ impl Approvals {
         self.pending.iter().filter(|(_, p)| p.policy_rev != rev).map(|(t, _)| *t).collect()
     }
 
+    /// The policy only gained folders (`Policy::only_adds`): what waits was asked under no less, and stands.
+    pub fn rebase(&mut self, rev: u64) {
+        self.pending.values_mut().for_each(|p| p.policy_rev = rev);
+    }
+
     /// The job ended: its approvals are void.
     pub fn end_job(&mut self, main: &Key, job: &JobId) -> Vec<Ticket> {
         self.void(|p| p.main == *main && p.job == *job)
@@ -172,6 +177,17 @@ mod tests {
         assert_eq!(a.answer(main, &answer(t, &job, &[8; 32]), 1), Err(Refused::Stale));
         assert_eq!(a.answer(main, &answer(t, &job, &[9; 32]), 2), Err(Refused::Stale), "the policy changed");
         assert!(a.get(t).is_some(), "still waiting: never answered by time");
+    }
+
+    #[test]
+    fn what_waits_stands_once_folders_are_only_added() {
+        let mut a = Approvals::default();
+        let t = a.raise(pending(A, "j", Who::Main));
+        let job = JobId("j".into());
+        a.rebase(2);
+        assert!(a.stale(2).is_empty());
+        let now = Answer { policy_rev: 2, ..answer(t, &job, &[9; 32]) };
+        assert!(a.answer(Origin::Main(A), &now, 2).is_ok());
     }
 
     #[test]

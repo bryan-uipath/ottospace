@@ -1,5 +1,5 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
-# set up already, its SSH down), and the confirms before one is set up,
+# set up already, its SSH down; then Claude signed in there), and the confirms before one is set up,
 # made and deleted (none is).
 {"cmd": "split", "kind": "empty"}
 {"section": "machines"}
@@ -10,6 +10,18 @@
 {"until": "machines.hosts.providers.0.list", "len": 4}
 {"settle": 300}
 {"shot": "listed"}
+{"click": "host-list:0"}
+{"until": "machines.hosts.providers.0.list.0.signed_in", "is": true}
+{"settle": 300}
+{"shot": "github"}
+{"click": "host-clone:0"}
+{"settle": 300}
+{"cmd": "key", "keys": "o c t o / h e l l o", "as": "user"}
+{"settle": 300}
+{"shot": "clone"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"section": "machines"}
+{"settle": 300}
 {"click": "host-ask:1"}
 {"settle": 300}
 {"shot": "confirm"}

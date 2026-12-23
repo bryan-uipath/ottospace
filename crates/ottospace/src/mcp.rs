@@ -280,8 +280,8 @@ const TOOLS: [Tool; 45] = [
     },
     Tool {
         name: "session_send",
-        about: "Draft a message to another task's agent or session, same repository. The user sends, copies or declines \
-            it; do not wait.",
+        about: "Draft a message to a task's agent or session, same repo. Only the user sends it, on its row: \
+            no other tool. Don't wait.",
         cmd: Some("session_send"),
         args: &[
             ("to", "whom", "a task from tasks, or a hit's runner and session from session_search", true),
@@ -365,7 +365,7 @@ const TOOLS: [Tool; 45] = [
     },
     Tool {
         name: "settings_propose",
-        about: "Propose a setting in Decisions. Only the user can apply it.",
+        about: "Propose a setting. Only the user sets it, in this conversation.",
         cmd: Some("settings_propose"),
         args: &[
             ("key", "string", "From settings.proposable", true),

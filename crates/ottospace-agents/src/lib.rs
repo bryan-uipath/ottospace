@@ -337,6 +337,11 @@ pub enum Event {
     Note {
         text: Untrusted,
     },
+    /// Another session's message, by the CLI's own tool: the name that session goes by, its words.
+    Peer {
+        name: Untrusted,
+        text: Untrusted,
+    },
     /// A call the CLI denied without asking. `tool` a label, `by` from a fixed table.
     DeniedBy {
         tool: String,
