@@ -265,7 +265,10 @@ fn runs_json(text: &str, marks: &[crate::highlight::Mark]) -> Value {
     let (mut runs, mut at) = (Vec::new(), 0);
     for (range, token) in marks {
         runs.push(json!([text.get(at..range.start), null]));
-        runs.push(json!([text.get(range.clone()), format!("#{:06x}", crate::highlight::colour(*token))]));
+        runs.push(json!([
+            text.get(range.clone()),
+            format!("#{:06x}", crate::look::hex(crate::highlight::colour(*token)))
+        ]));
         at = range.end;
     }
     runs.push(json!([text.get(at..), null]));
