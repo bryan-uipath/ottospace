@@ -37,7 +37,7 @@ pub(super) enum Run {
         at: u64,
     },
     Deleting,
-    /// Vim's `c`: what is typed next is its step's too.
+    /// Vim's `c`: every edit until Esc, a caret move or an undo is its step's too.
     Change,
 }
 
@@ -318,12 +318,13 @@ impl Model {
         let joins = doc.after == head
             && match (doc.run, run) {
                 (Run::Typing { at: was }, Run::Typing { at }) => at.saturating_sub(was) < PAUSE_MS,
-                (Run::Deleting, Run::Deleting) | (Run::Change, Run::Typing { .. }) => true,
+                (Run::Deleting, Run::Deleting) | (Run::Change, _) => true,
                 _ => false,
             };
         if !joins {
             doc.buffer.seal();
         }
+        let run = if joins && doc.run == Run::Change { Run::Change } else { run };
         let landed = doc.buffer.replace(over, text);
         if run == Run::Alone {
             doc.buffer.seal();
@@ -332,6 +333,13 @@ impl Model {
         now.marked = Some(landed).filter(|landed| mark && !landed.is_empty());
         (doc.run, doc.after) = (run, Some(now.head));
         self.caret_after(id, now, effects);
+    }
+
+    /// Viewer `id`'s `c` that took nothing out: what is typed next is one step all the same.
+    pub(super) fn change_starts(&mut self, id: PaneId) {
+        let Some((view, doc)) = self.view_doc(id) else { return };
+        doc.buffer.seal();
+        (doc.run, doc.after) = (Run::Change, view.caret.as_ref().map(|c| c.head));
     }
 
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
@@ -353,6 +361,8 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
+            // The next `x` is the text's, though the caret is still on a thread's byte.
+            view.thread = None;
             // An edit ends Visual mode (a cut, a paste over its selection).
             if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
                 vim.mode = crate::vim_edit::Mode::Normal;

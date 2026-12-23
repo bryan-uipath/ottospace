@@ -155,6 +155,8 @@ pub struct Vim {
     /// An operator typed, and the count before it: the next motion is what it takes.
     op: Option<(Op, Option<u32>)>,
     g: bool,
+    /// `i` or `a` typed after an operator or in Visual: a text object's, whose name is next.
+    object: Option<char>,
     /// `]` (true) or `[` typed: `n` is next.
     bracket: Option<bool>,
     /// `z` typed: `a`, `M` or `R` folds.
@@ -187,6 +189,15 @@ impl Vim {
     pub fn press(&mut self, key: &str) -> Command {
         // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
         let free = !self.g && !self.z && self.find.is_none() && self.bracket.is_none() && self.typing.is_none();
+        // Text objects are not built yet: `dap` does nothing, never a `p`.
+        if self.object.take().is_some() {
+            (self.op, self.count) = (None, None);
+            return if key == "escape" { Command::Cleared } else { Command::Unbound };
+        }
+        if free && matches!(key, "i" | "a") && (self.op.is_some() || self.mode.visual()) {
+            self.object = key.chars().next();
+            return Command::Pending;
+        }
         if self.op.is_none() && free {
             if let Some(command) = self.operates(key) {
                 return command;
@@ -404,14 +415,14 @@ impl Vim {
     /// Drops what is typed of a command (another pane took the keys).
     pub fn clear(&mut self) {
         (self.count, self.g, self.bracket, self.z, self.typing) = (None, false, None, false, None);
-        (self.find, self.op) = (None, None);
+        (self.find, self.op, self.object) = (None, None, None);
     }
 
     /// What is typed so far, for the status bar: `12`, `g`, `3g`, `]`, `2f`, `2d3`.
     pub fn pending(&self) -> Option<String> {
         let count = self.count.map(|n| n.to_string()).unwrap_or_default();
         let bracket = self.bracket.map_or("", |forward| if forward { "]" } else { "[" });
-        let find = self.find.map(String::from).unwrap_or_default();
+        let find = self.find.or(self.object).map(String::from).unwrap_or_default();
         let op = self.op.map(|(op, n)| format!("{}{}", n.map_or(String::new(), |n| n.to_string()), op.key()));
         let shown = format!(
             "{}{count}{}{bracket}{find}",
@@ -481,11 +492,14 @@ pub fn selected(buffer: &Buffer, anchor: usize, head: usize, mode: Mode) -> Rang
     }
 }
 
+/// How many bytes of `text` are the spaces and tabs it starts with.
+pub fn blanks(text: &str) -> usize {
+    text.len() - text.trim_start_matches([' ', '\t']).len()
+}
+
 /// Line `line`'s first character that is no space or tab; on a blank line, its last.
 pub fn first_non_blank(buffer: &Buffer, line: usize) -> usize {
-    let text = buffer.line(line);
-    let blank = text.len() - text.trim_start_matches([' ', '\t']).len();
-    normal_at(buffer, buffer.line_start(line) + blank)
+    normal_at(buffer, buffer.line_start(line) + blanks(buffer.line(line)))
 }
 
 /// Where `motion` takes the caret at `at`, repeated `count` times (or naming a line, `5G`): its
@@ -662,13 +676,13 @@ pub(crate) fn paragraph(buffer: &Buffer, line: usize, last: usize, forward: bool
 type Kinds = fn(&str) -> u8;
 
 /// `W`'s: blank or not.
-fn big_kind(g: &str) -> u8 {
+pub(crate) fn big_kind(g: &str) -> u8 {
     kind(g).min(1)
 }
 
 /// A character's kind for word motions, by its first `char`: 0 blank, 1 punctuation, 2 a word's
 /// (letters, digits, `_`).
-fn kind(g: &str) -> u8 {
+pub(crate) fn kind(g: &str) -> u8 {
     match g.chars().next().unwrap_or(' ') {
         // A form feed is no blank to vim.
         c if c.is_whitespace() && !matches!(c, '\u{b}' | '\u{c}') => 0,
@@ -736,7 +750,7 @@ fn word_back(text: &str, at: usize, kind: Kinds) -> usize {
 
 /// `e`: the last character of the word after `at` (or the one `at` is in, if not at its end);
 /// none left, the text's end.
-fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
+pub(crate) fn word_end(text: &str, at: usize, kind: Kinds) -> usize {
     let graphemes = text[at..].grapheme_indices(true).map(|(i, g)| (at + i, g));
     let mut chars = graphemes.skip(1).skip_while(|(_, g)| kind(g) == 0);
     let Some((mut end, g)) = chars.next() else { return text.len() };

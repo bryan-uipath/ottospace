@@ -2,6 +2,7 @@
 //! the model edits. Vim's own exceptions (`cw`, `dw` at a line's end) as in its `do_pending_operator`.
 
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::buffer::Buffer;
 use crate::caret;
@@ -77,8 +78,7 @@ fn line_end(buffer: &Buffer, line: usize) -> usize {
 
 /// How many bytes of line `line` are its indent.
 fn indent(buffer: &Buffer, line: usize) -> usize {
-    let text = buffer.line(line);
-    text.len() - text.trim_start_matches([' ', '\t']).len()
+    vim_edit::blanks(buffer.line(line))
 }
 
 /// What `op` takes with the caret at `at`. `None`: the motion goes nowhere, and nothing is done.
@@ -111,14 +111,15 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
             let to = buffer.line_of(to());
             return Some(lines(buffer, line.min(to), line.max(to)));
         }
+        // Past 100: no line, as in vim.
+        Motion::Pair if count.is_some_and(|share| share > 100) => return None,
         Motion::Pair if count.is_some() => {
             let to = buffer.line_of(to());
             return Some(lines(buffer, line.min(to), line.max(to)));
         }
         Motion::Right => {
             let end = line_end(buffer, line);
-            let after = buffer.text()[at..end].char_indices().map(|_| ()).count();
-            let to = (0..times.min(after)).fold(at, |p, _| if p < end { vim_edit::next(buffer, p) } else { p });
+            let to = buffer.text()[at..end].grapheme_indices(true).nth(times).map_or(end, |(i, _)| at + i);
             return Some(chars(at, to));
         }
         Motion::Word | Motion::BigWord => word(buffer, at, op, motion == Motion::BigWord, times, last),
@@ -136,7 +137,7 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Motion::Paragraph { forward } => {
             let to = vim_edit::paragraph(buffer, line, last, forward, times)?;
             // The last paragraph: to the text's end, not only its last line's start.
-            if forward && to == last {
+            if forward && to == last && !buffer.line(last).is_empty() {
                 let taken = chars(at, line_end(buffer, last));
                 return Some(whole(buffer, taken, op));
             }
@@ -156,16 +157,19 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
 fn word(buffer: &Buffer, at: usize, op: Op, big: bool, times: usize, last: usize) -> Region {
     let kind = |p: usize| vim_edit::kind_at(buffer, p, big);
     let end = line_end(buffer, last);
-    let till = if big { Motion::BigEnd } else { Motion::End };
     let mut p = at;
     if op == Op::Change && at < line_end(buffer, buffer.line_of(at)) && kind(at) != 0 {
         let next = vim_edit::next(buffer, at);
         let alone = next >= line_end(buffer, buffer.line_of(at)) || kind(next) != kind(at);
-        for n in 0..times {
-            if n > 0 || !alone {
-                p = vim_edit::moved(buffer, p, None, till, None).0;
+        for _ in usize::from(alone)..times {
+            let to =
+                vim_edit::word_end(buffer.text(), p, if big { vim_edit::big_kind } else { vim_edit::kind }).min(end);
+            if to == p {
+                break;
             }
+            p = to;
         }
+        let p = vim_edit::normal_at(buffer, p);
         return Region { range: at..vim_edit::next(buffer, p).min(end), lines: false };
     }
     for _ in 1..times {
@@ -253,19 +257,24 @@ pub fn put(
     selected: Option<&Region>,
     most: usize,
 ) -> Option<Put> {
-    let one = caret::pasted(buffer, &register.text);
+    // A text with no break left takes the register's, so `Gddp` keeps a CRLF.
+    let (one, ending) = match buffer.lines() {
+        1 if register.text.contains("\r\n") => (register.text.clone(), "\r\n"),
+        _ => (caret::pasted(buffer, &register.text), caret::line_ending(buffer)),
+    };
     if one.is_empty() {
         return None;
     }
-    let room = most.saturating_sub(buffer.text().len()) / one.len();
+    // What it replaces makes room; a break put beside it takes some.
+    let gone = selected.map_or(0, |region| region.range.len());
+    let extra = if selected.is_some_and(|region| region.lines != register.lines) { ending.len() } else { 0 };
+    let room = most.saturating_sub(buffer.text().len() - gone + extra) / one.len();
     let mut text = one.repeat((count.unwrap_or(1).max(1) as usize).min(room));
     if text.is_empty() {
         return None;
     }
-    let ending = caret::line_ending(buffer);
     let line = buffer.line_of(at).min(vim_edit::last_line(buffer));
     let unbroken = |text: &mut String| text.truncate(text.len() - if text.ends_with("\r\n") { 2 } else { 1 });
-    let blanks = |text: &str| text.len() - text.trim_start_matches([' ', '\t']).len();
     if let Some(region) = selected {
         let over = region.range.clone();
         let mut lead = 0;
@@ -281,7 +290,7 @@ pub fn put(
             _ => {}
         }
         let caret = match register.lines || region.lines {
-            true => over.start + lead + blanks(&text[lead..]),
+            true => over.start + lead + vim_edit::blanks(&text[lead..]),
             false => after_chars(&over, &text),
         };
         return Some(Put { over, text, caret });
@@ -295,16 +304,18 @@ pub fn put(
     let mut lead = 0;
     // Under a last line with no break: the break goes first.
     if !before && !buffer.text().ends_with('\n') && here == buffer.text().len() {
-        unbroken(&mut text);
+        // The only line taken: the text's final break is the register's.
+        if !buffer.text().is_empty() {
+            unbroken(&mut text);
+        }
         text.insert_str(0, ending);
         lead = ending.len();
     }
-    Some(Put { over: here..here, caret: here + lead + blanks(&text[lead..]), text })
+    Some(Put { over: here..here, caret: here + lead + vim_edit::blanks(&text[lead..]), text })
 }
 
 /// Characters put at `over`: the caret on the last, or on the first if they are of more than a line.
 fn after_chars(over: &Range<usize>, text: &str) -> usize {
-    use unicode_segmentation::UnicodeSegmentation;
     match text.contains('\n') {
         true => over.start,
         false => over.start + text.grapheme_indices(true).next_back().map_or(0, |(i, _)| i),
