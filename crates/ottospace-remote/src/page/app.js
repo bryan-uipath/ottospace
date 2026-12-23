@@ -414,7 +414,7 @@ function cardView(card, inTask) {
   const picks = (S.picks[key] ||= card.questions.map(() => []));
   const ready = picks.every((p) => p.length);
   return h('div', { class: 'card' },
-    inTask ? null : h('button', { class: 'task', onclick: () => go(`#/t/${card.task}/chat`) },
+    inTask ? null : h('button', { class: 'task', onclick: () => go(`#/t/${card.host}/chat`) },
       h('span', null, card.title), h('span', null, ago(card.since)), icon('chev', 14, 'chev')),
     card.questions.map((q, qi) => [
       q.header && q.question ? h('div', { class: 'hd' }, q.header) : null,
@@ -435,7 +435,7 @@ function cardView(card, inTask) {
         button.disabled = true;
         const ok = await act(`cards/${card.task}/answer`, { ticket: card.ticket, run: card.run, answers: picks }, 'Answered');
         button.disabled = false;
-        if (ok) { delete S.picks[key]; refresh(['cards', 'tasks', `conversation/${card.task}`]); }
+        if (ok) { delete S.picks[key]; refresh(['cards', 'tasks', `conversation/${card.host}`]); }
       },
     }, 'Answer') : null);
 }
@@ -453,7 +453,7 @@ function taskRow(t, led) {
 }
 
 function home() {
-  const carded = new Set(S.cards.map((c) => c.task));
+  const carded = new Set(S.cards.map((c) => c.host));
   return {
     head: sectionBar('Tasks'),
     body: [
@@ -637,11 +637,13 @@ function groupView(id, e) {
 
 function chat(id) {
   const c = S.conv[id];
-  const card = S.cards.find((k) => k.task === id);
+  // Its own agent's card, and its members'.
+  const cards = S.cards.filter((k) => k.host === id);
+  const card = cards.find((k) => k.task === id);
   if (!c) return [briefView(id), h('p', { class: 'empty' }, 'Loading…')];
-  if (!c.native) return [briefView(id), h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.')];
+  if (!c.native) return [briefView(id), h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.'), cards.map((k) => cardView(k, true))];
   const body = [];
-  if (!c.entries.length && !c.queued.length && !card) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
+  if (!c.entries.length && !c.queued.length && !cards.length) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
   let shown = false; // what it does now is already a row
   for (const e of c.entries) {
     // Its tags (`>app`) as the Mac's pills, beside the label.
@@ -659,9 +661,9 @@ function chat(id) {
         h('span', { class: 'what' }, running && e.tool === 'AskUserQuestion' ? 'Waiting for your answer' : callWords(e))));
     }
   }
-  // The card it waits on, where it was asked; else what it does now.
-  if (card) body.push(cardView(card, true));
-  else if (c.doing && !shown) body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, doingWords(c.doing))));
+  // The cards it waits on, where they were asked; what its own agent does now, unless that asks.
+  body.push(cards.map((k) => cardView(k, true)));
+  if (!card && c.doing && !shown) body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, doingWords(c.doing))));
   c.queued.forEach((q, i) => body.push(h('div', { class: 'you queued' },
     h('span', { class: 'lbl' }, c.held ? 'Queued · waiting for you' : 'Queued',
       !i && S.grants.answer ? h('button', { onclick: () => act(`tasks/${id}/queue/send`, {}, 'Sent') }, 'Send now') : null), q.text)));

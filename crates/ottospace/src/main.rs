@@ -5297,6 +5297,7 @@ impl Workspace {
         let row = |(group, task): (Group, &Task)| {
             let mut row = serde_json::json!(task);
             row["group"] = serde_json::json!(group);
+            row["state"] = serde_json::json!(task.shown());
             // `name`: as drawn. A summarizer's name the row does not show (`summarize.task_names` off) is left out.
             let shown = task.shown_name(named);
             if shown == task.title {

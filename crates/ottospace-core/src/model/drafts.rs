@@ -349,7 +349,7 @@ impl Model {
             task.queued.retain(|q| q.draft.is_none_or(|id| !moved.contains(&id)));
         }
         let stands = |d: &Draft| {
-            let ends = [Some(d.from), d.given.to.task()].into_iter().flatten().all(|id| self.undone(id));
+            let ends = [Some(d.from), d.given.to.task()].into_iter().flatten().all(|id| self.tasks.open(id));
             ends && self.draft_stands(d.from, &d.given.to, &d.dirs) && self.now < d.at.saturating_add(EXPIRES_MS)
         };
         let waits = |d: &Draft| self.queue_of(&d.given.to).iter().any(|q| q.draft == Some(d.id));
@@ -467,6 +467,23 @@ mod tests {
         m.queue_mut(&Subject::Task(b)).unwrap().push(full);
         draft(&mut m, a, b, "z");
         assert_eq!((status(&m, 2), m.needs_you()), (Some(Status::Pending), 0));
+    }
+
+    /// A member's message to send goes with its task: else a routine's done run stays at work for it.
+    #[test]
+    fn a_members_draft_expires_with_its_task() {
+        let (mut m, host, to) = two();
+        let member = m.tasks.add("bob".into(), 3, State::NeedsYou);
+        let mut tasks: Vec<_> = m.tasks.all().cloned().collect();
+        tasks.iter_mut().for_each(|task| task.repo = Some("/code/app".into()));
+        tasks[0].routine = Some("nightly".into());
+        tasks[2].member_of = Some(host);
+        m.tasks.restore(tasks, 0);
+        draft(&mut m, member, to, "x");
+        assert_eq!((status(&m, 1), m.next_task()), (Some(Status::Pending), Some(host)));
+        assert!(m.routine_at_work("nightly"));
+        m.update(Action::TaskDone { id: host });
+        assert_eq!((status(&m, 1), m.routine_at_work("nightly")), (Some(Status::Expired), false));
     }
 
     fn events(m: &mut Model, id: TaskId, event: Event) -> Vec<Effect> {
