@@ -1,0 +1,19 @@
+# A diff's page as it is, the lines removed sunk under it; then as it was (`gb`), those added. Made-up code.
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\nfn step_1(notes: &mut Notes) {\n    notes.check(1);\n    notes.save();\n}\n\nfn step_2(notes: &mut Notes) {\n    notes.check(2);\n    notes.save();\n}\n\nfn step_3(notes: &mut Notes) {\n    notes.check(3);\n    notes.save();\n}\n\nfn step_4(notes: &mut Notes) {\n    notes.check(4);\n    notes.save();\n}\n\nfn step_5(notes: &mut Notes) {\n    notes.check(5);\n    notes.save();\n}\n\nfn step_6(notes: &mut Notes) {\n    notes.check(6);\n    notes.save();\n}\n\nfn step_7(notes: &mut Notes) {\n    notes.check(7);\n    notes.save();\n}\n\nfn step_8(notes: &mut Notes) {\n    notes.check(8);\n    notes.save();\n}\n\nfn step_9(notes: &mut Notes) {\n    notes.check(9);\n    notes.save();\n}\n\nfn step_10(notes: &mut Notes) {\n    notes.check(10);\n    notes.save();\n}\n\nfn step_11(notes: &mut Notes) {\n    notes.check(11);\n    notes.save();\n}\n\nfn step_12(notes: &mut Notes) {\n    notes.check(12);\n    notes.save();\n}\n\nfn step_13(notes: &mut Notes) {\n    notes.check(13);\n    notes.save();\n}\n\nfn step_14(notes: &mut Notes) {\n    notes.check(14);\n    notes.save();\n}\n\nfn step_15(notes: &mut Notes) {\n    notes.check(15);\n    notes.save();\n}\n\nfn step_16(notes: &mut Notes) {\n    notes.check(16);\n    notes.save();\n}\n\nfn step_17(notes: &mut Notes) {\n    notes.check(17);\n    notes.save();\n}\n\nfn step_18(notes: &mut Notes) {\n    notes.check(18);\n    notes.save();\n}\n\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\nfn step_1(notes: &mut Notes) {\n    notes.check(1);\n    notes.save();\n}\n\nfn step_2(notes: &mut Notes) {\n    notes.check(2);\n    notes.save();\n}\n\nfn step_3(notes: &mut Notes) {\n    notes.check(3);\n    notes.save();\n}\n\nfn step_4(notes: &mut Notes) {\n    notes.check(4);\n    notes.save();\n}\n\nfn step_5(notes: &mut Notes) {\n    let kept = notes.check(5);\n    notes.count(kept);\n    notes.save();\n}\n\nfn step_6(notes: &mut Notes) {\n    notes.check(6);\n    notes.save();\n}\n\nfn step_7(notes: &mut Notes) {\n    notes.check(7);\n    notes.save();\n}\n\nfn step_8(notes: &mut Notes) {\n    notes.check(8);\n    notes.save();\n}\n\nfn step_9(notes: &mut Notes) {\n    notes.check(9);\n    notes.save();\n}\n\nfn step_10(notes: &mut Notes) {\n    notes.check(10);\n    notes.save();\n}\n\nfn step_11(notes: &mut Notes) {\n    notes.check(11);\n    notes.save();\n}\n\nfn step_12(notes: &mut Notes) {\n    notes.check_all();\n    notes.save();\n}\n\nfn step_13(notes: &mut Notes) {\n    notes.check(13);\n    notes.save();\n}\n\nfn step_14(notes: &mut Notes) {\n    notes.check(14);\n    notes.save();\n}\n\nfn step_15(notes: &mut Notes) {\n    notes.check(15);\n    notes.save();\n}\n\nfn step_16(notes: &mut Notes) {\n    notes.check(16);\n    notes.save();\n}\n\nfn step_17(notes: &mut Notes) {\n    notes.check(17);\n    notes.save();\n}\n\nfn step_18(notes: &mut Notes) {\n    notes.check(18);\n    notes.save();\n}\n\n"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1000}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"until": "changes_bar.branch", "is": "read"}
+{"settle": 800}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 1200}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "after"}
+{"cmd": "key", "keys": "g b", "as": "user"}
+{"settle": 400}
+{"shot": "before"}

@@ -2071,6 +2071,7 @@ impl Workspace {
                         spare,
                         change,
                         folds,
+                        core.is_some_and(|view| view.before),
                     )
                 }
                 .with_decoration(self.threads_over(id, cx))
@@ -3117,7 +3118,7 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
             Some(Gutter { edge: end + 2., text: end + NUMBERS_GAP })
         }
         Body::Diff(patch, _) => {
-            let end = diff_numbers(patch) * 2. + 8.;
+            let end = diff_numbers(patch);
             Some(Gutter { edge: end + 1., text: end + 24. })
         }
         _ => None,
@@ -3465,14 +3466,26 @@ impl InsetsDrawn {
     }
 }
 
+fn shade(angle: f32, from: f32, to: f32) -> gpui::Div {
+    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
+    div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
+}
+
+/// The page's shadow on the floor under it, from an opening's top edge: dark at the edge alone, then
+/// faint, quick to fall off, as light does.
+fn shade_top() -> [gpui::Div; 2] {
+    [shade(180., 0.6, 0.22).top_0().h(px(3.)), shade(180., 0.22, 0.).top(px(3.)).h(px(7.))]
+}
+
+/// As `shade_top`, from its bottom edge.
+fn shade_foot() -> gpui::Div {
+    shade(0., 0.4, 0.).bottom_0().h(px(6.))
+}
+
 /// An inset `tall` points of it uncovered: the document opens onto a lower floor, each edge's
 /// shadow falling on it.
 fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
     let Gutter { edge, text } = gutter;
-    let shade = |angle: f32, from: f32, to: f32| {
-        let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
-        div().absolute().left_0().right_0().bg(gpui::linear_gradient(angle, stop(from, 0.), stop(to, 1.)))
-    };
     let placed = |x: f32, y: f32| div().absolute().left(px(x)).top(px(y));
     let parts = said.parts.iter().flat_map(|part| {
         let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
@@ -3507,10 +3520,8 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         .when(!said.parts.is_empty(), |inset| {
             inset.child(said.label.drawn(said.colour).absolute().right(px(SIDE)).top(px(said.pad)))
         })
-        // Dark at the edge alone, then faint: quick to fall off, as light does.
-        .child(shade(180., 0.6, 0.22).top_0().h(px(3.)))
-        .child(shade(180., 0.22, 0.).top(px(3.)).h(px(7.)))
-        .child(shade(0., 0.4, 0.).bottom_0().h(px(6.)))
+        .children(shade_top())
+        .child(shade_foot())
         // The bracket's foot, turned into the words' first line.
         .child(
             div()
@@ -3649,7 +3660,7 @@ impl gpui::UniformListDecoration for ThreadsOver {
     }
 }
 
-/// How wide each of a diff's two columns of line numbers is.
+/// How wide a diff's column of line numbers is.
 fn diff_numbers(patch: &review::Patch) -> f32 {
     let numbers = patch.rows.iter().filter_map(|row| match row {
         review::Row::Line { old, new, .. } => (*old).max(*new),
@@ -3675,6 +3686,7 @@ fn diff_rows(
     spare: usize,
     change: Option<u32>,
     folds: Folds,
+    before: bool,
 ) -> gpui::UniformList {
     let width = px(diff_numbers(&patch));
     // The change `]c` went to: a bar beside its rows.
@@ -3689,6 +3701,9 @@ fn diff_rows(
             let turn = folds.turn.clone();
             row.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| turn(at, window, cx))
         };
+        // The other side's lines.
+        let other = if before { Sign::Added } else { Sign::Removed };
+        let under = |at: usize| matches!(patch.rows.get(at), Some(review::Row::Line { sign, .. }) if *sign == other);
         let one = |shown: Shown| {
             let at = match shown {
                 Shown::Line(row) => row as usize,
@@ -3747,6 +3762,8 @@ fn diff_rows(
                                 Sign::Removed => ("−", Some(theme::ERROR)),
                                 _ => (" ", None),
                             };
+                            // Its number in the file as it was, or as it is: the page's, or its own side's.
+                            let own = before && *sign != Sign::Added || *sign == Sign::Removed;
                             let number = |n: &Option<u32>| {
                                 div()
                                     .flex_none()
@@ -3761,9 +3778,10 @@ fn diff_rows(
                                 .flex()
                                 .gap_2()
                                 .whitespace_nowrap()
-                                .when_some(tint, |row, tint| row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12)))
-                                .child(number(old))
-                                .child(number(new))
+                                .when_some(tint.filter(|_| !under(at)), |row, tint| {
+                                    row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12))
+                                })
+                                .child(number(if own { old } else { new }))
                                 .child(
                                     div()
                                         .flex_none()
@@ -3774,6 +3792,7 @@ fn diff_rows(
                                 .child(
                                     div()
                                         .text_color(rgb(theme::TEXT))
+                                        .when(under(at), |text| text.opacity(0.8))
                                         .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
                                 )
                         }
@@ -3791,6 +3810,12 @@ fn diff_rows(
                     .child("▾")
             });
             let row = div().relative().min_w(gpui::relative(1.)).px(px(SIDE)).children(bar).child(row).children(open);
+            // The page opens onto the floor under it for them, its edges' shadows on the first and the last.
+            let row = row.when(under(at), |row| {
+                let row = row.bg(rgb(FLOOR));
+                let row = row.when(at == 0 || !under(at - 1), |row| row.children(shade_top()));
+                row.when(!under(at + 1), |row| row.child(shade_foot()))
+            });
             if insets.folding.is_empty() { insets.line(at as u32, row) } else { row }
         };
         if insets.folding.is_empty() {

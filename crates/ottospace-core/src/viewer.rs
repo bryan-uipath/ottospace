@@ -280,6 +280,9 @@ pub struct Viewer {
     /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
     #[serde(skip)]
     pub past: Option<bool>,
+    /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]

@@ -10318,6 +10318,28 @@ impl Workspace {
                     drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
                 }))
         });
+        // A diff's page: the file as it was, or as it is.
+        let sides =
+            self.model.viewer(id).filter(|view| matches!(view.read, ottospace_core::viewer::Read::Diff { .. })).map(
+                |view| {
+                    let side = |word: &'static str, before: bool| {
+                        let on = view.before == before;
+                        div()
+                            .id((word, id))
+                            .relative()
+                            .cursor_pointer()
+                            .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                            .hover(|s| s.text_color(rgb(theme::TEXT)))
+                            .child(word)
+                            .child(self.controls.mark(format!("diff-{}:{id}", if before { "before" } else { "after" })))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                drop(this.dispatch(Action::DiffSide { pane: id, before }, this.input, window, cx))
+                            }))
+                    };
+                    div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
+                },
+            );
         // A diff's unchanged lines folded, all of them, or open again.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty());
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
@@ -10460,6 +10482,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(sides)
                     .children(folds)
                     .children(edit)
                     .children(strip)

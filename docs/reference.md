@@ -1438,7 +1438,8 @@ says so.
   `]c` and `[c` go to the next and previous change, a bar beside it; opened from a Review list, past the last (or first) the status bar
   names the next file and the same keys again open it. `za` folds the unchanged lines there (all but 3 beside each change) into one
   row, or opens them again, as a click on that row or on the ▾ of their first line does; `zM`, or Only changes in the header, folds
-  them all, `zR`, or Whole file, opens them. A comment's lines never fold away. `gw` leaves changes of white space out of every diff, or shows them
+  them all, `zR`, or Whole file, opens them. A comment's lines never fold away. The page is the file as it is, the lines removed
+  sunk under it; `gb`, or Before in the header, turns it to the file as it was, the lines added under it, nothing moving. `gw` leaves changes of white space out of every diff, or shows them
   (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it

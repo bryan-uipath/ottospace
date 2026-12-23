@@ -2482,6 +2482,7 @@ const MAKERS: &[Make] = &[
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
         let read = match g.rng.below(11) {

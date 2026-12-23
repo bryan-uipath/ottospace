@@ -66,8 +66,8 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
-                // `gw`: its changes of white space.
-                || (view.diff && key == "w" && view.pending.after_g())
+                // `gw`: its changes of white space; `gb`: its other side.
+                || (view.diff && matches!(key, "w" | "b") && view.pending.after_g())
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -449,6 +449,13 @@ impl Model {
         if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
             return self.whitespace_turn(effects);
         }
+        if key == "b"
+            && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.diff && view.pending.after_g())
+        {
+            view.drop_typed();
+            view.before = !view.before;
+            return;
+        }
         if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
@@ -749,9 +756,20 @@ impl Model {
             // Its stretches by place, as many as before; else all folded still, or none.
             let (all, was) = (view.only_changes(), view.stretches().len());
             view.read = read;
+            if fresh {
+                // A file removed: its page is what it was.
+                view.before = matches!(view.read, Read::Diff { rows, removed, .. } if rows > 0 && removed == rows);
+            }
             if fresh || view.stretches().len() != was {
                 view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
             }
+        }
+    }
+
+    /// Diff `pane`'s page: the file as it was (`before`), or as it is.
+    pub(super) fn diff_side(&mut self, pane: PaneId, before: bool) {
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| view.diff) {
+            view.before = before;
         }
     }
 
@@ -1307,6 +1325,27 @@ mod tests {
         m.update(gone.sent_by(Origin::System));
         let effects = m.update(Action::ViewerEdit { pane: Some(doc) });
         assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == DOC)), "{effects:?}");
+    }
+
+    /// `gb` turns a diff's page over, nothing moving; a removed file opens on what it was.
+    #[test]
+    fn gb_turns_a_diffs_page_over_and_a_removed_file_opens_on_what_it_was() {
+        let (mut m, id) = folding();
+        let side = |m: &Model| m.viewer(id).map(|v| (v.before, v.top));
+        keys(&mut m, &["g"]);
+        assert!(m.viewer_takes("b"));
+        assert_eq!((keys(&mut m, &["b"]), side(&m)), (vec![], Some((true, 10))));
+        refold(&mut m, id, vec![]);
+        assert_eq!(side(&m), Some((true, 10)), "read again, the same page");
+        keys(&mut m, &["g", "b"]);
+        assert_eq!((side(&m), m.viewer_pending()), (Some((false, 10)), None));
+        m.update(Action::DiffSide { pane: id, before: true }.sent_by(Origin::User));
+        assert_eq!(side(&m), Some((true, 10)));
+        m.update(Action::OpenDiff { path: "/r/gone.rs".into(), beside: None });
+        let gone = m.focused.unwrap_or_default();
+        let read = Read::Diff { rows: 9, hunks: vec![0], added: 0, removed: 9, cut: false, folds: vec![] };
+        m.update(Action::ViewerRead { pane: gone, path: "/r/gone.rs".into(), read }.sent_by(Origin::System));
+        assert_eq!(m.viewer(gone).map(|v| v.before), Some(true));
     }
 
     /// `gw` in a diff reads every diff again, without its changes of white space or with; so does the
