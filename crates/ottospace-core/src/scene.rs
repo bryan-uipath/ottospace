@@ -237,6 +237,11 @@ impl Default for View {
 }
 
 impl View {
+    /// Whether the whole city is in view.
+    pub fn is_whole(&self) -> bool {
+        self.zoom >= WHOLE
+    }
+
     /// Inside its clamps: yaw from 0 to 360, pitch and zoom in their ranges, the point looked
     /// at over the plan (the whole city in view: as far as the plan's corner, any way round, so a
     /// turn keeps its pan). Not finite: the fitted view's.
@@ -317,19 +322,21 @@ impl View {
         View { lift: self.lift.max(lower - SHIFT_MOST).min(lower + SHIFT_MOST), ..self }.clamped()
     }
 
-    /// Nearer by `factor` (under 1: in), keeping `about` (a point of the plan, from the city's
-    /// middle) where it is in the picture: the point looked at moves toward it as much. Farther:
+    /// Nearer by `factor` (under 1: in), keeping `about` (a point of a roof, a wall or the ground, across
+    /// the plan from the city's middle) where it is in the picture: the point looked at moves toward it
+    /// as much, up too (kept on the ground, it flew into a tall building's wall). Farther:
     /// the point looked at goes back to the city's middle, there once all of it is in view (kept
     /// about `about`, in at one point and out at another left the city off its middle).
-    pub fn zoomed(self, factor: f32, about: [f32; 2]) -> View {
+    pub fn zoomed(self, factor: f32, about: [f32; 3]) -> View {
         let zoom = (self.zoom * factor).clamp(self.nearest(), ZOOM_RANGE.1);
         if factor > 1. {
             let left = if self.zoom < 1. { (1. - zoom) / (1. - self.zoom) } else { 0. };
-            return View { zoom, pan: self.pan.map(|p| p * left), ..self }.clamped();
+            return View { zoom, pan: self.pan.map(|p| p * left), elevation: self.elevation * left, ..self }.clamped();
         }
         let f = zoom / self.zoom;
-        let pan = [about[0] + (self.pan[0] - about[0]) * f, about[1] + (self.pan[1] - about[1]) * f];
-        View { zoom, pan, ..self }.clamped()
+        let to = |about: f32, was: f32| about + (was - about) * f;
+        let (pan, elevation) = ([to(about[0], self.pan[0]), to(about[2], self.pan[1])], to(about[1], self.elevation));
+        View { zoom, pan, elevation, ..self }.clamped()
     }
 
     /// Inside its clamps and finite: for the model's check.
@@ -844,12 +851,17 @@ impl Scene {
     /// The box under a point of the picture (shares of it, 0,0 top left), by its index: the
     /// nearest building or district the camera's ray through it meets. Never the ground.
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let camera = self.camera?;
+        Some(self.struck(&self.camera?, x, y)?.0)
+    }
+
+    /// The first box seen by `camera` under a point of its picture, and where on it.
+    pub fn struck(&self, camera: &Camera, x: f32, y: f32) -> Option<(usize, [f32; 3])> {
         let d = camera.ray(x, y);
         let to: [f32; 3] = std::array::from_fn(|i| camera.eye[i] + d[i] * camera.far);
         let hits = self.blocks.iter().enumerate().filter(|(i, b)| b.kind != Kind::Ground && self.is_shown(*i));
         let near = hits.filter_map(|(i, b)| Some((b.crossed(camera.eye, to)?.0, i)));
-        near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i)
+        let (t, i) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some((i, std::array::from_fn(|axis| camera.eye[axis] + (to[axis] - camera.eye[axis]) * t)))
     }
 
     /// Box `i`'s beam: from the middle of its top straight up `beam_height` (vertical in the
@@ -1618,7 +1630,7 @@ mod tests {
         let lit_id = atlas.places.iter().rev().find(|p| !p.group).unwrap().id.clone();
         let lit = [(lit_id.as_str(), 0xff0000)];
         let laid = layout(&atlas, &lit, 1.4, LOWER);
-        let turned = View::default().orbited(50., -10.).zoomed(0.5, [0.1, 0.]);
+        let turned = View::default().orbited(50., -10.).zoomed(0.5, [0.1, 0., 0.]);
         let (a, b) = (laid.scene(&turned), laid.scene(&View::default().panned(0.2, 0.1, 0.)));
         assert_eq!((&a.blocks, &b.blocks), (&laid.blocks, &laid.blocks));
         assert!(a.camera != b.camera);
@@ -1729,8 +1741,8 @@ mod tests {
         let v = View::default().orbited(1000., 500.);
         assert_eq!((v.pitch, (v.yaw - (YAW + 1000.).rem_euclid(360.)).abs() < 1e-3), (PITCH_RANGE.1, true));
         assert_eq!(View::default().orbited(0., -500.).pitch, PITCH_RANGE.0);
-        assert_eq!(View::default().zoomed(1e-6, [0., 0.]).zoom, ZOOM_RANGE.0);
-        assert_eq!(View::default().zoomed(1e6, [0., 0.]).zoom, ZOOM_RANGE.1);
+        assert_eq!(View::default().zoomed(1e-6, [0., 0., 0.]).zoom, ZOOM_RANGE.0);
+        assert_eq!(View::default().zoomed(1e6, [0., 0., 0.]).zoom, ZOOM_RANGE.1);
         let far = View::default().panned(9., -9., 9.).pan;
         assert!((far[0].hypot(far[1]) - (WIDE / 2.).hypot(0.5)).abs() < 1e-3, "{far:?}");
         assert_eq!(View { zoom: 0.5, ..View::default() }.panned(9., -9., 9.).pan, [WIDE / 2., -0.5]);
@@ -1744,7 +1756,7 @@ mod tests {
             lift: f32::NAN,
         };
         assert_eq!(nan.clamped(), View { pan: [0., 0.5], ..View::default() });
-        for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0.1])] {
+        for v in [View::default(), v, nan.clamped(), View::default().zoomed(0.3, [0.2, 0., 0.1])] {
             assert!(v.sound(), "{v:?}");
         }
     }
@@ -1757,7 +1769,7 @@ mod tests {
         let fit = s.fit.unwrap();
         let before = fit.camera(&View::default(), 1.6);
         let at = before.ground(0.3, 0.6).unwrap();
-        let about = [at[0] - fit.target[0], at[1] - fit.target[2]];
+        let about = [at[0] - fit.target[0], 0., at[1] - fit.target[2]];
         let near = View::default().zoomed(0.5, about);
         let after = fit.camera(&near, 1.6);
         let (x, y) = after.project([at[0], 0., at[1]]).unwrap();
@@ -1769,15 +1781,38 @@ mod tests {
         assert!((x - 0.5).abs() < 1e-3 && (y - 0.6).abs() < 1e-3, "{x} {y}");
     }
 
+    /// All the way in over a tall building's roof: that point of it stays under the pointer, seen from
+    /// outside. Out again: the fitted view.
+    #[test]
+    fn a_zoom_over_a_roof_goes_to_the_roof() {
+        let s = scene(&many(), &[], 1.6, &View::default());
+        let fit = s.fit.unwrap();
+        let tall = (s.blocks.iter().enumerate().filter(|(i, b)| {
+            b.place.is_some() && s.camera.unwrap().project(b.top()).and_then(|(x, y)| s.hit(x, y)) == Some(*i)
+        }))
+        .max_by(|a, b| a.1.max[1].total_cmp(&b.1.max[1]))
+        .unwrap()
+        .0;
+        let (x, y) = s.camera.unwrap().project(s.blocks[tall].top()).unwrap();
+        let mut view = View::default();
+        for _ in 0..200 {
+            let (i, at) = s.struck(&fit.camera(&view, 1.6), x, y).unwrap();
+            assert_eq!(i, tall, "{view:?}");
+            view = view.zoomed(0.97, [at[0] - fit.target[0], at[1], at[2] - fit.target[2]]);
+        }
+        assert!(view.zoom < ZOOM_RANGE.0 && view.elevation > 0., "{view:?}");
+        assert_eq!(view.zoomed(1e6, [0.; 3]), View::default());
+    }
+
     /// In at one point and out at another: the whole city again, on its middle.
     #[test]
     fn zoomed_all_the_way_out_the_city_is_on_its_middle_again() {
-        let near = View::default().zoomed(0.3, [0.6, -0.4]);
-        let half = near.zoomed(1.5, [-0.7, 0.4]);
+        let near = View::default().zoomed(0.3, [0.6, 0., -0.4]);
+        let half = near.zoomed(1.5, [-0.7, 0., 0.4]);
         assert!(half.pan[0] > 0. && half.pan[0] < near.pan[0], "on its way: {half:?}");
-        assert_eq!(half.zoomed(9., [-0.7, 0.4]), View::default());
+        assert_eq!(half.zoomed(9., [-0.7, 0., 0.4]), View::default());
         // Panned with all of it in view (or kept so by an older build): out centres it too.
-        assert_eq!(View::default().panned(0.3, 0.2, 0.).zoomed(1.1, [0.5, 0.]), View::default());
+        assert_eq!(View::default().panned(0.3, 0.2, 0.).zoomed(1.1, [0.5, 0., 0.]), View::default());
     }
 
     /// The whole city turns in place wherever it was panned, an agent with no file over its
@@ -1804,7 +1839,7 @@ mod tests {
             (there.pan[1] + WIDE / 2.).abs() < 1e-3 && (back.pan[0] - WIDE / 2.).abs() < 1e-3,
             "{there:?} {back:?}"
         );
-        let near = View::default().zoomed(0.4, [0.3, 0.2]);
+        let near = View::default().zoomed(0.4, [0.3, 0., 0.2]);
         assert_eq!(near.orbited(90., 0.).pan, near.pan);
     }
 
@@ -1824,7 +1859,7 @@ mod tests {
         let at = after.ground(0.3, 0.4).unwrap();
         let (x, y) = after.project([at[0], 0., at[1]]).unwrap();
         assert!((x - 0.3).abs() < 1e-3 && (y - 0.4).abs() < 1e-3, "{x} {y}");
-        let near = lifted.zoomed(0.5, [at[0] - fit.target[0], at[1] - fit.target[2]]);
+        let near = lifted.zoomed(0.5, [at[0] - fit.target[0], 0., at[1] - fit.target[2]]);
         let (x, y) = fit.camera(&near, 1.6).project([at[0], 0., at[1]]).unwrap();
         assert!((x - 0.3).abs() < 1e-3 && (y - 0.4).abs() < 1e-3, "{x} {y}");
     }
@@ -1952,7 +1987,7 @@ mod tests {
     fn a_turned_view_hits_what_it_draws_and_cuts_nothing() {
         let atlas = many();
         let id = atlas.places.iter().find(|p| !p.group && p.depth == 3).unwrap().id.clone();
-        let turned = View::default().orbited(120., 15.).zoomed(0.4, [0.1, 0.]);
+        let turned = View::default().orbited(120., 15.).zoomed(0.4, [0.1, 0., 0.]);
         let s = scene(&atlas, &[(&id, 1)], 1.6, &turned);
         let camera = s.camera.unwrap();
         let mut hit = 0;

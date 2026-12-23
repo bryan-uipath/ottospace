@@ -1034,7 +1034,7 @@ mod tests {
     #[test]
     fn a_moved_city_camera_is_kept_by_its_folder() {
         let mut m = workspace();
-        let moved = crate::scene::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0.]).panned(0., 0., 0.2);
+        let moved = crate::scene::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
         m.cameras.views.insert("/code/app".into(), moved);
         m.cameras.views.insert("/code/web".into(), crate::scene::View::default());
         let file = m.layout_file(&[], &[], 0);

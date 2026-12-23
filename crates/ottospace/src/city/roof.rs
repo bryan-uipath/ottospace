@@ -12,11 +12,12 @@ use std::{io::Read, os::unix::fs::OpenOptionsExt};
 /// A roof's shorter side on screen, in points: its parts are read and start to show, then show
 /// whole, answer clicks and the camera faces them.
 const FAINT: f32 = 90.;
-const WHOLE: f32 = 140.;
+const FULL: f32 = 140.;
 
 pub(super) struct Roof {
     /// Its box in the newest plan drawn: an edit makes a new plan, the roof stays (`Roof::block`).
     on: RefCell<(std::sync::Weak<Atlas>, Option<usize>)>,
+    /// Whether it is on show, and the camera that was found from.
     visible: std::cell::Cell<Option<(Camera, bool)>>,
     /// The camera turned to face it once.
     faced: bool,
@@ -24,12 +25,41 @@ pub(super) struct Roof {
     turn: i32,
     revisions: Option<(String, String)>,
     requested: Instant,
+    /// A read of it is on its way; its file may have changed since the last was asked for.
+    reading: bool,
+    stale: bool,
     base: Option<review::Base>,
     parts: Vec<Part>,
     lines: usize,
     pub(super) selected: Option<Lines>,
 }
+
+/// What was read of a file: its sections (none: it does not parse), its edits, its lines, and the
+/// commits its edits are between (none: some are not committed).
+struct Found {
+    sections: Option<Vec<Part>>,
+    edits: Vec<Part>,
+    lines: usize,
+    revisions: Option<(String, String)>,
+}
+
+/// What is under a point of a roof: a section's lines, or an edit's and its hunk (none: not committed).
+pub(super) enum Spot {
+    Section(Lines),
+    Edit(Lines, Option<Hunk>),
+}
+
+/// Why a roof is looked at: chosen (⌥-click), or the zoom goes over it or stopped there. Only a zoom
+/// under way never turns the camera.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    Chosen,
+    Passing,
+    Stopped,
+}
+
 struct Part {
+    /// A section's kind and name; an edit's is empty.
     label: String,
     color: theme::Token,
     depth: usize,
@@ -144,7 +174,7 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
                         break;
                     }
                     parts.push(Part {
-                        label: format!("{} L{}", if added { "+" } else { "−" }, line + 1),
+                        label: String::new(),
                         color,
                         depth: 0,
                         start: line,
@@ -162,20 +192,29 @@ fn edits(patch: review::Patch, lines: usize) -> Vec<Part> {
     parts
 }
 
-fn read(
-    dir: String,
-    id: String,
-    base: Option<review::Base>,
-    roots: Vec<String>,
-) -> Option<(Vec<Part>, usize, Option<(String, String)>)> {
-    let top = crate::explorer_pane::listed_top(&dir, &roots)?;
-    let rel = id.trim_end_matches('/');
+/// The file `rel` as it is now, with its edits since `base` (the reviewed change), else since the
+/// last commit.
+fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> Option<Found> {
+    let top = crate::explorer_pane::listed_top(dir, roots)?;
     if !rel.split('/').all(ottospace_core::explorer::listable) {
         return None;
     }
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+        .open(top.join(rel))
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    f.take(1_000_001).read_to_string(&mut text).ok()?;
+    if text.len() > 1_000_000 || text.contains('\0') {
+        return None;
+    }
     let mut base = base;
-    let mut revisions = None;
-    let text = if let Some(base) = &mut base {
+    let mut commits = None;
+    if let Some(base) = &mut base {
         let head = head(&top, Instant::now() + TIMEOUT, &|| false).filter(|s| review::commit_id(s))?;
         let name = review::moved_base(&base.base, &head);
         if !review::ref_name(&name) && base.base != review::LAST_COMMIT {
@@ -188,41 +227,28 @@ fn read(
         if !said.ok || !review::commit_id(ancestor) {
             return None;
         }
-        revisions = Some((ancestor.to_string(), head.clone()));
         base.base = ancestor.to_string();
-        base.head = Some(head);
-        crate::viewer::revision_text(top.to_str()?, base, rel)?
-    } else {
-        let f = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
-            .open(top.join(rel))
-            .ok()?;
-        if !f.metadata().ok()?.is_file() {
-            return None;
-        }
-        let mut text = String::new();
-        f.take(1_000_001).read_to_string(&mut text).ok()?;
-        text
-    };
-    if text.len() > 1_000_000 || text.contains('\0') {
-        return None;
+        base.head = Some(head.clone());
+        // Its edits are the review's only while it is as committed.
+        let clean = crate::viewer::revision_text(top.to_str()?, base, rel).is_some_and(|at_head| at_head == text);
+        commits = Some((base.base.clone(), clean.then_some(head)));
     }
     let lines = text.lines().count().max(1);
-    let mut parts = scopes(rel, &text).unwrap_or_default();
-    // The reviewed change's edits, else what is not committed yet.
     let from = base.as_ref().and_then(|b| b.from.as_deref());
     let from = from.filter(|s| s.split('/').all(ottospace_core::explorer::listable));
     let rels: Vec<_> = from.into_iter().chain([rel]).collect();
-    let between = match &revisions {
-        Some((ancestor, head)) => vec!["-M", ancestor.as_str(), head.as_str()],
+    let between = match &commits {
+        Some((ancestor, head)) => ["-M", ancestor.as_str()].into_iter().chain(head.as_deref()).collect(),
         None => vec!["HEAD"],
     };
     let show = crate::viewer::Show { space: true, whole: false };
-    if let Ok(patch) = crate::viewer::git_patch(top.to_str()?, &between, &rels, show) {
-        parts.extend(edits(patch, lines));
-    }
-    Some((parts, lines, revisions))
+    let patch = crate::viewer::git_patch(top.to_str()?, &between, &rels, show);
+    Some(Found {
+        sections: scopes(rel, &text),
+        edits: patch.map(|patch| edits(patch, lines)).unwrap_or_default(),
+        lines,
+        revisions: commits.and_then(|(ancestor, head)| Some((ancestor, head?))),
+    })
 }
 
 impl Workspace {
@@ -234,13 +260,11 @@ impl Workspace {
         }
         let drawn = self.city_drawn.borrow();
         drawn.places.get(&floor).is_some_and(|p| {
-            p.roof
-                .as_ref()
-                .is_some_and(|r| !r.parts.is_empty() && drawn.picture(p).is_some_and(|m| r.shown(m, p.bounds) >= 1.))
+            p.roof.as_ref().zip(drawn.picture(p)).is_some_and(|(roof, made)| roof.whole(made, p.bounds))
         })
     }
 
-    pub(super) fn city_tile(&self, floor: Floor, p: Point<Pixels>) -> Option<(Lines, Option<Hunk>)> {
+    pub(super) fn city_tile(&self, floor: Floor, p: Point<Pixels>) -> Option<Spot> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
@@ -248,13 +272,9 @@ impl Workspace {
             return None;
         }
         let tile = place.tiles.iter().rev().find(|t| t.contains(p))?;
-        Some((
-            tile.lines,
-            tile.hunk.and_then(|row| {
-                let (base, head) = roof.revisions.clone()?;
-                Some(Hunk { row, base, head })
-            }),
-        ))
+        let Some(row) = tile.hunk else { return Some(Spot::Section(tile.lines)) };
+        let hunk = roof.revisions.clone().map(|(base, head)| Hunk { row, base, head });
+        Some(Spot::Edit(tile.lines, hunk))
     }
 
     pub(super) fn inspect_roof(
@@ -262,7 +282,7 @@ impl Workspace {
         floor: Floor,
         position: Point<Pixels>,
         window: &Window,
-        explicit: bool,
+        look: Look,
         cx: &mut Context<Self>,
     ) {
         let at = self.at_of(floor);
@@ -274,41 +294,28 @@ impl Workspace {
         let Some(target) = made.scene.blocks[block].place.and_then(|i| made.plan.places.get(i)) else { return };
         let id = target.id.clone();
         let path = id.trim_end_matches('/').to_owned();
-        let near = made.key.view().zoom < 0.95;
+        let near = !made.key.view().is_whole();
         let shown = shown(made, block, place.bounds).filter(|_| near && !target.group);
         let same = place.roof.as_ref().filter(|r| r.path == path);
         let faced = same.is_some_and(|r| r.faced);
-        let frame = explicit || (shown.is_some_and(|t| t >= 1.) && !faced);
+        let explicit = look == Look::Chosen;
+        let frame = explicit || (look == Look::Stopped && shown.is_some_and(|t| t >= 1.) && !faced);
         let view = if frame { made.scene.folder_view(&made.plan, &id, from) } else { None };
         if !target.group && (explicit || shown.is_some()) {
             let base = self.model.city_base(at, &path);
             // Its parts stay while they are read again.
-            let known = same.is_some_and(|r| r.base == base);
-            if known && !explicit && same.is_some_and(|r| r.requested.elapsed() < Duration::from_secs(5)) && !frame {
-                return;
-            }
+            let fresh = same.is_some_and(|r| r.base == base && r.requested.elapsed() < Duration::from_secs(5));
+            let known = same.is_some();
             if let Some(place) = drawn.places.get_mut(&floor) {
-                if !known {
-                    place.roof = Some(Roof {
-                        on: Default::default(),
-                        visible: Default::default(),
-                        faced: false,
-                        path,
-                        turn: 0,
-                        revisions: None,
-                        requested: Instant::now(),
-                        base,
-                        parts: Vec::new(),
-                        lines: 1,
-                        selected: None,
-                    });
-                }
-                if let Some(roof) = place.roof.as_mut().filter(|_| frame || !known) {
-                    (roof.turn, roof.faced) = ((from.yaw / 90.).round() as i32, faced || frame);
-                }
+                let roof = if known { place.roof.take() } else { None };
+                let roof = place.roof.insert(roof.unwrap_or_else(|| Roof::new(path)));
+                roof.base = base;
+                (roof.turn, roof.faced) = ((from.yaw / 90.).round() as i32, faced || frame);
             }
             drop(drawn);
-            self.read_parts(floor, cx);
+            if explicit || !fresh {
+                self.read_parts(floor, cx);
+            }
         } else {
             drop(drawn);
         }
@@ -317,24 +324,42 @@ impl Workspace {
         }
     }
 
-    /// Reads the open roof's file, first or again (its folder was read again: an agent may have
-    /// edited it). What it showed stays until then.
-    pub(super) fn read_parts(&self, floor: Floor, cx: &mut Context<Self>) {
+    /// Reads the open roofs' files again where one may have changed (its folder is among those just
+    /// `read`) or is compared with another commit: one read at a time each, none while it is too far to show.
+    pub(super) fn refresh_roofs(&self, floors: &HashSet<Floor>, read: &[String], cx: &mut Context<Self>) {
+        for floor in floors {
+            let mut drawn = self.city_drawn.borrow_mut();
+            let near = drawn.places.get(floor).is_some_and(|p| {
+                p.roof.as_ref().zip(drawn.picture(p)).is_some_and(|(roof, made)| roof.shown(made, p.bounds) > 0.)
+            });
+            let Some(place) = drawn.places.get_mut(floor) else { continue };
+            let Some(roof) = place.roof.as_mut() else { continue };
+            let base = self.model.city_base(self.at_of(*floor), &roof.path);
+            roof.stale |= roof.base != base || place.of.as_ref().is_some_and(|dir| read.contains(dir));
+            roof.base = base;
+            let due = near && roof.stale && !roof.reading;
+            drop(drawn);
+            if due {
+                self.read_parts(*floor, cx);
+            }
+        }
+    }
+
+    /// Reads the open roof's file. What it showed stays until then.
+    fn read_parts(&self, floor: Floor, cx: &mut Context<Self>) {
         let mut drawn = self.city_drawn.borrow_mut();
         let Some(place) = drawn.places.get_mut(&floor) else { return };
         let (Some(roof), Some(dir)) = (place.roof.as_mut(), place.of.clone()) else { return };
         let requested = Instant::now();
-        roof.requested = requested;
+        (roof.requested, roof.reading, roof.stale) = (requested, true, false);
         let (id, base, roots) = (roof.path.clone(), roof.base.clone(), self.model.checkout_roots());
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
+            let result = cx.background_executor().spawn(async move { read(&dir, &id, base, &roots) }).await;
             let _ = this.update(cx, |this, cx| {
                 let mut drawn = this.city_drawn.borrow_mut();
                 let roof = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut());
-                if let Some((parts, lines, revisions)) = result
-                    && let Some(roof) = roof.filter(|r| r.requested == requested)
-                {
-                    roof.take(parts, lines, revisions);
+                if let Some(roof) = roof.filter(|r| r.requested == requested) {
+                    roof.take(result);
                     cx.notify();
                 }
             });
@@ -349,15 +374,48 @@ impl Workspace {
 }
 
 impl Roof {
-    /// What was read of its file. With no section (half an edit does not parse) what it showed stays.
-    fn take(&mut self, parts: Vec<Part>, lines: usize, revisions: Option<(String, String)>) {
-        let sections = |parts: &[Part]| parts.iter().any(|p| p.hunk.is_none());
-        if !sections(&parts) && sections(&self.parts) {
+    fn new(path: String) -> Roof {
+        Roof {
+            on: Default::default(),
+            visible: Default::default(),
+            faced: false,
+            path,
+            turn: 0,
+            revisions: None,
+            requested: Instant::now(),
+            reading: false,
+            stale: false,
+            base: None,
+            parts: Vec::new(),
+            lines: 1,
+            selected: None,
+        }
+    }
+
+    /// What was read of its file: nothing (gone, too large) closes its page; one that does not parse
+    /// (half an edit) leaves what it showed. The section chosen is followed by its name.
+    fn take(&mut self, found: Option<Found>) {
+        self.reading = false;
+        let Some(found) = found else {
+            (self.parts, self.revisions, self.selected) = (Vec::new(), None, None);
+            return;
+        };
+        if found.sections.is_none() && self.parts.iter().any(|p| p.hunk.is_none()) {
             return;
         }
-        let still = |of: Lines| parts.iter().any(|p| p.hunk.is_none() && p.lines() == of);
-        self.selected = self.selected.filter(|of| still(*of));
-        (self.parts, self.lines, self.revisions) = (parts, lines, revisions);
+        let sections = found.sections.unwrap_or_default();
+        self.selected = self.selected.and_then(|of| {
+            let was = self.parts.iter().find(|p| p.hunk.is_none() && p.lines() == of)?;
+            let named = || sections.iter().filter(|p| p.label == was.label).map(Part::lines);
+            named().find(|lines| *lines == of).or_else(|| named().next().filter(|_| named().count() == 1))
+        });
+        self.parts = sections.into_iter().chain(found.edits).collect();
+        (self.lines, self.revisions) = (found.lines, found.revisions);
+    }
+
+    /// Whether its page shows whole: it answers clicks, and its path is named.
+    fn whole(&self, made: &Made, b: Bounds<Pixels>) -> bool {
+        !self.parts.is_empty() && self.shown(made, b) >= 1. && on_screen(self, made)
     }
 
     /// Its box in `made`'s picture, found once a plan; none where its file is gone or in a closed folder.
@@ -376,11 +434,11 @@ impl Roof {
     }
 }
 
-/// How much box `i`'s parts show at its size: none under `FAINT`, 1 from `WHOLE`.
+/// How much box `i`'s parts show at its size: none under `FAINT`, 1 from `FULL`.
 fn shown(made: &Made, i: usize, b: Bounds<Pixels>) -> Option<f32> {
     let [x, z] = made.scene.roof_edges(i)?;
     let side = x.min(z) * f32::from(b.size.height);
-    (side > FAINT).then(|| ((side - FAINT) / (WHOLE - FAINT)).min(1.))
+    (side > FAINT).then(|| ((side - FAINT) / (FULL - FAINT)).min(1.))
 }
 
 /// Whether the roof's building is on show and faces the camera, as `paint` draws it.
@@ -388,10 +446,9 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
     let s = &made.scene;
     let Some((camera, i)) = s.camera.zip(roof.block(made)) else { return false };
     let Some((x, y)) = camera.project(s.blocks[i].top()) else { return false };
-    if made.key.moving {
-        return roof.visible.get().is_some_and(|(_, v)| v);
-    }
-    roof.visible.get().filter(|(c, _)| *c == camera).map(|(_, v)| v).unwrap_or_else(|| {
+    // While the camera moves, as last found: once a plan, not each frame.
+    let found = roof.visible.get().filter(|(of, _)| made.key.moving || *of == camera).map(|(_, v)| v);
+    found.unwrap_or_else(|| {
         let v = s.hit(x, y) == Some(i);
         roof.visible.set(Some((camera, v)));
         v
@@ -426,10 +483,12 @@ impl Tile {
     }
 }
 
-/// For the state (test runs only): how many parts the open roof has and how much they show.
-pub(super) fn state(place: &Place, made: &Made) -> Option<(usize, f32)> {
+/// For the state (test runs only): how many parts the open roof has and how much they show, 1 only
+/// once it answers clicks.
+pub(super) fn state(place: &Place, made: &Made) -> Option<serde_json::Value> {
     let roof = place.roof.as_ref()?;
-    Some((roof.parts.len(), roof.shown(made, place.bounds)))
+    let shown = if on_screen(roof, made) { roof.shown(made, place.bounds) } else { 0. };
+    Some(serde_json::json!({ "parts": roof.parts.len(), "shown": f64::from((shown * 100.).floor()) / 100. }))
 }
 
 pub(super) fn paint(
@@ -442,10 +501,8 @@ pub(super) fn paint(
     let Some(roof) = &place.roof else { return vec![] };
     let s = &made.scene;
     let b = place.bounds;
-    let (Some(i), shown) = (roof.block(made), roof.shown(made, b)) else { return vec![] };
-    if roof.parts.is_empty() || shown <= 0. {
-        return vec![];
-    }
+    let Some(i) = roof.block(made).filter(|_| !roof.parts.is_empty()) else { return vec![] };
+    let Some(shown) = shown(made, i, b) else { return vec![] };
     let Some(camera) = s.camera.filter(|_| on_screen(roof, made)) else { return vec![] };
     let block = s.blocks[i];
     let turn = roof.turn;
@@ -466,16 +523,18 @@ pub(super) fn paint(
     if let Some(page) = face([0., 1.], [0., 1.]) {
         fill_face(&page, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.94 * shown), window);
     }
-    let edited = roof.parts.iter().any(|p| p.hunk.is_some());
     let mut remaining = [0usize; 2];
     for p in roof.parts.iter().filter(|p| p.hunk.is_some()) {
         remaining[usize::from(p.color == theme::PICK)] += 1;
     }
+    let edited = remaining != [0; 2];
     let mut prev = [TOP; 2];
     let tall = project(0., 0.).zip(project(0., 1.)).map_or(1., |(a, c)| ((c - a).magnitude() as f32).max(1.));
     let minimum = remaining.map(|n| (5. / tall).min((1. - 2. * TOP) / n.max(1) as f32));
     let starts: Vec<usize> = roof.parts.iter().filter(|p| p.hunk.is_none()).map(|p| p.start).collect();
     let down = |line: usize, headed: usize| TOP + (1. - 2. * TOP) * down(line, headed, roof.lines, starts.len());
+    // Sections under two points tall: one in every two points, so a file of hundreds paints few.
+    let (least, mut thin) = (2. / tall, 0.);
     let mut section = 0;
     let mut tiles = Vec::new();
 
@@ -496,7 +555,15 @@ pub(super) fn paint(
             section += 1;
             let left = if edited { 0.11 } else { 0.03 } + 0.05 * part.depth as f32;
             let end = starts.partition_point(|s| *s < part.end);
-            ([left, 0.97 - 0.01 * part.depth as f32], [down(part.start, section - 1), down(part.end, end)])
+            let (t, mut d) = (down(part.start, section - 1), down(part.end, end));
+            if d - t < least {
+                if t < thin {
+                    continue;
+                }
+                d = t + least;
+                thin = d;
+            }
+            ([left, 0.97 - 0.01 * part.depth as f32], [t, d])
         };
         let Some([a, c, e, f]) = face(across, along) else { continue };
         let (width, height) = ((c - a).magnitude() as f32, (f - a).magnitude() as f32);
@@ -521,7 +588,7 @@ pub(super) fn paint(
             fill_face(&[a, a + edge, f + edge - gap, f - gap], color.opacity(0.9 * shown), window);
             // Its name on its first row: over what is nested in it.
             let next = starts.get(section).filter(|s| **s < part.end).map(|s| down(*s, section));
-            let room = next.map_or(height, |next| height * (next - along[0]) / (along[1] - along[0]).max(1e-6));
+            let room = next.map_or(height, |next| height * (next - along[0]) / (along[1] - along[0]));
             let at = a + (f - a) * (room.min(22.) / 2. / height) + point(px(8.), px(-8.));
             // None while it fades in, on a roof still seen from the side.
             if shown >= 1. && room > 13. && b.contains(&at) {
@@ -558,7 +625,7 @@ impl Workspace {
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
         let made = drawn.picture(place)?;
-        if roof.parts.is_empty() || roof.shown(made, place.bounds) < 1. || !on_screen(roof, made) {
+        if !roof.whole(made, place.bounds) {
             return None;
         }
         let path = roof.path.as_str();
@@ -659,29 +726,29 @@ mod tests {
     }
 
     /// A file read again after an edit: its new parts; half an edit, which does not parse, keeps the
-    /// old ones; a section chosen stays chosen while its lines are still one.
+    /// old ones; a section chosen is followed by its name.
     #[test]
     fn an_edit_keeps_the_roof_open() {
-        let mut roof = Roof {
-            on: Default::default(),
-            visible: Default::default(),
-            faced: true,
-            path: "a.rs".into(),
-            turn: 0,
-            revisions: None,
-            requested: Instant::now(),
-            base: None,
-            parts: Vec::new(),
-            lines: 1,
-            selected: Some(Lines { first: 1, last: 1 }),
+        let mut roof = Roof::new("a.rs".into());
+        let mut take = |text: Option<&str>| {
+            roof.take(text.map(|text| Found {
+                sections: scopes("a.rs", text),
+                edits: Vec::new(),
+                lines: text.lines().count(),
+                revisions: None,
+            }));
+            // The first read's second section chosen.
+            if roof.selected.is_none() && roof.parts.len() == 2 {
+                roof.selected = Some(roof.parts[1].lines());
+            }
+            (roof.parts.len(), roof.lines, roof.selected.map(|l| l.first))
         };
-        let mut take = |text: &str| {
-            roof.take(scopes("a.rs", text).unwrap_or_default(), text.lines().count(), None);
-            (roof.parts.len(), roof.lines, roof.selected.is_some())
-        };
-        assert_eq!(take("fn a() {}\nfn b() {}"), (2, 2, true));
-        assert_eq!(take("fn a() {}\nfn b( {"), (2, 2, true));
-        assert_eq!(take("fn a() {\n}\nfn b() {}\nfn c() {}"), (3, 4, false));
+        assert_eq!(take(Some("fn a() {}\nfn b() {}")), (2, 2, Some(2)));
+        assert_eq!(take(Some("fn a() {}\nfn b( {")), (2, 2, Some(2)));
+        assert_eq!(take(Some("fn a() {}\nfn c() {}\nfn b() {}")), (3, 3, Some(3)), "followed, not its lines");
+        assert_eq!(take(Some("const A: u8 = 1;")), (0, 1, None), "parsed, no section left");
+        assert_eq!(take(Some("fn a() {}")), (1, 1, None));
+        assert_eq!(take(None).0, 0, "its file gone");
     }
 
     #[test]

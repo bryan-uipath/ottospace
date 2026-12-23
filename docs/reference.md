@@ -2311,9 +2311,9 @@ the rows of code an agent's work shows there, and stay open while the file is ed
 Purple marks types and implementations, cyan marks functions and methods.
 Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
-The red and green strips beside the sections show deletions and additions: the reviewed revision's,
-else those not committed yet.
-Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
+The red and green strips beside the sections show deletions and additions since the review's base,
+else since the last commit, those not committed yet too.
+Click a strip to open its hunk; in a file with edits not committed, the file at that line. Deletions sit at the next surviving line or the end.
 **Reset view** returns to the city. Option-click a folder to frame its district.
 
 Detail loads on demand for one file up to 1 MB. The map shows up to 256 scopes six deep
@@ -2442,7 +2442,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   no beam is drawn over them. Hovering draws, and renders nothing again.
 - Its camera is yours to move, your pointer's only: drag with the middle button held (the
   wheel, pressed) to pan: across, the ground under the pointer follows it; up and down, the
-  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in about the point under the pointer, and out back to the whole city, on its middle; a left drag
+  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in on what is under the pointer (a roof, not the ground behind it), and out back to the whole city, on its middle; a left drag
   (past a click: under 4 points is still a click, which focuses the pane) turns it round the
   point it looks at, or round its own middle while the whole city is in view. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
   zooms as the wheel does (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a

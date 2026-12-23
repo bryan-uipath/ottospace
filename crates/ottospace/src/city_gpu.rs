@@ -1455,7 +1455,7 @@ pub(crate) mod tests {
             let (w, h) = (2400, 1500);
             let mut times: Vec<f64> = (0..40)
                 .map(|step| {
-                    let view = View::default().orbited(step as f32 * 3., (step % 7) as f32).zoomed(0.9, [0., 0.]);
+                    let view = View::default().orbited(step as f32 * 3., (step % 7) as f32).zoomed(0.9, [0.; 3]);
                     let started = std::time::Instant::now();
                     let scene = ottospace_core::scene::scene(&plan, &[], w as f32 / h as f32, &view);
                     drop(gpu.render(&scene, w, h, 1., true, &[]).unwrap());
