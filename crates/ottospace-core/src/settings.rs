@@ -219,6 +219,11 @@ pub struct Settings {
     /// Four at most. A click opens the app and fills the rail's display with its front window.
     #[serde(default)]
     pub rail_apps: Vec<String>,
+    /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name: one
+    /// arrangement for each number of windows, each window with its `identifier` or `title` and `at`, its left, top,
+    /// width and height as shares of the display. Saved from the menu of the app's icon on the rail.
+    #[serde(default)]
+    pub window_layouts: Option<crate::window_layout::Layouts>,
     /// What each app grants agents on the desktop, by bundle id, else name:
     /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
     #[serde(default)]
@@ -1247,6 +1252,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         desktop_arrange: _,
         // Told to the core again on each good read.
         rail_apps: _,
+        // Told to the core again on each good read.
+        window_layouts: _,
         // Told to the core again on each good read.
         desktop_grants: _,
         capture_key,

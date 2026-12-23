@@ -5641,6 +5641,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// Write the apps' window layouts (`window_layouts`).
+    SaveWindowLayouts {
+        layouts: crate::window_layout::Layouts,
+    },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
         apps: Vec<String>,
@@ -16427,6 +16431,7 @@ impl Model {
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -16476,6 +16481,7 @@ impl Model {
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());

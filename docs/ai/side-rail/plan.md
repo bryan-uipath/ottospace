@@ -130,7 +130,11 @@ Each a pull request of its own.
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
 2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, snapshot and the map, for any app.
+3. **Layouts.** Snap, unsnap, snapshot and the map, for any app. Built first: a pinned app's right-click menu
+   (Save layout, Put windows back, Forget layout), and a click that snaps. Kept as each window's share of
+   the display, as it lay: no split tree, so nothing is straightened and a missing window's place stays empty.
+   One arrangement for each number of windows. Not yet: the key, the map, changing a filter by hand (but in
+   `window_layouts`), mixed apps.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own

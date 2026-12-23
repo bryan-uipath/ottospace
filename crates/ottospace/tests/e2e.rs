@@ -22987,6 +22987,90 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
     });
 }
 
+/// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);
+/// a click on the icon puts them back there, and the menu where they were before.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
+    let root = support::temp("side-rail-layout");
+    let app = root.join("apps/Editor.app/Contents");
+    std::fs::create_dir_all(&app).unwrap();
+    let plist = r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.editor</string></dict></plist>"#;
+    std::fs::write(app.join("Info.plist"), plist).unwrap();
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    std::fs::write(root.join("home/settings.json"), r#"{"rail_apps": ["Editor"]}"#).unwrap();
+    let (home, apps) = (root.join("home"), root.join("apps"));
+    let env = [
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_APPS_DIRS", apps.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("side-rail-layout", &env);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    let put = |frames: [[f64; 4]; 2]| {
+        let of = |[x, y, w, h]: [f64; 4]| json!({"x": x, "y": y, "w": w, "h": h});
+        let window = |id: usize| {
+            json!({"id": id, "pid": 20, "app": "com.example.editor", "name": "Editor", "frame": of(frames[id - 1]),
+                "title": "", "front": id == 1})
+        };
+        otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1), window(2)]}));
+        let seen = |id: usize, title: &str| {
+            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": "AXStandardWindow",
+                "frame": of(frames[id - 1])})
+        };
+        let look = json!({"bundle": "com.example.editor", "name": "Editor", "running": true, "displays": [],
+            "frontmost": null, "windows": [seen(1, "Text"), seen(2, "Preview")]});
+        otto.call(json!({"cmd": "slot_windows", "look": look}));
+    };
+    let arranged = [[1600., 0., 1280., 1080.], [2880., 0., 640., 1080.]];
+    put(arranged);
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let middle = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        [x + w / 2., y + h / 2.]
+    };
+    let press = |id: &str| click_with(&otto, middle(id), &[], true);
+    let menu = || {
+        let [x, y] = middle("side-rail:app-0");
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+    };
+    let are = |what: &str, want: [[f64; 4]; 2]| {
+        otto.wait_for(what, |o| {
+            let listed = o.call(json!({"cmd": "windows"}));
+            let frame = |at: usize| {
+                let f = &listed["windows"][at]["frame"];
+                ["x", "y", "w", "h"].map(|k| f[k].as_f64().unwrap_or(-1.))
+            };
+            [0, 1].iter().all(|at| (0..4).all(|i| (frame(*at)[i] - want[*at][i]).abs() <= 1.)).then_some(())
+        })
+    };
+    menu();
+    press("side-rail:menu-keep");
+    otto.wait_for("the layout in the settings", |_| {
+        let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).ok()?;
+        let layout = &settings["window_layouts"]["com.example.editor"][0];
+        (layout[0]["title"] == "Text" && layout[1]["title"] == "Preview").then_some(())
+    });
+    let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
+    put(away);
+    press("side-rail:app-0");
+    are("both snapped", arranged);
+    menu();
+    press("side-rail:menu-back");
+    are("both back", away);
+    press("side-rail:menu-forget");
+    press("side-rail:app-0");
+    are("the front one fills the display", [[1600., 0., 1920., 1080.], away[1]]);
+}
+
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
 /// is granted See; `displays` numbers the displays.
 #[test]

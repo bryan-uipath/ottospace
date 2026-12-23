@@ -15,7 +15,9 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, SLIVER, Shown, Side, WIDTH};
+use ottospace_core::model::side_rail::{
+    Act, GRID_CELL, GRID_HEAD, GRID_PAD, MENU_PAD, MENU_ROW, MENU_WORDS, MenuRow, SLIVER, Shown, Side, WIDTH,
+};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing};
 use ottospace_core::settings::Installed;
@@ -34,6 +36,9 @@ enum Press {
     Code,
     /// A pinned app, by its place in the list.
     App(usize),
+    /// Its menu, and a row of that.
+    Menu(usize),
+    Row(MenuRow),
     Grid,
     Comment,
     NewTask,
@@ -82,17 +87,18 @@ impl Press {
         let from_top = |nth: usize| PAD + GRIP + GAP + nth as f32 * (CELL + GAP) + CELL / 2.;
         match self {
             Press::Code => from_top(0),
-            Press::App(at) => from_top(at + 1),
+            Press::App(at) | Press::Menu(at) => from_top(at + 1),
             Press::Grid => from_top(apps + 1),
             Press::Comment => from_top(apps + 2) + LINE + GAP,
             Press::NewTask => from_top(apps + 3) + LINE + GAP,
-            Press::Pin => height - PAD - CELL / 2.,
+            Press::Pin | Press::Row(_) => height - PAD - CELL / 2.,
         }
     }
 
     fn says(self, pinned: bool, apps: &[Pinned]) -> SharedString {
         let says = match self {
-            Press::App(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
+            Press::App(at) | Press::Menu(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
+            Press::Row(_) => "",
             Press::Code => "Code: this workspace's city and changes",
             Press::Grid if apps.is_empty() => "Apps",
             Press::Grid => "More apps",
@@ -127,7 +133,7 @@ impl Pinned {
 
     fn says(&self) -> SharedString {
         if self.path.is_some() {
-            self.name().into()
+            format!("{} · right-click for its layout", self.name()).into()
         } else {
             format!("{}: not found on this Mac. Click to unpin", self.app).into()
         }
@@ -149,8 +155,8 @@ const ICONS_A_TICK: usize = 4;
 #[derive(Default)]
 pub(crate) struct SideRail {
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
-    /// Then the new-task box, what a drag of the rail carries, the grid, and the code panel.
-    panels: [float_panel::Panel; 7],
+    /// Then the new-task box, what a drag of the rail carries, the grid, the code panel, and an app's menu.
+    panels: [float_panel::Panel; 8],
     chosen: Vec<Chosen>,
     /// The grid's icons, by where the app is; none: it has none.
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
@@ -278,6 +284,29 @@ impl Workspace {
                 }
                 self.side_rail_open(named, path.as_deref(), window, cx);
             }
+            Press::Menu(at) => {
+                let Some(app) = self.side_rail.apps.get(at).filter(|app| app.path.is_some()) else { return };
+                let (named, bundle) = (app.app.clone(), app.path.as_deref().and_then(icon::bundle_id));
+                self.read_desktop_now(window, cx);
+                let look = self.look_at(bundle.as_deref(), &named, None);
+                let y = f64::from(press.middle(0., 0) - CELL / 2.);
+                self.dispatch(Action::SideRail(Act::Menu { app: named, bundle, y, look }), Origin::User, window, cx);
+            }
+            Press::Row(row) => {
+                let Some((menu, _)) = self.model.side_rail_menu() else { return };
+                let (app, bundle) = (menu.app.clone(), menu.bundle.clone());
+                let action = match row {
+                    MenuRow::Keep => {
+                        let look = self.look_at(bundle.as_deref(), &app, None);
+                        Action::SideRail(Act::Keep { app, bundle, look })
+                    }
+                    MenuRow::Back => Action::LayoutUndo,
+                    MenuRow::Forget => Action::SideRail(Act::Forget { app, bundle }),
+                    MenuRow::Unpin => Action::SideRail(Act::PinApp { app }),
+                };
+                self.dispatch(action, Origin::User, window, cx);
+                self.side_rail.drawn.clear();
+            }
             Press::Code => {
                 self.side_rail.code_bars = Bars::default();
                 self.side_rail.code_list = UniformListScrollHandle::default();
@@ -320,7 +349,13 @@ impl Workspace {
         if !self.desktop_moving() {
             self.read_desktop_now(window, cx);
         }
-        let action = self.model.side_rail_app(app, path.and_then(icon::bundle_id));
+        let action = match self.model.side_rail_app(app, path.and_then(icon::bundle_id)) {
+            Action::SideRail(Act::App { app, bundle }) if self.model.side_rail_layout(&app, bundle.as_deref()) => {
+                let look = self.look_at(bundle.as_deref(), &app, None);
+                Action::SideRail(Act::Snap { app, bundle, look })
+            }
+            action => action,
+        };
         self.dispatch(action.clone(), Origin::User, window, cx);
         // Its window is in a pane: ottospace is where it shows.
         if matches!(action, Action::Focus { .. }) {
@@ -414,9 +449,12 @@ impl Workspace {
         let chip = self.side_rail.held.filter(|_| self.side_rail.dragged && shown.is_some());
         let chip = chip.map(|[x, y]| Frame { x: x + 12., y: y + 10., w: CHIP_WIDTH, h: CHIP_HIGH });
         let grid = self.model.side_rail_grid_frame();
-        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed, chip, grid, code];
+        let menu = self.model.side_rail_menu_frame();
+        let frames =
+            [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed, chip, grid, code, menu];
         self.side_rail.panels[5].clicks = true;
         self.side_rail.panels[6].clicks = true;
+        self.side_rail.panels[7].clicks = true;
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
@@ -456,6 +494,7 @@ impl Workspace {
             4 => Some(self.side_rail_chip()),
             5 => self.side_rail_grid_view(cx),
             6 => self.side_rail_code_view(cx),
+            7 => self.side_rail_menu_view(cx),
             _ => self.side_rail_view(window, cx),
         };
         // A panel has no workspace around it to take the colour of its text from: it would be black.
@@ -481,21 +520,23 @@ impl Workspace {
             let place = div().absolute().inset_0().flex().justify_center().items_start().pt(px(down));
             place.child(div().w(px(fly::WIDTH)).child(self.native_task_centred(cx)))
         });
-        let grid = self.model.side_rail_grid_frame().zip(self.model.side_rail()).and_then(|(grid, rail)| {
+        let mut floats = Vec::new();
+        for (frame, menu) in [(self.model.side_rail_grid_frame(), false), (self.model.side_rail_menu_frame(), true)] {
+            let Some((grid, rail)) = frame.zip(self.model.side_rail()) else { continue };
             let (at, off) = (rail.frame, grid.x - rail.frame.x);
             let x = if side == Side::Left { off } else { at.w - off - grid.w };
-            let view = self.side_rail_grid_view(cx)?;
-            Some(
+            let view = if menu { self.side_rail_menu_view(cx) } else { self.side_rail_grid_view(cx) };
+            floats.push(
                 from_edge(x as f32, grid.w as f32)
-                    .child(div().mt(px((grid.y - at.y) as f32)).h(px(grid.h as f32)).child(view)),
-            )
-        });
+                    .child(div().mt(px((grid.y - at.y) as f32)).h(px(grid.h as f32)).children(view)),
+            );
+        }
         let code = self.model.side_rail_code_frame().and_then(|code| {
             let view = self.side_rail_code_view(cx)?;
             Some(from_edge(WIDTH as f32, code.w as f32).child(view))
         });
         let view =
-            div().absolute().inset_0().child(rail).children(code).children(beside).children(grid).children(boxed);
+            div().absolute().inset_0().child(rail).children(code).children(beside).children(floats).children(boxed);
         Some(view.into_any_element())
     }
 
@@ -615,6 +656,58 @@ impl Workspace {
         let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
         let panel = panel.border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
         Some(panel.child(self.side_rail.bars.rounded("side-rail-grid", grid, fade)).into_any_element())
+    }
+
+    /// A pinned app's menu: what a layout is, then what to do with this one.
+    fn side_rail_menu_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (menu, rows) = self.model.side_rail_menu()?;
+        let pinned = self.side_rail.apps.iter().find(|app| app.app == menu.app);
+        let name = pinned.map_or_else(|| menu.app.clone(), Pinned::name);
+        let (saved, n) = (self.model.side_rail_layout(&menu.app, menu.bundle.as_deref()), menu.windows);
+        let windows = format!("{n} {}", if n == 1 { "window" } else { "windows" });
+        let says = match n {
+            _ if menu.saved => format!("Saved: {windows}. A click on the icon puts them back."),
+            0 => "Put its windows on this display first, then save where they are.".to_string(),
+            _ if saved => "A click on the icon puts its windows where you saved them.".into(),
+            _ => "Arrange its windows on this display, then save where they are.".into(),
+        };
+        let words = div().h(px(MENU_WORDS as f32)).flex_none().px_2().pt_1().flex().flex_col().gap_1();
+        let words = words.child(div().flex_none().h(px(20.)).child(crate::cut_text(name).text_sm()));
+        let words = words.child(div().text_xs().text_color(rgb(theme::MUTED)).child(says));
+        let rows = rows.into_iter().map(|row| {
+            let (id, label) = match row {
+                MenuRow::Keep if saved => ("keep", format!("Save layout again ({windows})")),
+                MenuRow::Keep => ("keep", format!("Save layout ({windows})")),
+                MenuRow::Back => ("back", "Put windows back".to_string()),
+                MenuRow::Forget => ("forget", "Forget layout".into()),
+                MenuRow::Unpin => ("unpin", "Unpin from the rail".into()),
+            };
+            div()
+                .id(id)
+                .h(px(MENU_ROW as f32))
+                .flex_none()
+                .px_2()
+                .flex()
+                .items_center()
+                .rounded(px(5.))
+                .text_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(label)
+                .children(test_run().then(|| self.controls.mark(format!("side-rail:menu-{id}"))))
+                .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(Press::Row(row))))
+        });
+        let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
+        let panel = panel.p(px(MENU_PAD as f32 - 1.)).border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
+        Some(panel.child(words).children(rows).into_any_element())
+    }
+
+    /// Carried out at the next tick. The user's alone: never a client's click (a test run's).
+    fn side_rail_pressed(&mut self, press: Press) {
+        if self.input == Origin::User {
+            self.side_rail.pressed.push(press);
+            ottospace_mac::wake::post();
+        }
     }
 
     fn side_rail_grid_cell(
@@ -850,16 +943,18 @@ impl Workspace {
         let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.4, 0.), stop(0., 1.));
         let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
         let tip =
-            self.side_rail.hovered.filter(|_| rail.out && !rail.boxed && !rail.grid && share == 1.).map(|press| {
-                let row = div()
-                    .absolute()
-                    .top(px(press.middle(height, self.side_rail.apps.len()) - CELL / 2.))
-                    .h(px(CELL))
-                    .flex()
-                    .items_center();
-                let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
-                row.child(crate::ui::tooltip(press.says(rail.pinned, &self.side_rail.apps), crate::ui::Tip::Hint))
-            });
+            self.side_rail.hovered.filter(|_| rail.out && !rail.boxed && !rail.grid && !rail.menu && share == 1.).map(
+                |press| {
+                    let row = div()
+                        .absolute()
+                        .top(px(press.middle(height, self.side_rail.apps.len()) - CELL / 2.))
+                        .h(px(CELL))
+                        .flex()
+                        .items_center();
+                    let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
+                    row.child(crate::ui::tooltip(press.says(rail.pinned, &self.side_rail.apps), crate::ui::Tip::Hint))
+                },
+            );
         let shadow = if left { shadow.left_0() } else { shadow.right_0() };
         Some(div().relative().size_full().child(shadow).children(tip).into_any_element())
     }
@@ -1004,13 +1099,15 @@ impl Workspace {
             // Sneak mode labels the main window's controls: only a test run draws the rail there.
             .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, _, _| {
-                // What it does is the user's alone: never a client's click (a test run's).
-                if this.input == Origin::User {
-                    this.side_rail.pressed.push(press);
-                    ottospace_mac::wake::post();
-                }
-            }))
+            .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(press)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, _| {
+                    if let Press::App(at) = press {
+                        this.side_rail_pressed(Press::Menu(at));
+                    }
+                }),
+            )
     }
 
     /// `Effect::MoveMain`: ottospace's window to `to`. Outside this update, as `fill_display`, and after

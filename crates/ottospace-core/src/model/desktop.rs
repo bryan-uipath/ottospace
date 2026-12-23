@@ -326,7 +326,7 @@ impl Model {
     }
 
     /// Whether an app pane holds window `id`: a pane's, not the desktop's.
-    fn holds(&self, id: u32) -> bool {
+    pub(super) fn holds(&self, id: u32) -> bool {
         self.panes.iter().any(|pane| matches!(pane.kind, Kind::App { window, .. } if window == id))
     }
 
@@ -493,17 +493,48 @@ impl Model {
         // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
         // goes back to where it was before that.
         let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
-        self.arrange_again(id, to, there, effects);
+        self.arrange_again(vec![(id, to)], there, effects);
     }
 
-    /// The user's `id` to `to`, again if `again` (and their last arrangement put it there): Undo still goes
-    /// back to before the first time.
-    fn arrange_again(&mut self, id: u32, to: Frame, again: bool, effects: &mut Vec<Effect>) {
-        let first =
-            |u: &mut Undone| again && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
+    /// The user's click on an app with a layout: to the front, `to` where its windows go.
+    pub(super) fn app_snapped(
+        &mut self,
+        app: String,
+        bundle: Option<String>,
+        to: Vec<(u32, Frame)>,
+        effects: &mut Vec<Effect>,
+    ) {
+        effects.push(Effect::OpenApp { app: bundle.unwrap_or(app), front: true });
+        // As after the last click, but for a size one would not take.
+        let at = |(id, to): &(u32, Frame)| {
+            self.frame_of(*id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.)
+        };
+        let there = to.iter().all(at);
+        self.desktop.pending.retain(|p| !p.placed.as_ref().is_some_and(|p| to.iter().any(|(id, _)| *id == p.window)));
+        self.arrange_again(to, there, effects);
+    }
+
+    /// The user's last arrangement was of `app`'s windows alone, and each is still where it was put.
+    pub(super) fn app_unsnaps(&self, app: &str, bundle: Option<&str>) -> bool {
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        let there = |m: &Move| {
+            let window = self.desktop.windows.iter().find(|w| w.id == m.window && w.pid == m.pid);
+            window.is_some_and(|w| {
+                app.owns(w) && (w.frame.x - m.frame.x).abs() <= 2. && (w.frame.y - m.frame.y).abs() <= 2.
+            })
+        };
+        self.desktop.undo.last().is_some_and(|u| u.by_user && u.placed.iter().all(there))
+    }
+
+    /// The user's windows to their frames, again if `again` (and their last arrangement put them there): Undo
+    /// still goes back to before the first time.
+    fn arrange_again(&mut self, to: Vec<(u32, Frame)>, again: bool, effects: &mut Vec<Effect>) {
+        let first = |u: &mut Undone| {
+            again && u.by_user && u.placed.iter().all(|m| to.iter().any(|(id, f)| m.window == *id && m.frame == *f))
+        };
         let last = self.desktop.undo.pop_if(first);
         let depth = self.desktop.undo.len();
-        self.arrange(vec![(id, to)], true, effects);
+        self.arrange(to, true, effects);
         if let Some(last) = last {
             self.desktop.undo.truncate(depth);
             self.desktop.undo.push(last);
@@ -538,7 +569,7 @@ impl Model {
         last.moves.iter().filter(|m| there(m) && unmoved(m)).cloned().collect()
     }
 
-    fn frame_of(&self, id: u32) -> Option<Frame> {
+    pub(super) fn frame_of(&self, id: u32) -> Option<Frame> {
         self.desktop.windows.iter().find(|w| w.id == id).map(|w| w.frame)
     }
 
@@ -653,7 +684,7 @@ impl Model {
             && !near(at, to)
         {
             placed.put_back = true;
-            self.arrange_again(placed.window, to, true, effects);
+            self.arrange_again(vec![(placed.window, to)], true, effects);
         }
         let settled = pending.placed.as_ref().is_some_and(|p| p.reads >= SETTLE_READS);
         !settled && pending.reads < PENDING_READS

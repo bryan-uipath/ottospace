@@ -3139,7 +3139,7 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(10) {
+        Action::SideRail(match g.rng.below(14) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3149,6 +3149,16 @@ const MAKERS: &[Make] = &[
             3 => {
                 let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
                 Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
+            }
+            n @ 7..=10 => {
+                let look = g.look();
+                let (app, bundle) = (look.name.clone(), look.bundle.clone());
+                match n {
+                    7 => Act::Snap { app, bundle, look },
+                    8 => Act::Menu { app, bundle, y: g.rng.pick(&[0., 80., 9e9]), look },
+                    9 => Act::Keep { app, bundle, look },
+                    _ => Act::Forget { app, bundle },
+                }
             }
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
@@ -8514,7 +8524,10 @@ impl Run {
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    let rail = matches!(action, Action::SideRail(crate::model::side_rail::Act::App { .. }));
+                    let rail = {
+                        use crate::model::side_rail::Act;
+                        matches!(action, Action::SideRail(Act::App { .. } | Act::Snap { .. }))
+                    };
                     ensure!(asked || ask || said_to_ask || rail, "{action:?} opened {app:?}");
                     // In front only for the user's own act: never an agent's.
                     ensure!(
@@ -9229,6 +9242,7 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
+                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10317,6 +10331,13 @@ fn code(sent: &Envelope) -> String {
         let look = serde_json::to_string(look).unwrap_or_default();
         return format!("slot_windows({look:?}).sent_by(Origin::{:?})", sent.origin);
     }
+    if let Action::SideRail(act) = &sent.action {
+        use crate::model::side_rail::Act;
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. }) {
+            let act = serde_json::to_string(act).unwrap_or_default();
+            return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
+        }
+    }
     if let Action::SlotDialogSet { choice } = &sent.action {
         use crate::model::slots::Choice;
         let choice = match choice {
@@ -10587,6 +10608,11 @@ fn slot_windows(look: &str) -> Action {
     Action::SlotWindows { look: serde_json::from_str(look).expect("a regression's look is JSON") }
 }
 
+/// `SideRail` from the JSON of an act with a look, as `code` writes it.
+fn side_rail(act: &str) -> Action {
+    Action::SideRail(serde_json::from_str(act).expect("a regression's act is JSON"))
+}
+
 /// `Adopt` with its kind's and its facts' JSON, as `code` writes it.
 fn adopt(kind: &str, beside: Option<PaneId>, seen: &str) -> Action {
     let kind = serde_json::from_str(kind).expect("a regression's kind is JSON");
@@ -10649,7 +10675,9 @@ fn a_slots_actions_are_written_as_code_that_builds_them() {
     start(BASES, BASES.len() as u64 - 1).2.for_each(|make| drop(run.m.update(make(&run.m))));
     // And a new window's offer, which carries a look's window.
     let offered: Make = |g| Action::WindowOffered { pane: g.pane(), seen: g.seen(), why: "no slot".into() };
-    for make in SLOT_MAKERS.into_iter().chain([offered]) {
+    let kept: Make =
+        |g| Action::SideRail(crate::model::side_rail::Act::Keep { app: "Notes".into(), bundle: None, look: g.look() });
+    for make in SLOT_MAKERS.into_iter().chain([offered, kept]) {
         let action = make(&mut Gen { rng: &mut rng, m: &run.m });
         let written = code(&action.clone().sent_by(Origin::System));
         // Its string literals: Debug text, which is JSON's but for an escape such as `\u{200b}`.
@@ -10679,6 +10707,7 @@ fn a_slots_actions_are_written_as_code_that_builds_them() {
         let rebuilt = match &action {
             Action::SlotMake { pane, pid, .. } => slot_make(*pane, *pid, &json(0)),
             Action::SlotWindows { .. } => slot_windows(&json(0)),
+            Action::SideRail(_) => side_rail(&json(0)),
             Action::SlotHosted { pane, .. } => slot_hosted(*pane, &json(0)),
             Action::Adopt { beside, .. } => adopt(&json(0), *beside, &json(1)),
             Action::SlotDialogOpen { pane, .. } => slot_dialog_open(*pane, &json(0)),
