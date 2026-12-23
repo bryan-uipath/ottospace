@@ -26852,6 +26852,21 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
     otto.user_click(centre(&otto.drawn()["viewers"]["2"]["tray"]["undo"]));
     assert_eq!(thread(&otto.drawn(), "said"), 6);
+    // A line put in above it: it goes down with its own, saved or not; undone, back up.
+    let at_rows = |o: &Otto, row: u32| {
+        let on = |s: Value| (s["state"]["diff_comments"][0]["rows"] == json!([row, row])).then_some(s);
+        let state = o.wait_for("the comment on its line", |o| on(o.drawn()));
+        assert_eq!(thread(&state, "outdated"), false);
+        let after = view(&state, 2)["insets"][0]["after"].clone();
+        assert_eq!(after, row, "its inset with it");
+    };
+    otto.user_key("escape g g shift-o n e w escape");
+    at_rows(&otto, 4);
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |o| (view(&o.drawn(), 2)["dirty"].is_null()).then_some(()));
+    at_rows(&otto, 4);
+    otto.user_key("cmd-z");
+    at_rows(&otto, 3);
     // The terminal beside has the keys: a click on the thread takes them.
     otto.call(json!({"cmd": "focus", "pane": 1}));
     let inset = view(&otto.drawn(), 2)["insets"][0]["after"].as_f64().unwrap();

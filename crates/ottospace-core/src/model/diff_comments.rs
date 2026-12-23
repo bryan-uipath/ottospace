@@ -8,6 +8,7 @@ use serde::Serialize;
 use super::spaces::Owner;
 use super::threads::Audience;
 use super::{Effect, Kind, Model, PaneId};
+use crate::buffer::{Splice, moved_rows};
 use crate::edit::Field;
 use crate::marks::MarkInput;
 use crate::talk::Subject;
@@ -347,6 +348,37 @@ impl Model {
                 None if rows > 0 => (c.rows, c.outdated) = (c.rows.map(|row| row.min(rows - 1)), true),
                 None => c.outdated = true,
             }
+        }
+    }
+
+    /// `file` edited: its comments go with their lines, quoting them as they are now. One whose lines
+    /// were all taken out is outdated, until they are back where they were (undo, `P`).
+    pub(super) fn comments_moved(&mut self, file: &str, splices: &[Splice]) {
+        let panes = self.viewers.iter().filter(|(_, view)| view.file.as_deref() == Some(file) && !view.diff);
+        let ids: Vec<u32> = panes.flat_map(|(pane, _)| self.viewer_comments(*pane)).map(|c| c.id).collect();
+        let Some(buffer) = self.buffers.get(file).map(|doc| &doc.buffer) else { return };
+        let quoted = |[a, b]: [u32; 2]| -> Vec<String> {
+            (a..=b).map(|n| buffer.line(n as usize).chars().take(MAX_COMMENT).collect()).collect()
+        };
+        for c in self.diff_comments.iter_mut().filter(|c| ids.contains(&c.id)) {
+            let was = [c.rows[0], c.rows[0] + (c.quote.len() as u32).saturating_sub(1)];
+            if c.outdated && !c.quote.is_empty() && (was[1] as usize) < buffer.lines() && quoted(was) == c.quote {
+                (c.rows, c.outdated) = (was, false);
+            } else {
+                match moved_rows(splices, c.rows) {
+                    (Ok(rows), touched) => {
+                        c.rows = rows;
+                        if touched && !c.outdated && !c.quote.is_empty() {
+                            c.quote = quoted(rows);
+                        }
+                    }
+                    (Err(row), _) => {
+                        let row = row.min(buffer.lines() as u32 - 1);
+                        (c.rows, c.outdated) = ([row, row], true);
+                    }
+                }
+            }
+            c.lines = Some(c.rows.map(|row| row + 1));
         }
     }
 

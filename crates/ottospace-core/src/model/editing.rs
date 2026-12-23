@@ -318,6 +318,8 @@ impl Model {
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         let splices = doc.buffer.take_splices();
+        self.comments_moved(&file, &splices);
+        let Some(doc) = self.buffers.get(&file) else { return };
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
             recounted(view, buffer);
@@ -960,6 +962,39 @@ mod tests {
         assert_ne!(first, second);
         saved(&mut m, b, first, Saved::Written { stamp: Some([3, 0, 0]) });
         assert!(m.viewer(b).is_some_and(|v| v.dirty), "cleaned by an older save");
+    }
+
+    #[test]
+    fn a_comment_goes_with_its_lines_and_comes_back_with_undo() {
+        let (mut m, a) = opened("one\ntwo\nthree\nfour\n");
+        let edit = |m: &mut Model, over, text: &str| m.viewer_replace(a, over, text, &mut Vec::new());
+        m.update(Action::ViewerComment { pane: a, line: 2 });
+        let quote = |rows, quote: &[&str]| Action::DiffCommentQuote {
+            pane: a,
+            rows,
+            quote: quote.iter().map(|row| row.to_string()).collect(),
+            lines: Some(rows.map(|row| row + 1)),
+        };
+        m.update(quote([2, 2], &["three"]).sent_by(Origin::System));
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        let on = |m: &Model| {
+            let c = &m.diff_comments[0];
+            (c.rows, c.lines, c.quote.join("|"), c.outdated)
+        };
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
+        edit(&mut m, 0..0, "zero\n");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "three".into(), false));
+        // Changed, it is quoted as it is now.
+        edit(&mut m, 13..18, "THREE");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), false));
+        // Taken out: outdated where it was, said with its words; undone, it is back.
+        edit(&mut m, 13..19, "");
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), true));
+        keys(&mut m, &["cmd-z"]);
+        assert_eq!(on(&m), ([3, 3], Some([4, 4]), "THREE".into(), false));
+        keys(&mut m, &["cmd-z", "cmd-z"]);
+        assert_eq!(on(&m), ([2, 2], Some([3, 3]), "three".into(), false));
     }
 
     #[test]
