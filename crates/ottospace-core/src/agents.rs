@@ -885,20 +885,29 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
 pub fn run_args(runner: RunnerId, mcp: Option<&McpServer>, instructions: Option<&str>) -> Vec<String> {
     let mut args = guidance_args(runner, has_tools(runner, mcp.is_some()));
     if let Some(text) = instructions.filter(|text| !text.is_empty()) {
-        match runner.spec().instructions {
-            Instructions::SystemPrompt { flag } => match args.iter().position(|arg| arg == flag) {
-                Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
-                // `--flag=text`: text that starts with `-` is never read as an option.
-                None => args.push(format!("{flag}={text}")),
-            },
-            // A TOML basic string is a JSON string: quoted, escaped.
-            Instructions::Config { flag, key } => {
-                args.extend([flag.to_string(), format!("{key}={}", serde_json::Value::from(text))])
-            }
+        let at = match runner.spec().instructions {
+            Instructions::SystemPrompt { flag } => args.iter().position(|arg| arg == flag),
+            Instructions::Config { .. } => None,
+        };
+        match at {
+            Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
+            None => args.extend(told_args(runner, text)),
         }
     }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
+}
+
+/// The arguments that add `text` to what `runner` is told, nothing else there.
+pub fn told_args(runner: RunnerId, text: &str) -> Vec<String> {
+    match runner.spec().instructions {
+        // `--flag=text`: text that starts with `-` is never read as an option.
+        Instructions::SystemPrompt { flag } => vec![format!("{flag}={text}")],
+        // A TOML basic string is a JSON string: quoted, escaped.
+        Instructions::Config { flag, key } => {
+            vec![flag.to_string(), format!("{key}={}", serde_json::Value::from(text))]
+        }
+    }
 }
 
 /// Whether a task's agent of `runner` has ottospace's MCP server: `served`, the shell gave it (a

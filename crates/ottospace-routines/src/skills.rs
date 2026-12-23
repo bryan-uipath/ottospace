@@ -157,6 +157,24 @@ fn list(root: &Root, listed: &mut Vec<Skill>) {
     }
 }
 
+/// The words of a skill that is its `SKILL.md` alone, for an agent that cannot load it; else why not.
+pub fn page(skill: &Skill) -> Result<String, String> {
+    let file = Path::new(&skill.file);
+    let beside = file.parent().and_then(|dir| std::fs::read_dir(dir).ok()).ok_or("its folder does not read")?;
+    let other = |name: &str| !name.starts_with('.') && name != "SKILL.md" && !name.starts_with("LICENSE");
+    if beside.flatten().any(|entry| other(&entry.file_name().to_string_lossy())) {
+        return Err("it has more files than SKILL.md".into());
+    }
+    let text = plain(file)?;
+    let body = frontmatter(&text).map_or(text.as_str(), |(_, body)| body).trim();
+    // Claude Code runs a !`command` as it loads the skill, and puts its output there.
+    match body {
+        "" => Err("it says nothing".into()),
+        _ if body.contains("!`") => Err("it runs a command as it loads".into()),
+        _ => Ok(body.into()),
+    }
+}
+
 /// A `SKILL.md`'s name and description. Frontmatter that is no valid YAML (an unquoted `: ` in a
 /// description, as agents accept) is read a line at a time.
 fn front(text: &str) -> Front {
@@ -193,6 +211,26 @@ mod tests {
     fn skill(dir: &Path, text: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();
+    }
+
+    #[test]
+    fn a_skill_of_one_file_is_a_page() {
+        let home = temp("page");
+        let at = |name: &str| home.0.join(".claude/skills").join(name);
+        skill(&at("one"), "---\nname: one\nallowed-tools: Bash\n---\n\nDo it.\n");
+        skill(&at("bare"), "No frontmatter.");
+        skill(&at("two"), "---\nname: two\n---\nSee more.md\n");
+        std::fs::write(at("two").join("more.md"), "more").unwrap();
+        skill(&at("runs"), "---\nname: runs\n---\nNow: !`date`\n");
+        skill(&at("empty"), "---\nname: empty\n---\n");
+        for beside in ["LICENSE.txt", ".DS_Store"] {
+            std::fs::write(at("one").join(beside), "x").unwrap();
+        }
+        let listed = read(&Globals::of_home(&home.0), None);
+        let page = |name: &str| page(listed.iter().find(|s| s.name == name).unwrap());
+        assert_eq!(page("one").as_deref(), Ok("Do it."));
+        assert_eq!(page("bare").as_deref(), Ok("No frontmatter."));
+        assert!(["two", "runs", "empty"].iter().all(|name| page(name).is_err()));
     }
 
     #[test]

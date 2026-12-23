@@ -66,6 +66,11 @@ pub enum PairToWorker {
     Reject,
 }
 
+/// `Hello.version` of a worker built now.
+pub const VERSION: u32 = 2;
+/// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
+pub const TELLS: u32 = 2;
+
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -142,6 +147,12 @@ pub enum ToWorker {
         mode: Option<String>,
         prompt: String,
         policy_rev: u64,
+        /// The runner's effort level. This and `told`: only to a worker of `TELLS` or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// Added to the runner's system prompt: a saved agent's instructions, a skill's page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        told: Option<String>,
     },
     /// Go on with the job's session. Never a session id: the worker bound it to the job.
     Resume {

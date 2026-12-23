@@ -677,7 +677,7 @@ impl Workspace {
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
-                        let rev = hello.policy_rev;
+                        let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
                             os: os_of(&hello.os),
                             arch: hello.arch,
@@ -688,7 +688,7 @@ impl Workspace {
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
-                        self.workers.jobs.hello(worker, rev);
+                        self.workers.jobs.hello(worker, rev, version);
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }

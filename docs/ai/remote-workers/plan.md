@@ -58,7 +58,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 
 | Main → worker | Worker → main |
 |---|---|
-| `Start{job, runner, model, alias, mode, prompt, policy_rev}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
+| `Start{job, runner, model, alias, mode, prompt, policy_rev, effort, told}` | `Hello{pairing, pin, os, arch, version, runners, aliases, apps, policy_rev}` |
 | `Resume{job}`, `Send{job, op, text}` | `Accepted{job}`, `Rejected{job, reason}` |
 | `Answer{job, ticket, digest, policy_rev, answer}` | `Ev{job, seq, event}`, `Pending{job, tickets}` |
 | `Interrupt{job}`, `Stop{job}` | `Gap{job, from, to}`, `Snapshot{job, …}` |
@@ -269,13 +269,19 @@ Measured on a cloud Linux VM (NixOS, 2026-12-22; an echo server for the listener
 | 8 MB there and back | 38 s by `-R`, 12 s by SSH's stdio (the fallback) |
 | Again after the SSH client is killed | 4.5 s, the same port |
 
-**What a job there lacks of the user's** (raised by the owner, 2026-12-22; proposed, not built):
+**What a job there gets of the user's** (raised by the owner, 2026-12-22):
 
-- **Skills:** every one is off (`--disable-slash-commands`), the repository's own too. First those the repository
-  commits; then those the user picks for a machine, their files alone, copied over SSH. Never hooks, settings or MCP
-  servers. To probe: whether the CLI can allow some skills and not all.
-- **Saved agents:** the runner and model go, the instructions and effort do not (the chat says so). Send both in `Start`,
-  the instructions appended to the system prompt and journalled for `Resume`; an older worker is told apart by version.
+- **Saved agents:** the runner, model, effort and instructions go in `Start` (`effort`, `told`). `told` is added to the
+  runner's system prompt, not the task's words, and journalled: a `Resume` says it again. It adds no right: the policy
+  decides as before. A worker of `Hello.version` 1 would drop both unsaid: it is sent neither, and the chat says so.
+- **Skills:** the runner there loads none (`--disable-slash-commands`), the repository's own neither. A `$skill` that is
+  its `SKILL.md` alone goes as words in `told` (24 KB in all: one argument, and a Windows command line is short); its
+  `allowed-tools` do not. One with more files, or that runs a command as it loads, stays, and the chat says which.
+
+Proposed, not built:
+
+- **Skills of many files:** first those the repository commits; then those the user picks for a machine, their files
+  alone, copied over SSH. Never hooks, settings or MCP servers. To probe: whether the CLI can allow some skills.
 - **Ownership:** a machine is the Mac's that connected it: another may pair, not delete it or stop its tasks. A session
   is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
   Not shared with other people: it holds its user's sign-ins.

@@ -560,6 +560,27 @@ pub(crate) fn keep_image(bytes: &[u8]) -> Option<Pasted> {
     Some(image)
 }
 
+/// Each skill `names` asks for as a worker's agent is told it (`skills::page`). The user's own first, as
+/// Claude Code picks between two of one name.
+fn skill_pages(
+    runner: ottospace_core::runner::RunnerId,
+    names: &[String],
+    repo: Option<&str>,
+) -> Vec<(String, Result<String, String>)> {
+    use ottospace_core::skills::Scope;
+    use ottospace_routines::skills;
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let listed = skills::read(&crate::config::skills_globals().unwrap_or_default(), repo.map(Path::new));
+    let loads = |s: &&ottospace_core::skills::Skill| runner.spec().skills.contains(&s.runner);
+    let page = |name: &String| {
+        let found = listed.iter().filter(loads).filter(|s| s.name == *name).min_by_key(|s| s.scope != Scope::Global);
+        (name.clone(), found.ok_or_else(|| "not found".to_string()).and_then(skills::page))
+    };
+    names.iter().map(page).collect()
+}
+
 impl Workspace {
     /// The pasted images' files, read as an agent takes them; one gone or no longer an image is
     /// left out.
@@ -766,19 +787,25 @@ impl Workspace {
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
         let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
+        let mut left = Vec::new();
         let record = match kept {
             Some(record) => record,
             None => {
                 // The worker grants a folder by its repository's name: the alias its routing checked.
                 let alias = task.alias.clone().ok_or("a worker needs its repository")?;
+                let pages = skill_pages(launch.runner, &launch.skills, task.repo.as_deref());
+                let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
+                left = told.left;
                 ottospace_core::workers::Job {
                     id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
                     alias,
-                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &launch.skills),
+                    prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &told.skills),
                     policy_rev: w.policy_rev,
+                    effort: launch.effort.clone(),
+                    told: told.text,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
                 }
@@ -789,14 +816,11 @@ impl Workspace {
         let (name, up) = (w.name.clone(), w.link == ottospace_core::workers::Link::Up);
         let remote = self.workers.jobs.start(worker, task_id, record);
         // What a worker's `Start` cannot carry is said, never dropped unseen.
-        if fresh && (launch.instructions.is_some() || !launch.images.is_empty()) {
-            let text = "Its agent's instructions and images stay on this Mac: the worker has the task's words alone.";
-            self.workers.jobs.note(&job, text);
+        if fresh && !launch.images.is_empty() {
+            left.push("its images".into());
         }
-        if let Some(level) = &launch.effort {
-            self.workers
-                .jobs
-                .note(&job, &format!("Its effort ({level}) stays on this Mac: the worker's CLI uses its own."));
+        if !left.is_empty() {
+            self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {

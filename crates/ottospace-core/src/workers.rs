@@ -48,6 +48,11 @@ pub struct Job {
     pub alias: String,
     pub prompt: String,
     pub policy_rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// What its agent is told besides the prompt (`tell`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
     pub stage: JobState,
     /// The user stopped it: never taken up again after a quit (its worker's lease ends it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -60,6 +65,59 @@ impl Job {
     pub fn resumes(&self) -> bool {
         self.stage != JobState::Gone && !self.stopped
     }
+}
+
+/// The most a worker's agent is told: one argument there, and all of a Windows command line is
+/// 32,767 characters.
+pub const MAX_TOLD: usize = 24 * 1024;
+
+/// What a worker's agent is told besides its task (`tell`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Told {
+    pub text: Option<String>,
+    /// The skills in it, by name.
+    pub skills: Vec<String>,
+    /// What stays on this Mac, and why: a line each.
+    pub left: Vec<String>,
+}
+
+/// A saved agent's `instructions`, then each skill asked for that is one page (its words, else why it
+/// is not), whole, while they fit: a worker's runner loads no skill itself.
+pub fn tell(instructions: Option<&str>, skills: Vec<(String, Result<String, String>)>) -> Told {
+    let plain = |text: &str| text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>();
+    let mut told = Told::default();
+    let mut text = String::new();
+    let mut add = |more: String| {
+        let gap = if text.is_empty() { "" } else { "\n\n" };
+        let fits = text.len() + gap.len() + more.len() <= MAX_TOLD;
+        if fits {
+            text += gap;
+            text += &more;
+        }
+        fits
+    };
+    const LONG: &str = "too long to send";
+    if let Some(own) = instructions.map(plain).filter(|own| !own.trim().is_empty())
+        && !add(own)
+    {
+        told.left.push(format!("its agent's instructions ({LONG})"));
+    }
+    for (name, page) in skills {
+        let why = match page {
+            Ok(page) => {
+                let said = format!("The skill `{name}`, in full (it is not installed here):\n\n{}", plain(&page));
+                if add(said) {
+                    told.skills.push(name);
+                    continue;
+                }
+                LONG.to_string()
+            }
+            Err(why) => why,
+        };
+        told.left.push(format!("the skill {name} ({why})"));
+    }
+    told.text = Some(text).filter(|text| !text.is_empty());
+    told
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,6 +614,29 @@ mod tests {
 
     fn ask<'a>() -> Ask<'a> {
         Ask { alias: Some("app"), here: true, ..Ask::default() }
+    }
+
+    #[test]
+    fn a_workers_agent_is_told_its_instructions_then_each_skill_that_is_one_page() {
+        let page =
+            |name: &str, page: Result<&str, &str>| (name.to_string(), page.map(str::to_string).map_err(str::to_string));
+        assert_eq!(tell(None, Vec::new()), Told::default());
+        assert_eq!(tell(Some(" "), Vec::new()), Told::default());
+        let long = "x".repeat(MAX_TOLD);
+        let skills = vec![
+            page("tidy", Ok("Tidy\0 up.\n")),
+            page("big", Err("no")),
+            page("long", Ok(&long)),
+            page("b", Ok("B.")),
+        ];
+        let told = tell(Some("Be brief."), skills);
+        let text = told.text.expect("told");
+        assert!(text.starts_with("Be brief.\n\nThe skill `tidy`, in full"), "{text}");
+        assert!(text.contains("Tidy up.\n") && text.ends_with("B."), "a control character ends no argument: {text}");
+        assert_eq!(told.skills, ["tidy", "b"]);
+        assert_eq!(told.left, ["the skill big (no)", "the skill long (too long to send)"]);
+        let own = tell(Some(&"y".repeat(MAX_TOLD + 1)), vec![page("b", Ok("B."))]);
+        assert_eq!((own.skills.len(), own.left), (1, vec!["its agent's instructions (too long to send)".to_string()]));
     }
 
     #[test]
