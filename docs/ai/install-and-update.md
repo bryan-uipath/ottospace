@@ -8,7 +8,7 @@ release yet.
 
 | Question | Decision |
 |---|---|
-| What is installed by default | Since osi 5, the build with web panes: `ottospace.app` in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. `--lite`: the bare binary, the `.app` only with `--app` |
+| What is installed | `ottospace.app` (web panes: Chromium inside) in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. Since osi 9 the only build (#1062) |
 | Where `main` builds come from | A rolling prerelease, tag `main-latest`, replaced on every push to `main` that changes more than docs |
 | Where pull request builds come from | Workflow artifacts of `build.yml`, fetched with `gh` |
 | Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` (lite and web) |
@@ -16,7 +16,7 @@ release yet.
 | State | `~/.ottospace/install/` |
 | Auto-update | None. `osi update` on demand, `osi update --check` to ask |
 
-## Why the bare binary is the default
+## Why the command runs in the terminal
 
 ottospace needs Accessibility and Screen Recording. macOS (TCC) grants them to a code identity.
 
@@ -27,15 +27,16 @@ ottospace needs Accessibility and Screen Recording. macOS (TCC) grants them to a
 - **Bare binary run from a terminal**: macOS charges the request to the terminal app. The
   terminal's grant is made once and covers every build. This is how `cargo run` already works.
 
-So `osi install` puts the binary on `PATH` and says to run it from a terminal. `--app` exists for
-a Dock icon, at the price above.
+So `osi install` puts a command on `PATH` and says to run it from a terminal. Chromium's framework
+must sit beside the binary, so the build is an app; the command is a script that `exec`s the app's
+binary from the terminal, so macOS charges the request to the terminal. Opened from the Dock, the app
+has an identity of its own, at the price above.
 
-**The web build keeps this.** Chromium's framework must sit beside the binary, so the build with
-web panes is an app; its command is a script that `exec`s the app's binary from the terminal, so
-macOS still charges the request to the terminal. It became the default in osi 5 (published to
-`main-latest` as the web zip, `BUILD-web`, `SHA256SUMS-web` and `osi`); `--lite` keeps the bare
-binary. The web bundle has the bare app's bundle id: under a Developer ID (below) that id is the
-identity, so the two would share grants.
+**The lite build is gone** (osi 9, #1062): a bare binary, the default until osi 5, then `--lite`. It
+showed web features it could not run. `osi update` moves a lite install to the app, also when it is at
+the channel's newest commit. An osi older than 9 only follows lite builds, and gets a newer osi only
+from one: the last lite tarball, `BUILD` and `SHA256SUMS` stay in `main-latest`, with osi 9 in it. Its
+first update installs that, its second moves to the app.
 
 **What the release certificate changes.** Builds of `main` and releases are signed with one
 self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, secrets of the `release-signing`
@@ -141,12 +142,11 @@ A pull request build is that pull request's code, run with the terminal's permis
 
 ## osi
 
-POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `tar`, `plutil`, `iconv`; `gh` only for pull requests;
-`ditto` and `codesign` only for `--app`. All ship with macOS except `gh`.
+POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `plutil`, `iconv`, `ditto`, `codesign`; `gh` only for pull requests. All ship with macOS except `gh`.
 
 | Command | Does |
 |---|---|
-| `osi install main` / `stable` / `vX.Y.Z` / `pr <n>` | Installs that build. `--app` adds `~/Applications/ottospace.app` |
+| `osi install main` / `stable` / `vX.Y.Z` / `pr <n>` | Installs that build |
 | `osi list` | The main build and each open pull request: commit, build state (ready, queued, running, failed, no build), which is installed |
 | `osi current` | Channel, version, commit, date, when installed, the previous build, osi's version |
 | `osi --version` | osi's version, and the build it installed |
@@ -170,17 +170,16 @@ POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `tar`, `plutil`, `iconv`; 
   `settings.json` and `tasks/` and collides with neither. `OTTOSPACE_HOME` moves it, as it moves
   the rest.
 - **It will not replace** an `ottospace` in `~/.local/bin`, or an `ottospace.app`, that it has no
-  record of, without `--force`. A hand-built `scripts/bundle.sh` app is safe from `--app`.
+  record of, without `--force`.
 - **The app has its own record**, `~/.ottospace/install/app` (path and commit), apart from
-  `current`. So an install without `--app` leaves the app, osi still knows it owns it, `update`
-  brings it level, and `uninstall` removes it. `previous.app` is kept only while it is the app of
+  `current`: osi replaces and removes only an app it installed. `previous.app` is kept only while it is the app of
   the previous build: `rollback` restores it only if its commit is the one rolled back to.
-- **Staged, then swapped.** Binary and app are both staged before either moves. If a rename
+- **Staged, then swapped.** Command and app are both staged before either moves. If a rename
   fails, the old app goes back and `current` still names what is installed.
 - **osi comes with each build** (2026-11-13). `osi install main` updated ottospace but not osi,
   so an old osi kept printing old output after its fix shipped, and nobody knew about
-  `self-update`. Now `scripts/package.sh` puts `scripts/osi` in the tarball beside `ottospace`,
-  covered by the tarball's checksum. After a successful install or update osi replaces
+  `self-update`. Now `scripts/package.sh` puts `scripts/osi` beside the app's zip,
+  its checksum in `SHA256SUMS`. After a successful install or update osi replaces
   `~/.local/bin/osi` with it, by rename and with the same mode, when: the bundled file starts
   `#!/bin/sh` and the marker line and parses (`sh -n`); the installed file carries the marker;
   and the bundled `OSI_VERSION` is higher than the installed one's (none counts as 0). It says
@@ -287,7 +286,7 @@ so one commit always gives one line.
 - `gh pr view --json` returns the fields osi reads, checked against this repository's pull requests.
 - `scripts/test-osi.sh`: install through `install.sh`, current, update, rollback, checksum
   mismatch, changed `BUILD`, pull request install and update, a build of the wrong commit, fork
-  refusal and `--allow-fork`, releases, `--app`, self-update, uninstall, a foreign `ottospace`,
+  refusal and `--allow-fork`, releases, a lite install moved to the app, self-update, uninstall, a foreign `ottospace`,
   overrides. Fixture builds, a fake `gh`, a temp `HOME`.
 - `scripts/test-osi.sh` also covers the new commits: a list, more than 30, the same commit, a
   first install and another channel, a failed lookup, not JSON, a count that is not an integer, a commit without a message,
