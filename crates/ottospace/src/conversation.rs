@@ -23,6 +23,7 @@ use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
 use ottospace_core::ask::{Act, Form};
+use ottospace_core::chat_page::{Picture, pictures};
 use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
@@ -1050,7 +1051,7 @@ impl Workspace {
     /// colours: drawn now.
     fn lay_out(&mut self) -> bool {
         let mut wanted: Vec<(String, Option<String>)> = Vec::new();
-        let (images_dir, mut pasted) = (crate::config::images_dir(), Vec::new());
+        let mut pictured: Vec<(String, Picture)> = Vec::new();
         let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
@@ -1061,9 +1062,8 @@ impl Workspace {
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
             for item in chat.transcript.items() {
-                if let Some(dir) = &images_dir {
-                    pasted.extend(item.entry.images().iter().map(|image| (message_image(dir, image), image.clone())));
-                }
+                let shown = pictures(&self.model, subject, item).into_iter();
+                pictured.extend(shown.filter_map(|picture| Some((message_image(&picture)?, picture))));
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
@@ -1081,15 +1081,16 @@ impl Workspace {
             self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_thumb(path, repo));
         }
         // Read message images no transcript on show (nor Quick Look) holds are let go.
-        if let Some(dir) = &images_dir {
-            let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
-            let kept = |path: &String| {
-                !Path::new(path).starts_with(dir) || pasted.iter().any(|(p, _)| p == path) || look.contains(path)
-            };
-            self.drawer.thumbs.retain(|path, _| kept(path));
-            self.drawer.page_thumbs.retain(|path, _| kept(path));
-        }
-        for (path, image) in pasted {
+        let dirs = [crate::config::images_dir(), crate::config::materials_dir()];
+        let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+        let kept = |path: &String| {
+            !dirs.iter().flatten().any(|dir| Path::new(path).starts_with(dir))
+                || pictured.iter().any(|(p, _)| p == path)
+                || look.contains(path)
+        };
+        self.drawer.thumbs.retain(|path, _| kept(path));
+        self.drawer.page_thumbs.retain(|path, _| kept(path));
+        for (path, image) in pictured {
             self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_message_image(image.clone()));
             self.drawer.page_thumbs.entry(path).or_insert_with(|| read_page_thumb(image));
         }
@@ -1961,7 +1962,8 @@ impl Workspace {
             return self.message(subject, key, message);
         }
         match &item.entry {
-            Entry::User { text, images } => {
+            Entry::User { text, .. } => {
+                let images = pictures(&self.model, subject, item);
                 let copy = text.text().to_string();
                 // The task's first message: the user's line, its tags as pills in place.
                 let asked = self.model.chat(subject).and_then(|chat| chat.asked.as_ref()).filter(|(at, _)| *at == id);
@@ -1989,7 +1991,7 @@ impl Workspace {
                     .text_sm()
                     .child(div().text_xs().text_color(rgb(theme::MUTED)).child("You"))
                     .when(!text.text().trim().is_empty(), |d| d.child(words))
-                    .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
+                    .children((!images.is_empty()).then(|| self.message_images(key, id, &images, cx)));
                 self.with_copy(key, id, body, copy.clone(), copy, cx)
             }
             // Drawn above, by `message_row`.
@@ -2189,7 +2191,7 @@ impl Workspace {
         let looks: Vec<AnyElement> = run
             .looks
             .iter()
-            .map(|look| self.message_images(key, look.id, std::slice::from_ref(&look.image), cx))
+            .map(|look| self.message_images(key, look.id, &[Picture::Pasted(look.image.clone())], cx))
             .collect();
         let looks = (!looks.is_empty()).then(|| div().flex().flex_wrap().gap_1p5().pl(px(22.)).children(looks));
         row.child(head).children(why).children(looks).into_any_element()
@@ -4419,10 +4421,10 @@ impl Workspace {
                     }
                     // A test run's: how many images a message (or a look's row) carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    let images = item.entry.images();
+                    let images = pictures(&self.model, &subject, item);
                     if test_run && (matches!(item.entry, Entry::User { .. }) || !images.is_empty()) {
                         entry["images"] = images.len().into();
-                        entry["images_read"] = self.message_shown(images, 0).0.len().into();
+                        entry["images_read"] = self.message_shown(&images, 0).0.len().into();
                     }
                 }
             }
@@ -4706,21 +4708,40 @@ pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
 }
 
 /// A message's image's path, as its thumbnail is known by (`Drawer::thumbs`) and Quick Look shows it.
-pub(crate) fn message_image(dir: &Path, image: &Pasted) -> String {
-    dir.join(image.file()).to_string_lossy().into_owned()
+pub(crate) fn message_image(picture: &Picture) -> Option<String> {
+    let path = match picture {
+        Picture::Pasted(image) => crate::config::images_dir()?.join(image.file()),
+        Picture::Captured { dir, n } => crate::config::materials_dir()?.join(dir).join(format!("{n}.annotated.png")),
+    };
+    Some(path.to_string_lossy().into_owned())
 }
 
-/// Reads a message's image from the private images folder, off the main thread: checked as a
-/// send reads it (`image_file`), then as `read_thumb` reads one.
-pub(crate) fn read_message_image(image: Pasted) -> Thumb {
-    reading(move || picture(&image_file(&crate::config::images_dir()?, &image)?))
+/// The file `picture` is read from, checked: a pasted image as a send reads it (`image_file`); a
+/// capture with its marks, `<n>.annotated.png` or a bug report's, a regular file in a folder, no link.
+fn message_file(picture: &Picture) -> Option<std::path::PathBuf> {
+    match picture {
+        Picture::Pasted(image) => image_file(&crate::config::images_dir()?, image),
+        Picture::Captured { dir, n } => {
+            let dir = crate::config::materials_dir()?.join(dir);
+            let plain = |path: &Path| std::fs::symlink_metadata(path).ok().map(|meta| meta.file_type());
+            plain(&dir).filter(|kind| kind.is_dir())?;
+            let names = [format!("{n}.annotated.png"), "report.annotated.png".into()];
+            names.iter().map(|name| dir.join(name)).find(|path| plain(path).is_some_and(|kind| kind.is_file()))
+        }
+    }
+}
+
+/// Reads a message's image, off the main thread: its file checked (`message_file`), then as
+/// `read_thumb` reads one.
+pub(crate) fn read_message_image(image: Picture) -> Thumb {
+    reading(move || picture(&message_file(&image)?))
 }
 
 /// A message's image made small for the page, which re-sends a row whole (at most `PAGE_THUMB`, a PNG):
 /// as it is if already that small.
-pub(crate) fn read_page_thumb(image: Pasted) -> Thumb {
+pub(crate) fn read_page_thumb(image: Picture) -> Thumb {
     reading(move || {
-        let full = picture(&image_file(&crate::config::images_dir()?, &image)?)?;
+        let full = picture(&message_file(&image)?)?;
         let read = image::load_from_memory(&full.bytes).ok()?;
         let (w, h) = PAGE_THUMB;
         if read.width() <= w && read.height() <= h {
@@ -4805,20 +4826,20 @@ impl Workspace {
     }
 
     /// A message's images, a row of thumbnails under its words; one not read yet (or no longer
-    /// there) is its number. The user's click shows the read ones over the window from this one
+    /// there) is its number, a capture nothing (it may have no picture). The user's click shows the read ones over the window from this one
     /// (Quick Look, with no Open in Pane: a private file). `chat-image:<key>:<id>:<n>`, where each is drawn.
-    fn message_images(&self, key: &str, id: u64, images: &[Pasted], cx: &mut Context<Self>) -> AnyElement {
-        let Some(dir) = crate::config::images_dir() else { return div().into_any_element() };
-        let thumb = |n: usize, image: &Pasted| {
+    fn message_images(&self, key: &str, id: u64, images: &[Picture], cx: &mut Context<Self>) -> AnyElement {
+        let thumb = |n: usize, image: &Picture| {
             let control = format!("chat-image:{key}:{id}:{n}");
-            let Some(Thumb::Ready(read)) = self.drawer.thumbs.get(&message_image(&dir, image)) else {
-                let chip = crate::ui::chip(format!("Image {}", n + 1), None);
-                return chip.child(self.controls.mark(control)).into_any_element();
+            let Some(Thumb::Ready(read)) = message_image(image).and_then(|path| self.drawer.thumbs.get(&path)) else {
+                let pasted = matches!(image, Picture::Pasted(_));
+                let chip = pasted.then(|| crate::ui::chip(format!("Image {}", n + 1), None))?;
+                return Some(chip.child(self.controls.mark(control)).into_any_element());
             };
             let (w, h) =
                 crate::picture::size(&read.bytes).map_or(crate::picture::THUMB, |(w, h)| crate::picture::thumb(w, h));
             let images = images.to_vec();
-            div()
+            let shown = div()
                 .id(ElementId::Name(control.clone().into()))
                 .flex_none()
                 .cursor_pointer()
@@ -4833,19 +4854,18 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.open_message_image(&images, n, window, cx);
-                }))
-                .into_any_element()
+                }));
+            Some(shown.into_any_element())
         };
-        let row = images.iter().enumerate().map(|(n, image)| thumb(n, image));
+        let row = images.iter().enumerate().filter_map(|(n, image)| thumb(n, image));
         div().flex().flex_wrap().gap_1p5().pt_1().children(row).into_any_element()
     }
 
     /// Of a message's `images`, the paths of those read (drawn), and where the `n`th is among
     /// them, if it is: a repeated image is each place's own.
-    pub(crate) fn message_shown(&self, images: &[Pasted], n: usize) -> (Vec<String>, Option<usize>) {
-        let Some(dir) = crate::config::images_dir() else { return (Vec::new(), None) };
-        let read = |image: &Pasted| {
-            let path = message_image(&dir, image);
+    pub(crate) fn message_shown(&self, images: &[Picture], n: usize) -> (Vec<String>, Option<usize>) {
+        let read = |image: &Picture| {
+            let path = message_image(image)?;
             matches!(self.drawer.thumbs.get(&path), Some(Thumb::Ready(_))).then_some(path)
         };
         let paths: Vec<Option<String>> = images.iter().map(read).collect();
@@ -4853,8 +4873,14 @@ impl Workspace {
         (paths.into_iter().flatten().collect(), at)
     }
 
+    /// A task's captures were written in `dir` after its message may have been drawn: read again.
+    pub(crate) fn captures_written(&mut self, dir: &Path) {
+        self.drawer.thumbs.retain(|path, _| !Path::new(path).starts_with(dir));
+        self.drawer.page_thumbs.retain(|path, _| !Path::new(path).starts_with(dir));
+    }
+
     /// Image `n` of a message's `images`, as its click: Quick Look over the read ones, from it.
-    pub(crate) fn open_message_image(&mut self, images: &[Pasted], n: usize, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_message_image(&mut self, images: &[Picture], n: usize, window: &Window, cx: &mut Context<Self>) {
         let (pictures, at) = self.message_shown(images, n);
         if let Some(at) = at {
             self.dispatch(Action::QuickLookOpen { pictures, at, pane: false }, self.input, window, cx);

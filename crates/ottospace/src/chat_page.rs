@@ -375,9 +375,9 @@ fn row_id(row: &Row) -> u64 {
 
 impl Workspace {
     /// The images of `subject`'s message `id` (or its look's picture), if it has some.
-    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
+    fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<chat_page::Picture>> {
         let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
-        Some(item.entry.images().to_vec()).filter(|images| !images.is_empty())
+        Some(chat_page::pictures(&self.model, subject, item)).filter(|images| !images.is_empty())
     }
 }
 
@@ -1126,8 +1126,14 @@ impl Workspace {
                 };
                 let links: Vec<_> = transcript.items().filter_map(row).collect();
                 for row in &mut rows {
-                    // An agent's message, sent or received: its row is the message.
                     let id = row_id(row);
+                    // The task's first message: its captures under it too.
+                    if let Row::You { images, .. } = row
+                        && let Some(item) = transcript.items().find(|item| item.id == id)
+                    {
+                        *images = chat_page::pictures(&self.model, subject, item);
+                    }
+                    // An agent's message, sent or received: its row is the message.
                     if let Some(at) = messages.iter().position(|message| message.id == id) {
                         *row = Row::Message(messages.swap_remove(at));
                     }
@@ -1294,7 +1300,7 @@ impl Workspace {
 
     /// A look's picture made small, once it is read.
     fn look_thumb(&self, look: &ottospace_core::transcript::LookPicture) -> Option<&gpui::Image> {
-        let path = crate::conversation::message_image(&crate::config::images_dir()?, &look.image);
+        let path = crate::conversation::message_image(&chat_page::Picture::Pasted(look.image.clone()))?;
         match self.drawer.page_thumbs.get(&path)? {
             crate::conversation::Thumb::Ready(read) => Some(read),
             _ => None,
@@ -1353,20 +1359,24 @@ impl Workspace {
                 // The words are in the blocks.
                 value.as_object_mut().map(|row| row.remove("text"));
             }
-            // Each image under its words, by its place: null until it is read (the page draws its number).
+            // Each image under its words, by its place: null until it is read (the page draws its number);
+            // a capture not read, false (nothing drawn: it may have no picture).
             Row::You { images, .. } if !images.is_empty() => {
-                let Some(dir) = crate::config::images_dir() else { return value };
                 let pics: Vec<Value> = images
                     .iter()
                     .map(|image| {
-                        let path = crate::conversation::message_image(&dir, image);
+                        let unread =
+                            if matches!(image, chat_page::Picture::Pasted(_)) { Value::Null } else { json!(false) };
+                        let Some(path) = crate::conversation::message_image(image) else { return unread };
                         let Some(crate::conversation::Thumb::Ready(read)) = self.drawer.page_thumbs.get(&path) else {
-                            return Value::Null;
+                            return unread;
                         };
                         pictures.entry(path).or_insert_with(|| thumb_json(read)).clone().unwrap_or(Value::Null)
                     })
                     .collect();
-                value["pics"] = json!(pics);
+                if pics.iter().any(|pic| *pic != json!(false)) {
+                    value["pics"] = json!(pics);
+                }
             }
             // Whether each look's picture is read: the row is drawn again as it comes (`new_looks`).
             Row::Uses { looks, .. } => {

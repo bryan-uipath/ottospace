@@ -1,0 +1,22 @@
+# A task filed from a capture (💬, ✎ or the capture key: here a terminal pane, a box drawn on it): its
+# first message shows the marked picture under its words (before: the words alone); its click, big.
+# The stand-in `claude` replays chat-captured/fixtures. Made-up lines.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split"}
+{"cmd":"type","pane":1,"text":"clear; echo build failed: login loop\r"}
+{"settle":500}
+{"cmd":"capture_start"}
+{"settle":500}
+{"drag":{"rect":"capture.picture"},"at":[0.02,0.02],"by":[260,60]}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":300}
+{"keys_typed":"why does this fail >app "}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"tasks.list","len":1}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"settle":2500}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"first-message"}
