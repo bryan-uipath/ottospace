@@ -17660,6 +17660,97 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// In the web bundle: a page on show opens its file picker, in a narrow pane too (Chromium refuses one
+/// under 400x300). Off show none opens over the user: hidden with a click's picker still to come, or
+/// recorded by a task's agent.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_web_page_opens_a_file_picker_only_on_show_in_chromium() {
+    let Some(bin) = web_bin() else { return };
+    // The user's click asks for a picker 1.5 s later, within Chromium's 5 s of a click; the button at once.
+    let (port, seen) = page_server_seen(
+        "<h1>made-up page</h1><button onclick=\"event.stopPropagation(); pick.click()\">Made-up file</button>\
+         <input id=pick type=file hidden oncancel=\"say('made-up no file')\"><div id=log></div>\
+         <div style='height:2000px'></div><script>\
+         const say = words => document.getElementById('log').insertAdjacentHTML('beforeend', `<p>${words}</p>`);\
+         document.addEventListener('click', e => e.isTrusted && setTimeout(() => pick.click(), 1500));</script>",
+    );
+    let (root, record, mut env) = native_setup("web-picker", &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "web-picker", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    // A tab of its workspace.
+    otto.call(json!({"cmd": "new_tab"}));
+    let empty = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_click(at(otto.bounds(&[empty])[0], 0.05, 0.5));
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://127.0.0.1:{port}/").chars().map(String::from).collect();
+    let page = otto.user_key(&format!("{} enter", keys.join(" ")))["state"]["focused"].as_u64().unwrap();
+    otto.wait_for("the page asked for", |_| (!seen.lock().unwrap().is_empty()).then_some(()));
+    // Alone in its tab.
+    let shown = otto.call(json!({"cmd": "state"}))["bounds"].as_object().unwrap().clone();
+    for pane in shown.keys().filter(|id| **id != page.to_string()) {
+        otto.call(json!({"cmd": "close", "pane": pane.parse::<u64>().unwrap()}));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let wide = otto.bounds(&[page])[0];
+    assert!(wide[2] > 420. && wide[3] > 340., "Chromium's least: {wide:?}");
+    // How many pickers `act` opened, once any it asked for has come.
+    let picks = |act: &dyn Fn()| {
+        let count = || otto.call(json!({"cmd": "state"}))["counts"]["web_file_picks"].as_u64().unwrap();
+        let before = count();
+        act();
+        std::thread::sleep(Duration::from_secs(4));
+        count() - before
+    };
+    let shown = picks(&|| drop(otto.user_click(at(wide, 0.5, 0.7))));
+    // The user goes to another tab before it comes: the page, used by no agent, is hidden.
+    let hidden = picks(&|| {
+        otto.user_click(at(wide, 0.5, 0.7));
+        otto.call(json!({"cmd": "new_tab"}));
+    });
+    // There, its agent records it and presses its button.
+    let ask = |args: Value| {
+        std::thread::sleep(Duration::from_millis(1100));
+        let mut request = json!({"pane": page, "pass": pass});
+        request.as_object_mut().unwrap().extend(args.as_object().cloned().unwrap());
+        let done = otto.raw(&request.to_string());
+        assert_eq!(done["ok"], true, "{args}: {done}");
+        done
+    };
+    fn found(node: &Value, name: &str) -> Option<u64> {
+        let own = node["ref"].as_u64().filter(|_| node["title"] == name);
+        own.or_else(|| node["children"].as_array()?.iter().find_map(|child| found(child, name)))
+    }
+    ask(json!({"cmd": "pane_record_start"}));
+    let tree = || ask(json!({"cmd": "app_read"}))["captured"]["tree"].clone();
+    let told = |tree: &Value| tree.to_string().matches("made-up no file").count();
+    let first = tree();
+    let button = found(&first, "Made-up file").unwrap();
+    let recorded = picks(&|| drop(ask(json!({"cmd": "web_click", "ref": button}))));
+    assert!(told(&tree()) > told(&first), "the page is told no file");
+    ask(json!({"cmd": "pane_record_stop"}));
+    // Back on show, in a pane narrower than Chromium's least.
+    (0..2).for_each(|_| {
+        otto.call(json!({"cmd": "focus", "pane": page}));
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+    });
+    let thin = otto.wait_for("a narrow pane", |o| Some(o.bounds(&[page])[0]).filter(|b| b[2] < 390.));
+    std::thread::sleep(Duration::from_secs(1));
+    let narrow = picks(&|| drop(otto.user_click(at(thin, 0.5, 0.7))));
+    assert_eq!([shown, narrow, hidden, recorded], [1, 1, 0, 0], "pickers: [shown, narrow, hidden, recorded]");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In the web bundle, with `web_devtools`: a task's agent's `web_open` splits its page into its own
 /// workspace on show, the user's focus where it was, and `app_read` reads it. A profile kept from agents, the local network and a file are refused.
 #[test]
