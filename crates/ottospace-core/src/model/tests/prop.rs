@@ -15949,3 +15949,19 @@ fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
         );
     }
 }
+
+/// Seed 283: a snooze's Undo was still offered once its call's last member exited, which reports on the task.
+#[test]
+fn a_calls_end_takes_back_the_offer_to_undo() {
+    let mut run = Run::default();
+    let (_, setup) = CALLS.iter().find(|(name, _)| *name == "apart").unwrap();
+    for make in setup.iter() {
+        let action = make(&run.m);
+        run.step(action.sent_by(Origin::User)).unwrap();
+    }
+    run.step(Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System)).unwrap();
+    run.step(Action::RowSnooze { id: 1, until: 1 }.sent_by(Origin::User)).unwrap();
+    assert!(run.m.undo_offer.is_some());
+    run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
+    assert_eq!(run.m.undo_offer, None);
+}
