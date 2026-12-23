@@ -244,7 +244,7 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             // A tag's row says what it is; a picker's needs not (its picker says it).
             .when(self.model.picker_menu().is_none(), |d| {
-                d.child(div().w(px(46.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
+                d.child(div().w(px(54.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
             })
             .child(
                 div().flex().flex_none().max_w(px(180.)).overflow_hidden().text_color(rgb(theme::MUTED)).children(name),

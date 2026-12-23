@@ -704,7 +704,7 @@ read out of the line; the rest is the title.
 | `#project` | The project the task serves | Projects other tasks name |
 | `>repo` | The repository the task works in | The Repos list (repositories and worktrees) |
 | `@agent` | Who works it: a runner (`@claude`, `@codex`: its default model), a runner and a model (`@claude-opus-5-5`, `@codex-gpt-6-astra`), or a saved agent | `claude`, its models, `codex`, its models, then each `~/.ottospace/agents/<name>.md` if that folder exists |
-| `%worker` | The paired worker it runs on (`workers` flag), if that worker has the runner and the `>repo`; else it stays on this Mac. Only your own line in the box picks one; `task_new`'s `machine` only suggests one, a chip in the task's drawer your click picks. Ask's dispatcher may name one you asked for, always as a proposal: it runs there once you send it | |
+| `%machine` | The paired worker it runs on (`workers` flag); no tag, this Mac. With no `>repo` it takes the repository the box would use here if that worker shares it, else the only folder it shares. A line it cannot take (no such folder there, no such runner, words a client wrote) is kept and says why: it never runs here instead. Only you pick one, by the tag or its picker; `task_new`'s `machine` only suggests one, a chip in the task's drawer your click picks. Ask's dispatcher may name one you asked for, always as a proposal: it runs there once you send it | Each paired worker, its state and how many folders it shares; `>` then offers its folders |
 | `/path` | A path the task is about: a word that starts with `/`, `~/` (or is `~`), `./` or `../`. It stays in the title. A folder taken from the dropdown is where the agent runs | The directories, then the files, of the folder typed |
 | `$skill` | A skill to load for the task | The skills the line's runner loads (its `@agent`, else the default's), from the Skills section's folders: Claude Code's `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`), its plugins' skills and the `>repo`'s `.claude/skills`; Codex's `~/.codex/skills` (or `$CODEX_HOME/skills`), `~/.agents/skills` and the `>repo`'s `.codex/skills` and `.agents/skills`. A skill its runner does not load stays in the title. A saved agent: its file's runner's; one that names none, any |
 | `^reference` | Something open that the task points at. A space in the name has a backslash before it: `^Tab\ 1` | What is open now: each tab (its title), each pane (a terminal by its directory's name, an app pane by the app's), each [mark](#marks), and the installed apps that are not running. Two of one name: the later one is `name-2` |
@@ -763,7 +763,7 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **An effort.** `@claude-opus-5-6@high`, `@codex-gpt-6-astra@high`, `@claude@high`: the agent
   starts at that effort level (Claude Code's `--effort`, Codex's `-c model_reasoning_effort`), and a
   resume keeps it. A typed level is one of `low`, `medium`, `high`, `xhigh`, `max`; another word
-  stays in the name. A worker's task (`%`) takes none: its CLI's own. Its picker sits beside the agent's while its model takes levels, offering only
+  stays in the name. Its picker sits beside the agent's while its model takes levels, offering only
   those its CLI lists for it (else Claude's `low` to `max`, Codex's `low` to `high`). Else a saved
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at

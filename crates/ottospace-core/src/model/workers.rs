@@ -733,10 +733,12 @@ impl Model {
     pub(super) fn machine_rows(&self) -> impl Iterator<Item = (&str, String)> {
         self.workers.iter().filter(|_| self.machines_offered()).map(|w| {
             let folders = match w.aliases.len() {
-                1 => "1 folder".to_string(),
-                n => format!("{n} folders"),
+                // Not heard from since the app started: not known.
+                0 if w.link != Link::Up => String::new(),
+                1 => " · 1 folder".to_string(),
+                n => format!(" · {n} folders"),
             };
-            (w.name.as_str(), format!("{} · {folders}", w.state(self.now).word()))
+            (w.name.as_str(), format!("{}{folders}", w.state(self.now).word()))
         })
     }
 
@@ -764,8 +766,16 @@ impl Model {
     /// Why the box's line cannot run on the machine it names, and what to do: said at ↵, as it never runs
     /// here instead. `None`: it can, or it names none.
     pub(super) fn box_refused(&self) -> Option<String> {
+        // A routine's or an agent's line is written to a file here: it runs nowhere yet.
+        if self.compose_routine || self.compose_agent.is_some() {
+            return None;
+        }
         let draft = self.compose_draft()?;
         let worker = self.box_machine(&draft)?;
+        // A client's words, or its ↵: only the user's own line goes to another machine.
+        if !self.by_user || self.compose_theirs {
+            return Some(format!("only a line you wrote runs on {}: write it again, or pick this Mac", worker.name));
+        }
         let choice = self.machine_for(&draft);
         if choice.machine.is_some() {
             return None;
@@ -773,6 +783,9 @@ impl Model {
         let name = &worker.name;
         if self.leaving(worker.id) {
             return Some(format!("{name} is being deleted: pick another machine"));
+        }
+        if worker.link != Link::Up && worker.runners.is_empty() {
+            return Some(format!("{name} has not connected yet: try again once it is online"));
         }
         let shares = |repo: &String| worker.shares(self.repo_of(repo).unwrap_or(repo));
         if draft.repo.as_ref().is_some_and(shares) {
@@ -1802,6 +1815,104 @@ mod tests {
         );
         assert_eq!(m.draft("build it %atlas").title, "build it %atlas");
         assert_eq!(m.machine_for(&m.draft("build the .exe >app")).machine, None);
+    }
+
+    fn repo(name: &str) -> crate::repos::Repo {
+        crate::repos::Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: Vec::new() }
+    }
+
+    /// The owner's case: `%atlas` alone, with no folder it shares to run in, started on this Mac and said nothing.
+    #[test]
+    fn a_line_for_a_machine_that_cannot_take_it_is_kept_and_says_why() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["spike".into(), "hello".into()];
+        m.repos = vec![repo("app"), repo("hello")];
+        m.known.names.agents = vec!["claude".into(), "codex".into()];
+        let submit = |m: &mut Model, text: &str| {
+            m.update(Action::OpenCompose { text: text.into() });
+            m.update(Action::ComposeSubmit { open: true });
+            let line = m.compose_line().map(|l| l.to_string());
+            let said = (m.tasks.list.len(), m.compose_note().map(String::from), line);
+            if said.2.is_some() {
+                m.update(Action::CloseCompose);
+            }
+            said
+        };
+        let kept = |why: &str, line: &str| (0, Some(why.to_string()), Some(line.to_string()));
+        let line = "what is here %atlas";
+        assert_eq!(submit(&mut m, line), kept("atlas: pick its folder: >spike, >hello", line));
+        let line = "what is here %atlas >app";
+        assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
+        let line = "what is here %atlas >hello @codex";
+        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        m.workers[0].aliases.clear();
+        let line = "what is here %atlas";
+        assert_eq!(submit(&mut m, line), kept("atlas shares no folder yet: clone or share one in Machines", line));
+        // Not heard from since the app started: what it has is not known.
+        let up = m.workers[0].clone();
+        (m.workers[0].link, m.workers[0].runners) = (Link::New { since: 0 }, Vec::new());
+        assert_eq!(submit(&mut m, line), kept("atlas has not connected yet: try again once it is online", line));
+        m.workers[0] = up;
+        // The only folder it shares needs no naming.
+        m.workers[0].aliases = vec!["hello".into()];
+        assert_eq!(submit(&mut m, "what is here %atlas"), (1, None, None));
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("hello")));
+    }
+
+    #[test]
+    fn the_box_offers_each_machine_and_the_folders_it_shares() {
+        let mut m = Model::default();
+        m.repos = vec![repo("app"), repo("hello")];
+        m.update(Action::OpenCompose { text: "tidy %at".into() });
+        assert!(!m.compose_pickers().contains(&'%') && m.dropdown().is_none(), "none paired: a % is text");
+        m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
+        m.workers[0].aliases = vec!["hello".into(), "spike".into()];
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+        let names = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|r| r.name).collect::<Vec<_>>();
+        assert_eq!(names(&m, '%'), ["this Mac", "atlas"]);
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        let choices = m.compose_choices().expect("open");
+        assert_eq!((choices.machine.as_deref(), choices.place), (Some("atlas"), None), "app is not on it");
+        assert_eq!(names(&m, '>'), ["hello", "spike"]);
+        assert_eq!(m.compose_where(), None, "no worktree of this Mac's");
+        m.update(Action::ComposePick { mark: '>', name: Some("spike".into()) });
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("spike")));
+        // Typed, its name is completed; this Mac picked takes the tag out.
+        m.update(Action::OpenCompose { text: "tidy %at".into() });
+        assert_eq!(m.dropdown().map(|menu| menu.mark), Some('%'));
+        m.update(Action::OpenCompose { text: "tidy %atlas".into() });
+        m.update(Action::ComposePick { mark: '%', name: None });
+        assert_eq!(m.compose_line().map(|l| l.trim().to_string()).as_deref(), Some("tidy"));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+    }
+
+    /// A client neither picks the machine nor sends a line there, and what names one never runs here instead.
+    #[test]
+    fn only_the_user_sends_a_line_to_a_machine() {
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.update(Action::OpenCompose { text: "tidy >app".into() });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
+        let said = "only a line you wrote runs on atlas: write it again, or pick this Mac";
+        assert!(m.tasks.list.is_empty() && m.compose.is_some(), "its ↵");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.machine), Some(WorkerId(9)), "the user's");
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.update(Action::OpenCompose { text: "tidy %atlas >app".into() }.sent_by(Origin::Socket));
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some(said)), "its words");
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
     }
 
     /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,

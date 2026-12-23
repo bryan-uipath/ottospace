@@ -10232,10 +10232,7 @@ impl Model {
                     Enter::Add => {}
                 }
                 // The machine named cannot take it: said, the line kept. Never run here instead.
-                if self.by_user
-                    && !self.compose_theirs
-                    && let Some(why) = self.box_refused()
-                {
+                if let Some(why) = self.box_refused() {
                     self.compose_note = Some(why);
                     return;
                 }
@@ -13395,6 +13392,10 @@ impl Model {
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+            return;
+        }
+        // Only the user sends work to another machine.
+        if mark == '%' && !self.by_user {
             return;
         }
         // Only a name its picker lists.
