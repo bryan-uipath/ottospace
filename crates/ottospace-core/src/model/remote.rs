@@ -361,7 +361,7 @@ impl Model {
             id: task.id,
             title: task.title.clone(),
             group,
-            state: task.state,
+            state: task.shown(),
             priority: task.priority,
             project: task.project.clone(),
             repo: task.repo.clone(),
@@ -582,7 +582,8 @@ impl Model {
     ) -> Result<(), Refused> {
         self.tasks.there(task).ok_or(Refused::NotFound)?;
         let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
-        let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
+        let stops = self.is_ending(&chat.subject);
+        let waits = chat.transcript.live && !stops && chat.run == run && chat.front_is(ticket) && !chat.deny;
         let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;
         if form.panes.is_empty() && form.fits(answers) { Ok(()) } else { Err(Refused::Invalid) }
     }

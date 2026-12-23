@@ -164,7 +164,7 @@ impl Model {
     }
 
     /// A task's own agent works: its turn runs (the drawer's dial), or the session it follows is active.
-    pub(super) fn task_turns(&self, task: &Task) -> bool {
+    fn task_turns(&self, task: &Task) -> bool {
         let turn = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.pulse() == Pulse::Running);
         let link = task.session.as_ref();
         turn || link.is_some_and(|l| self.at_work.iter().any(|s| (&s.runner, &s.id) == (&l.runner, &l.id)))

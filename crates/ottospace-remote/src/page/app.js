@@ -637,11 +637,13 @@ function groupView(id, e) {
 
 function chat(id) {
   const c = S.conv[id];
-  const card = S.cards.find((k) => k.host === id);
+  // Its own agent's card, and its members'.
+  const cards = S.cards.filter((k) => k.host === id);
+  const card = cards.find((k) => k.task === id);
   if (!c) return [briefView(id), h('p', { class: 'empty' }, 'Loading…')];
-  if (!c.native) return [briefView(id), h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.')];
+  if (!c.native) return [briefView(id), h('p', { class: 'empty' }, 'This task runs in a terminal: see Terminal.'), cards.map((k) => cardView(k, true))];
   const body = [];
-  if (!c.entries.length && !c.queued.length && !card) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
+  if (!c.entries.length && !c.queued.length && !cards.length) body.push(h('p', { class: 'empty' }, 'No messages yet.'));
   let shown = false; // what it does now is already a row
   for (const e of c.entries) {
     // Its tags (`>app`) as the Mac's pills, beside the label.
@@ -659,9 +661,9 @@ function chat(id) {
         h('span', { class: 'what' }, running && e.tool === 'AskUserQuestion' ? 'Waiting for your answer' : callWords(e))));
     }
   }
-  // The card it waits on, where it was asked; else what it does now.
-  if (card) body.push(cardView(card, true));
-  else if (c.doing && !shown) body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, doingWords(c.doing))));
+  // The cards it waits on, where they were asked; what its own agent does now, unless that asks.
+  body.push(cards.map((k) => cardView(k, true)));
+  if (!card && c.doing && !shown) body.push(h('div', { class: 'tool now' }, h('i', { class: 'spin' }), h('span', { class: 'what' }, doingWords(c.doing))));
   c.queued.forEach((q, i) => body.push(h('div', { class: 'you queued' },
     h('span', { class: 'lbl' }, c.held ? 'Queued · waiting for you' : 'Queued',
       !i && S.grants.answer ? h('button', { onclick: () => act(`tasks/${id}/queue/send`, {}, 'Sent') }, 'Send now') : null), q.text)));

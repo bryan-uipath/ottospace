@@ -1082,6 +1082,7 @@ impl Gen<'_> {
             drafts: Vec::new(),
             to_answer: Default::default(),
             asks: false,
+            call: None,
             images: Vec::new(),
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
@@ -4273,10 +4274,9 @@ fn check_members(m: &Model) -> Result<(), String> {
     );
     ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
     // A task shows what its call says; the user's Done, hold or dismissal stays.
-    for id in m.call_hosts() {
-        let host = m.tasks.live(id).ok_or("a call's task is not live")?;
-        let said = m.call_state(host);
-        ensure!(said.is_none_or(|state| state == host.state), "task {id} is {:?}, its call says {said:?}", host.state);
+    for task in &m.tasks.list {
+        let said = m.call_state(task).filter(|_| task.undone() && task.state != State::Parked);
+        ensure!(task.shown() == said.unwrap_or(task.state), "task {} shows {:?}, not {said:?}", task.id, task.shown());
     }
     // A member's question that waits is in the queue once, and its task is one that asks.
     let queue = m.cards_waiting();

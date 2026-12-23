@@ -55,7 +55,7 @@ Agent ── Task?           (a live session: a task's, or none's)
 | `agent` | string or null | Its `@agent` tag, as typed |
 | `runner` | string or null | `claude`, `codex`: who runs or would run it |
 | `doing` | string or null | What its agent does now: the call it waits on, `Working`, or null while no turn runs |
-| `card` | number or null | The ticket of the card it waits on |
+| `card` | number or null | The ticket of the card its own agent waits on (a member's: `cards`, by `host`) |
 | `needs` | bool | A needs line shows: its words are in its Brief |
 
 Writes:

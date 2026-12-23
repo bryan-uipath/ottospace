@@ -7137,9 +7137,6 @@ pub struct Model {
     /// When each waiting card was first seen waiting, for the queue's age.
     #[serde(skip)]
     pub(crate) waiting: Vec<needs::Waiting>,
-    /// The tasks whose state their members gave (`settle_calls`): their own agent's again after.
-    #[serde(skip)]
-    called: Vec<TaskId>,
 }
 
 impl Default for Model {
@@ -7426,7 +7423,6 @@ impl Default for Model {
             canvases: std::collections::HashMap::new(),
             placed: std::collections::HashMap::new(),
             waiting: Vec::new(),
-            called: Vec::new(),
         };
         // Home's own tab, on show.
         let home = Tab {
@@ -8184,11 +8180,9 @@ impl Model {
             // A done task's Clear (its word, or `x` on it) is the user's.
             Action::RowDismiss { id } if self.done_row(*id) => Some(tasks::CLEAR_USERS),
             Action::ListDismiss if self.selected_task().is_some_and(|id| self.done_row(id)) => Some(tasks::CLEAR_USERS),
-            // Dismissing a task whose agent runs would stop the agent: the user is asked.
-            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.agent_runs(&Subject::Task(*id)) => {
-                Some(agents::USERS_ALONE)
-            }
-            Action::ListDismiss if self.selected_task().is_some_and(|id| self.agent_runs(&Subject::Task(id))) => {
+            // Dismissing a task whose agent, or a member's, runs would stop the agent: the user is asked.
+            Action::TaskDismiss { id } | Action::RowDismiss { id } if self.call_runs(*id) => Some(agents::USERS_ALONE),
+            Action::ListDismiss if self.selected_task().is_some_and(|id| self.call_runs(id)) => {
                 Some(agents::USERS_ALONE)
             }
             // Which space a tab is of is the user's to say.
@@ -8688,7 +8682,6 @@ impl Model {
         let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
-        self.settle_calls();
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
@@ -8703,9 +8696,8 @@ impl Model {
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
-        // Again: a task no longer put away follows its call.
-        self.settle_calls();
         self.settle_asks();
+        self.settle_calls();
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
         self.settle_selected();
@@ -9482,7 +9474,6 @@ impl Model {
                 self.making.clear();
                 self.city_due.clear();
                 self.settle_links();
-                self.restore_calls();
                 // A tab of a task that is not among them is a tab of no task: `update` unlinks it.
             }
             // Only the user links a tab to a task: a client's task gets none.
@@ -13703,9 +13694,9 @@ impl Model {
     /// A routine run whose turn just ended (running before this step, needing the user now): its
     /// verdict file is read (`RoutineVerdict`). Ended only where that is known: its native agent
     /// idle with no card waiting, or no agent of it running. A terminal agent's quiet may be a
-    /// permission prompt: its verdict is read when it exits.
+    /// permission prompt: its verdict is read when it exits. A run's call at work: once that is over.
     fn settle_verdicts(&self, before: &[(TaskId, State)], effects: &mut Vec<Effect>) {
-        let ran = |id: TaskId| before.contains(&(id, State::Running));
+        let ran = |t: &Task| t.call.is_some() || before.contains(&(t.id, State::Running));
         let ended = |id: TaskId| {
             let run = Subject::Task(id);
             let idle = |chat: &chat::Chat| {
@@ -13714,9 +13705,11 @@ impl Model {
             };
             !self.agent_runs(&run) || self.chat(&run).is_some_and(idle)
         };
-        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t.id));
-        let reads: Vec<Effect> =
-            runs.filter(|t| ended(t.id)).map(|t| Effect::RoutineVerdictRead { task: t.id }).collect();
+        let runs = self.tasks.list.iter().filter(|t| t.routine.is_some() && t.state == State::NeedsYou && ran(t));
+        let reads: Vec<Effect> = runs
+            .filter(|t| ended(t.id) && self.call_state(t).is_none())
+            .map(|t| Effect::RoutineVerdictRead { task: t.id })
+            .collect();
         effects.extend(reads);
     }
 
@@ -16226,7 +16219,7 @@ impl Model {
     fn repo_busy(&self, repo: &Repo) -> bool {
         let paths: Vec<&str> =
             std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|w| w.path.as_str())).collect();
-        let busy = |task: &&Task| !task.dismissed && matches!(task.state, State::Running | State::NeedsYou);
+        let busy = |task: &&Task| !task.dismissed && matches!(task.shown(), State::Running | State::NeedsYou);
         self.tasks.list.iter().filter(busy).any(|task| self.task_checkout(task).is_some_and(|dir| paths.contains(&dir)))
     }
 

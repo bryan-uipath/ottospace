@@ -189,7 +189,7 @@ mod tests {
     }
 
     fn state(m: &Model, id: TaskId) -> Option<State> {
-        m.tasks.get(id).map(|task| task.state)
+        m.tasks.get(id).map(Task::shown)
     }
 
     #[test]
@@ -227,6 +227,83 @@ mod tests {
         let effects = m.update(Action::QuitConfirm);
         assert_eq!(effects, [Effect::StopAgent { task: Subject::Task(member) }]);
         assert!(m.tasks.live(host).is_none() && m.tasks.there(member).is_none());
+    }
+
+    /// Only a member runs: a client's dismissal would ask the user over their window.
+    #[test]
+    fn a_client_dismisses_no_task_whose_member_runs() {
+        let (mut m, host, _) = call();
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.list = m.list_rows().iter().position(|row| *row == crate::model::ListRow::Task(host));
+        assert_eq!(m.selected_task(), Some(host));
+        for action in [Action::TaskDismiss { id: host }, Action::RowDismiss { id: host }, Action::ListDismiss] {
+            let refusal = |origin| m.refusal(&action, origin);
+            assert_eq!(refusal(Origin::Socket), Some(crate::agents::USERS_ALONE), "{action:?}");
+            assert_eq!(refusal(Origin::User), None, "{action:?}");
+        }
+        m.update(Action::TaskDismiss { id: host }.sent_by(Origin::Socket));
+        assert!(m.confirm.is_none());
+    }
+
+    /// What its members do never moves its own state, so the user's moves stand and their undo is whole.
+    #[test]
+    fn a_hold_a_dismissal_and_a_timed_snooze_stand_through_a_call() {
+        let over = || vec![Event::TurnFinished { outcome: Outcome::Completed }];
+        let (mut m, host, member) = call();
+        events(&mut m, member, vec![Event::TurnStarted]);
+        m.update(Action::TaskHold { id: host });
+        assert_eq!(state(&m, host), Some(State::Parked));
+        events(&mut m, member, over());
+        m.update(Action::TaskUndo);
+        assert_eq!(state(&m, host), Some(State::NeedsYou), "no member works any more");
+        // A member's question: still snoozed, and the snooze's undo is there.
+        events(&mut m, member, vec![Event::TurnStarted]);
+        m.now = 1;
+        m.update(Action::TaskSnooze { id: host, until: 9_000 });
+        asks(&mut m, member, 1, 2);
+        assert_eq!((m.tasks.get(host).and_then(Task::group), m.next_task()), (None, None));
+        m.update(Action::TaskUndo);
+        assert_eq!(m.next_task(), Some(host));
+        // Dismissed, its agent's end brings it back not.
+        m.update(Action::TaskDismiss { id: host });
+        m.update(Action::QuitConfirm);
+        for id in [host, member] {
+            m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        }
+        assert!(m.tasks.live(host).is_none());
+    }
+
+    /// Snooze is offered by what wakes it, and ⌘↵ stops no member at work.
+    #[test]
+    fn a_tasks_snooze_and_done_key_know_its_members() {
+        let (mut m, host, member) = call();
+        m.update(Action::TaskTalk { id: host });
+        let snooze = |m: &Model| m.finish(&Subject::Task(host)).map(|buttons| buttons.snooze);
+        assert!(m.done_key().is_some());
+        events(&mut m, member, vec![Event::TurnStarted]);
+        assert_eq!((snooze(&m), m.done_key()), (Some(true), None));
+        asks(&mut m, member, 1, 2);
+        assert_eq!(snooze(&m), Some(false));
+        // Done, a phone's late answer to the member finds no question.
+        let run = m.remote_cards()[0].run;
+        m.update(Action::TaskDone { id: host });
+        assert!(m.remote_answer_check(member, 1, run, &[vec![0]]).is_err());
+    }
+
+    /// A routine's run waits for its call: no verdict is read while a member asks or works.
+    #[test]
+    fn a_runs_verdict_is_read_once_its_call_is_over() {
+        let (mut m, host, member) = call();
+        m.tasks.list[0].routine = Some("nightly".into());
+        let reads = |effects: Vec<Effect>| effects.iter().any(|e| matches!(e, Effect::RoutineVerdictRead { .. }));
+        let over = || vec![Event::TurnFinished { outcome: Outcome::Completed }];
+        events(&mut m, member, vec![Event::TurnStarted]);
+        events(&mut m, host, vec![Event::TurnStarted]);
+        assert!(!reads(events(&mut m, host, over())));
+        asks(&mut m, member, 1, 2);
+        assert!(!reads(events(&mut m, member, vec![Event::PermissionClosed { ticket: 1 }])));
+        assert!(reads(events(&mut m, member, over())));
     }
 
     /// "Until it needs me" wakes for a member's question too.
