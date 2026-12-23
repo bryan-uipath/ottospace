@@ -2334,8 +2334,14 @@ const MAKERS: &[Make] = &[
         let places = g.m.empty_places();
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
-        let step = match g.rng.below(11) {
+        let step = match g.rng.below(13) {
             9 => CameraStep::Tour,
+            10 => CameraStep::Ask {
+                caller: g.rng.pick(&[Caller::Anyone, Caller::Unknown, Caller::Task(1)]),
+                path: g.name(&["src", ""]),
+                trail: String::new(),
+            },
+            11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
             1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
             2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
@@ -10038,6 +10044,7 @@ fn code(sent: &Envelope) -> String {
         ("dots", "Rect"),
         ("show", "Show"),
         ("step", "DayStep"),
+        ("caller", "crate::tasks::Caller"),
         ("pair", "crate::workers::PairStep"),
         ("failure", "Failure"),
         ("failed", "crate::cookie_import::Failure"),
