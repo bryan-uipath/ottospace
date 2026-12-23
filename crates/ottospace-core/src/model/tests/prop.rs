@@ -29,6 +29,7 @@ use crate::model::displays::Display;
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
+use crate::model::threads::{Audience, ThreadAct};
 use crate::model::web::{PageStop, RendererEnd, WEBRTC_EXIT, WebStep};
 use crate::progress;
 use crate::projects::Project;
@@ -2604,7 +2605,6 @@ const MAKERS: &[Make] = &[
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
     |g| {
-        use crate::model::threads::{Audience, ThreadAct};
         let act = g.rng.pick(&[
             ThreadAct::Focus,
             ThreadAct::Reply,
@@ -2955,6 +2955,7 @@ const MAKERS: &[Make] = &[
         Action::TaskAwait { id: g.task(), until }
     },
     |_| Action::DoneUndo,
+    |g| Action::DoneBack { pane: g.pane() },
     |_| Action::DoneNewTask,
     |g| {
         // What the shell says runs in the task's workspace, half the time a pane's program.
@@ -3723,6 +3724,7 @@ fn selects_tab(action: &Action) -> bool {
             // Done on its own workspace's last task hides it; Undo shows it again.
             | Action::TaskDone { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
@@ -6998,8 +7000,10 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -7089,8 +7093,10 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -7590,6 +7596,9 @@ impl Run {
         let typing = mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // And who sees the comment being typed, and its height.
+        let thread_own = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
+        let mark_own = mark_own || (typing && thread_own);
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -10523,6 +10532,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A comment's To while a workspace's name is typed keeps what is typed, as the model means it to
+/// (seed 1256, with `DoneBack`'s maker).
+#[test]
+fn a_comments_to_keeps_the_name_being_typed() {
+    replay(&[
+        Action::WorkbookNew { uid: "made-up".into() }.into(),
+        Action::WorkbookEdit { workbook: 1 }.into(),
+        Action::Thread { pane: 7, thread: 4, act: ThreadAct::To(Audience::Me) }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).

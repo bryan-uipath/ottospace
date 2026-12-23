@@ -209,6 +209,15 @@ impl Model {
         Some(Notice { kind: notice::Kind::Undo, text })
     }
 
+    /// The task of conversation pane `pane`, marked Done by the user and not opened since: with its
+    /// conversation not shown, the pane says so and offers Undo.
+    pub fn done_pane(&self, pane: super::PaneId) -> Option<TaskId> {
+        match self.pane(pane).map(|p| &p.kind) {
+            Some(super::Kind::Conversation { subject }) => subject.task().filter(|id| self.seal_plays(*id)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::TaskDone { id } => {
@@ -290,6 +299,24 @@ impl Model {
                     }
                     self.drawer_open = true;
                 }
+            }
+            Action::DoneBack { pane } => {
+                let Some(id) = self.done_pane(pane) else { return };
+                // Another task's offer stays on the toast.
+                let other = self.finish.offer.take_if(|offer| offer.task != id);
+                // Its own offer over: what it was before is not kept, so it needs the user.
+                self.finish.offer.get_or_insert_with(|| DoneOffer {
+                    task: id,
+                    title: String::new(),
+                    before: State::NeedsYou,
+                    until: 0,
+                    kept: None,
+                    hid: None,
+                    book: None,
+                });
+                self.finish_act(Action::DoneUndo, effects);
+                self.finish.offer = other;
+                self.act(Action::Focus { pane }, effects);
             }
             Action::WorktreeRemoved { task: Some(task), path, kept, changes } => {
                 self.worktree_removed(task, &path, kept, changes, effects)
@@ -1169,6 +1196,7 @@ mod tests {
                 Action::TaskDone { id: 1 },
                 Action::TaskAwait { id: 1, until: None },
                 Action::DoneUndo,
+                Action::DoneBack { pane: 1 },
                 Action::TalkInterrupt,
             ] {
                 assert!(m.refusal(&action, origin).is_some(), "{action:?} from {origin:?}");
@@ -1211,6 +1239,38 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
+    }
+
+    /// Undo in its pane works long after the toast's went, and leaves another task's on the toast.
+    #[test]
+    fn undo_in_a_done_tasks_pane_brings_it_back_however_late() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        assert_eq!(m.done_pane(pane), None, "not done");
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.done_pane(pane), Some(1));
+        m.update(Action::Tick { now: 10_000 + DONE_MS }.sent_by(Origin::System));
+        assert_eq!((m.done_notice(), m.done_pane(pane)), (None, Some(1)));
+        m.update(Action::TaskDone { id: 2 });
+        let other = m.done_notice();
+        assert!(other.is_some());
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 2), m.done_notice()), (Some(State::Done), other));
+        assert_eq!((state(&m, 1), m.put_away(1), m.done_pane(pane)), (Some(State::NeedsYou), false, None));
+        let shown = m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE);
+        assert_eq!((shown, m.focused), (true, Some(pane)));
+        // In time: its state before, as the toast's.
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 1), m.done_notice()), (Some(State::NeedsYou), None));
+        assert_eq!(m.focused, Some(pane));
     }
 
     /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its

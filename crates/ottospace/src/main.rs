@@ -10307,7 +10307,7 @@ impl Workspace {
                 true => self.render_talk(None, cx),
                 false => self.chat_page_kept_body(id, subject, cx),
             };
-            drawn.unwrap_or_else(|| {
+            drawn.or_else(|| self.done_body(id, cx)).unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
         } else if let Kind::Inspector { .. } = &pane.kind {

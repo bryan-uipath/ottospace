@@ -2975,6 +2975,11 @@ pub enum Action {
     },
     /// Undo on the toast's "Done · <task>": the task as it was. Only the user's.
     DoneUndo,
+    /// Undo in a done task's own pane, however long after: as `DoneUndo`, its conversation shown there.
+    /// Only the user's.
+    DoneBack {
+        pane: PaneId,
+    },
     /// New task here on the toast's "Done · <task>": the new-task box, in the task's
     /// workspace. Only the user's. Never acted on: `done_new_task` turns the user's into `OpenCompose`.
     DoneNewTask,
@@ -4382,6 +4387,7 @@ impl Action {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
@@ -5167,6 +5173,7 @@ impl Action {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::DoneNewTask
             | Action::WorktreeRemoved { .. }
             | Action::LocalDay { .. }
@@ -8148,9 +8155,11 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             // Done, Snooze and Done's Undo are the user's.
-            Action::TaskDone { .. } | Action::TaskDoneAsked { .. } | Action::TaskAwait { .. } | Action::DoneUndo => {
-                Some(finish::USERS_ALONE)
-            }
+            Action::TaskDone { .. }
+            | Action::TaskDoneAsked { .. }
+            | Action::TaskAwait { .. }
+            | Action::DoneUndo
+            | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
             Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
@@ -11392,6 +11401,7 @@ impl Model {
             | Action::TaskDoneAsked { .. }
             | Action::TaskAwait { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             // History's look resumes nothing.
             Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {}
@@ -17360,6 +17370,7 @@ mod tests {
         Action::TaskDoneAsked { .. },
         Action::TaskAwait { .. },
         Action::DoneUndo,
+        Action::DoneBack { .. },
         Action::DoneNewTask,
         Action::WorktreeRemoved { .. },
         Action::WorktreeDelete { .. },
@@ -18045,6 +18056,7 @@ mod tests {
             Action::TaskDone { id: 1 },
             Action::TaskAwait { id: 1, until: None },
             Action::DoneUndo,
+            Action::DoneBack { pane: 1 },
             Action::DoneNewTask,
             Action::WorktreeRemoved { task: Some(1), path: String::new(), kept: None, changes: 0 },
             Action::WorktreeDelete { path: String::new() },
@@ -19205,7 +19217,8 @@ mod tests {
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
-                    | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    | Action::DoneUndo
+                    | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
@@ -29768,7 +29781,8 @@ mod tests {
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
-                    | Action::DoneUndo => Some(finish::USERS_ALONE),
+                    | Action::DoneUndo
+                    | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
                     Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
