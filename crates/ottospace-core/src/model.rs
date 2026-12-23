@@ -6445,6 +6445,7 @@ pub mod side_rail;
 mod space_history;
 pub mod spaces;
 pub mod stacks;
+pub mod start_picks;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -8138,12 +8139,18 @@ impl Model {
                 Some(crate::slot::USERS_ALONE)
             }
             // The model menu changes what the agent runs on, as `TalkModel`: the user's alone.
-            Action::RowMenu { row: crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_), .. } => {
-                Some(chat::USERS_ALONE)
-            }
+            // So is what a task's start uses (`MenuOf::Start`).
+            Action::RowMenu {
+                row:
+                    crate::row_menu::MenuOf::Model(_)
+                    | crate::row_menu::MenuOf::Effort(_)
+                    | crate::row_menu::MenuOf::Start(..),
+                ..
+            } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
-                    matches!(menu.row, crate::row_menu::MenuOf::Model(_) | crate::row_menu::MenuOf::Effort(_))
+                    use crate::row_menu::MenuOf;
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Start(..))
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -10327,7 +10334,8 @@ impl Model {
                     self.capture_keep(id, effects);
                     match (at, worktree) {
                         (Some(at), new) => {
-                            if shares && new.is_none() {
+                            // Also with a new worktree: "this checkout" picked later is this one.
+                            if shares {
                                 self.share_place(id);
                             }
                             let fresh = new.map(worktrees::NewWorktree::fresh);
@@ -12838,6 +12846,11 @@ impl Model {
         // A bug report saved for later: its worktree first, its agent then (`bug_saved_start`).
         let start = match &subject {
             Subject::Task(id) if start && self.by_user => !self.bug_saved_start(*id, effects),
+            _ => start,
+        };
+        // A new worktree chosen for it: made first, its agent then.
+        let start = match &subject {
+            Subject::Task(id) if start && self.by_user => !self.chosen_worktree(*id, effects),
             _ => start,
         };
         // Asked to go on with it (Resume, Take over): never looked at in place, it gets its space.
@@ -22932,6 +22945,7 @@ mod tests {
         assert_eq!(m.update(failed.sent_by(Origin::System)), []);
         assert_eq!((m.talk_note(), m.talk_resumes()), (None, Some(false)));
         assert_eq!(m.agent_dir(&Subject::Task(3)).as_deref(), Some(&*second));
+        assert!(m.tasks.get(3).is_some_and(|task| task.fresh.is_some()), "its next Start makes the worktree");
         // A line a client wrote, filed by its ↵: no worktree, nothing started.
         m.update(Action::OpenCompose { text: "theirs".into() }.sent_by(Origin::Socket));
         m.update(Action::ComposeWorktree { new: Some(true) });

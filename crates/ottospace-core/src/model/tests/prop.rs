@@ -465,7 +465,8 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
-            9 => MenuOf::Effort(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
+            9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
@@ -1152,6 +1153,7 @@ impl Gen<'_> {
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
+            fresh: self.rng.one_in(8).then(|| crate::later::Fresh { repo: self.name(DIRS), seed: self.time() }),
             dispatched: self.rng.one_in(8),
             verdict: self.rng.one_in(4).then(|| crate::routines::Verdict {
                 level: {
@@ -5572,6 +5574,10 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Effort(subject) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && !m.talk_efforts(subject).is_empty()
             }
+            // A task not started, its conversation shown.
+            MenuOf::Start(id, _) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
+            }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
             // A pane's ⋯: on show, an app pane, a slot or a web pane.
@@ -6641,6 +6647,15 @@ impl Run {
         };
         let made_before = made(m);
         let talk_before = m.talk.clone();
+        // The conversations with a pane in the tab on show, also behind another in its stack; and what is drawn.
+        let paned = |m: &Model, subject: &Subject| m.talk_pane(subject).is_some();
+        let talks_paned: Vec<Subject> = (m.panes.iter())
+            .filter_map(|pane| match &pane.kind {
+                Kind::Conversation { subject } if paned(m, subject) => Some(subject.clone()),
+                _ => None,
+            })
+            .collect();
+        let laid_before = (m.layout.clone(), m.focused);
         // Ask's message to task `t`: the dispatcher's answer, or the user's ↵ on its proposal.
         let ask_proposal_before = m.ask_bar().and_then(|bar| bar.proposal.clone());
         let moved_proposals: Vec<(TaskId, Routed)> =
@@ -7495,8 +7510,12 @@ impl Run {
                     | Action::RemoteRoutines
             )
         {
+            // A put-away task keeps its pane: brought back, its conversation is the space's again, nothing drawn anew.
+            let back = talk_before.is_none()
+                && (m.layout.clone(), m.focused) == laid_before
+                && m.talk.as_ref().is_some_and(|talk| !talk.keys && (!talk.open || talks_paned.contains(&talk.task)));
             ensure!(
-                m.talk == talk_before && tab_now == tab_before && tabs_now == tabs_before,
+                (m.talk == talk_before || back) && tab_now == tab_before && tabs_now == tabs_before,
                 "{origin:?}'s {action:?} changed the view"
             );
         }
@@ -9039,7 +9058,16 @@ impl Run {
                     let saved = *fresh
                         && !bugs
                         && m.making.iter().any(|w| w.asked == *path && w.bug && task_ids.contains(&w.task));
-                    ensure!((user && (field || boxed || saved)) || undone, "{origin:?}'s {action:?} made a worktree");
+                    // Or a start of a task a new worktree was chosen for: the user's, a device's or its time's.
+                    let chosen = *fresh
+                        && origin != Origin::Socket
+                        && m.making.iter().any(|w| {
+                            w.asked == *path && !w.bug && m.tasks.get(w.task).is_some_and(|task| task.fresh.is_some())
+                        });
+                    ensure!(
+                        (user && (field || boxed || saved)) || chosen || undone,
+                        "{origin:?}'s {action:?} made a worktree"
+                    );
                     ensure!(crate::repos::check_branch(branch).is_ok(), "a worktree on {branch:?}");
                     ensure!(
                         bugs || saved || m.repos.iter().any(|r| r.path == *repo),
@@ -10773,6 +10801,29 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
+#[test]
+fn seed_123_a_remote_message_to_a_held_task_leaves_the_view_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "b".into(),
+            priority: 1,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::NewEmptyTab.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::RemoteMessage { task: 1, text: "rebase it".into() }.sent_by(Origin::Remote(
+            crate::model::remote::Grants { read: true, answer: true, start: true, control: false },
+        )),
+    ])
+    .unwrap();
+}
 
 /// Who sees a comment, said of a pane with none while a tab's name was typed, left the name being
 /// typed: it is the comment being typed whose wait goes on (seed 1157, with `ViewerRecovered`'s maker).

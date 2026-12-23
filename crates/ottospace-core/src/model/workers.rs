@@ -231,6 +231,10 @@ impl Model {
             // conversation has ended.
             Action::RunHere { task } if self.run_here(task) => {
                 self.tasks.set_machine(task, None);
+                // It never ran there: not started, so what its start uses is the user's to change again.
+                if let Some(task) = self.tasks.get_mut(task).filter(|t| t.session.is_none() && t.work.is_empty()) {
+                    task.started_at = None;
+                }
                 effects.push(Effect::WorkerJobDrop(task));
                 match self.agent_runs(&Subject::Task(task)) {
                     true => self.runs_here.push(task),
@@ -331,8 +335,12 @@ impl Model {
         }
     }
 
-    /// A task starts now: taken from its worker to this Mac, or its kept job taken up again.
+    /// A task starts now: taken from its worker to this Mac (its new worktree made first, if one
+    /// was chosen), or its kept job taken up again.
     pub(super) fn start_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        if self.chosen_worktree(task, effects) {
+            return;
+        }
         let subject = Subject::Task(task);
         let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
         if let Some(start) = self.agent_start(&subject) {
@@ -847,7 +855,7 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
     use crate::model::Origin;
@@ -856,7 +864,7 @@ mod tests {
     use crate::tasks::MAX_TAG;
     use crate::workers::{Os, RECONNECTING, State, Vitals};
 
-    fn atlas() -> Worker {
+    pub(in crate::model) fn atlas() -> Worker {
         Worker {
             id: WorkerId(9),
             name: "atlas".into(),
