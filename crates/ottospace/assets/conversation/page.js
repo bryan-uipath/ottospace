@@ -105,19 +105,6 @@
     d.prepend(w);
   }
 
-  // Code with its coloured runs (`marks`: UTF-16 from, to and the colour, in order).
-  function coloured(text, marks) {
-    const code = el("code");
-    let at = 0;
-    for (const [from, to, colour] of marks || []) {
-      if (from > at) code.appendChild(document.createTextNode(text.slice(at, from)));
-      code.appendChild(el("span", null, text.slice(from, to))).style.color = colour;
-      at = to;
-    }
-    code.appendChild(document.createTextNode(text.slice(at)));
-    return code;
-  }
-
   // `pics` counts a reply's pictures in the order the app lists them: a click names one by number;
   // `codes` its code blocks, alike.
   function blocks(parent, list, pics) {
@@ -128,7 +115,8 @@
         case "code": {
           const pre = el("pre");
           if (b.label) pre.appendChild(el("span", "label", b.label));
-          pre.appendChild(coloured(b.text, b.marks));
+          const code = pre.appendChild(el("code"));
+          for (const [text, colour] of b.runs) code.appendChild(el("span", null, text)).style.color = colour || "";
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
           const c = pics.codes++;
           const copy = ctl(copyBtn(pics.id, "code", "Copy the code (or select part of it and ⌘C)"), "chat-code-copy:" + key + ":" + pics.id + ":" + c);
@@ -250,8 +238,7 @@
     const words = desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.file ? null : c.words));
     // The file it names: a click opens it beside; elsewhere on the row, the row.
     if (c.file) {
-      const f = words.appendChild(ctl(el("span", "file", c.words), "chat-file:" + key + ":" + c.id));
-      f.dataset.callfile = c.id; f.title = "Open it beside";
+      words.appendChild(ctl(el("span", "file", c.words), "chat-file:" + key + ":" + c.id)).title = "Open it beside";
     }
     if (c.added || c.removed) {
       const w = desc.firstChild;
@@ -1935,7 +1922,7 @@
 
   // ---- The user's hand ----
 
-  // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
+  // The transcript's clicks: a group's head, a call's row or file, a link, a picture, a diff's path. The app
   // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
     trace("p_click", {});
@@ -1971,10 +1958,9 @@
       post({ t: "group", id: +g.dataset.group, n: clicks });
       return;
     }
-    const file = e.target.closest("[data-callfile]");
-    if (file && !getSelection().toString()) { post({ t: "call_file", id: +file.dataset.callfile }); return; }
     const r = e.target.closest(".call[data-row]");
     if (r && !getSelection().toString()) {
+      if (e.target.closest(".file")) { post({ t: "call_file", id: +r.dataset.row }); return; }
       const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;
       anchor = { id: (top.dataset.group || top.dataset.row || r.dataset.row) };
       post({ t: "row", id: +r.dataset.row });
@@ -2045,7 +2031,7 @@
   // A right press at a place on the page: a link there has a menu, the app's.
   window.chatMenu = (x, y) => {
     const at = document.elementFromPoint(x, y), link = at && at.closest("a[data-link]"), say = link && link.closest("[data-say]");
-    if (say) post({ t: "link_menu", id: +say.dataset.say, n: +link.dataset.link });
+    if (say) post({ t: "link", id: +say.dataset.say, n: +link.dataset.link, menu: true });
   };
   // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
   // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.

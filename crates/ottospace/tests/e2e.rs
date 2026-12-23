@@ -19721,7 +19721,7 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
     let blank = [body[0] + body[2] - 30., otto.wait_for("the last reply", copy).1[1] + 10.];
     otto.user_click(blank);
     otto.wait_for("⌘A taken", |o| {
-        o.call(json!({"cmd": "key", "keys": "cmd-a", "as": "user"}));
+        o.user_key("cmd-a");
         selected(o).then_some(())
     });
     otto.user_key("cmd-c");
@@ -19729,6 +19729,30 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
         state(o)["copied"].as_str().filter(|text| text.contains("Made-up last.")).map(str::to_string)
     });
     assert!(all.contains("fn main() {}") && all.contains("Working."), "{all}");
+    // A draft selected before is not what ⌘C copies; pasted into, the composer has ⌘A again.
+    otto.user_key("d r a f t");
+    otto.user_key("cmd-a");
+    otto.user_click(blank);
+    otto.wait_for("the transcript's again", |o| {
+        o.user_key("cmd-a");
+        selected(o).then_some(())
+    });
+    otto.user_key("cmd-c");
+    otto.wait_for("the transcript copied, not the draft", |o| {
+        state(o)["copied"].as_str().is_some_and(|text| text.contains("Made-up last.")).then_some(())
+    });
+    otto.user_click(blank);
+    otto.wait_for("nothing selected", |o| (!selected(o)).then_some(()));
+    otto.user_key("cmd-v");
+    otto.user_key("cmd-a");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!selected(&otto), "⌘A after a paste is the composer's");
+    otto.user_key("backspace");
+    otto.user_click(blank);
+    otto.wait_for("selected once more", |o| {
+        o.user_key("cmd-a");
+        selected(o).then_some(())
+    });
     // Esc: the selection alone; the next stops the turn.
     otto.user_key("escape");
     otto.wait_for("it cleared", |o| (!selected(o)).then_some(()));
@@ -19748,6 +19772,10 @@ fn the_pages_transcript_takes_select_all_escape_a_links_menu_and_a_calls_file() 
     assert_eq!(files(&otto), 0, "a client's click or label");
     otto.user_click(at(otto.control(&id), 0.5, 0.5));
     otto.wait_for("its viewer", |o| (files(o) == 1).then_some(()));
+    // Again: that pane, not another.
+    otto.user_click(at(otto.control(&id), 0.5, 0.5));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(files(&otto), 1);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_file(&file);
@@ -25094,6 +25122,15 @@ fn the_page_draws_no_empty_composer_for_a_watched_session() {
     });
     assert!(drawn.iter().any(|(id, _)| id == "talk:talk-watching"), "the watched banner");
     assert!(!drawn.iter().any(|(id, _)| id == "talk:composer"), "no composer drawn");
+    // ⌘A and Esc are its transcript's after a press there, though the keyboard is not the drawer's.
+    let selected = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["selection"] == true;
+    otto.user_click(at(rect(&otto.drawn()["drawer"]["body"]), 0.5, 0.8));
+    otto.wait_for("⌘A taken", |o| {
+        o.user_key("cmd-a");
+        selected(o).then_some(())
+    });
+    otto.user_key("escape");
+    otto.wait_for("it cleared", |o| (!selected(o)).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

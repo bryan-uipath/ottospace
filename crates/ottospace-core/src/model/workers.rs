@@ -694,7 +694,7 @@ impl Model {
     }
 
     /// A task on a worker (`workers` flag): it runs there, drawn here from its events.
-    pub(crate) fn on_worker(&self, subject: &Subject) -> bool {
+    pub fn on_worker(&self, subject: &Subject) -> bool {
         let on = self.features.on(crate::features::Feature::Workers);
         on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
     }

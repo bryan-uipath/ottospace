@@ -1205,12 +1205,13 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
-    /// Row `id`'s, by its click or sneak label.
+    /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
+    /// sneak label, the user's alone (`CallGo`).
     pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
-        if self.input != Origin::User {
-            self.error = Some("only the user's click opens a file".into());
-            return cx.notify();
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // A worker's file is not this Mac's.
+        if self.model.on_worker(subject) {
+            return;
         }
         let repo = self.repo_of(subject);
         let path = self.model.kept_transcript(subject).and_then(|transcript| {
@@ -1218,23 +1219,9 @@ impl Workspace {
             let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
             gist.file(repo.as_deref()).map(str::to_string)
         });
-        let Some(path) = path else { return };
-        if let Some(why) = crate::viewer::open_refusal(&path) {
-            self.error = Some(why.into());
-            return cx.notify();
+        if let Some(path) = path {
+            self.go_to(Go::Pane(Opened::File { path, page: false }), window, cx);
         }
-        self.drawer.opened.push("viewer");
-        let open = Action::OpenFile {
-            path,
-            axis: ottospace_core::Axis::Right,
-            beside: None,
-            reuse: false,
-            at: None,
-            owner: None,
-            tab: false,
-        };
-        self.dispatch(open, Origin::User, window, cx);
-        cx.notify();
     }
 
     /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
@@ -2503,11 +2490,17 @@ impl Workspace {
 
     /// Where row `id` leads, as the user's click. False: nowhere.
     pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
-        use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
         // One that leads nowhere now (its task dismissed) is an ordinary call.
         let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
-        let Some(mut go) = item.and_then(go) else { return false };
+        let Some(go) = item.and_then(ottospace_core::model::call_rows::go) else { return false };
+        self.go_to(go, window, cx);
+        true
+    }
+
+    /// `go`, as the user's click: its pane focused, else opened beside.
+    fn go_to(&mut self, mut go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
         // No pane left on it: the file is read again.
         if let Go::Pane(opened) = &mut go
             && self.model.opened_pane(opened).is_none()
@@ -2517,13 +2510,11 @@ impl Workspace {
             // Gone since: said, not an empty viewer.
             if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
-                cx.notify();
-                return true;
+                return cx.notify();
             }
         }
         self.dispatch(Action::CallGo { go }, self.input, window, cx);
         cx.notify();
-        true
     }
 
     /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it

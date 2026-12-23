@@ -440,6 +440,8 @@ pub struct Look<'a> {
     pub repo: Option<&'a str>,
     /// The repository a memory row names (`Model::memory_place`).
     pub place: Option<&'a str>,
+    /// It runs on a worker (`Model::on_worker`): its calls' files are not this Mac's.
+    pub elsewhere: bool,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -1096,7 +1098,6 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         Some((line, _)) => (line.clone(), None, false),
         None => (words, code, mono),
     };
-    let saved = memory.is_some();
     // Open: a command whole and what it printed (cleaned, credential-shaped parts hidden), else its detail.
     let command = gist.as_ref().and_then(Gist::command);
     let input = match memory {
@@ -1120,7 +1121,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         sub: parent.is_some(),
         added: shape.as_ref().map_or(0, |shape| shape.added),
         removed: shape.as_ref().map_or(0, |shape| shape.removed),
-        file: !saved && gist.as_ref().is_some_and(|gist| gist.file(look.repo).is_some()),
+        file: !look.elsewhere && gist.as_ref().is_some_and(|gist| gist.file(look.repo).is_some()),
         open,
         time: item.entry.took(look.now).filter(|(_, running)| !running || !look.still).map(transcript::call_time),
         input,
@@ -2258,12 +2259,8 @@ pub enum Ask {
         n: usize,
         rev: u64,
         cmd: bool,
-    },
-    /// Link `n` of reply `id` as drawn at `rev`, right-clicked: its menu.
-    LinkMenu {
-        id: u64,
-        n: usize,
-        rev: u64,
+        /// The right button's: its menu.
+        menu: bool,
     },
     /// The file call `id` names, as its path's click: opened beside.
     CallFile(u64),
@@ -2489,7 +2486,6 @@ impl Ask {
             | Ask::Row(_)
             | Ask::Proof(_)
             | Ask::Link { .. }
-            | Ask::LinkMenu { .. }
             | Ask::CallFile(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
@@ -2595,15 +2591,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let id = id()?;
             drawn(calls().collect(), id).map(|()| Ask::Row(id))
         }
-        Some(t @ ("link" | "link_menu")) => {
+        Some("link") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
             let rev = value["rev"].as_u64().unwrap_or_default();
-            drawn(says().collect(), id)?;
-            Ok(match t {
-                "link" => Ask::Link { id, n, rev, cmd: value["cmd"] == true },
-                _ => Ask::LinkMenu { id, n, rev },
-            })
+            let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd, menu })
         }
         Some("call_file") => {
             let id = id()?;
@@ -3135,7 +3128,7 @@ mod tests {
         for told in [Ask::Ready, Ask::Selection(true), Ask::Drew(3), Ask::Frame, Ask::Controls(vec![])] {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
-        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false };
+        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
         for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
@@ -3170,6 +3163,7 @@ mod tests {
             drilled: None,
             repo: Some("/r"),
             place: Some("r"),
+            elsewhere: false,
             now: 61_000,
             calm: false,
             still: false,
@@ -3387,6 +3381,10 @@ mod tests {
         let edit = &calls[1];
         assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
         assert_eq!(edit.words, "src/a.rs");
+        assert!(edit.file, "its path opens it");
+        let far = view(&t, &Look { elsewhere: true, ..look(&|_| false, &|_| true) });
+        let files = |view: &View| view.rows.iter().filter(|row| matches!(row, Row::Call(call) if call.file)).count();
+        assert_eq!(files(&far), 0, "a worker's file is not this Mac's");
         assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
     }
 
@@ -3601,7 +3599,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
         assert_eq!(
             asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
-            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
+            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true, menu: false })
         );
         // A row inside a closed group is in the view, not on show; a group's id is not a row's; a
         // call has no links.
@@ -3655,9 +3653,8 @@ mod tests {
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
         // A command names no file to open.
         assert!(asked(&open, json!({"t": "call_file", "id": lone})).is_err());
-        let menu = asked(&open, json!({"t": "link_menu", "id": say, "n": 0}));
-        assert_eq!(menu, Ok(Ask::LinkMenu { id: say, n: 0, rev: open.revision }));
-        assert!(asked(&open, json!({"t": "link_menu", "id": lone, "n": 0})).is_err(), "a call is no reply");
+        let menu = asked(&open, json!({"t": "link", "id": say, "n": 0, "menu": true}));
+        assert_eq!(menu, Ok(Ask::Link { id: say, n: 0, rev: open.revision, cmd: false, menu: true }));
         assert_eq!(asked(&open, json!({"t": "pressed", "in": true})), Ok(Ask::Pressed(true)));
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
@@ -3966,7 +3963,7 @@ mod tests {
         assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
         assert!(click(json!({"t": "group", "id": group}), drawn.revision, &replaced).is_err());
         let link = click(json!({"t": "link", "id": say, "n": 0}), replaced.revision, &replaced);
-        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false }));
+        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false, menu: false }));
     }
 
     #[test]
