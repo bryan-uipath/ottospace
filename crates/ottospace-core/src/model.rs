@@ -2348,7 +2348,7 @@ pub enum Action {
     },
     /// The HTML file at `path` (absolute) in a web pane on its `file:///` address, right of `beside`
     /// (default: the focused pane); the keyboard stays where it was. A pane showing it already reloads.
-    /// The shell's answer to a client's `open_file` of an `.html` file, in a build that draws pages.
+    /// The shell's answer to a client's `open_file` of an `.html` file, while Chromium runs.
     /// `owner`, `tab`: as `OpenFile`'s.
     OpenPage {
         path: String,
@@ -3341,7 +3341,7 @@ pub enum Action {
         scope: crate::skills::Scope,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
-    /// shell's answer to their ▤, in a build that draws pages).
+    /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
         page: web::Page,
     },

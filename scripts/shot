@@ -1026,6 +1026,9 @@ def build(tree, dest, target=None, args=()):
     """`cargo build` of the app in `tree` (`args`: e.g. `--release`); the binary is copied to `dest`,
     so later builds keep it."""
     say(f"building {tree} ...")
+    # A new checkout has no CEF to link yet. An older commit's tree is given this one's (`build_ref`).
+    if tree == REPO:
+        subprocess.run([os.path.join(REPO, "scripts", "web-bundle"), "--cef"], check=True)
     env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if target else {}))
     out = subprocess.run(
         ["cargo", "build", "--locked", "-p", "ottospace", "--bin", "ottospace",

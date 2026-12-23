@@ -185,7 +185,7 @@ impl Failure {
             Failure::KeyDenied => "The Keychain refused Chrome's key: nothing imported",
             Failure::ProfileGone => "The pane's profile closed during the import",
             Failure::PaneChanged => "The pane closed or changed profile: nothing imported",
-            Failure::NoBrowser => "This build has no browser to import into: Chrome was not read",
+            Failure::NoBrowser => "Chromium is not running: Chrome was not read",
         }
     }
 }

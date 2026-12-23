@@ -18546,7 +18546,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
         let dialog = o.call(json!({"cmd": "state"}))["cookie_import"].clone();
         (dialog["stage"] == "picking").then_some(dialog)
     });
-    assert_eq!(dialog["said"], "This build has no browser to import into: Chrome was not read");
+    assert_eq!(dialog["said"], "Chromium is not running: Chrome was not read");
     assert_eq!((&dialog["sources"], &dialog["sites"]), (&json!(0), &json!(0)), "{dialog}");
     let copies = std::fs::read_dir(home.join("web")).into_iter().flatten().flatten();
     assert!(copies.into_iter().all(|e| !e.file_name().to_string_lossy().starts_with("cookie-import-")), "a copy made");

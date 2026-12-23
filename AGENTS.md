@@ -111,7 +111,7 @@ Design note: `docs/ai/attention/plan.md`.
 
 ## Tests
 
-- **Inner loop:** `cargo test`. Core unit tests. Fast, no window. In a new checkout run `scripts/web-bundle` first: the shell links CEF.
+- **Inner loop:** `cargo test`. Core unit tests. Fast, no window. In a new checkout run `scripts/web-bundle --cef` first: the shell links CEF.
 - **Property tests**, part of `cargo test`: seeded random sequences, with what must hold after every
   step. The model's (`crates/ottospace-core/src/model/tests/prop.rs`) sends every `Action` from every
   `Origin`; `layout.rs`, `compose.rs` and `edit.rs` have their own. A new `Action` needs a maker in
@@ -759,7 +759,7 @@ Design note: `docs/ai/attention/plan.md`.
   first.
 - **Dependabot's pull requests** are the lander's too, with no evidence or smoke run, each on one
   head: once its checks are green and what Linux CI does not build is built (a GitHub Action:
-  nothing more; a crate the shell or `ottospace-mac` uses: `cargo build -p ottospace --locked` and
+  nothing more; a crate the shell or `ottospace-mac` uses: `scripts/web-bundle --cef`, `cargo build -p ottospace --locked` and
   `cargo test -p ottospace --bins` on it merged with `main`; `cef`: only with `scripts/web-bundle`'s
   archive name and SHA-1 moved to that CEF version, Dependabot's alone waits for a person), it runs
   xreview on it (review only). Only an xreview that completes with no confirmed finding and no

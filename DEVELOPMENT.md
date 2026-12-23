@@ -31,7 +31,7 @@ to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev
 ## The `ottospace` command
 
 ```sh
-cargo install --path crates/ottospace --bin ottospace   # after scripts/web-bundle
+cargo install --path crates/ottospace --bin ottospace   # after scripts/web-bundle --cef
 ottospace
 ```
 
@@ -62,8 +62,8 @@ installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
-cannot load them, so `cargo run` has no browser. Chromium starts with the app
-when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+cannot load them, so `cargo run` has no browser. Chromium starts with the app,
+its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
@@ -75,7 +75,8 @@ of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-
 ## Tests
 
 ```sh
-cargo test   # core unit tests. No window.
+scripts/web-bundle --cef   # once in a new checkout: the CEF the app links.
+cargo test   # unit tests. No window.
 scripts/web-bundle   # the app the next two run: again after each change.
 cargo e2e    # launches the app and drives it over the socket.
 cargo e2e-apps   # hosts real windows of the canary test app; needs both permissions.

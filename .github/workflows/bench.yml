@@ -64,6 +64,7 @@ jobs:
       # The app's build needs CEF's binaries: fetched here once, for both sides.
       - uses: ./.github/actions/web-bundle
       - name: Its binary
+        if: github.event_name != 'pull_request'
         run: |
           cp target/debug/ottospace "$RUNNER_TEMP/ottospace-after"
       # HEAD is the merge commit: its parents are the base branch's tip and the pull request.
