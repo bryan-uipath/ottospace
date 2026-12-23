@@ -100,14 +100,17 @@ Three readings of green, red and grey:
 - **Kind**: feature, fix, other. Free: the city reads it already.
 - **Checks**: passed, failed, not run. Needs GitHub.
 
-Picked by the owner (2026-12-23), seen with `city_synthwave` on: bars that stand as a hazy mountain range behind the
-city, the repository's or org's icon alone lit over them, no sun ([mockup](commits/mountains.html)). A bar a commit, as
-tall as the lines it changed; the dim range behind is the months before. In the city's picture, so buildings hide it
-and nothing moves at rest.
+Picked by the owner (2026-12-23), over the synthwave city (now the default, #1486): bars that stand as two hazy
+mountain ranges behind the city ([mockup](commits/mountains.html)), over the same days, newest on the right:
+
+- **Front**: lines changed. Green added more than it removed, red removed more, grey changed little.
+- **Back**, dim, in the city's pink to cyan: how many commits.
+
+The repository's or org's icon alone over them, faded, no sun. In the city's picture, so buildings hide it and nothing
+moves at rest.
 
 Open:
 
-- Which colours. Recommended: Lines.
 - Real commits are spikier than the mockup's. Heights on a log scale, over a smoothed range.
 - The icon: a file in the repository, else GitHub's avatar, read once and kept.
 - An agent at no file hovers where the icon is. It moves aside, or the new agent look ends the hovering.
@@ -119,4 +122,4 @@ Open:
 3. Agents' motion on Core Animation (#1480).
 4. Layers, the commit mountains among them.
 5. Every worktree's agents on the repository's checkout, then pull requests.
-6. Rain, once one is picked.
+6. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
