@@ -202,7 +202,7 @@ One way to show an agent acting, on the Mac and on a worker (the owner, 2026-12-
 - **The Machines pane** (`workers` flag; the owner, 2026-12-20): a tool on the left rail, in
   place of a Workers tool and of remote-devices' Devices tool (its §8). Three sections:
   - **Workers**: a row each: name, OS, state (`online`, `busy`, `reconnecting`,
-    `offline · 12m`), CPU, memory and free disk, the lease left while disconnected; a click unfolds the
+    `offline · 12m`), CPU (a dot a core), memory used of all and free disk, the lease left while disconnected; a click unfolds the
     tasks running there. *Pair a worker…* (the code field, then the digits and *Pair*), *Remove*.
   - **Remote UIs**: the phone and the Quest (remote-devices), their grants and *Remove*.
   - **Trusted networks**: where the listeners open; *Remove*.

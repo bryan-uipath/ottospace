@@ -14149,11 +14149,13 @@ fn an_armed_routines_run_keeps_the_mac_awake_in_auto() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window() {
-    let usage = r#"{"cpu":23,"gpu":8,"memory":91,"disk":[412000000000,994000000000]}"#;
+    let usage = r#"{"cpu":23,"cores":[95,70,12,0],"gpu":8,"memory":91,"ram":[35218731827,38654705664],
+        "disk":[412000000000,994000000000]}"#;
     let bar = |o: &Otto| o.drawn()["status_bar"].clone();
     let otto = Otto::launch_with("usage", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
     let shown = otto.wait_for("the load", |o| Some(bar(o)).filter(|b| b["usage"]["rect"].is_array()));
-    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 91% · 412 GB free", "{shown}");
+    assert_eq!(shown["usage"]["text"], "CPU 23% · GPU 8% · Mem 32.8/36 GB · 412 GB free", "{shown}");
+    assert_eq!(shown["usage"]["cores"], json!(["pegged", "busy", "working", "idle"]), "a dot each: {shown}");
     let (load, agents) = (rect(&shown["usage"]["rect"]), rect(&shown["agents"]["rect"]));
     assert!(load[0] + load[2] <= agents[0], "left of the agents: {shown}");
     assert_eq!(shown["shrink"], 0, "{shown}");
@@ -18475,7 +18477,8 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     }
     // Quit and start again: the imported session cookie is still sent.
     otto.call(json!({"cmd": "quit"}));
-    exits(&mut otto);
+    // Chromium waits up to 10 s for its network process to write the cookies: a busy machine takes it.
+    exits_within(&mut otto, Duration::from_secs(30));
     let before = got("/x/").len();
     let otto = Otto::launch_with("cookie-import", &env);
     open_page(&otto);
@@ -18483,6 +18486,42 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     assert!(sent.split("; ").any(|c| c == "tab=s"), "the session cookie lost over a quit: {sent}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Chromium's shutdown waits for its network process, and may end the app there: ottospace's own quit
+/// (the layout, hosted windows given back, its log's end) is done before it. That process held here, as
+/// a busy machine holds it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
+    let (port, seen) = page_server_seen("<h1>made-up page</h1>");
+    let home = user_folder("web-quit", "{}");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_E2E_WEB", "1")];
+    let mut otto = Otto::launch_with("web-quit", &env);
+    otto.user_key("cmd-b");
+    let page = otto.user_key(&format!("{} enter", letters(&format!("http://127.0.0.1:{port}/"))));
+    otto.wait_for("the page asked for", |_| (!seen.lock().unwrap().is_empty()).then_some(()));
+    // Closed first: a page still closing after a second has the quit skip Chromium's shutdown.
+    otto.call(json!({"cmd": "close", "pane": page["state"]["focused"]}));
+    std::thread::sleep(Duration::from_secs(1));
+    let of_app = ["-P", &otto.child.id().to_string(), "-f", "network.mojom.NetworkService"];
+    let found = Command::new("pgrep").args(of_app).output().unwrap();
+    let network = String::from_utf8(found.stdout).unwrap().trim().to_string();
+    assert!(network.parse::<u32>().is_ok(), "one network process: {network:?}");
+    struct Held(String);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").args(["-KILL", &self.0]).output();
+        }
+    }
+    let held = Held(network);
+    assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
+    let quit = Instant::now();
+    otto.call(json!({"cmd": "quit"}));
+    exits_within(&mut otto, Duration::from_secs(30));
+    assert!(quit.elapsed() > Duration::from_secs(5), "Chromium's shutdown did not wait: nothing tested");
+    let log = std::fs::read_to_string(home.join("log")).unwrap();
+    assert_eq!(log.matches("\"ev\":\"quit\"").count(), 1, "its own quit was cut off, or ran twice: {log}");
 }
 
 /// With Chromium not started, ottospace offers the import on a web pane's ⋯
@@ -34060,6 +34099,13 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
     let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
     assert!(total > 0 && free <= total, "{disk}");
+    // And its cores, a dot each, and its memory: this Mac's, as the worker runs here.
+    let row = otto.drawn()["machines"]["workers"][0].clone();
+    assert!(row["cores"].as_array().is_some_and(|c| !c.is_empty()), "{row}");
+    assert!(
+        row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
+        "{row}"
+    );
 }
 
 /// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:

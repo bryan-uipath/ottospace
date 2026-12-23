@@ -203,7 +203,13 @@ pub enum Rejection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vitals {
     pub cpu: u8,
+    /// Each core's share busy; empty, also absent: not said (an older worker).
+    #[serde(default)]
+    pub cores: Vec<u8>,
     pub memory: u8,
+    /// Memory used and all there is, in bytes; `(0, 0)`, also absent: not said.
+    #[serde(default)]
+    pub ram: (u64, u64),
     #[serde(default)]
     pub disk: (u64, u64),
     pub on_battery: bool,

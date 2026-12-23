@@ -44,7 +44,6 @@ fn document(nonce: &str) -> String {
 }
 
 /// The page's one address: a `data:` URL of `document`, its nonce new for each run of the app.
-// As `document`.
 pub(crate) fn url() -> &'static str {
     use base64::Engine;
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
