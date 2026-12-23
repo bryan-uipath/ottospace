@@ -20000,9 +20000,7 @@ fn a_calls_cards_each_take_their_own_answer_in_chromium() {
     otto.user_click(at(otto.control("talk:chat-deny-note"), 0.5, 0.5));
     otto.user_key("n o t space");
     std::fs::write(root.join("go-alice"), "").unwrap();
-    otto.wait_for("alice's card", |o| {
-        (state(o)["drawer"]["native"]["chats"]["3"]["transcript"]["cards"].as_array()?.len() == 1).then_some(())
-    });
+    otto.wait_for("alice's card", |o| (state(o)["drawer"]["page"]["rows"]["asking"] == 2).then_some(()));
     assert_eq!(otto.wait_for("bob's card still", page_card_of), (2, first.1, Some(4)), "the words stay with bob");
     otto.user_key("y e t enter");
     otto.wait_for("bob denied", |_| stdin("bob").contains(r#""behavior":"deny""#).then_some(()));

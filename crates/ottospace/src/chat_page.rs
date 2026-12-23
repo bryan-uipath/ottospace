@@ -2187,6 +2187,8 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
                 }
                 _ => None,
             }),
+            // The tabs of a call whose agent needs you, a count.
+            "asking": view.head.as_ref().map(|head| head.lanes.iter().filter(|lane| lane.state == chat_page::HeadState::Need).count()),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),
             // Answered cards' rows by verdict, a stale one apart; never what they asked.

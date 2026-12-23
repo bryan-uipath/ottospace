@@ -364,7 +364,8 @@ Design note: `docs/ai/attention/plan.md`.
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
     gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
   - State fields `drawer.page.card.task` and `.drawn` (whose card the page has, and that a paint showed it) and
-    `drawer.page.rows.board` (a call's board: `open`, its numbered `posts`, a count); never a word.
+    `drawer.page.rows.board` (a call's board: `open`, its numbered `posts`, a count) and `.asking` (how many of its
+    tabs need you); never a word.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
