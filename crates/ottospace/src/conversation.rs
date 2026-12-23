@@ -3198,20 +3198,32 @@ impl Workspace {
         let key = crate::talk::key(subject);
         // Long words scroll in a box of their own, a share of the drawer (under the terminal, whose
         // body gives way to this, a fixed one): the buttons stay in view.
-        let share = f32::from(self.drawer.body.get().size.height) * 0.22;
-        let most = if self.is_native(subject) { share.clamp(60., 160.) } else { 100. };
+        let (native, body) = (self.is_native(subject), self.drawer.body.get().size);
+        let (width, height) = (f32::from(body.width), f32::from(body.height));
+        let most = if native { (height * 0.22).clamp(60., 160.) } else { 100. };
+        // A small pane: why and what Send does scroll with the words, or they push the buttons out.
+        let tight = width < 360. || (native && height < 360.);
+        let most = if tight && native { (height * 0.5 - 130.).max(60.) } else { most };
+        let wrap = ((width - 70.) / 7.).max(10.) as usize;
         let rows: Vec<Div> = rows
             .into_iter()
             .map(|row| {
-                let long = rows_drawn(&row.text) as f32 * 20. > most;
+                let said = self.row_said(&row.asks);
+                let more =
+                    if tight { format!("{}{}", row.asks.why, row.asks.advice).chars().count() / wrap + 3 } else { 0 };
+                let rows: usize = row.text.lines().map(|line| line.chars().count() / wrap + 1).sum();
+                let long = (rows + more) as f32 * 20. > most;
+                let (inside, under) = if tight { (Some(said), None) } else { (None, Some(said)) };
                 let words = div()
                     .id(ElementId::Name(format!("chat-asks-words:{}:{}", row.asks.of, row.asks.id).into()))
                     .when(long, |d| d.h(px(most)).overflow_y_scroll())
-                    .child(row.text);
+                    .child(row.text)
+                    .children(inside);
                 message_card(&row.colour, row.who, Some(row.status), row.reply, words)
                     .flex_none()
                     .bg(rgb(theme::RAISED))
-                    .child(self.row_asks(&key, row.asks, long, cx))
+                    .children(under)
+                    .child(self.row_acts(&key, row.asks, long, cx))
             })
             .collect();
         let dock = div()
@@ -3231,9 +3243,22 @@ impl Workspace {
         Some(dock.into_any_element())
     }
 
-    /// A waiting row's question under its words: why, what its button does, its buttons. `long`: its
-    /// words go on out of view, said beside them, so none is sent half read.
-    fn row_asks(&self, key: &str, asks: ottospace_core::chat_page::RowAsks, long: bool, cx: &mut Context<Self>) -> Div {
+    /// A waiting row's question under its words: why, and what its button does.
+    fn row_said(&self, asks: &ottospace_core::chat_page::RowAsks) -> Div {
+        div()
+            .mt_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .children((!asks.why.is_empty()).then(|| format!("Why: “{}”", asks.why)))
+            .child(asks.advice.clone())
+    }
+
+    /// A waiting row's buttons. `long`: its words go on out of view, said beside them, so none is
+    /// sent half read.
+    fn row_acts(&self, key: &str, asks: ottospace_core::chat_page::RowAsks, long: bool, cx: &mut Context<Self>) -> Div {
         use crate::ui;
         use ottospace_core::chat_page::RowAct;
         let (of, id) = (asks.of, asks.id);
@@ -3256,25 +3281,16 @@ impl Workspace {
         let refuse = button(asks.refuse, ui::Button::Secondary(asks.refuse.label().into()));
         div()
             .mt_2()
+            .mb_1()
             .flex()
-            .flex_col()
-            .gap_1()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .children((!asks.why.is_empty()).then(|| format!("Why: “{}”", asks.why)))
-            .child(asks.advice)
-            .child(
-                div()
-                    .mt_1()
-                    .mb_1()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(act)
-                    .child(refuse)
-                    .children(long.then_some("↑ Scroll its words for the rest")),
-            )
+            .child(act)
+            .child(refuse)
+            .children(long.then_some("↑ Scroll its words for the rest"))
     }
 
     /// Item `id`'s piece of proof, if it is a `task_evidence` call of a task that kept one.

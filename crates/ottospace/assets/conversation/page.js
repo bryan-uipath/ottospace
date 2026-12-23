@@ -337,8 +337,7 @@
     if (a.ready) button(a.act, "prim");
     else { const b = el("button", "c8-btn", a.act.label); b.disabled = true; b.style.opacity = ".5"; acts.appendChild(b); }
     button(a.refuse, "deny");
-    box.appendChild(acts);
-    return box;
+    return [box, acts];
   }
 
   // A message between agents, or a waiting row (`FootRow`): the robot in its sender's colour, who, its words.
@@ -350,8 +349,13 @@
     if (r.status) h.appendChild(el("span", "amsg-s", r.status));
     b.appendChild(h);
     if (r.reply) b.appendChild(el("div", "amsg-h", r.reply));
-    b.appendChild(el("div", "amsg-t", r.text));
-    if (r.asks) b.appendChild(rowAsks(r.asks));
+    const words = el("div", "amsg-t", r.text);
+    if (r.asks) {
+      // One box for the words and the question: a small pane scrolls both, its buttons in view.
+      const said = b.appendChild(el("div", "amsg-in")), [box, acts] = rowAsks(r.asks);
+      said.append(words, box);
+      b.appendChild(acts);
+    } else b.appendChild(words);
     d.appendChild(b);
     return d;
   }
@@ -372,8 +376,8 @@
   // Words out of view are said, so none is sent half read: asked again at each new size.
   function cutAsks() {
     for (const d of asksBox.children) {
-      const t = d.querySelector(".amsg-t");
-      d.querySelector(".amsg-more").hidden = t.scrollHeight <= t.clientHeight + 1;
+      const cut = [".amsg-t", ".amsg-in"].some(of => { const t = d.querySelector(of); return t.scrollHeight > t.clientHeight + 1; });
+      d.querySelector(".amsg-more").hidden = !cut;
     }
   }
 

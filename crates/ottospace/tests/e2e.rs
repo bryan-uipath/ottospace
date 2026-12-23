@@ -15376,7 +15376,7 @@ fn cmd_j_walks_the_questions_each_answered_in_its_conversation() {
     let talk = |r: &Value| r["state"]["talk"]["task"].clone();
     let first = otto.user_key("cmd-j");
     assert_eq!(talk(&first), 1, "past the one on show: {}", first["state"]["talk"]);
-    otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id.starts_with("talk:ask-")).then_some(()));
+    otto.wait_for("its card", |o| o.controls().iter().any(|(id, _)| id == "talk:chat-ask-send").then_some(()));
     otto.call(json!({"cmd": "key", "keys": "2 enter"}));
     otto.user_key("2");
     assert_eq!(ask_reply(&record), None, "a client's keys, or a number alone, sent it");
@@ -31498,7 +31498,11 @@ fn what_waits_for_the_user_is_docked_while_scrolled_up_and_in_terminal_view() {
     let still = otto.control(&button);
     assert!((still[1] - set[1]).abs() < 1., "it moved: {set:?} {still:?}");
 
+    // No session file to resume: nothing runs there until the user starts it.
     otto.user_click(at(otto.control("talk:view-terminal"), 0.5, 0.5));
+    let start = otto.wait_for("Start agent", |o| o.control_opt("talk:talk-start"));
+    otto.wait_for("its Set it with no agent running", |o| o.control_opt(&button));
+    otto.user_click(at(start, 0.5, 0.5));
     let set = otto.wait_for("its Set it under the terminal", |o| {
         let reply = o.drawn();
         let terminal = reply["drawer"]["agents"]["1"].is_object();
@@ -34583,7 +34587,9 @@ fn a_task_a_call_filed_opens_from_its_row_and_a_setting_settled_has_one() {
         otto.call(json!({"cmd": "task_new", "line": "second >app"}));
         otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
         otto.start_task(1);
-        let rows = otto.wait_for("both rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 2));
+        // The settled setting's row leads nowhere: no control of its own.
+        let rows = otto.wait_for("the task's row", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|r| !r.is_empty()));
+        assert_eq!(rows.len(), 1, "{rows:?}");
         let task = rows[0].0.clone();
         let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
         otto.user_click(middle(otto.control(&task)));
