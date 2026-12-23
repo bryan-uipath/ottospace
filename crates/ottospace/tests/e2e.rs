@@ -30386,7 +30386,7 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
     };
     let in_app = |path: &str| path.starts_with(app.join("src").to_str().unwrap());
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    let city = otto.call(json!({"cmd": "split", "kind": "empty"}))["state"]["focused"].clone();
+    let city = otto.user_key("cmd-shift-p c o d e space c i t y enter")["state"]["focused"].clone();
     let read = format!("city:read:{city}");
     face(&read);
     let (_, labels) = sneak(&otto);
