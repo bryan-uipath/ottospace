@@ -95,6 +95,9 @@ pub(crate) fn carry(event: Event) -> Carried {
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }
         | Event::Limit { .. }
+        // The link has no such event: a worker's sleeping agent waits for its user, as before.
+        | Event::Wakes { .. }
+        | Event::WakeOver { .. }
         | Event::Race(_) => {
             return Carried::Dropped;
         }

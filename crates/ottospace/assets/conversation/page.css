@@ -128,6 +128,9 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* Its turn over, a background task runs: its words may be a whole command, cut to one line. */
 .think.waits .what { color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .think.waits .meta { flex: none; }
+.think.asleep .elapsed, .think.asleep a { flex: none; }
+.think.asleep a { cursor: pointer; color: var(--brand-hi); }
+.think.asleep a:hover { text-decoration: underline; }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
 .foot { flex: none; position: relative; padding-top: 12px; }
 .foot:empty { display: none; }
