@@ -1198,7 +1198,7 @@
         "properties": {
           "topic": {
             "type": "string",
-            "description": "rules, state, requests, recipes or settings"
+            "description": "rules, tools, recipes or settings"
           }
         },
         "required": [

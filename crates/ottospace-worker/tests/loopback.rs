@@ -401,6 +401,8 @@ impl World {
             mode: None,
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: Some("high".into()),
+            told: Some("--Be brief.".into()),
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -592,6 +594,11 @@ fn pairing_a_job_reconnect_and_resume() {
     assert!(!leaked, "a tool's process inherits no token: {env}");
     let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
     assert!(argv.lines().any(|a| a == "--disable-slash-commands"), "{argv}");
+    // Its effort, and what it is told, one argument: never read as an option.
+    let told = |argv: &str| {
+        argv.contains("\n--effort\nhigh\n") && argv.lines().any(|a| a == "--append-system-prompt=--Be brief.")
+    };
+    assert!(told(&argv), "{argv}");
     // Its tools: files, questions, the network (on by default), the shell (the main approves each
     // command, as the worker's user let it by default); no sub-agents or others.
     let tools: Vec<&str> = argv.lines().collect();
@@ -640,6 +647,8 @@ fn pairing_a_job_reconnect_and_resume() {
         mode: None,
         prompt: "other".into(),
         policy_rev: 1,
+        effort: None,
+        told: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -661,6 +670,7 @@ fn pairing_a_job_reconnect_and_resume() {
         let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap_or_default();
         if argv.contains("--resume") {
             assert_eq!(after(&argv, "--resume"), Some(session), "the session it started");
+            assert!(told(&argv), "told again: {argv}");
             let config = std::fs::read_to_string(w.dir.0.join("fake/config_dir")).unwrap();
             assert_eq!(Path::new(&config), user, "the folder holding its session");
             break;
@@ -681,6 +691,8 @@ fn a_start_outside_the_policy_is_rejected() {
         mode: None,
         prompt: "x".into(),
         policy_rev: rev,
+        effort: None,
+        told: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);

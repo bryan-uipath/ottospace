@@ -388,7 +388,7 @@ const TOOLS: [Tool; 46] = [
         name: "guide",
         about: "Read a section of the ottospace guide.",
         cmd: None,
-        args: &[("topic", "string", "rules, state, requests, recipes or settings", true)],
+        args: &[("topic", "string", "rules, tools, recipes or settings", true)],
     },
 ];
 
@@ -396,8 +396,7 @@ const TOOLS: [Tool; 46] = [
 const REFERENCE: &str = include_str!("../../../docs/reference.md");
 
 /// The guide's parts, by their `## ` heading.
-const TOPICS: [(&str, &str); 4] =
-    [("rules", "Rules"), ("state", "State"), ("requests", "Requests"), ("recipes", "Recipes")];
+const TOPICS: [(&str, &str); 3] = [("rules", "Rules"), ("tools", "Tools"), ("recipes", "Recipes")];
 
 /// `ottospace mcp`: serves stdin and stdout until stdin ends.
 pub(crate) fn main() -> ! {
@@ -637,7 +636,7 @@ fn guide_part(topic: &str) -> String {
     let (text, heading) = match TOPICS.iter().find(|(name, _)| *name == topic) {
         Some((_, heading)) => (SKILL_GUIDE, *heading),
         None if topic == "settings" => (REFERENCE, "Settings"),
-        None => return format!("no topic {topic}: rules, state, requests, recipes or settings"),
+        None => return format!("no topic {topic}: rules, tools, recipes or settings"),
     };
     let start = text.find(&format!("\n## {heading}\n")).map_or(0, |at| at + 1);
     let rest = &text[start..];
@@ -1094,6 +1093,27 @@ mod tests {
         assert_eq!(of(&replies, 3)["result"]["isError"], true);
     }
 
+    /// Each `tool {"argument":..}` line of the guide is a call its tool takes and a request the socket
+    /// parses, and every tool has one: the guide cannot drift from the tools.
+    #[test]
+    fn every_call_in_the_agent_guide_parses_and_every_tool_has_one() {
+        let mut shown = std::collections::BTreeSet::new();
+        let blocks = SKILL_GUIDE.split("```").skip(1).step_by(2).filter_map(|block| block.strip_prefix('\n'));
+        for line in blocks.flat_map(str::lines).filter(|line| !line.is_empty()) {
+            let (name, args) = line.split_once(' ').unwrap_or_else(|| panic!("no arguments: {line}"));
+            let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("no tool: {line}"));
+            let args = serde_json::from_str(args).unwrap_or_else(|err| panic!("{line}: {err}"));
+            if let Some(sent) = request(tool, &args).unwrap_or_else(|why| panic!("{line}: {why}")) {
+                let parsed = serde_json::from_str::<control::Request>(&sent);
+                assert!(parsed.is_ok(), "{line}: {:?}", parsed.err());
+            }
+            shown.insert(name);
+        }
+        for tool in &TOOLS {
+            assert!(shown.contains(tool.name), "the guide has no call of `{}`", tool.name);
+        }
+    }
+
     /// Each tool's request, every argument given, is one the socket parses: the tools cannot
     /// drift from `Request`. And `tools/list` is kept in `tests/fixtures/mcp-tools.json`
     /// (`UPDATE_FIXTURE=1`), small: it goes to the agent's context.
@@ -1127,7 +1147,7 @@ mod tests {
         for (_, heading) in TOPICS {
             assert!(SKILL_GUIDE.contains(&format!("\n## {heading}\n")), "the guide has no {heading}");
         }
-        assert!(guide_part("rules").starts_with("## Rules") && !guide_part("rules").contains("## State"));
+        assert!(guide_part("rules").starts_with("## Rules") && !guide_part("rules").contains("## Tools"));
         let settings = guide_part("settings");
         assert!(settings.starts_with("## Settings") && settings.contains("`calendar_ics`"), "{settings}");
         assert!(!settings.contains("## Features"));

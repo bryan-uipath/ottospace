@@ -213,7 +213,7 @@ Design note: `docs/ai/attention/plan.md`.
   the core's unit tests every flag is on (`Model::default`); a test of one off sends
   `SetFeatures`. A new action names its feature in `Action::feature`.
 - Requests and fields that answer only under `OTTOSPACE_E2E`, by one gate (`control::test_refusal`).
-  They are documented here and on `Request` in `control.rs`, never in `skill/guide.md`: an agent
+  They are documented here and on `Request` in `control.rs`, never in `skill/guide.md` or `skill/socket.md`: an agent
   must not learn them.
   - `mouse` (`down`, `move`, `up`, `wheel`, `exit`, `enter`) and `drag` hand events to the window's
     own AppKit handlers, never posted. `wheel` takes `dx`, `dy`: lines, or with `precise` points,
@@ -331,6 +331,9 @@ Design note: `docs/ai/attention/plan.md`.
     `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
     `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
+  - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
+    `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
+    test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message (or an `app_look`'s row) carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
@@ -534,6 +537,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
+- `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
+  are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `e2e-web.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
@@ -803,8 +808,11 @@ ottospace ctl '{"cmd":"wait","pane":1,"pattern":"^done$"}'  # replies when a lin
 ottospace ctl '{"cmd":"ax_tree"}'   # the focused app pane's accessibility tree, not the state
 ```
 
-`crates/ottospace/skill/guide.md` is the agent-facing guide (`ottospace skill` prints it). When
-you add or change a request, update the guide; a unit test parses every example in it.
+Two guides, a unit test parsing every example in each:
+- `crates/ottospace/skill/guide.md` is the agent's (`ottospace skill`, the MCP `guide` tool), written in MCP
+  calls (`app_read {"pane":4}`). When you add or change a tool, update it: every tool has a call there.
+- `crates/ottospace/skill/socket.md` is the socket's reference (`ottospace skill --socket`): every request
+  and state field. When you add or change a request, update it.
 
 Agents use the same socket to inspect and drive ottospace. Keep `Request` a closed set, and
 keep the socket same-user only: `type` sends keys to a terminal, which is as strong as a shell.

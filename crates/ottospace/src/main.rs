@@ -141,6 +141,7 @@ mod listen;
 mod listen_file;
 mod listen_live;
 mod listen_meter;
+mod local_access;
 mod machines;
 mod markdown;
 mod marks;
@@ -673,6 +674,7 @@ impl AssetSource for Assets {
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
             "icons/go-back.svg" => Some(include_bytes!("../assets/icons/go-back.svg")),
+            "icons/go-forward.svg" => Some(include_bytes!("../assets/icons/go-forward.svg")),
             "icons/pin.svg" => Some(include_bytes!("../assets/icons/pin.svg")),
             "icons/dismiss.svg" => Some(include_bytes!("../assets/icons/dismiss.svg")),
             "icons/slide-left.svg" => Some(include_bytes!("../assets/icons/slide-left.svg")),
@@ -701,6 +703,8 @@ impl AssetSource for Assets {
 
 /// What an agent needs to drive ottospace. Compiled in, so the guide matches the binary.
 const SKILL_GUIDE: &str = include_str!("../skill/guide.md");
+/// Every socket request and the state's fields: for `ottospace ctl`, not for an agent with the MCP tools.
+const SOCKET_GUIDE: &str = include_str!("../skill/socket.md");
 const SKILL_STUB: &str = include_str!("../skill/SKILL.md");
 
 /// The return key's name (e.g. "F18") once it is registered. Unset: there is no return key.
@@ -1134,7 +1138,9 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-}", NextTab, None),
         // The top row: ⌘⌃1..⌘⌃9 select a space (`key_down`).
         KeyBinding::new("ctrl--", GoBack, None),
-        // ⌃⇧-: macOS reports the shifted key, `_`.
+        // The first is the one shown. ⌃⇧= and ⌃⇧-: macOS reports the shifted keys, `+` and `_`.
+        KeyBinding::new("ctrl-=", GoForward, None),
+        KeyBinding::new("ctrl-+", GoForward, None),
         KeyBinding::new("ctrl-_", GoForward, None),
         KeyBinding::new("cmd-alt-]", NextChat, None),
         KeyBinding::new("cmd-alt-[", PrevChat, None),
@@ -1575,6 +1581,8 @@ struct Workspace {
     cloner: clone::Cloner,
     /// Chrome's cookies read for an import (`cookie_import`), and the import's copy.
     cookie_reader: cookie_import::Reader,
+    /// When each local access card was first drawn (`local_access`).
+    local_seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
     folder_picks: u32,
     /// Socket calls that file a task and wait for the reader: (the call's number, what to file, where to reply).
     filing: Vec<(u64, Filing, Sender<String>)>,
@@ -2472,6 +2480,7 @@ impl Workspace {
             page_paths: RefCell::default(),
             cloner: clone::Cloner::new(),
             cookie_reader: cookie_import::Reader::new(),
+            local_seen: Default::default(),
             folder_picks: 0,
             filing: Vec::new(),
             ask_filing: Vec::new(),
@@ -2563,6 +2572,7 @@ impl Workspace {
                         for (pane, url) in this.web.take_went() {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
+                        this.local_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -2659,7 +2669,7 @@ impl Workspace {
 
     /// The one path that changes state: updates the model, then carries out its effects.
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
-    /// ⌃- / ⌃⇧-: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
+    /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
@@ -3107,6 +3117,8 @@ impl Workspace {
                 Effect::CookieSources { id, source } => self.cookie_sources(*id, source.clone()),
                 Effect::CookieRead { id, sites, .. } => self.cookie_reader.read(*id, sites.clone()),
                 Effect::CookieImportEnd => self.cookie_reader.end(),
+                Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
+                Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
@@ -5984,6 +5996,8 @@ impl Workspace {
             "terminals": terminals,
             // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
             "page_stops": self.page_stops(),
+            // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
+            "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
@@ -10299,7 +10313,11 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
-            self.web_body(id, url, cx)
+            let body = self.web_body(id, url, cx);
+            match self.render_local_ask(id, cx) {
+                Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
+                None => body,
+            }
         } else if let Kind::Page { page } = &pane.kind {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
@@ -10687,6 +10705,7 @@ impl Workspace {
         let tail = std::cell::RefCell::new(Vec::<AnyElement>::new());
         let (mut context, mut pr) = header.then(|| self.header_where(cx)).unwrap_or_default();
         let back = self.render_back(cx);
+        let forward = self.render_forward(cx);
         let spaces = shown.into_iter().map(|(place, space)| {
             let of = space.of.clone();
             // The pane being heard is in this space, selected or not: a red dot at its corner.
@@ -11055,6 +11074,7 @@ Open the conversation (⌘⇧R)"
                     .overflow_hidden()
                     // In the title bar's held room: a press held on ‹ never moves the window.
                     .child(back)
+                    .child(forward)
                     .children(spaces)
                     // The carried space's room, at the end: a release where the row was still drops.
                     .when(carried.is_some(), |d| d.child(div().flex_none().w(px(self.reorder_room))))
@@ -13035,10 +13055,15 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "sessions") {
         sessions(args.get(2));
     }
-    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it.
+    // `ottospace skill` prints the agent guide; `--stub` prints the SKILL.md that points to it, `--socket`
+    // the control socket's reference.
     if args.get(1).is_some_and(|a| a == "skill") {
-        let stub = args.get(2).is_some_and(|a| a == "--stub");
-        print!("{}", if stub { SKILL_STUB } else { SKILL_GUIDE });
+        let text = match args.get(2).map(String::as_str) {
+            Some("--stub") => SKILL_STUB,
+            Some("--socket") => SOCKET_GUIDE,
+            _ => SKILL_GUIDE,
+        };
+        print!("{text}");
         return;
     }
     // Hidden: the made-up full-screen program a timed run types into (`typing`).
@@ -13296,12 +13321,13 @@ mod tests {
         assert!(parsed.is_ok(), "{who} a request the app refuses: {json}: {:?}", parsed.err());
     }
 
-    /// Every `ottospace ctl '<json>'` line in the agent guide must be a request the app accepts,
-    /// so the guide cannot drift from the socket protocol.
+    /// Every `ottospace ctl '<json>'` line in the socket's reference and the agent guide must be a
+    /// request the app accepts, so neither can drift from the socket protocol.
     #[test]
-    fn every_request_in_the_agent_guide_parses() {
-        let examples: Vec<&str> = SKILL_GUIDE
-            .lines()
+    fn every_request_in_the_guides_parses() {
+        let examples: Vec<&str> = [SOCKET_GUIDE, SKILL_GUIDE]
+            .into_iter()
+            .flat_map(str::lines)
             .filter_map(|line| line.trim().strip_prefix("ottospace ctl '"))
             .filter_map(|rest| rest.split_once('\'').map(|(json, _)| json))
             .collect();
@@ -13311,11 +13337,11 @@ mod tests {
         }
     }
 
-    /// Every request the app accepts must have an example in the guide. But `capture_start`,
+    /// Every request the app accepts must have an example in the socket's reference. But `capture_start`,
     /// `repo_add` and `sneak_app_tree`: they answer only in a test run, and an agent must not learn
     /// them (see `AGENTS.md`).
     #[test]
-    fn the_agent_guide_covers_every_request() {
+    fn the_socket_reference_covers_every_request() {
         const TESTS_ONLY: [&str; 36] = [
             "desktop_fixture",
             "capture_start",
@@ -13355,14 +13381,12 @@ mod tests {
             "ask_bar",
         ];
         // As a word: `pane_record_start` is not `record_start`.
-        let word = |name: &str| {
-            SKILL_GUIDE
-                .match_indices(name)
-                .any(|(at, _)| !SKILL_GUIDE[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+        let word = |text: &str, name: &str| {
+            text.match_indices(name).any(|(at, _)| !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'))
         };
-        assert!(TESTS_ONLY.iter().all(|name| !word(name)));
+        assert!(TESTS_ONLY.iter().all(|name| !word(SOCKET_GUIDE, name) && !word(SKILL_GUIDE, name)));
         for name in request_names().into_iter().filter(|name| !TESTS_ONLY.contains(&name.as_str())) {
-            assert!(SKILL_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the guide has no example of `{name}`");
+            assert!(SOCKET_GUIDE.contains(&format!(r#""cmd":"{name}""#)), "the reference has no example of `{name}`");
         }
     }
 
