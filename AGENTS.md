@@ -637,7 +637,7 @@ Design note: `docs/ai/attention/plan.md`.
 - Not in CI: rustfmt on
   `ottospace-mac` (not formatted yet), clippy `-D warnings` (main has warnings).
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests that carry the label
-  `pr-build` (`osi install pr <n>` adds it; without it the jobs are skipped): `scripts/test-osi.sh`,
+  `pr-build` (without it the jobs are skipped): `scripts/test-osi.sh`,
   and `scripts/package.sh` (release binary, `.app` zip, `BUILD`, `SHA256SUMS`) uploaded as a workflow
   artifact. On `main` a third job, the only one with a write token, replaces the assets of the
   `main-latest` prerelease and moves its tag. Not a required check.
@@ -774,12 +774,14 @@ Design note: `docs/ai/attention/plan.md`.
 - `install.sh` installs `scripts/osi`; `osi` installs builds (`main`, `pr <n>`, a release) into
   `~/.local/bin` and records them in `~/.ottospace/install`. Design: `docs/ai/install-and-update.md`.
 - `osi` reads the asset names, the `main-latest` tag, the workflow file names, the artifact names
-  and the labels: the web build's (the default) `build-web.yml`, the web zip, `osi`, `BUILD-web`,
-  `SHA256SUMS-web` and `pr-build-web`; `--lite`'s `build.yml`, the tarball and `pr-build`.
-  Change them in `scripts/package.sh`, `build.yml`, `build-web.yml` and `scripts/osi` together.
-- The web build installs `ottospace.app` into `~/Applications` and the command `ottospace`, a script
-  that runs the app's binary in place. `--lite`: the bare binary (`--app` adds its app). The record
-  says the `kind`; update follows it (a record without one is lite). An install of the web build
+  and the label: `build-web.yml`, the web zip, `osi`, `BUILD-web`, `SHA256SUMS-web` and
+  `pr-build-web`. Change them in `scripts/package.sh`, `build-web.yml` and `scripts/osi` together.
+- An install is `ottospace.app` in `~/Applications` and the command `ottospace`, a script
+  that runs the app's binary in place. A record of another `kind` than web, or of none, is a lite
+  build (a bare binary, no longer made): `osi update` moves it to the app. A lite install
+  whose osi is 8 or older follows lite builds: `main-latest` keeps the last one's `.tar.gz`, `.app.zip`,
+  `BUILD` and `SHA256SUMS`, whose osi is 9, so the update after that one moves it. Never delete those
+  four. (One of a pull request takes no osi from a build: `osi self-update`.) An install
   removes the `ottospace Web.app` / `ottospace-web` pair osi 4 installed (`install/web`).
 - The app writes `<home>/running` (its pid and resolved executable) at start and removes it on a
   clean quit; subcommands and test runs (`OTTOSPACE_E2E`) write none. `osi` reads it to say the
