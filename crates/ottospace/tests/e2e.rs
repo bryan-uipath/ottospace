@@ -30064,6 +30064,15 @@ fn the_users_pointer_moves_the_citys_camera() {
     };
     pinch(false);
     assert_eq!(view(&otto), fitted, "a client's pinch");
+    // Down past the lowest: the lift stops where this place's picture does (framed at `lower`), so
+    // the drag back moves it at once.
+    let lowest = num(&city(&otto), "lower") - 0.46;
+    for _ in 0..8 {
+        drag("middle", [0., b[3] * 0.12], true);
+    }
+    assert!((num(&view(&otto), "lift") - lowest).abs() < 0.001, "{} {lowest}", view(&otto));
+    drag("middle", [0., -b[3] * 0.1], true);
+    assert!((num(&view(&otto), "lift") - lowest - 0.1).abs() < 0.01, "{} {lowest}", view(&otto));
     pinch(true);
     let pinched = view(&otto);
     assert!(num(&pinched, "zoom") < num(&fitted, "zoom"), "{pinched}");
