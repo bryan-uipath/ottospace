@@ -658,14 +658,19 @@ impl Model {
         self.continue_with(id, to.tag, effects);
     }
 
-    /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
-    /// a time; then `tag` starts, told the checkpoint.
-    fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+    /// Task `id` is `tag`'s from its next start.
+    pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String) {
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
         self.tasks.set_effort(id, None);
         self.file_persona(id, tag);
+    }
+
+    /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
+    /// a time; then `tag` starts, told the checkpoint.
+    fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        self.retag(id, tag);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
@@ -969,7 +974,7 @@ impl Model {
         }
         // Room for it (a preview kept for its start too): the oldest ended one goes.
         if self.chats.len() > KEPT
-            && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live && chat.subject != *subject)
+            && let Some(at) = self.chats.iter().position(|chat| self.spare(chat) && chat.subject != *subject)
         {
             self.chats.remove(at);
         }
@@ -1039,7 +1044,8 @@ impl Model {
         let Some(subject) = wanted else { return };
         let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
         let (line, images, parts) = first_message(task);
-        let preview = Transcript::preview(&line, images);
+        let after = self.chat(&subject).map_or(0, |chat| chat.transcript.revision());
+        let preview = Transcript::preview(&line, images, after);
         if self.chat(&subject).is_none() {
             // Past `KEPT` too: a selection never drops another conversation's transcript.
             let chat = self.new_chat(&subject);
@@ -1123,13 +1129,18 @@ impl Model {
         self.chat_state(subject);
     }
 
+    /// `chat` may give way to another: no agent, nor words waiting for a worktree being made.
+    fn spare(&self, chat: &Chat) -> bool {
+        !chat.transcript.live && !chat.subject.task().is_some_and(|id| self.worktree_making(id))
+    }
+
     /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
-    fn keep_chat(&mut self, subject: &Subject) {
+    pub(super) fn keep_chat(&mut self, subject: &Subject) {
         if self.chat(subject).is_some() {
             return;
         }
         if self.chats.len() >= KEPT
-            && let Some(at) = self.chats.iter().position(|chat| !chat.transcript.live)
+            && let Some(at) = self.chats.iter().position(|chat| self.spare(chat))
         {
             self.chats.remove(at);
         }
@@ -1686,7 +1697,10 @@ impl Model {
     /// waited on a start that did not come (it failed, was stopped, or its session was busy when
     /// read) goes back to its composer.
     pub(super) fn settle_chats(&mut self) {
-        let waiting = self.chats.iter().filter(|c| c.queued.is_some() && !self.talk_live(&c.subject));
+        // Its worktree being made, its agent starts after: the message waits for it.
+        let making = |subject: &Subject| subject.task().is_some_and(|id| self.worktree_making(id));
+        let waiting = self.chats.iter();
+        let waiting = waiting.filter(|c| c.queued.is_some() && !self.talk_live(&c.subject) && !making(&c.subject));
         let waiting: Vec<Subject> = waiting.map(|c| c.subject.clone()).collect();
         for subject in waiting {
             if let Some(chat) = self.chat_mut(&subject) {

@@ -1254,6 +1254,13 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
+    // A task not started: its agent, repository and worktree, each a menu.
+    for (const p of f.picks || []) {
+      const on = !!menu && menu.head === p.title;
+      const b = ctl(el("span", "chip switch pick" + (on ? " c8-on" : ""), p.label + (on ? " ▴" : " ▾")), "talk:" + p.id);
+      b.dataset.act = p.id; b.title = p.tip;
+      cf.appendChild(b);
+    }
     const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
     if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
