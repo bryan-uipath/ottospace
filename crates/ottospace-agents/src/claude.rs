@@ -7,6 +7,7 @@
 
 use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
+use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
 use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_sessions::claude::describe;
@@ -155,6 +156,8 @@ pub struct Claude {
     sides: Vec<u64>,
     /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
     models: Vec<String>,
+    /// The usage read sent and not answered yet, by its request id.
+    limits: Option<String>,
     /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
     tally: Tally,
 }
@@ -408,13 +411,21 @@ impl Claude {
                 };
                 emit.push(Event::TurnFinished { outcome });
             }
-            Some("rate_limit_event") => emit.push(Event::Limit { resets: limit_resets(&record["rate_limit_info"]) }),
+            Some("rate_limit_event") => {
+                let info = &record["rate_limit_info"];
+                emit.push(Event::Limit { resets: limit_resets(info) });
+                let windows = windows(&info["unifiedWindows"], 100.);
+                if !windows.is_empty() {
+                    emit.push(Event::Windows { windows, whole: false });
+                }
+            }
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
+            Some("control_response") if self.limits_read(&record["response"], emit) => {}
             Some("control_response") if self.model_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
@@ -434,6 +445,22 @@ impl Claude {
         let named = record["request_id"].as_str()?;
         // The whole id as we wrote it: `btw-01` is not `btw-1`.
         self.sides.iter().copied().find(|id| named == format!("{SIDE}{id}"))
+    }
+
+    /// The answer to `ReadLimits`: its windows, or none if they are not its to say (a token of
+    /// `claude setup-token`: `rate_limits_available` false). One that failed says nothing: the
+    /// next read may not. False: not one.
+    fn limits_read(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        if self.limits.is_none() || response["request_id"].as_str() != self.limits.as_deref() {
+            return false;
+        }
+        self.limits = None;
+        let answer = &response["response"];
+        let windows = windows(&answer["rate_limits"], 1.);
+        if !windows.is_empty() || answer["rate_limits_available"] == false {
+            emit.push(Event::Windows { windows, whole: true });
+        }
+        true
     }
 
     /// The answer to a model change of ours: its model, as the next turn's `init` will say it.
@@ -613,6 +640,26 @@ fn limit_resets(info: &Value) -> Option<u64> {
     window.or(whole)?.checked_mul(1000)
 }
 
+/// The plan's windows, as a turn says them (`utilization` 0 to 1, `resetsAt` in seconds) or
+/// `get_usage` does (0 to 100, `resets_at` a UTC time); `scale` makes it percent. Seen in 2.1.356.
+fn windows(of: &Value, scale: f64) -> Vec<Window> {
+    let window = |(key, mins): (&str, u64)| {
+        let w = &of[key];
+        let used = w["utilization"].as_f64()?;
+        let resets = match w["resetsAt"].as_u64() {
+            Some(at) => at.checked_mul(1000),
+            None => w["resets_at"].as_str().and_then(utc),
+        };
+        Window::new(mins, used * scale, resets)
+    };
+    [("five_hour", 300), ("seven_day", 10_080)].into_iter().filter_map(window).collect()
+}
+
+/// `2026-12-23T18:30:00+00:00` in ms since 1970.
+fn utc(text: &str) -> Option<u64> {
+    ottospace_sessions::jsonl::parse_time(&format!("{}Z", text.strip_suffix("+00:00").or(text.strip_suffix('Z'))?))
+}
+
 /// A record no rule reads: an `Error` if it looks like one (`is_error`, an `error` field, or
 /// "error" in its kind), so a failure is never silent; else `Unknown`.
 fn unread(record: &Value, kind: String) -> Event {
@@ -781,6 +828,13 @@ impl Wire for Claude {
                 let id = format!("ottospace-{}", self.next);
                 self.models.push(id.clone());
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "set_model", "model": model}})
+            }
+            // `skip_behaviors`: the plan's windows alone, answered beside a turn.
+            Input::ReadLimits => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.limits = Some(id.clone());
+                json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_usage", "skip_behaviors": true}})
             }
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
@@ -1024,6 +1078,39 @@ mod tests {
         assert_eq!(out.events, [Event::Unknown { kind: "control.hook_callback".into() }]);
         let reply: Value = serde_json::from_str(&out.replies[0]).unwrap();
         assert_eq!((&reply["response"]["subtype"], &reply["response"]["request_id"]), (&json!("error"), &json!("h1")));
+    }
+
+    /// The same windows, as a turn says them and as `get_usage` answers; a token's account says none.
+    #[test]
+    fn the_plans_windows_are_read_from_a_turn_and_from_a_usage_read() {
+        let mut claude = Claude::new();
+        let window = |mins, used, resets| Window { mins, used, resets: Some(resets) };
+        let info = json!({"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": 0.15, "resetsAt": 1_798_050_600, "status": "allowed"},
+            "seven_day": {"utilization": 0.77, "resetsAt": 1_798_326_000, "status": "allowed_warning"}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let both = vec![window(300, 15, 1_798_050_600_000), window(10_080, 77, 1_798_326_000_000)];
+        assert_eq!(said, [Event::Limit { resets: None }, Event::Windows { windows: both, whole: false }]);
+        let info = json!({"unifiedWindows": {"five_hour": {"utilization": 0.92, "resetsAt": null}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let windows = vec![Window { mins: 300, used: 92, resets: None }];
+        assert_eq!(said[1], Event::Windows { windows, whole: false }, "its scale is not its reset's to say");
+
+        let mut ask = |answer: Value| {
+            let line: Value = serde_json::from_str(&claude.write(Input::ReadLimits).unwrap()[0]).unwrap();
+            assert_eq!(line["request"], json!({"subtype": "get_usage", "skip_behaviors": true}));
+            let response = json!({"subtype": "success", "request_id": line["request_id"], "response": answer});
+            claude.read(&json!({"type": "control_response", "response": response}).to_string()).events
+        };
+        let five = json!({"utilization": 10, "resets_at": "2026-12-23T18:30:00+00:00"});
+        let windows = vec![window(300, 10, 1_798_050_600_000)];
+        assert_eq!(
+            ask(json!({"rate_limits": {"five_hour": five, "seven_day": null}})),
+            [Event::Windows { windows, whole: true }]
+        );
+        assert_eq!(ask(json!({"rate_limits_available": true, "rate_limits": null})), [], "it failed: read again");
+        let none = json!({"rate_limits_available": false, "rate_limits": null});
+        assert_eq!(ask(none), [Event::Windows { windows: Vec::new(), whole: true }]);
     }
 
     /// A `rate_limit_event` says when the window that refuses resets; one that allows, none.
@@ -1316,7 +1403,18 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Limit", "Usage", "TurnFinished"],
+            [
+                "Started",
+                "TurnStarted",
+                "Usage",
+                "TextDelta",
+                "Text",
+                "Usage",
+                "Limit",
+                "Windows",
+                "Usage",
+                "TurnFinished"
+            ],
             "{shown:#?}"
         );
         assert_eq!(outputs(&events), [1], "its one message's output token, said once");
