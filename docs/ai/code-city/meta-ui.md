@@ -1,0 +1,88 @@
+# Code city: layers, agents, controls (audit and plan)
+
+From reading the code at `6d3b21d40` (2026-12-23). Timings are from a loaded machine:
+trust the ratios and counts.
+
+## Performance
+
+| Found | Fix |
+|---|---|
+| A running shell or network call, a mood or a radar redraws the whole window every refresh, for as long as it lasts; only the pulse is throttled (66 ms) | Loops move to Core Animation layers over the Metal one: no app frames |
+| Each agent, lit file and sub-agent is found by a scan of every file, each frame, on the UI thread | An index in `Atlas`: 19 µs → 0.4 µs a lookup at 10,000 files, 1,100 µs → 0.5 µs at 100,000 |
+| A file call reads the checkout twice (`git ls-files` and a stat of every file), as it starts and as it ends | Once, as it ends; or as it starts on a file the plan has not |
+| A new layer (`city_layer`) reads the checkout again | Computed at layout from the counts already read |
+
+## Agents' motion
+
+- A shell line's beam and a network call's arcs blink more than they say; a halo pulses under them too. One motion at
+  a time: a call's effect replaces the halo.
+- The radar jumps twice every 4 s. One ping, then a still ring.
+- An icon vanishes in one frame when its turn ends. Fade, 400 ms.
+- Switching tabs plays the other checkout's old reads again. Drop them with the place.
+- Nothing marks a write, a test run, an error, a turn done or a commit. A write first: its building rises once.
+- `Effect.blocks` keeps box indices, wrong after a new layout. Keep ids.
+
+## Follow
+
+- Stops working, still labelled Following, while a chat, a viewer or the city has focus.
+- Follows the shell's folder only, never the agent.
+- `cd` to an ignored folder, or out of the checkout, leaves the last view and says nothing. Use the nearest folder
+  the plan has; else show it paused.
+- A middle press that does not move stops it.
+
+## Local tour
+
+A standing "Allow local tour" button asks for a permission nobody wants yet. Consent stays, the button goes: an
+agent that calls `city_focus` puts one offer on that city ("An agent wants to show you something", Show, ×).
+Show grants it and plays that request. × keeps later requests quiet on that pane.
+
+## In a file, and zoom
+
+- An agent's edit drops the roof you are reading: its plan is a new one. Find it again by path.
+- Zooming out of a roof keeps its pitch and lift.
+- Large files lose parts past 30,000 nodes: stop at function bodies.
+- A file with no parts shows a blank roof, with no reason.
+- Over about 2,000 files, zoom alone never opens an average file.
+- One zoom-out notch on a panned city snaps it to the middle. Ease it.
+- Zoom flies through tall buildings.
+- TypeScript arrow functions, C++ names and Rust `impl Trait for` are missing or misnamed.
+
+#1436 (Read in a pane) changes the same files.
+
+## Layers
+
+One icon in the city's corner opens the list. A layer is one of two sorts:
+
+- **Ground**, one at a time: what colours the buildings. Kinds, recent commits, hot spots, fixes.
+- **Overlays**, any number: what stands on them. Agents, changes, pull requests, a call trail, errors.
+
+A ground layer is a number per file; an overlay is a list of paths, a state and a words line. Whatever gives one of
+those is a layer. Heat is slate to violet to coral: amber stays for what needs you.
+
+## The repository's own checkout
+
+- Agents of every worktree, each path mapped from its own worktree to main's plan. Another worktree's call reads
+  nothing again here.
+- Pull requests, as the first code-city drew them: an avatar on beams over its files, scaffolding for a draft. Needs
+  each one's file list from `gh`, read only while the layer is on.
+
+## Rain
+
+Three mockups of one brief ([brief](rain/brief.md)); none draws a frame at rest.
+
+| | Idea | For | Against |
+|---|---|---|---|
+| [Opus](rain/opus.html) | The city from the front: code falls onto its file and stays until committed | Reads as the city; the rain is the diff | Neighbours' code can overlap |
+| [Fable](rain/fable.html) | A column a file; edits settle as glyphs, a commit sinks them | Quietest, cheapest | Two files can share a column |
+| [Astra](rain/astra.html) | Classic rain, fixed places for 192 files | Closest to the film | Says least about the code |
+
+Recommended: Opus's, with Fable's rule that what has settled is what is uncommitted.
+
+## Order
+
+1. Index and fewer reads.
+2. Controls as icons; the tour as an offer; follow's faults.
+3. Agents' motion on Core Animation.
+4. Layers.
+5. Every worktree's agents on the repository's checkout, then pull requests.
+6. Rain, once one is picked.
