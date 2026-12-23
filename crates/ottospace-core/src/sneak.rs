@@ -53,7 +53,15 @@ pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task b
 pub fn in_compose(id: &str) -> bool {
     // A tag's cap with one mark types it (`#`); `p1` only says what a priority looks like.
     let cap = id.strip_prefix("compose:tag:").is_some_and(|key| key.chars().count() == 1);
-    let fixed = ["compose-attach", "compose-pen", "compose-sheet", "compose-start", "pick:worktree", "drawer:close"];
+    let fixed = [
+        "compose-attach",
+        "compose-comment",
+        "compose-pen",
+        "compose-sheet",
+        "compose-start",
+        "pick:worktree",
+        "drawer:close",
+    ];
     let off = ["compose-folder-clear", "quick-project-off"];
     cap || fixed.contains(&id)
         || off.contains(&id)

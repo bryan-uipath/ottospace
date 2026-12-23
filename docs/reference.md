@@ -138,7 +138,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. A click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
-| ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its edge has one picker, the project's: that of the task in front (or the task in front of the workspace) as it opened; Tab or a click opens its list, × or "no project" leaves the note untagged, a `#project` typed wins. It has no agent or repository picker. ↵ files it as a task for later, nothing starts; ⌘↵ starts it now in its own space and goes there; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
+| ⌘⇧N | A quick note. The box, centred over the panes, with a pill for each thing it will point at: `Meeting · <title>` (the one on the calendar now), `Transcript · 10:42` (the one being written, and how far in), the workspace or task in front. The pills are inside its field, under the line. × on a pill leaves it out; nothing without a pill is kept. Its pickers are ⌘N's but the clock; the project's starts on that of the task in front (or the task in front of the workspace), "no project" leaves the note untagged, a `#project` typed wins. ↵ files it as a task for later, nothing starts, and keeps where its pickers say (a new worktree is made when you start it); ⌘↵ starts it now and goes there: in its own space, or, where the workspace has a repository, as "new worktree" (the default, its own) / "this checkout" (it joins this workspace) says (⌥⌘N), as in ⌘N's box; Esc closes. Agents read what it was filed with by `note`; the title is never in the state. Only yours |
 | ⌘J | [What needs you next](#what-needs-you-next): the space and chat of the next task that needs you, those whose agent asks you something first |
 | ⌃⌥⌘Space | Capture, from any app: the pane in use (a hosted app you are in, else the focused pane) is frozen as a picture to draw on, and a draft opens in the drawer on the right, with the new-task line as its title. A live app is parked first; "↩ back to …" in the bar returns to it. On the picture: drag circles, ⇧-drag draws a box, ⌥-drag a freehand line, a click places a note to type (↵ keeps it). ⌘Z and ⇧⌘Z go over the steps; a click on a shape's line selects it and ⌫ removes it. ↵ goes to the title, Esc leaves the picture; a click on another pane captures that one too. In the title ↵ adds the task and starts its agent, ⌘⇧↵ adds it for later; × or Esc cancels, after a question if anything was captured (Esc again discards, ↵ keeps it). The workspace stays in use beside the drawer, and ⌘N goes to the draft's title. See [Capture](#capture) |
 | ⌘⌃V | The robot's menu on the focused app pane (Off, See, See and act): what every task may do there. ↓ ↑ move, ↵ takes, any other key closes. Also Agent Mode… and Agent Mode: Off / See / See and Act (the palette). Only yours: a client's key, click or label sets nothing |
@@ -171,18 +171,20 @@ While the quit question is over a field, nothing edits it.
 
 **The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
 ([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
-its question as the placeholder; inside its field what it will point at (a folder taken from a
-path's dropdown, the quick note's pills) and its bottom edge: + (attach files), ✎ (mark up a pane for the task, ⌘⇧M: see below), the agent's
-picker and Start ↵; under the field, the project's and the repository's pickers. Each picker shows what ↵ will use, by name, no mark: `web`, `app · main` (where
-the agent starts: a repository, the workspace's folder, or "no repository"), `claude` (the
-`default_agent` from the start, so ↵ needs no choice). A click on one, or Tab with no tag to
+its question as the placeholder; inside its field one row: + (a file, a snapshot of a pane (⌘⇧M), the editor (⌃G)), the mic, 💬 (point at
+anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
+the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
+leave it out. Under the field, the pickers, each saying what ↵ will use: where ("app, new worktree"),
+who (a dot in its colour; `worker` is the default agent), effort, when, the machine (once a worker is paired:
+"this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
+room for all, the last go into "…", yours last of all; its rows open their lists. (Until its page is
+drawn, or where Chromium cannot start, a plainer box of ottospace's own.) A click on one, or Tab with no tag to
 finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row as the picker's
 choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
 "no project" takes the choice back), Esc closes it; Tab past the
 last is the line again. In the agent's list ⌥↵ makes the highlighted runner or model the default
-(written to `default_agent`). A typed tag fills its picker and wins over its choice. The row under
-the field wraps between pickers; a name past 220 points is cut with …. Where there is a choice of where the task goes, "new worktree" /
-"this checkout", or with no worktree to offer "new workspace" / "this workspace" (⌥⌘N), sits beside them. Under them one line of keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
+(written to `default_agent`). A typed tag fills its picker and wins over its choice. A long name is cut with …. Where there is a choice of where the task goes, "new worktree" /
+"this checkout", or with no worktree to offer "new workspace" / "this workspace" (⌥⌘N), is first in where's list. Its keys: "↵ start · ⌘⇧↵ later · ⌃G editor · Esc",
 "↵ start in this workspace" when the task joins the workspace you are in, "↵ start in its own workspace" with a new worktree or workspace (the default); "↵ takes app" while a picker's row would be taken (a typed tag's dropdown: "↵ takes >app"); "↵ file; nothing starts" for a saved agent whose file names no runner. "?" at its right, or ⌘/, shows the tags a line may hold, a cap
 each; a click types its mark at the cursor (spaced from the words beside it) and opens its
 dropdown, as the key would. ⌘/ again shows every key. The dropdown teaches the rest.
@@ -202,15 +204,15 @@ a click that would put it aside waits too.
 | Key | Action |
 |---|---|
 | ↵ | While the dropdown shows rows, takes the highlighted one: it never adds a half-typed tag. Adds the task and starts its agent (the drawer becomes its conversation) when there is nothing to finish: no dropdown, no rows ("no match", "new project"), the word that row's name already, or a folder's end (`~/notes/`). While a folder's rows are read again it waits. Esc first adds the line as typed |
-| ⌘⇧↵ | Adds the task for later: the box closes, nothing starts. With the dropdown open, as ↵: it takes the row first |
+| ⌘⇧↵ | Adds the task for later: the box closes, nothing starts. It keeps the box's place: its repository or folder, and a "new worktree", made when you start it. With the dropdown open, as ↵: it takes the row first |
 | ⇧↵ or ⌥↵ | A new line. The first line with words is the task's title (a longer one is cut at 500 characters); the lines after it are asked of its agent after the title, as typed. Tags count up to the title's line; in the lines after it they are text (no dropdown there). The box wraps and grows to 8 rows, then scrolls |
 | ⌘↵ | Adds the task and starts it, whatever is highlighted |
 | Tab | Takes the highlighted row, or the first |
 | ↑ / ↓ or ⌃P / ⌃N | Move over the dropdown's rows. With no dropdown: a row of the text up or down, from the first or last to its start or end (⌃P / ⌃N only the dropdown's) |
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
-| ⌘⇧M, or ✎ | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (top bar), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
+| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control); its accessibility block under the pointer is outlined. ↑ or the wheel widens it, ↓ narrows it, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); Esc or a right click ends. Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or `new worktree` / `this checkout`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
@@ -397,7 +399,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    mark done) leaves the rail and the most urgent remaining is in front; the last one gone, a
    workspace you made is its own again, with its tabs. From Home, the task gets
    a space of its own with one empty tab. ⌘⇧↵ files it for later, in no workspace: started from
-   its row, it gets its own. ⌘T makes a tab in the
+   its row, it gets its own, in the place the box said. ⌘T makes a tab in the
    space on show. Drag a tab onto another space's tab or badge to move it there; Move Tab to…
    lists the tasks and the workspaces. ⌘T on Welcome makes a new, empty
    [workspace](#workspaces) after the selected space.
@@ -638,8 +640,9 @@ go, at a glance.
 - **Picture**: the task's badge (a session's: its runner's glyph, coloured by its state).
 - **Status**: one sentence, what it does now (`Shell · cargo test`) and for how long, or the
   last thing and when; hover it for turns and time.
-- **Lights**, one for each tool station, stretched to the header's right edge: Files ▤, Shell ❯,
-  Network ◍, MCP ⌁, Apps ▣, Agents ⁂, Skills ✦, Memory ◈, Hooks ↪. Grey until used; then the
+- **Lights**, one for each tool station, stretched to the header's right edge: Files, Shell,
+  Network, MCP, Apps, Agents, Skills, Memory, Hooks, each with its icon (Files: a book, a pencil while
+  it edits, a lens while it searches). Grey until used; then the
   station's colour, brighter and filled while a call there runs, with a bar under it for its use
   (older uses count less: half after ten minutes). A red dot: a call there failed since your last
   message. Hover a light for its name and counts. Files is the agent's file tools only; Shell
@@ -1929,7 +1932,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
-  whose agent writes a new agent's file and changes nothing else. A row's ✎ (on hover: Customize) opens
+  whose agent writes a new agent's file and changes nothing else (so the box has no repository picker). A row's ✎ (on hover: Customize) opens
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
   the worker's is a saved default's, else the box): comments on its lines and ⌘↵
   open the box for its change, the comments its line; or type in it. Deleting a built-in's file restores it.
@@ -2228,6 +2231,18 @@ A task on any worker takes its `@agent`'s model, effort and instructions with it
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
 older ottospace installed gets the model alone: update it first.
+
+**Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
+task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
+handoff as its turn ends, then stops; its work goes over the same link; the agent there starts from the handoff. The
+conversation says each step in a row: asked, sending, then **Moved to atlas** with the commits and changed files that
+went, what stayed and the branch there. What goes is the checkout as it is: commits, changes not committed (still not
+committed there) and new files. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay,
+and files you told git to assume unchanged go as committed. A repository inside it that git does not track stops the move: ignore or
+move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
+its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
+the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs

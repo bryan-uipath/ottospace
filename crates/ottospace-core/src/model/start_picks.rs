@@ -258,7 +258,7 @@ impl Model {
         if let Some(task) = self.tasks.get_mut(id) {
             task.fresh = Some(fresh);
         }
-        self.ask_worktree(id, new, effects);
+        self.make_worktree_for(id, new, effects);
         true
     }
 }

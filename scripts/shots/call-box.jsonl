@@ -1,5 +1,5 @@
 # Several agents in the new-task box (`calls` flag, docs/ai/agents-call.md): `one`: a line of one tag;
-# `call`: two, the steps under the field and the cost by the hint.
+# `call`: two, the steps under the field and the cost under the row.
 {"env": {"OTTOSPACE_E2E_WEB": "1", "OTTOSPACE_FEATURES": "calls"}}
 {"write": "home/agents/bob.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are bob. Measure first.\n", "first": true}
 {"write": "home/agents/alice.md", "text": "---\nrunner: claude\nmodel: opus\n---\n\nYou are alice. Doubt the obvious.\n", "first": true}
