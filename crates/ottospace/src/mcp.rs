@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 45] = [
+const TOOLS: [Tool; 47] = [
     Tool {
         name: "city_focus",
         about: "Frame a city after Allow local tour.",
@@ -163,7 +163,18 @@ const TOOLS: [Tool; 45] = [
         name: "web_type",
         about: "Type text into field `ref` (never a password).",
         cmd: Some("web_type"),
-        args: &[PANE, REF, ("text", "string", "max 4000 chars", true)],
+        args: &[
+            PANE,
+            REF,
+            ("text", "string", "max 4000 chars", true),
+            ("replace", "boolean", "in place of what it holds", false),
+        ],
+    },
+    Tool {
+        name: "web_steps",
+        about: "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+        cmd: Some("web_steps"),
+        args: &[PANE, ("steps", "steps", "", true), ("timeout_ms", "integer", "", false)],
     },
     Tool {
         name: "web_key",
@@ -336,6 +347,12 @@ const TOOLS: [Tool; 45] = [
         ],
     },
     Tool {
+        name: "comment_reply",
+        about: "Answer a review comment the user sent you, in its thread: what you did, or your question.",
+        cmd: Some("comment_reply"),
+        args: &[("comment", "integer", "N of [comment N]", true), ("text", "string", "max 4000 chars", true)],
+    },
+    Tool {
         name: "task_evidence",
         about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
@@ -377,7 +394,7 @@ const TOOLS: [Tool; 45] = [
         name: "guide",
         about: "Read a section of the ottospace guide.",
         cmd: None,
-        args: &[("topic", "string", "rules, state, requests, recipes or settings", true)],
+        args: &[("topic", "string", "rules, tools, recipes or settings", true)],
     },
 ];
 
@@ -385,8 +402,7 @@ const TOOLS: [Tool; 45] = [
 const REFERENCE: &str = include_str!("../../../docs/reference.md");
 
 /// The guide's parts, by their `## ` heading.
-const TOPICS: [(&str, &str); 4] =
-    [("rules", "Rules"), ("state", "State"), ("requests", "Requests"), ("recipes", "Recipes")];
+const TOPICS: [(&str, &str); 3] = [("rules", "Rules"), ("tools", "Tools"), ("recipes", "Recipes")];
 
 /// `ottospace mcp`: serves stdin and stdout until stdin ends.
 pub(crate) fn main() -> ! {
@@ -474,6 +490,13 @@ fn tools() -> Vec<Value> {
                     "rect" => json!({"type":"array", "items":{"type":"number"}, "minItems":4, "maxItems":4}),
                     "array" => json!({"type":"array", "items":{"type":"string"}}),
                     "any" => json!({}),
+                    // `ottospace_core::web_steps::Step`; which takes what, the guide says.
+                    "steps" => json!({"type":"array", "items":{"type":"object", "required":["do"], "properties":{
+                        "do":{"enum":["click", "type", "key", "wait", "read", "snapshot", "requests"]},
+                        "target":{"type":"object", "description":"{role, name (part), exact, within: target} or {ref}"},
+                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "key":{"type":"string"},
+                        "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
+                    }}}),
                     "whom" => json!({"anyOf": [
                         {"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false},
                         {"type":"object", "properties":{"runner":{"type":"string"}, "session":{"type":"string"}}, "required":["runner", "session"], "additionalProperties":false},
@@ -492,7 +515,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -529,6 +552,17 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     if matches!(tool.name, "open_file" | "task_rename") {
         return said(json!({ "ok": true }).to_string(), false);
     }
+    // Each snapshot's picture after the reply; a step that failed is an error, with what the others gave.
+    if tool.name == "web_steps" {
+        let steps = parsed["captured"]["steps"].as_array().into_iter().flatten().zip(1..);
+        let pictures = steps.filter_map(|(step, n)| Some((std::fs::read(step["path"].as_str()?), n)));
+        let pictures = pictures.map(|(read, n)| match read {
+            Ok(png) => picture(&png),
+            Err(_) => json!({ "type": "text", "text": format!("step {n}'s picture is gone: ask again") }),
+        });
+        let content: Vec<Value> = [json!({ "type": "text", "text": reply })].into_iter().chain(pictures).collect();
+        return json!({ "content": content, "isError": !parsed["failed"].is_null() });
+    }
     if !matches!(tool.name, "app_look" | "pane_snapshot") {
         return said(reply, false);
     }
@@ -537,10 +571,14 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     match parsed["captured"]["path"].as_str().map(std::fs::read) {
         Some(Ok(png)) => json!({ "content": [
             { "type": "text", "text": reply },
-            { "type": "image", "data": ottospace_agents::claude::base64(&png), "mimeType": "image/png" },
+            picture(&png),
         ], "isError": false }),
         _ => said("the picture is gone: ask again".into(), true),
     }
+}
+
+fn picture(png: &[u8]) -> Value {
+    json!({ "type": "image", "data": ottospace_agents::claude::base64(png), "mimeType": "image/png" })
 }
 
 /// What `tasks` keeps of each inbox row: enough to say where each task is. Not its body, line or
@@ -577,6 +615,11 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "array" => value.as_array().is_some_and(|items| items.iter().all(Value::is_string)),
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
+            // Its own words say which step is wrong and how.
+            "steps" => match serde_json::from_value::<Vec<ottospace_core::web_steps::Step>>(value.clone()) {
+                Ok(_) => true,
+                Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
+            },
             "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };
@@ -599,7 +642,7 @@ fn guide_part(topic: &str) -> String {
     let (text, heading) = match TOPICS.iter().find(|(name, _)| *name == topic) {
         Some((_, heading)) => (SKILL_GUIDE, *heading),
         None if topic == "settings" => (REFERENCE, "Settings"),
-        None => return format!("no topic {topic}: rules, state, requests, recipes or settings"),
+        None => return format!("no topic {topic}: rules, tools, recipes or settings"),
     };
     let start = text.find(&format!("\n## {heading}\n")).map_or(0, |at| at + 1);
     let rest = &text[start..];
@@ -759,6 +802,40 @@ mod tests {
             fake("machines-off", |_| json!({ "ok": false, "error": ottospace_core::workers::NO_WORKERS }));
         let replies = talk(&socket, Some(PASS), &[tool(1, "machines", json!({}))]);
         assert_eq!(of(&replies, 1)["result"]["isError"], true);
+    }
+
+    /// `web_steps` sends its steps as given; a step that failed is an error that keeps the whole
+    /// reply, each snapshot its picture after it. A step no request takes never reaches the socket.
+    #[test]
+    fn web_steps_gives_each_steps_result_and_a_failure_as_an_error() {
+        let (dir, socket, lines) = fake("web-steps", |request| {
+            let path =
+                std::env::temp_dir().join(format!("ottospace-mcp-web-steps-{}", std::process::id())).join("look-1.png");
+            let steps = json!([{ "do": "snapshot", "path": path, "ms": 3 }]);
+            let mut reply = json!({ "ok": true, "pane": 4, "task": 7, "captured": { "steps": steps } });
+            if request["steps"].as_array().is_some_and(|steps| steps.len() > 1) {
+                reply["failed"] = json!({ "step": 2, "do": "wait", "why": "no node fits its target" });
+            }
+            reply
+        });
+        std::fs::write(dir.0.join("look-1.png"), b"made-up").unwrap();
+        let shot = json!({ "do": "snapshot" });
+        let wait = json!({ "do": "wait", "target": { "role": "dialog" } });
+        let calls = [
+            tool(1, "web_steps", json!({ "pane": 4, "steps": [shot] })),
+            tool(2, "web_steps", json!({ "pane": 4, "steps": [shot, wait] })),
+            tool(3, "web_steps", json!({ "pane": 4, "steps": [{ "do": "eval", "js": "1" }] })),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let result = |id| of(&replies, id)["result"].clone();
+        assert_eq!((&result(1)["isError"], &result(1)["content"][1]["type"]), (&json!(false), &json!("image")));
+        assert_eq!((&result(2)["isError"], &result(2)["content"][1]["type"]), (&json!(true), &json!("image")));
+        let said: Value = serde_json::from_str(result(2)["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!((&said["failed"]["step"], &said["captured"]["steps"][0]["do"]), (&json!(2), &json!("snapshot")));
+        assert!(result(3)["content"][0]["text"].as_str().is_some_and(|text| text.contains("unknown variant `eval`")));
+        let sent: Vec<Value> = lines.try_iter().collect();
+        let both = json!({ "cmd": "web_steps", "pane": 4, "steps": [shot, wait], "pass": PASS });
+        assert!(sent.len() == 2 && sent.contains(&both), "{sent:?}");
     }
 
     /// `open_file`'s reply is the whole state: the agent gets only that it opened, no task's words.
@@ -1022,6 +1099,27 @@ mod tests {
         assert_eq!(of(&replies, 3)["result"]["isError"], true);
     }
 
+    /// Each `tool {"argument":..}` line of the guide is a call its tool takes and a request the socket
+    /// parses, and every tool has one: the guide cannot drift from the tools.
+    #[test]
+    fn every_call_in_the_agent_guide_parses_and_every_tool_has_one() {
+        let mut shown = std::collections::BTreeSet::new();
+        let blocks = SKILL_GUIDE.split("```").skip(1).step_by(2).filter_map(|block| block.strip_prefix('\n'));
+        for line in blocks.flat_map(str::lines).filter(|line| !line.is_empty()) {
+            let (name, args) = line.split_once(' ').unwrap_or_else(|| panic!("no arguments: {line}"));
+            let tool = TOOLS.iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("no tool: {line}"));
+            let args = serde_json::from_str(args).unwrap_or_else(|err| panic!("{line}: {err}"));
+            if let Some(sent) = request(tool, &args).unwrap_or_else(|why| panic!("{line}: {why}")) {
+                let parsed = serde_json::from_str::<control::Request>(&sent);
+                assert!(parsed.is_ok(), "{line}: {:?}", parsed.err());
+            }
+            shown.insert(name);
+        }
+        for tool in &TOOLS {
+            assert!(shown.contains(tool.name), "the guide has no call of `{}`", tool.name);
+        }
+    }
+
     /// Each tool's request, every argument given, is one the socket parses: the tools cannot
     /// drift from `Request`. And `tools/list` is kept in `tests/fixtures/mcp-tools.json`
     /// (`UPDATE_FIXTURE=1`), small: it goes to the agent's context.
@@ -1043,6 +1141,7 @@ mod tests {
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),
                     };
                     (name.to_string(), value)
@@ -1054,7 +1153,7 @@ mod tests {
         for (_, heading) in TOPICS {
             assert!(SKILL_GUIDE.contains(&format!("\n## {heading}\n")), "the guide has no {heading}");
         }
-        assert!(guide_part("rules").starts_with("## Rules") && !guide_part("rules").contains("## State"));
+        assert!(guide_part("rules").starts_with("## Rules") && !guide_part("rules").contains("## Tools"));
         let settings = guide_part("settings");
         assert!(settings.starts_with("## Settings") && settings.contains("`calendar_ics`"), "{settings}");
         assert!(!settings.contains("## Features"));

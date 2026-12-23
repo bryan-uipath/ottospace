@@ -19,6 +19,11 @@ pub struct Spec {
     pub mode: Option<String>,
     pub prompt: String,
     pub policy_rev: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// Kept for a resume too: the CLI saves no system prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,6 +252,8 @@ mod tests {
             mode: None,
             prompt: prompt.into(),
             policy_rev: 1,
+            effort: None,
+            told: None,
         }
     }
 

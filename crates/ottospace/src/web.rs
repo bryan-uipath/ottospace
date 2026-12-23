@@ -6,6 +6,9 @@ use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb
 #[cfg(not(feature = "web"))]
 use gpui::{Keystroke, Modifiers, Pixels, Point};
 use ottospace_core::model::PaneId;
+#[cfg(not(feature = "web"))]
+use ottospace_core::model::local_access::LocalAnswer;
+use ottospace_core::model::local_access::LocalTarget;
 
 use crate::theme;
 
@@ -173,6 +176,14 @@ impl Pages {
     pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
         (false, false)
     }
+
+    pub(crate) fn take_local(&self) -> Vec<(PaneId, LocalSaid)> {
+        Vec::new()
+    }
+
+    pub(crate) fn local_answer(&self, _pane: PaneId, _id: u64, _answer: LocalAnswer) {}
+
+    pub(crate) fn local_forget(&self, _pane: PaneId) {}
 
     pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
         Vec::new()
@@ -418,6 +429,17 @@ fn public_host(host: url::Host<&str>) -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "web"), allow(dead_code))] // Said by Chromium's pages alone.
+/// What a page said of loading from this Mac or the local network (`Pages::take_local`).
+pub(crate) enum LocalSaid {
+    /// Chromium's prompt `id`; `users`: the user took the page where it is (`Guard::users_page`).
+    Ask { id: u64, site: String, target: LocalTarget, users: bool },
+    /// Chromium withdrew it.
+    Gone { id: u64 },
+    /// Whether its profile keeps an answer for its site.
+    Kept(bool),
+}
+
 /// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
 
@@ -451,6 +473,7 @@ mod cef_pages {
     };
     use ottospace_core::agent_mode::WebReach;
     use ottospace_core::model::PaneId;
+    use ottospace_core::model::local_access::{LocalAnswer, LocalTarget};
     use ottospace_core::model::web::{PageStop, RendererEnd};
 
     use super::{ChatHost, Pointer, WebEdit, unavailable};
@@ -489,6 +512,10 @@ mod cef_pages {
         drag: Option<Dragging>,
         /// Where the page went since the workspace last looked (`Pages::take_went`).
         went: Option<String>,
+        /// Chromium's prompts to load from this Mac or the local network, until answered, and what
+        /// the workspace has not heard of them yet (`Pages::take_local`).
+        prompts: Vec<(u64, String, Live<PermissionPromptCallback>)>,
+        local_said: Vec<super::LocalSaid>,
         /// The conversation page's messages not yet taken (`Pages::chat_take`).
         posted: Vec<(String, std::time::Instant)>,
 
@@ -599,6 +626,15 @@ mod cef_pages {
     const HOST_CHECKED: std::time::Duration = std::time::Duration::from_secs(60);
 
     impl Guard {
+        /// Where the user took it: their navigation, or the page's first but a task's `web_open`'s.
+        fn users_page(&self) -> bool {
+            match self.own {
+                Some(Own::User) => true,
+                Some(Own::First) => !self.opened,
+                None => false,
+            }
+        }
+
         /// A step to `url`: go (0) or stop (1, Chromium's answer). A GET to a name not
         /// checked lately stops and is looked up; its answers passing, the page (or that frame) goes
         /// there (`Pages::looked`). `frame`: a frame within the page's identifier; none, the page's.
@@ -799,6 +835,13 @@ mod cef_pages {
                     let value = if had.is_empty() { "MacAppCodeSignClone".to_string() } else { format!("{had},MacAppCodeSignClone") };
                     line.remove_switch(Some(&name));
                     line.append_switch_with_value(Some(&name), Some(&value.as_str().into()));
+                    // A test's page server on this Mac taken as one on the internet (`127.0.0.1:8080=public`).
+                    if std::env::var_os("OTTOSPACE_E2E").is_some()
+                        && let Ok(spaces) = std::env::var("OTTOSPACE_E2E_WEB_SPACES")
+                    {
+                        let name: CefString = "ip-address-space-overrides".into();
+                        line.append_switch_with_value(Some(&name), Some(&spaces.as_str().into()));
+                    }
                 }
             }
         }
@@ -1659,12 +1702,7 @@ mod cef_pages {
         let (ip, port, url) = (response("remoteIPAddress"), response("remotePort"), response("url"));
         let Ok(mut frame) = frame.try_borrow_mut() else { return };
         let guard = &mut frame.guard;
-        let users = match guard.own {
-            Some(Own::User) => true,
-            Some(Own::First) => !guard.opened,
-            None => false,
-        };
-        let Some(reach) = guard.reach.filter(|_| !users) else { return };
+        let Some(reach) = guard.reach.filter(|_| !guard.users_page()) else { return };
         let to = (ip.as_str(), port.as_u64(), url.as_str().unwrap_or_default());
         let Err(why) = ottospace_core::ax_web::came_from(to, reach) else { return };
         (guard.refused, guard.left) = (Some(why), Some(why));
@@ -1976,6 +2014,111 @@ mod cef_pages {
         }
     }
 
+    fn local_target(requested: u32) -> Option<LocalTarget> {
+        let mac = PermissionRequestTypes::LOOPBACK_NETWORK.get_raw();
+        let network = PermissionRequestTypes::LOCAL_NETWORK.get_raw();
+        match requested {
+            0 => None,
+            _ if requested == mac => Some(LocalTarget::ThisMac),
+            _ if requested & !(mac | network) == 0 => Some(LocalTarget::Network),
+            _ => None,
+        }
+    }
+
+    /// Both answers a profile keeps for a site (`LocalAnswer`).
+    const LOCAL_KEPT: [ContentSettingTypes; 2] =
+        [ContentSettingTypes::LOOPBACK_NETWORK, ContentSettingTypes::LOCAL_NETWORK];
+
+    /// What `browser`'s profile keeps for `site`, by permission.
+    fn local_settings(browser: &Browser, site: &str) -> Vec<(ContentSettingTypes, ContentSettingValues)> {
+        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return Vec::new() };
+        let site = CefString::from(site);
+        LOCAL_KEPT.into_iter().map(|kind| (kind, context.content_setting(Some(&site), Some(&site), kind))).collect()
+    }
+
+    fn is_kept(value: ContentSettingValues) -> bool {
+        value == ContentSettingValues::ALLOW || value == ContentSettingValues::BLOCK
+    }
+
+    /// `site`'s answers in `browser`'s profile put as `settings` says: with none kept, it asks again.
+    fn local_put(browser: &Browser, site: &str, settings: Vec<(ContentSettingTypes, ContentSettingValues)>) {
+        let Some(context) = browser.host().and_then(|host| host.request_context()) else { return };
+        let site = CefString::from(site);
+        for (kind, value) in settings {
+            let value = if is_kept(value) { value } else { ContentSettingValues::DEFAULT };
+            context.set_content_setting(Some(&site), Some(&site), kind, value);
+        }
+    }
+
+    /// The origin of the web page `page` shows.
+    fn page_site(page: &Page) -> Option<String> {
+        let url = page.browser.main_frame().map(|frame| CefString::from(&frame.url()).to_string())?;
+        ottospace_core::ax_web::site(&url)
+    }
+
+    /// Whether `page`'s profile keeps an answer for its site: said at the next look.
+    fn local_read(page: &Page) {
+        let kept = page_site(page)
+            .is_some_and(|site| local_settings(&page.browser, &site).into_iter().any(|(_, value)| is_kept(value)));
+        page.frame.borrow_mut().local_said.push(super::LocalSaid::Kept(kept));
+        super::PAINTED.ring();
+    }
+
+    /// As `local_read`, for every web page: an answer is its site's in each pane of its profile.
+    fn local_read_all(pages: &HashMap<PaneId, Page>) {
+        pages.values().filter(|page| page.local.is_none() && page.inspects.is_none()).for_each(local_read);
+    }
+
+    wrap_permission_handler! {
+        struct Permissions { painter: Painter, web: bool }
+
+        impl PermissionHandler {
+            // Left to CEF, a prompt is ignored and the page's request never ends. A web page's ask to load
+            // from this Mac or the local network is the user's (`local_access`); any other (notifications, the
+            // clipboard, a place) has no card yet: refused at once.
+            fn on_show_permission_prompt(
+                &self,
+                _browser: Option<&mut Browser>,
+                prompt_id: u64,
+                requesting_origin: Option<&CefString>,
+                requested_permissions: u32,
+                callback: Option<&mut PermissionPromptCallback>,
+            ) -> ::std::os::raw::c_int {
+                let Some(callback) = callback else { return 0 };
+                let Some(target) = local_target(requested_permissions).filter(|_| self.web) else {
+                    callback.cont(PermissionRequestResult::DISMISS);
+                    return 1;
+                };
+                let site = requesting_origin.map(CefString::to_string).unwrap_or_default();
+                let site = site.trim_end_matches('/').to_string();
+                let mut frame = self.painter.frame.borrow_mut();
+                let users = frame.guard.users_page();
+                frame.prompts.push((prompt_id, site.clone(), Live::new(callback.clone())));
+                frame.local_said.push(super::LocalSaid::Ask { id: prompt_id, site, target, users });
+                drop(frame);
+                super::PAINTED.ring();
+                1
+            }
+
+            fn on_dismiss_permission_prompt(
+                &self,
+                _browser: Option<&mut Browser>,
+                prompt_id: u64,
+                _result: PermissionRequestResult,
+            ) {
+                let mut frame = self.painter.frame.borrow_mut();
+                let gone: Vec<_> = frame.prompts.extract_if(.., |(id, ..)| *id == prompt_id).collect();
+                if !gone.is_empty() {
+                    frame.local_said.push(super::LocalSaid::Gone { id: prompt_id });
+                    super::PAINTED.ring();
+                }
+                // Let go once the frame is free: the last hold may answer Chromium.
+                drop(frame);
+                drop(gone);
+            }
+        }
+    }
+
     // A page live off show opens no file picker over what the user is doing: none is chosen. (Its
     // `alert` and `confirm` Chromium cancels itself: off-screen, they have no window.)
     wrap_dialog_handler! {
@@ -2013,6 +2156,7 @@ mod cef_pages {
             keyboard_handler: KeyboardHandler,
             dialog_handler: DialogHandler,
             request_handler: Option<RequestHandler>,
+            permission_handler: PermissionHandler,
         }
 
         impl Client {
@@ -2042,6 +2186,10 @@ mod cef_pages {
 
             fn request_handler(&self) -> Option<RequestHandler> {
                 self.request_handler.clone()
+            }
+
+            fn permission_handler(&self) -> Option<PermissionHandler> {
+                Some(self.permission_handler.clone())
             }
         }
     }
@@ -3013,14 +3161,62 @@ mod cef_pages {
             HEARD.with_borrow_mut(|heard| heard.remove(&browser)).map(|(_, events)| events).unwrap_or_default()
         }
 
+        /// What each web page said of loading from this Mac or the local network since the last look.
+        pub(crate) fn take_local(&self) -> Vec<(PaneId, super::LocalSaid)> {
+            let Pages::Running(pages) = self else { return Vec::new() };
+            let said = |(pane, page): (&PaneId, &Page)| {
+                let said = std::mem::take(&mut page.frame.borrow_mut().local_said);
+                said.into_iter().map(|said| (*pane, said)).collect::<Vec<_>>()
+            };
+            pages.iter().flat_map(said).collect()
+        }
+
+        /// The user's answer to prompt `id`, or none in time. Chromium keeps Allow and Block for the site in
+        /// its profile. Put off, what it kept before stays: Chromium's own dismissal would, after three,
+        /// stop asking for a week.
+        pub(crate) fn local_answer(&self, pane: PaneId, id: u64, answer: LocalAnswer) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            let mut frame = page.frame.borrow_mut();
+            let Some(at) = frame.prompts.iter().position(|(of, ..)| *of == id) else { return };
+            let (_, site, callback) = frame.prompts.remove(at);
+            // Chromium calls back into the frame as it is answered.
+            drop(frame);
+            let kept = local_settings(&page.browser, &site);
+            callback.cont(match answer {
+                LocalAnswer::Allow => PermissionRequestResult::ACCEPT,
+                LocalAnswer::Block | LocalAnswer::NotNow => PermissionRequestResult::DENY,
+            });
+            if answer == LocalAnswer::NotNow {
+                local_put(&page.browser, &site, kept);
+            }
+            local_read_all(pages);
+        }
+
+        /// The page's site asks again (its ⋯).
+        pub(crate) fn local_forget(&self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            if let Some(site) = page_site(page) {
+                let none = LOCAL_KEPT.map(|kind| (kind, ContentSettingValues::DEFAULT));
+                local_put(&page.browser, &site, none.to_vec());
+            }
+            local_read_all(pages);
+        }
+
         /// Where each page went since the last look.
         pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
             let Pages::Running(pages) = self else { return Vec::new() };
-            pages
+            let went: Vec<(PaneId, String)> = pages
                 .iter()
                 .filter(|(_, page)| page.inspects.is_none())
                 .filter_map(|(pane, page)| Some((*pane, page.frame.borrow_mut().went.take()?)))
-                .collect()
+                .collect();
+            // Another site may have an answer kept.
+            for page in went.iter().filter_map(|(pane, _)| pages.get(pane)).filter(|page| page.local.is_none()) {
+                local_read(page);
+            }
+            went
         }
 
         /// Files dropped on pane `pane` at `at` in the window (none: its middle), to its page as a
@@ -3724,6 +3920,8 @@ mod cef_pages {
             popup: None,
             drag: None,
             went: None,
+            prompts: Vec::new(),
+            local_said: Vec::new(),
             posted: Vec::new(),
             painted: None,
             scale: SCALE.get(),
@@ -3771,9 +3969,10 @@ mod cef_pages {
             Keys::new(Host),
             Files::new(painter.clone()),
             Some(match local.clone() {
-                Some((url, images)) => Local::new(url, !chat, images, painter),
-                None => Certs::new(painter),
+                Some((url, images)) => Local::new(url, !chat, images, painter.clone()),
+                None => Certs::new(painter.clone()),
             }),
+            Permissions::new(painter, local.is_none() && !tools),
         );
         // A page of ours is marked for its renderer: no WebRTC in it (`web_scheme::OURS`).
         // Unmarked, its renderer would leave WebRTC in: no page instead.

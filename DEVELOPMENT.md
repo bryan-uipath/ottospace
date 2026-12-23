@@ -65,7 +65,7 @@ installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
-cannot load them, so `cargo run` and `cargo e2e` build no browser. Chromium starts with the app
+cannot load them, so `cargo run` has no browser. Chromium starts with the app
 when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 `build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
@@ -79,6 +79,7 @@ of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-
 
 ```sh
 cargo test   # core unit tests. No window.
+scripts/web-bundle   # the app the next two run: again after each change.
 cargo e2e    # launches the app and drives it over the socket.
 cargo e2e-apps   # hosts real windows of the canary test app; needs both permissions.
 ```
@@ -324,12 +325,6 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   tests `scripts/e2e-for` selects from the diff (all of them when the diff reaches every test), no app-window
   suite; `pr-e2e-apps` adds it. Otherwise a pull request's e2e evidence is a local `scripts/e2e-for`
   run's summary in its body.
-- `.github/workflows/e2e-web.yml`, on pull requests with the label `pr-e2e-web`: builds the web bundle
-  and runs the e2e tests that need it, `OTTOSPACE_E2E_WEB_BIN` naming its binary (the conversation's
-  page; a web pane's file, `in_chromium`). `cargo e2e` is the lite build: there they skip. Locally:
-  `scripts/web-bundle`, then `OTTOSPACE_E2E_WEB_BIN=$PWD/target/web/ottospace.app/Contents/MacOS/ottospace
-  scripts/e2e-for --run --wait` on a change that reaches the page (`e2e-for` selects from the diff;
-  on a clean checkout it selects none: add the label instead). `reliability.yml` calls it nightly.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand (`gh workflow run windows.yml
   --ref <branch>`): `cargo test` of the pure crates and the worker's (loopback included) on
   `windows-latest`, the worker's clippy, its window launched and pictured, then both in release,
@@ -338,8 +333,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
-  tallied together; `cargo e2e-apps`' runs on one; the web bundle's tests once
-  (`e2e-web.yml`, up to three tries each). The nightly run keeps the issue "Flaky tests", one it
+  tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
   opened (never one a person opened); a run by hand writes its body to the summary only.
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
   `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`

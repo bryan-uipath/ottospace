@@ -53,9 +53,35 @@ acts (`agent-mode.md`, "Web panes: See").
 | `app_read` `root`, `query` | See | One subtree: by `ref`, or the first node of a role and name. |
 | `web_console` | See and act | The page's errors and warnings since it loaded (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), at most 100, each address in them without sign-in, query or fragment. ottospace keeps none: Chromium keeps what a page logged, and a read enables `Runtime` and `Log` (which send it again before answering), then disables them. Refused while the user's DevTools inspect the page: one DevTools session, theirs. |
 | `web_wait` | See | Until a node shows (`query`: its name's part; `root`: a `ref`), or with `gone` none does; the page's tree read every 500 ms, as `app_read`'s; at most 60 s. Its reply is `app_read`'s of that node. With `quiet` (See and act, as `web_network`): until no request (`requests`: an address part) has been in flight for `quiet_ms` (500), as Playwright's `networkidle`; a WebSocket, EventSource or request in flight 5 s after the wait first saw it (a long poll) never counts; WebRTC is unseen (4c). |
+| `web_steps` | each step's own | A list of 1 to 20 steps run in order in one call, below. |
 | `web_open` | profile not `off` | A web pane in the task's own workspace: on show, a split beside its conversation, as `open_file`'s (the owner's call), the keyboard where it was; else, or if it would take the keyboard (no one's keys anywhere), in a tab behind, its page loaded unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Request bodies (`body`, 8 KB each, 64 KB a reply, 256 KB a page; `body_cut`) only for a request made while its document was under Develop, never a navigation's form, dropped as another document commits (`Page.frameNavigated`: an error page and Back too) or the grant changes. No response bodies. |
 | `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, never another document's; its result dropped if the grant or Develop changed meanwhile. One shot: a recorder is run again after each load. |
+
+### `web_steps`
+
+Single calls miss short-lived UI: a fresh `app_read` for each click's `ref`, at one read a second.
+A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `key`, `wait`,
+`read`, `snapshot`, `requests` (`ottospace_core::web_steps`).
+
+- **Grant**: each step is its single tool's use (`Model::app_may`), all asked before the first runs, each
+  again as it runs and all again before the reply: gone meanwhile, nothing read is given. Each is
+  an `AppUsed` row. The time between two uses is not asked: the list paces itself, one a pane.
+- **Target**: a role and a name (a part, or `exact`), `within` another, or a `ref`; looked for as the
+  step runs. Two that fit are an error naming them, never the first. The page's own title
+  never matches a name alone.
+- **Wait**: a click or a type tries again every 200 ms while nothing reached the page
+  (`Undone::early`: no such node, disabled, covered, not drawn, a field that lost the keys as it got them); once an event was sent, never.
+  A field that has the keys already may be covered (an editor's own text area: click the editor first).
+  A page over 20,000 nodes is cut: there only a ref is clicked.
+- **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
+  after either.
+- **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).
+- **Stop**: the user's stop (`Model::stops`, counted as it is sent), a lowered grant or a dead pass ends it before the
+  next look or act; a turn that ends by itself does not (a sub-agent may still run one). An agent in
+  a terminal is stopped unseen: there, the grant alone.
+- `replace` (`web_type` too): an input's own `select()`; any other field's ⌘A, so an editor that
+  draws only some of its lines, or takes its keys in a small text area, selects them all.
 
 Develop is See and act plus the profile's `devtools` for the page's address. It is checked again
 at each call, so a page that leaves loopback loses it.
@@ -111,6 +137,16 @@ sends requests as the signed-in user. So it is never implied by act.
   Private Network Access is the inline guard). None for a service worker's response (no address:
   refusing them would blank every app with one), a WebSocket's, or the user's own navigation; nor
   a cross-site frame's or worker's (their own DevTools targets; `Target.setAutoAttach` would reach them).
+- Local Network Access: a page on the internet that loads from this Mac or the local network is asked of the
+  user, on a card over it (`model/local_access.rs`; `on_show_permission_prompt`). Chromium keeps Allow and Block per
+  profile and site; ×, or a minute with no answer, fails the request and keeps nothing. No task answers: the core
+  takes the user's word alone. A page a task holds, not where the user took it, is asked only within its
+  profile's `reach`: past it the request fails unasked, and an Allow kept from before is checked only as 4b does, once
+  the request was sent. A hidden page (not on show, no agent using it:
+  "Live behind" in `agent-mode.md`) asks only once shown or used: until then its request waits.
+  Within it a task's script on an allowed site reaches those servers too, as `web_go` could.
+  Every other permission prompt (notifications, geolocation, clipboard reads, MIDI) also hung; with no card
+  yet, each is refused at once.
 - `cookie_import` keeps cookies under Chromium's fixed key, not the Keychain
   (`web-sign-in-via-chrome.md`): weightier for a profile agents use.
 

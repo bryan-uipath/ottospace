@@ -34,7 +34,7 @@ impl Proc {
         // Never the user's settings, tasks or repositories.
         command.env(socket_var, &socket).env_remove("OTTOSPACE_HOME").env("OTTOSPACE_REPOS", "");
         // Nor a key taken from every app, nor flags, unless the test names them.
-        command.env_remove("OTTOSPACE_CAPTURE_KEY").env_remove("OTTOSPACE_FEATURES");
+        command.env_remove("OTTOSPACE_CAPTURE_KEY").env_remove("OTTOSPACE_FEATURES").env_remove("OTTOSPACE_E2E_WEB");
         let child = command.envs(env.iter().copied()).spawn().expect("launch");
         let who = if socket_var == "OTTOSPACE_SOCKET" { "otto" } else { "canary" };
         if who == "otto" {
@@ -228,7 +228,7 @@ fn a_window_the_rules_ignore_never_becomes_a_pane() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-rules", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-rules",
         "OTTOSPACE_SOCKET",
         &[
@@ -393,7 +393,7 @@ fn a_canary_window_is_hosted_entered_left_and_restored() {
     let original = wait_for("the canary window", || frame(0));
 
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto",
         "OTTOSPACE_SOCKET",
         &[
@@ -619,7 +619,7 @@ fn a_hosted_pane_is_dragged_by_its_header() {
     let frame = |index: usize| rect(&canary_window(index)["bounds"]);
     wait_for("the canary window", || frame(0));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-drag",
         "OTTOSPACE_SOCKET",
         &[
@@ -850,7 +850,7 @@ fn a_window_that_refuses_the_pane_size_is_shown_unscaled_at_the_pane_top_left() 
     wait_for("the canary window", || frame(0));
     let home = splitting_home("size");
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-size",
         "OTTOSPACE_SOCKET",
         &[
@@ -1019,7 +1019,7 @@ fn a_refused_size_is_named_in_the_pane_header_and_fit_gives_the_window_room() {
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let home = splitting_home("fit");
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-fit",
         "OTTOSPACE_SOCKET",
         &[
@@ -1153,7 +1153,7 @@ fn a_mark_hosts_its_canary_window_again_and_of_two_windows_the_one_with_its_titl
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-marks", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-marks",
         "OTTOSPACE_SOCKET",
         &[
@@ -1244,7 +1244,7 @@ fn a_hosted_window_is_captured_with_the_part_of_its_tree_under_the_circle() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-capture", "CANARY_SOCKET", &env);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-capture",
         "OTTOSPACE_SOCKET",
         &[
@@ -1485,7 +1485,7 @@ fn the_inspector_reads_a_hosted_canary_window_and_counts_its_roles() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto",
         "OTTOSPACE_SOCKET",
         &[("OTTOSPACE_E2E", "1"), ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string())],
@@ -1527,7 +1527,7 @@ fn otto_for(canary: &Proc, name: &str, env: &[(&str, &str)]) -> Proc {
     let pid = canary.child.id().to_string();
     let mut all = vec![("OTTOSPACE_E2E", "1"), ("OTTOSPACE_HOST_ONLY", pid.as_str()), ("OTTOSPACE_RETURN_KEY", "f19")];
     all.extend_from_slice(env);
-    Proc::launch(env!("CARGO_BIN_EXE_ottospace"), name, "OTTOSPACE_SOCKET", &all)
+    Proc::launch(&support::app().to_string_lossy(), name, "OTTOSPACE_SOCKET", &all)
 }
 
 /// A home of the test's own whose one rule splits every new canary window, however small.
@@ -1697,7 +1697,7 @@ fn a_window_found_off_screen_comes_back_on_screen_and_rescue_brings_one_back() {
     // `ottospace rescue`, no app running: a window parked by nobody comes back.
     canary.call(json!({"cmd": "move", "index": 0, "to": parked}));
     wait_for("the canary to be off screen", || global_frame(&canary, 0).filter(|f| !reachable(*f)));
-    let out = Command::new(env!("CARGO_BIN_EXE_ottospace"))
+    let out = Command::new(support::app())
         .arg("rescue")
         .env("OTTOSPACE_E2E", "1")
         .env("OTTOSPACE_HOST_ONLY", canary.child.id().to_string())
@@ -1767,7 +1767,7 @@ fn a_sneak_label_presses_a_control_in_the_hosted_app_and_a_disabled_one_has_none
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false);
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-sneak",
         "OTTOSPACE_SOCKET",
         &[
@@ -2154,7 +2154,7 @@ fn canary_transcribed(name: &str, child: bool) -> Option<String> {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), &format!("canary-{name}"), "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         &format!("otto-{name}"),
         "OTTOSPACE_SOCKET",
         &[
@@ -2275,7 +2275,7 @@ fn a_tone_the_canarys_app_child_plays_is_heard() {
     let canary = Proc::launch(exe.to_str().expect("a plain path"), "canary-child", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-child",
         "OTTOSPACE_SOCKET",
         &[
@@ -2335,7 +2335,7 @@ fn the_canarys_silence_comes_as_samples_not_as_a_gap_in_time() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-probe", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-probe",
         "OTTOSPACE_SOCKET",
         &[
@@ -2601,7 +2601,7 @@ fn a_hosted_finder_window_takes_the_users_double_clicks() {
 
     let pid_text = pid.to_string();
     let env = [("OTTOSPACE_E2E", "1"), ("OTTOSPACE_HOST_ONLY", pid_text.as_str()), ("OTTOSPACE_RETURN_KEY", "f19")];
-    let otto = Proc::launch(env!("CARGO_BIN_EXE_ottospace"), "otto-finder", "OTTOSPACE_SOCKET", &env);
+    let otto = Proc::launch(&support::app().to_string_lossy(), "otto-finder", "OTTOSPACE_SOCKET", &env);
     let state = || otto.call(json!({"cmd": "state"}));
     let reply = otto.call(json!({"cmd": "open_app", "name": "Finder"}));
     assert_eq!(reply["state"]["panes"][0]["kind"]["type"], "app", "{reply}");
@@ -2759,7 +2759,7 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-agent", "CANARY_SOCKET", &env);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
     let otto = Proc::launch(
-        env!("CARGO_BIN_EXE_ottospace"),
+        &support::app().to_string_lossy(),
         "otto-agent",
         "OTTOSPACE_SOCKET",
         &[

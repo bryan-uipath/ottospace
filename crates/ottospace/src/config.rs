@@ -443,7 +443,7 @@ pub fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// As `write_private`; `mode`: the file's, else the one there keeps its own.
-fn write_mode(dir: &Path, name: &str, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+pub fn write_mode(dir: &Path, name: &str, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     if !dir.is_dir() {
@@ -641,6 +641,12 @@ pub fn read_later_arms() -> Option<Vec<ottospace_core::later::Arm>> {
     let home = get().home.as_ref().filter(|home| routines_locked(home))?;
     let bytes = crate::collect::read_plain(&home.join("later.json"), LATER_MOST);
     Some(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default())
+}
+
+/// Where unsaved text is kept in case of a crash (`unsaved.rs`). `None`: nothing is (a test run that
+/// named no folder, or an instance without `routines.lock`).
+pub fn unsaved_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref().filter(|home| routines_locked(home))?.join("unsaved"))
 }
 
 /// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.

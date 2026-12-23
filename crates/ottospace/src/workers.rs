@@ -409,7 +409,8 @@ const JOBS: &str = "jobs.json";
 /// The tasks' jobs, kept in the user's own folder: never in a task's file, which another may
 /// write, so no task file sends a prompt to a worker.
 fn read_jobs(home: &std::path::Path) -> Vec<(TaskId, core_workers::Job)> {
-    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 1 << 20);
+    // Room for hundreds, each told `MAX_TOLD` besides its prompt: one not read is lost at the next write.
+    let text = crate::collect::read_plain(&home.join("workers").join(JOBS), 64 << 20);
     text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
@@ -677,7 +678,7 @@ impl Workspace {
                             .collect();
                         older.into_iter().for_each(|id| drop(self.workers.close(id)));
                         self.set_state(conn, State::Up { key, worker, session: Box::new(session) });
-                        let rev = hello.policy_rev;
+                        let (rev, version) = (hello.policy_rev, hello.version);
                         let said = Said::Hello {
                             os: os_of(&hello.os),
                             arch: hello.arch,
@@ -688,7 +689,7 @@ impl Workspace {
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
-                        self.workers.jobs.hello(worker, rev);
+                        self.workers.jobs.hello(worker, rev, version);
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }

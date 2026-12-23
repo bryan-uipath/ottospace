@@ -1,4 +1,4 @@
-# Editing a code file's viewer (`editor` flag, on in its settings): typed at a line's end (the
+# Editing a code file's viewer: typed at a line's end (the
 # title's dot), ⌘Z, ⇧⌘Z, ⌘S; typed again, then the file changes on disk: the conflict foot.
 # For `--record`. Made-up code.
 {"cmd":"open_file","path":"{ROOT}/code/tally.rs"}

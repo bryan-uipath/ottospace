@@ -97,7 +97,7 @@ back: [the return key](docs/reference.md#the-return-key). Tap ⌘ twice to say a
 - [Architecture](ARCHITECTURE.md): the functional core, the crates, the trust boundaries.
 - [Development](DEVELOPMENT.md): build from source, tests, screenshots, benchmarks, CI, releasing.
 - [Agent guide](crates/ottospace/skill/guide.md): what `ottospace skill` prints for coding
-  agents. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
+  agents. [Socket reference](crates/ottospace/skill/socket.md): every `ottospace ctl` request. [AGENTS.md](AGENTS.md) holds the rules for working on this repository.
 - [Design notes](docs/reference.md#design-docs): the plan and the research behind it.
 
 ## Status
