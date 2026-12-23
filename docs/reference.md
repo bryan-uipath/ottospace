@@ -2305,7 +2305,9 @@ The MCP tool and control command `city_focus` take a pane ID, a checkout-relativ
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
 The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
 
-Option-click a building or zoom in to face its roof. Width follows line count in source order.
+Option-click a building or zoom in to face its roof. Its sections fade in as it nears, over the rows
+of code an agent's work shows there, and stay open while the file is edited. Width follows line count
+in source order.
 Purple marks types and implementations, cyan marks functions and methods.
 Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.

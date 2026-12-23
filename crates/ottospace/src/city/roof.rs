@@ -8,10 +8,17 @@ use ottospace_core::{
 };
 use std::{io::Read, os::unix::fs::OpenOptionsExt};
 
+/// A roof's shorter side on screen, in points: its parts are read and start to show, then show
+/// whole, answer clicks and the camera faces them.
+const FAINT: f32 = 90.;
+const WHOLE: f32 = 140.;
+
 pub(super) struct Roof {
-    plan: std::sync::Weak<Atlas>,
+    /// Its box in the newest plan drawn: an edit makes a new plan, the roof stays (`Roof::block`).
+    on: RefCell<(std::sync::Weak<Atlas>, Option<usize>)>,
     visible: std::cell::Cell<Option<(Camera, bool)>>,
-    block: usize,
+    /// The camera turned to face it once.
+    faced: bool,
     pub(super) path: String,
     turn: i32,
     revisions: Option<(String, String)>,
@@ -30,6 +37,12 @@ struct Part {
     hunk: Option<u32>,
 }
 
+impl Part {
+    fn lines(&self) -> Lines {
+        Lines { first: self.start as u32 + 1, last: self.end as u32 }
+    }
+}
+
 fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
     let lang = ottospace_core::viewer::lang_of(id)?;
     let until = crate::syntax::deadline(Duration::from_millis(100));
@@ -40,7 +53,7 @@ fn scopes(id: &str, text: &str) -> Option<Vec<Part>> {
     let mut cursor = tree.walk();
     let mut parts = Vec::new();
     let mut stack = Vec::new();
-    'nodes: for _ in 0..30_000 {
+    'nodes: loop {
         if Instant::now() >= until || parts.len() >= 256 {
             break;
         }
@@ -225,12 +238,9 @@ impl Workspace {
         }
         let drawn = self.city_drawn.borrow();
         drawn.places.get(&floor).is_some_and(|p| {
-            p.roof.as_ref().is_some_and(|r| {
-                !r.parts.is_empty()
-                    && drawn
-                        .picture(p)
-                        .is_some_and(|m| r.plan.as_ptr() == Arc::as_ptr(&m.plan) && large(m, r.block, p.bounds))
-            })
+            p.roof
+                .as_ref()
+                .is_some_and(|r| !r.parts.is_empty() && drawn.picture(p).is_some_and(|m| r.shown(m, p.bounds) >= 1.))
         })
     }
 
@@ -238,7 +248,7 @@ impl Workspace {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
-        if drawn.under(floor, p, self.home.borrow().hints_at(floor))? != roof.block {
+        if Some(drawn.under(floor, p, self.home.borrow().hints_at(floor))?) != roof.block(drawn.picture(place)?) {
             return None;
         }
         let tile = place.tiles.iter().rev().find(|t| t.contains(p))?;
@@ -267,70 +277,73 @@ impl Workspace {
         let Some(made) = drawn.picture(place) else { return };
         let Some(target) = made.scene.blocks[block].place.and_then(|i| made.plan.places.get(i)) else { return };
         let id = target.id.clone();
-        let close = !target.group && made.key.view().zoom < 0.95 && large(made, block, place.bounds);
-        let frame = explicit
-            || (close
-                && !place
-                    .roof
-                    .as_ref()
-                    .is_some_and(|r| r.block == block && r.plan.as_ptr() == Arc::as_ptr(&made.plan)));
+        let path = id.trim_end_matches('/').to_owned();
+        let near = made.key.view().zoom < 0.95;
+        let shown = shown(made, block, place.bounds).filter(|_| near && !target.group);
+        let same = place.roof.as_ref().filter(|r| r.path == path);
+        let faced = same.is_some_and(|r| r.faced);
+        let frame = explicit || (shown.is_some_and(|t| t >= 1.) && !faced);
         let view = if frame { made.scene.folder_view(&made.plan, &id, from) } else { None };
-        if !target.group && (explicit || close) {
-            let plan = Arc::downgrade(&made.plan);
-            let base = self.model.city_base(at, id.trim_end_matches('/'));
-            if !explicit
-                && place.roof.as_ref().is_some_and(|r| {
-                    r.block == block
-                        && r.plan.ptr_eq(&plan)
-                        && r.base == base
-                        && r.requested.elapsed() < Duration::from_secs(5)
-                })
-            {
+        if !target.group && (explicit || shown.is_some()) {
+            let base = self.model.city_base(at, &path);
+            // Its parts stay while they are read again.
+            let known = same.is_some_and(|r| r.base == base);
+            if known && !explicit && same.is_some_and(|r| r.requested.elapsed() < Duration::from_secs(5)) && !frame {
                 return;
             }
-            let dir = made.key.dir.clone();
-            let requested = Instant::now();
-            let roots = self.model.checkout_roots();
             if let Some(place) = drawn.places.get_mut(&floor) {
-                place.roof = Some(Roof {
-                    plan,
-                    visible: Default::default(),
-                    block,
-                    path: id.trim_end_matches('/').to_owned(),
-                    turn: (from.yaw / 90.).round() as i32,
-                    revisions: None,
-                    requested,
-                    base: base.clone(),
-                    parts: Vec::new(),
-                    lines: 1,
-                    selected: None,
-                });
+                if !known {
+                    place.roof = Some(Roof {
+                        on: Default::default(),
+                        visible: Default::default(),
+                        faced: false,
+                        path,
+                        turn: 0,
+                        revisions: None,
+                        requested: Instant::now(),
+                        base,
+                        parts: Vec::new(),
+                        lines: 1,
+                        selected: None,
+                    });
+                }
+                if let Some(roof) = place.roof.as_mut().filter(|_| frame || !known) {
+                    (roof.turn, roof.faced) = ((from.yaw / 90.).round() as i32, faced || frame);
+                }
             }
-            cx.spawn(async move |this, cx| {
-                let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
-                let _ = this.update(cx, |this, cx| {
-                    if let Some((parts, lines, revisions)) = result
-                        && let Some(roof) = this
-                            .city_drawn
-                            .borrow_mut()
-                            .places
-                            .get_mut(&floor)
-                            .and_then(|p| p.roof.as_mut())
-                            .filter(|r| r.requested == requested)
-                    {
-                        roof.parts = parts;
-                        roof.lines = lines;
-                        roof.revisions = revisions;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+            drop(drawn);
+            self.read_parts(floor, cx);
+        } else {
+            drop(drawn);
         }
-        drop(drawn);
         if let Some(view) = view {
             self.frame_city(at, from, view, window, cx);
         }
+    }
+
+    /// Reads the open roof's file, first or again (its folder was read again: an agent may have
+    /// edited it). What it showed stays until then.
+    pub(super) fn read_parts(&self, floor: Floor, cx: &mut Context<Self>) {
+        let mut drawn = self.city_drawn.borrow_mut();
+        let Some(place) = drawn.places.get_mut(&floor) else { return };
+        let (Some(roof), Some(dir)) = (place.roof.as_mut(), place.of.clone()) else { return };
+        let requested = Instant::now();
+        roof.requested = requested;
+        let (id, base, roots) = (roof.path.clone(), roof.base.clone(), self.model.checkout_roots());
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { read(dir, id, base, roots) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let mut drawn = this.city_drawn.borrow_mut();
+                let roof = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut());
+                if let Some((parts, lines, revisions)) = result
+                    && let Some(roof) = roof.filter(|r| r.requested == requested)
+                {
+                    roof.take(parts, lines, revisions);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn frame_city(&mut self, at: At, from: View, view: View, window: &Window, cx: &mut Context<Self>) {
@@ -339,11 +352,44 @@ impl Workspace {
     }
 }
 
+impl Roof {
+    /// What was read of its file. With none (half an edit does not parse) what it showed stays.
+    fn take(&mut self, parts: Vec<Part>, lines: usize, revisions: Option<(String, String)>) {
+        if parts.is_empty() {
+            return;
+        }
+        let still = |of: Lines| parts.iter().any(|p| p.hunk.is_none() && p.lines() == of);
+        self.selected = self.selected.filter(|of| still(*of));
+        (self.parts, self.lines, self.revisions) = (parts, lines, revisions);
+    }
+
+    /// Its box in `made`'s picture, found once a plan; none where its file is gone or in a closed folder.
+    fn block(&self, made: &Made) -> Option<usize> {
+        let mut on = self.on.borrow_mut();
+        if on.0.as_ptr() != Arc::as_ptr(&made.plan) {
+            *on = (Arc::downgrade(&made.plan), box_of(made, &self.path));
+            self.visible.set(None);
+        }
+        on.1.filter(|i| made.scene.is_shown(*i))
+    }
+
+    /// How much its parts show in `made`'s picture: 0 not at all, 1 whole.
+    fn shown(&self, made: &Made, b: Bounds<Pixels>) -> f32 {
+        self.block(made).and_then(|i| shown(made, i, b)).unwrap_or(0.)
+    }
+}
+
+/// How much box `i`'s parts show at its size: none under `FAINT`, 1 from `WHOLE`.
+fn shown(made: &Made, i: usize, b: Bounds<Pixels>) -> Option<f32> {
+    let [x, z] = made.scene.roof_edges(i)?;
+    let side = x.min(z) * f32::from(b.size.height);
+    (side > FAINT).then(|| ((side - FAINT) / (WHOLE - FAINT)).min(1.))
+}
+
 /// Whether the roof's building is on show and faces the camera, as `paint` draws it.
 fn on_screen(roof: &Roof, made: &Made) -> bool {
     let s = &made.scene;
-    let i = roof.block;
-    let Some(camera) = s.camera.filter(|_| s.is_shown(i)) else { return false };
+    let Some((camera, i)) = s.camera.zip(roof.block(made)) else { return false };
     let Some((x, y)) = camera.project(s.blocks[i].top()) else { return false };
     if made.key.moving {
         return roof.visible.get().is_some_and(|(_, v)| v);
@@ -353,10 +399,6 @@ fn on_screen(roof: &Roof, made: &Made) -> bool {
         roof.visible.set(Some((camera, v)));
         v
     })
-}
-
-fn large(made: &Made, i: usize, b: Bounds<Pixels>) -> bool {
-    made.scene.roof_edges(i).is_some_and(|[x, z]| x.min(z) * f32::from(b.size.height) > 140.)
 }
 
 type Face = [Point<Pixels>; 4];
@@ -376,6 +418,12 @@ impl Tile {
     }
 }
 
+/// For the state (test runs only): how many parts the open roof has and how much they show.
+pub(super) fn state(place: &Place, made: &Made) -> Option<(usize, f32)> {
+    let roof = place.roof.as_ref()?;
+    Some((roof.parts.len(), roof.shown(made, place.bounds)))
+}
+
 pub(super) fn paint(
     place: &Place,
     made: &Made,
@@ -384,10 +432,10 @@ pub(super) fn paint(
     shape: &impl Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) -> Vec<Tile> {
     let Some(roof) = &place.roof else { return vec![] };
-    let i = roof.block;
     let s = &made.scene;
     let b = place.bounds;
-    if roof.plan.as_ptr() != Arc::as_ptr(&made.plan) || roof.parts.is_empty() || !large(made, i, b) {
+    let (Some(i), shown) = (roof.block(made), roof.shown(made, b)) else { return vec![] };
+    if roof.parts.is_empty() || shown <= 0. {
         return vec![];
     }
     let Some(camera) = s.camera.filter(|_| on_screen(roof, made)) else { return vec![] };
@@ -448,24 +496,23 @@ pub(super) fn paint(
         if ((c - a).magnitude() as f32) < 0.1 || ((f - a).magnitude() as f32) < 2. {
             continue;
         }
-        let tile = Tile {
-            face: [a, c, e, f].map(|p| p + (center - p) * 0.04),
-            lines: Lines { first: part.start as u32 + 1, last: part.end as u32 },
-            hunk: part.hunk,
-        };
+        let tile = Tile { face: [a, c, e, f].map(|p| p + (center - p) * 0.04), lines: part.lines(), hunk: part.hunk };
         let over = place.pointer.is_some_and(|p| tile.contains(p));
 
         let color = Hsla::from(rgb(part.color));
-        fill_face(&tile.face, Hsla::from(rgb(theme::BACKGROUND)), window);
+        // Faint at first, over the rows of code of a roof worked on.
+        fill_face(&tile.face, Hsla::from(rgb(theme::BACKGROUND)).opacity(shown), window);
         fill_face(
             &tile.face,
-            color.opacity(if over || (part.hunk.is_none() && roof.selected == Some(tile.lines)) {
-                0.8
-            } else if part.hunk.is_some() {
-                0.65
-            } else {
-                0.32
-            }),
+            color.opacity(
+                if over || (part.hunk.is_none() && roof.selected == Some(tile.lines)) {
+                    0.8
+                } else if part.hunk.is_some() {
+                    0.65
+                } else {
+                    0.32
+                } * shown,
+            ),
             window,
         );
         if height > 17. && width > 23. && b.contains(&center) {
@@ -478,7 +525,7 @@ pub(super) fn paint(
             };
             let sized = format!("{text}  ·  {}", part.end - part.start);
             let label = if part.hunk.is_none() && width > sized.len() as f32 * 7. + 6. { &sized } else { text };
-            let line = shape(label, gpui::white(), 12., window);
+            let line = shape(label, gpui::white().opacity(shown), 12., window);
             let center = if part.hunk.is_none() && part.depth + 1 < rows {
                 a + (c - a) * 0.5 + (f - a) * (0.5 / (rows - part.depth) as f32)
             } else {
@@ -490,7 +537,8 @@ pub(super) fn paint(
         }
         tiles.push(tile);
     }
-    tiles
+    // Not whole yet: a click is the building's.
+    if shown < 1. { vec![] } else { tiles }
 }
 
 impl Workspace {
@@ -508,11 +556,7 @@ impl Workspace {
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
         let made = drawn.picture(place)?;
-        if roof.plan.as_ptr() != Arc::as_ptr(&made.plan)
-            || roof.parts.is_empty()
-            || !large(made, roof.block, place.bounds)
-            || !on_screen(roof, made)
-        {
+        if roof.parts.is_empty() || roof.shown(made, place.bounds) < 1. || !on_screen(roof, made) {
             return None;
         }
         let path = roof.path.as_str();
@@ -597,6 +641,33 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file read again after an edit: its new parts; half an edit, which does not parse, keeps the
+    /// old ones; a section chosen stays chosen while its lines are still one.
+    #[test]
+    fn an_edit_keeps_the_roof_open() {
+        let mut roof = Roof {
+            on: Default::default(),
+            visible: Default::default(),
+            faced: true,
+            path: "a.rs".into(),
+            turn: 0,
+            revisions: None,
+            requested: Instant::now(),
+            base: None,
+            parts: Vec::new(),
+            lines: 1,
+            selected: Some(Lines { first: 1, last: 1 }),
+        };
+        let mut take = |text: &str| {
+            roof.take(scopes("a.rs", text).unwrap_or_default(), text.lines().count(), None);
+            (roof.parts.len(), roof.lines, roof.selected.is_some())
+        };
+        assert_eq!(take("fn a() {}\nfn b() {}"), (2, 2, true));
+        assert_eq!(take("fn a() {}\nfn b( {"), (2, 2, true));
+        assert_eq!(take("fn a() {\n}\nfn b() {}\nfn c() {}"), (3, 4, false));
+    }
+
     #[test]
     fn nesting_and_source_ranges() {
         let text = "impl A {\n fn go() {\n  if ok { send(); }\n }\n}\nfn next() {}";

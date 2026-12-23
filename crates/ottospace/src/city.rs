@@ -1790,6 +1790,9 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
+            "roof": place.zip(made).and_then(|(place, made)| roof::state(place, made)).map(|(parts, shown)| {
+                serde_json::json!({ "parts": parts, "shown": f64::from((shown * 100.).round()) / 100. })
+            }),
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
@@ -1918,6 +1921,13 @@ impl Workspace {
         }
         self.city.ask(on_show);
         let mut redraw = self.city.take();
+        // A folder read again: an open roof's file too.
+        if redraw {
+            let drawn = self.city_drawn.borrow();
+            let open: Vec<Floor> = (drawn.places.iter()).filter(|(_, p)| p.roof.is_some()).map(|(f, _)| *f).collect();
+            drop(drawn);
+            open.into_iter().for_each(|floor| self.read_parts(floor, cx));
+        }
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
