@@ -2685,6 +2685,7 @@ const MAKERS: &[Make] = &[
                 added: g.rng.below(50) as u32,
                 removed: g.rng.below(50) as u32,
                 commits: 0,
+                seen: String::new(),
                 binary: g.rng.one_in(6),
             })
             .collect();
@@ -2695,6 +2696,8 @@ const MAKERS: &[Make] = &[
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ReviewDone { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ChangesDone { row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
     |g| {
         let (a, n) = (g.rng.below(40) as u32, g.rng.below(4) as u32);
@@ -2793,6 +2796,7 @@ const MAKERS: &[Make] = &[
                 status: statuses[g.rng.below(statuses.len())],
                 from: g.rng.coin().then(|| paths[g.rng.below(paths.len())].to_string()),
                 conflict: g.rng.coin(),
+                seen: if g.rng.coin() { "1".into() } else { String::new() },
             })
             .collect();
         Action::SetChanges { root, locals: g.rng.coin().then_some(files) }
@@ -9252,6 +9256,7 @@ impl Run {
                                     | Action::QuitConfirm
                                     | Action::TaskAwait { .. }
                                     | Action::RowMenuChoose { .. }
+                                    | Action::LocalForget { .. }
                             ))
                             || answered
                             || cloned

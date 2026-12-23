@@ -1480,7 +1480,9 @@ says so.
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
-  diff from that base in the viewer beside (the same one for the next file), ticked `✓`; `]f` and
+  diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
+  tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
+  Opening a file ticks nothing, and one that changes again is no longer done. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
@@ -1496,7 +1498,7 @@ says so.
   colour instead (sized by its lines changed; close ones merge, added over modified); large enough, its building shows it:
   its footprint glows faintly and its inset is lit, at its base, where new work is. A removed file, with no building, is a red dot at its nearest folder's middle. Every changed file's name stands on a thin beam from its place (the largest changes first; one with no room is a dot alone, named by a hover); no other file is named. A review list's cursor puts
   a beam from its file's base in the city on its tab. A click on a lit building opens its diff, through
-  that list if there is one (ticked), else in the city's place. Changed files are named first.
+  that list if there is one, else in the city's place. Changed files are named first.
   One read serves the list and the city.
 - The state has its shape (rows, selected, open folders), never a name.
 
@@ -2260,11 +2262,11 @@ naming the file it was renamed from (a long path cut to fit, whole folders from 
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
 file's from what is staged (`git diff`), a branch file's from the base; an untracked file opens as it
 is. A file staged and changed again is in both, each with its own diff; a merge's conflict shows
-its diff from the last commit, markers and all. An opened row is ticked and dimmed. The rail's cell
+its diff from the last commit, markers and all. A row's box is yours to tick when you are done with it (a click on it or Space, again to clear it): it dims. Opening a file ticks nothing, and one saved or committed again is no longer done. The rail's cell
 counts the rows, in grey: never the needs-you dot. Read-only: nothing is staged or written.
 `git status` is read on opening, when the workspace's checkout changes, then every 10 s, hardened
 as the explorer's, local objects only. The state's `changes_bar` gives `checkout`, `pr`, the
-branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `read` and
+branch's read (`reading`, `read`, `no_base`, `unread`), each row's `area`, `status`, `done` and
 rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `place`s
 (`root`, `parent`, `me`, `child`), the pull request menu's rows' `shown` and `task`, and the
 `pr_button` rect, never a path, a number or a branch's name. Design: [review/plan.md](ai/review/plan.md).

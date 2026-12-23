@@ -2262,7 +2262,7 @@ fn d_in_the_explorer_opens_a_changed_files_diff_and_c_steps_its_hunks() {
 
 /// Review on a Repos row (`review`): the checkout's change from its pull request's base (a
 /// stand-in gh's `baseRefName`, not the default branch), in reading order; ↵ opens a file's diff
-/// from that base, ticked; `]f` the next file's, `[f` back to a removed file's. Never a path or a
+/// from that base; `]f` the next file's, `[f` back to a removed file's. Never a path or a
 /// line of it in the state's shape.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -2355,7 +2355,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     assert_eq!((statuses[1], statuses[3], statuses[4]), (&json!("removed"), &json!("modified"), &json!("added")));
     assert_eq!((&shape["rows"][3]["added"], &shape["rows"][3]["removed"]), (&json!(1), &json!(1)));
     assert_eq!((&shape["selected"], &state["state"]["focused"]), (&json!(1), &json!(id)));
-    // ↓ skips the heading; ↵ opens the diff from develop's merge base beside, focused, ticked.
+    // ↓ skips the heading; ↵ opens the diff from develop's merge base beside, focused: not done by it.
     otto.user_key("down enter");
     let diff_of = |o: &Otto, name: &str| {
         let s = o.call(json!({"cmd": "state"}));
@@ -2371,7 +2371,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
         (&view["read"]["added"], &view["read"]["removed"], &state["state"]["focused"]),
         (&json!(1), &json!(1), &json!(viewer))
     );
-    assert_eq!(state["reviews"][id.to_string()]["rows"][3]["read"], true);
+    assert_eq!(state["reviews"][id.to_string()]["done"], 0);
     assert!(!state.to_string().contains("SECRET"), "no line of the diff in the state");
     // ]f: the test, in the same viewer; [f [f: the removed file, its lines removed.
     otto.user_key("] f");
@@ -2381,9 +2381,22 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     let (_, view, state) = otto.wait_for("the removed file's diff", |o| diff_of(o, "docs/old.md"));
     assert_eq!((&view["read"]["added"], &view["read"]["removed"]), (&json!(0), &json!(1)));
     assert_eq!(
-        (&state["reviews"][id.to_string()]["read"], &state["reviews"][id.to_string()]["selected"]),
-        (&json!(3), &json!(1))
+        (&state["reviews"][id.to_string()]["done"], &state["reviews"][id.to_string()]["selected"]),
+        (&json!(0), &json!(1))
     );
+    // A click on a row's box marks it done, another clears it: its diff does not open.
+    let row = otto.control(&format!("review-row:{id}:3"));
+    let done = |o: &Otto| o.call(json!({"cmd": "state"}))["reviews"][id.to_string()]["rows"][3]["done"].clone();
+    let on = [row[0] + 14., row[1] + row[3] / 2.];
+    let at_rest = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["reviews"][id.to_string()]["selected"].clone(), s["state"]["viewers"].clone())
+    };
+    let before = at_rest(&otto);
+    otto.user_click(on);
+    assert_eq!((done(&otto), at_rest(&otto)), (json!(true), before));
+    otto.user_click(on);
+    assert_eq!(done(&otto), false);
 }
 
 /// Repos' `N done` (Delete Done Worktrees…): the worktrees whose own pull request merged at their
@@ -34659,7 +34672,7 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
 }
 
 /// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked
-/// files, then its branch's from main's merge base. A click opens a file's diff beside, ticked;
+/// files, then its branch's from main's merge base. A click opens a file's diff beside, a box marks it done;
 /// an untracked file opens as it is. Never a path or a line in the state.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -34706,7 +34719,7 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     let state = otto.call(json!({"cmd": "state"}));
     assert_eq!(state["state"]["sidebar"], "changes");
     assert!(!state.to_string().contains("SECRET") && !state.to_string().contains("notes.md"), "no path or line");
-    // A click on the staged file: its diff since the last commit beside, focused, ticked.
+    // A click on the staged file: its diff since the last commit beside, focused: not done by it.
     let opened = |o: &Otto, name: &str| {
         let s = o.call(json!({"cmd": "state"}));
         let path = app.join(name).to_string_lossy().into_owned();
@@ -34720,7 +34733,7 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     let (id, view, state) = otto.wait_for("a.rs's diff", |o| opened(o, "src/a.rs"));
     assert_eq!((&view["read"]["status"], &view["read"]["added"]), (&json!("diff"), &json!(1)), "{view}");
     assert_eq!(state["state"]["focused"], json!(id));
-    assert_eq!(state["changes_bar"]["rows"][0]["read"], true);
+    assert_eq!(state["changes_bar"]["rows"][0]["done"], false);
     // The overlay closed with the pick, as any section's: ⌘⇧G brings it back.
     let reopen = |o: &Otto| {
         o.user_key("cmd-shift-g");
@@ -34733,7 +34746,11 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
         })
     };
     let rows = reopen(&otto);
-    assert_eq!(rows[0]["read"], true);
+    // Its box at the row's end: done, the section still open.
+    let row = rect(&rows[0]["row"]);
+    otto.user_click([row[0] + row[2] - 14., row[1] + row[3] / 2.]);
+    let state = bar(&otto);
+    assert_eq!((&state["rows"][0]["done"], &state["rows"][1]["done"]), (&json!(true), &json!(false)));
     // a.rs unstaged: what changed since it was staged, alone.
     otto.user_click(at(rect(&rows[1]["row"]), 0.5, 0.5));
     let unstaged = |o: &Otto| opened(o, "src/a.rs").filter(|(_, v, _)| v["read"]["added"] == json!(2));

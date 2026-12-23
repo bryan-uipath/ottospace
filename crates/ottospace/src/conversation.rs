@@ -5136,8 +5136,8 @@ fn code_font(d: Div) -> Div {
     d.font_family(crate::terminal::font_family()).text_xs()
 }
 
-/// A task item's box, ticked when done.
-fn task_box(done: bool) -> Div {
+/// A task item's box, ticked when done; a reviewed file's.
+pub(crate) fn task_box(done: bool) -> Div {
     let tick = div().text_size(px(9.)).text_color(rgb(theme::BACKGROUND)).child("✓");
     div()
         .flex_none()
