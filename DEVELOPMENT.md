@@ -337,7 +337,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   opened (never one a person opened); a run by hand writes its body to the summary only.
 - `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
   `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`
-  prerelease. `osi install pr <n>` adds the label.
+  prerelease. (`osi install pr <n>` adds `pr-build-web`: the web build.)
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
 - `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
