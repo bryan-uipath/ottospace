@@ -30,7 +30,7 @@ use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
-use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, Who};
+use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::scene::{self, Camera, Kind, Layout, Scene, View};
 use ottospace_core::settings::expand_home;
@@ -2599,7 +2599,7 @@ impl Workspace {
             .and_then(|p| drawn.city_picture(p))
             .filter(|m| m.key.rise == 1000 && Some(m.key.dir.as_str()) == self.model.empty_folder(at))
             .ok_or("city is loading")?;
-        if path.len() > 1024 || trail.len() > 4096 || trail.lines().count() > 8 {
+        if path.len() > TOUR_PATH || trail.len() > TOUR_TRAIL || trail.lines().count() > TOUR_STOPS {
             return Err("use a path up to 1024 bytes and at most 8 frames within 4096 bytes");
         }
         let was = self.model.city_view(at);
@@ -2628,13 +2628,17 @@ impl Workspace {
         let from = self.eased_view(at, was);
         // Not the agents' to guide yet: an offer on the city, which plays this once the user says Show.
         if !self.model.can_visit(at, caller) {
-            if self.model.tour_declined(at) {
-                return Err("the user said not now: stop");
-            }
             let step = CameraStep::Ask { caller, path: path.into(), trail: trail.into() };
             self.dispatch(Action::CityCamera { at, step }, Origin::Socket, window, cx);
             cx.notify();
-            return Err("offered on the city: it plays when the user chooses Show. Do not ask again until they have");
+            // Asked after: the dispatch tells the model the time, by which a "not now" ends.
+            return Err(match self.model.tour_asked(at) {
+                Some(asked) if (asked.caller, &*asked.path, &*asked.trail) == (caller, path, trail) => {
+                    "offered on the city: it plays when the user chooses Show. Do not ask again until they have"
+                }
+                Some(_) => "another offer waits on this city for the user's answer",
+                None => "the user said not now: stop",
+            });
         }
         let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
         if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
@@ -2659,9 +2663,9 @@ impl Workspace {
         if made.key.dir != root || made.key.rise != 1000 {
             return;
         }
-        // Only resolve the folder again when the directory, plan or pane size changed.
+        // Only resolve the folder again when the terminal, directory, plan or pane size changed.
         let mut hash = DefaultHasher::new();
-        (&cwd, made.key.plan, made.key.size).hash(&mut hash);
+        (terminal, &cwd, made.key.plan, made.key.size).hash(&mut hash);
         let stamp = hash.finish();
         if last == Some(stamp) {
             return;
@@ -2679,11 +2683,10 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
-        if matches!(
-            step,
-            CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
-        ) && self.city_easing(at)
+    fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
+        // Not at a press (`Grab`): one that moves nothing leaves the ease, and a follow, as they are.
+        if matches!(step, CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. })
+            && self.city_easing(at)
         {
             let view = self.eased_view(at, self.model.city_view(at));
             *self.city_ease.borrow_mut() = None;

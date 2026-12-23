@@ -10,6 +10,11 @@
 {"ask":{"cmd":"city_focus","pane":2,"path":"m2/core","trail":"m2/core/part0/f8.rs\nm2/core/model/part2/f14.rs\nm2/core/model/part0/f20.rs"}}
 {"settle":400}
 {"shot":"offer"}
+{"cmd":"split","axis":"right"}
+{"settle":600}
+{"shot":"offer-narrow"}
+{"cmd":"close"}
+{"settle":600}
 {"click":"city:tour-show:2"}
 {"settle":1800}
 {"shot":"trail"}

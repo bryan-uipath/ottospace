@@ -259,8 +259,8 @@ pub(crate) struct Cameras {
     grab: Option<Grab>,
     follow: Option<Follow>,
     tour: Option<Tour>,
-    /// The offer on a city: the last one asked for.
-    asked: Option<Asked>,
+    /// The offer on each city: the first asked for, until the user answers it.
+    asked: BTreeMap<At, Asked>,
     /// Where the user said not now, and when.
     declined: BTreeMap<At, u64>,
 }
@@ -277,11 +277,15 @@ struct Follow {
 /// What an agent asked to show (`CameraStep::Ask`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asked {
-    pub at: At,
     pub caller: Caller,
     pub path: String,
     pub trail: String,
 }
+
+/// The longest path and trail an agent may ask for, in bytes, and the most files of a trail.
+pub const TOUR_PATH: usize = 1024;
+pub const TOUR_TRAIL: usize = 4096;
+pub const TOUR_STOPS: usize = 8;
 
 /// How long a city makes no new offer once the user said not now, ms.
 const DECLINED: u64 = 10 * 60_000;
@@ -917,7 +921,7 @@ impl Model {
 
     /// The offer on the city at `at`, while its agent may still guide it.
     pub fn tour_asked(&self, at: At) -> Option<&Asked> {
-        self.cameras.asked.as_ref().filter(|asked| asked.at == at && self.may_guide(at, asked.caller))
+        self.cameras.asked.get(&at).filter(|asked| self.may_guide(at, asked.caller))
     }
 
     /// The user said not now to an offer here, a moment ago.
@@ -984,7 +988,7 @@ impl Model {
         }
         let Some(key) = self.camera_of(at).filter(|_| self.city_at(at).is_some()) else { return };
         if let CameraStep::Visit { caller, view, trail } = step {
-            if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
+            if self.can_visit(at, caller) && view.sound() && trail.len() <= TOUR_STOPS {
                 if let Some(tour) = &mut self.cameras.tour {
                     tour.trail = trail;
                 }
@@ -993,16 +997,17 @@ impl Model {
             return;
         }
         if let CameraStep::Ask { caller, path, trail } = step {
-            let open = self.tour(at).is_none() && !self.tour_declined(at) && self.may_guide(at, caller);
-            if open && path.len() <= 1024 && trail.len() <= 4096 {
-                self.cameras.asked = Some(Asked { at, caller, path, trail });
+            // One waiting stays: what the user reads is what their Show plays.
+            let open = self.tour(at).is_none() && self.tour_asked(at).is_none() && !self.tour_declined(at);
+            if open && self.may_guide(at, caller) && path.len() <= TOUR_PATH && trail.len() <= TOUR_TRAIL {
+                let panes: Vec<PaneId> = self.panes.iter().map(|pane| pane.id).collect();
+                self.cameras.asked.retain(|at, _| matches!(at, At::Pane(pane) if panes.contains(pane)));
+                self.cameras.asked.insert(at, Asked { caller, path, trail });
             }
             return;
         }
-        if matches!(step, CameraStep::Tour | CameraStep::Decline)
-            && self.cameras.asked.as_ref().is_some_and(|a| a.at == at)
-        {
-            self.cameras.asked = None;
+        if matches!(step, CameraStep::Tour | CameraStep::Decline) {
+            self.cameras.asked.remove(&at);
         }
         if step == CameraStep::Decline {
             let now = self.now;
@@ -2585,6 +2590,17 @@ src/main.rs:9:loop
         assert_eq!(m.tour_asked(at), None, "answered");
         m.update(ask(Caller::Anyone));
         assert_eq!(m.tour_asked(at), None, "none while one runs");
+        // Two cities, an offer each; a second for one waits for its first to be answered.
+        m.update(step(CameraStep::Tour).sent_by(Origin::User));
+        m.update(Action::CityPane { axis: Axis::Down });
+        let other = At::Pane(m.focused.unwrap());
+        let ask = |at, path: &str| {
+            let step = CameraStep::Ask { caller: Caller::Anyone, path: path.into(), trail: String::new() };
+            Action::CityCamera { at, step }.sent_by(Origin::Socket)
+        };
+        [(at, "a"), (other, "b"), (at, "c")].into_iter().for_each(|(at, path)| drop(m.update(ask(at, path))));
+        let paths = [at, other].map(|at| m.tour_asked(at).map(|asked| asked.path.clone()));
+        assert_eq!(paths, [Some("a".into()), Some("b".into())]);
     }
 
     /// A follow goes on with its last terminal while a pane of another kind has the keyboard, and a

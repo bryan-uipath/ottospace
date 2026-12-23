@@ -7,11 +7,14 @@ use ottospace_core::tasks::Caller;
 /// A tour's names are cut past this width: a task's title is any length.
 const NAME: f32 = 220.;
 
+/// `card` in the city's top left corner, never wider than the city.
+fn corner(card: gpui::Div) -> AnyElement {
+    div().absolute().top(px(8.)).left(px(8.)).right(px(8.)).flex().child(card).into_any_element()
+}
+
 fn card() -> gpui::Div {
     div()
-        .absolute()
-        .top(px(8.))
-        .left(px(8.))
+        .min_w_0()
         .flex()
         .gap(px(theme::SPACE_2))
         .px(px(theme::SPACE_2))
@@ -37,31 +40,25 @@ impl Workspace {
             (true, true) => "Following the terminal. Click to stop",
             (true, false) => "Follows the next terminal you focus. Click to stop",
         };
-        let tool = |control: String, tip, path, on: bool| {
-            let icon = svg().path(path).size(px(theme::ICON_SM));
-            let icon = icon.text_color(rgb(if on { theme::PRIMARY } else { theme::MUTED }));
-            (control, tip, icon, on)
+        let icon = |path, on: bool| {
+            svg().path(path).size(px(theme::ICON_SM)).text_color(rgb(if on { theme::PRIMARY } else { theme::MUTED }))
         };
         let reset = moved.then(|| {
-            let (control, tip, icon, _) = tool(format!("city:reset:{id}"), "Reset view", "icons/city-reset.svg", false);
-            self.icon_button(
-                control,
-                tip,
-                icon,
-                move |this, window, cx| {
-                    let from = this.eased_view(at, this.model.city_view(at));
-                    this.city_ease_from(at, from);
-                    this.city_step(at, CameraStep::Reset, window, cx);
-                },
-                cx,
-            )
-            .size(px(24.))
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                let from = this.eased_view(at, this.model.city_view(at));
+                this.city_ease_from(at, from);
+                this.city_step(at, CameraStep::Reset, window, cx);
+            };
+            let icon = icon("icons/city-reset.svg", false);
+            self.icon_button(format!("city:reset:{id}"), "Reset view", icon, click, cx).size(px(24.))
         });
         let follow = own.then(|| {
-            let (control, tip, icon, on) = tool(format!("city:follow:{id}"), tip, "icons/city-follow.svg", following);
-            let button =
-                self.icon_button(control, tip, icon, move |t, w, cx| t.city_step(at, CameraStep::Follow, w, cx), cx);
-            button.size(px(24.)).when(on, |d| d.bg(rgb(theme::SELECTED)))
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                this.city_step(at, CameraStep::Follow, window, cx);
+            };
+            let icon = icon("icons/city-follow.svg", following);
+            let button = self.icon_button(format!("city:follow:{id}"), tip, icon, click, cx);
+            button.size(px(24.)).when(following, |d| d.bg(rgb(theme::SELECTED)))
         });
         div()
             .absolute()
@@ -103,11 +100,13 @@ impl Workspace {
                 div().flex().gap(px(theme::SPACE_2)).child(number).child(last(path))
             });
             let card = card().flex_col().items_start().children(stops);
-            return Some(card.child(end).into_any_element());
+            return Some(corner(card.child(end)));
         }
         let asked = self.model.tour_asked(at)?;
         let who = match asked.caller {
-            Caller::Task(task) => self.model.tasks.live(task).map(|task| task.title.clone()),
+            Caller::Task(task) => {
+                self.model.tasks.live(task).map(|task| task.shown_name(self.model.briefing().names).to_string())
+            }
             _ => None,
         };
         let who = who.unwrap_or_else(|| "An agent".into());
@@ -125,17 +124,19 @@ impl Workspace {
             cx,
         );
         let name = |text: String| crate::cut_text(text).max_w(px(NAME));
-        let words = div().flex().gap_1().child(name(who)).child("wants to show you").child(name(what));
-        Some(card().items_center().child(words).child(show).child(no).into_any_element())
+        // Narrow: the names are cut, the words and the answers stay.
+        let says = div().flex_none().child("wants to show you");
+        let words = div().min_w_0().flex().gap_1().child(name(who)).child(says).child(name(what));
+        Some(corner(card().items_center().child(words).child(show).child(no.flex_none())))
     }
 
-    /// The user's Show: the city is the agents' to guide, and goes where the one that asked said.
+    /// The user's Show: the city is the agents' to guide, and goes where the one that asked said. Not
+    /// if what it asked for has gone since.
     fn city_tour_show(&mut self, at: At, window: &Window, cx: &mut Context<Self>) {
-        let asked = self.model.tour_asked(at).cloned();
+        let (Some(asked), At::Pane(pane)) = (self.model.tour_asked(at).cloned(), at) else { return };
         self.city_step(at, CameraStep::Tour, window, cx);
-        if let (Some(asked), At::Pane(pane)) = (asked, at) {
-            // Refused (the file has gone since): the tour is on, at the view as it was.
-            let _ = self.city_visit(pane, asked.caller, &asked.path, &asked.trail, window, cx);
+        if self.city_visit(pane, asked.caller, &asked.path, &asked.trail, window, cx).is_err() {
+            self.city_step(at, CameraStep::Tour, window, cx);
         }
     }
 }
