@@ -78,11 +78,35 @@ Three mockups of one brief ([brief](rain/brief.md)); none draws a frame at rest.
 
 Recommended: Opus's, with Fable's rule that what has settled is what is uncommitted.
 
+## How agents look
+
+Two sets of three mockups of one brief ([brief](agents/brief.md)): [Opus](agents/opus.html), [Astra](agents/astra.html).
+
+| Idea | From | For | Against |
+|---|---|---|---|
+| The building lights in the agent's colour, its letters on the roof (Tenants, Inlays) | Both | Nothing floats; holds up with twelve and at 480 points | A small file's roof says little |
+| A flag on the roof (Pennants) | Astra | Easiest to read | Still a chip, on a pole |
+| A route of its last stops (Lines, Transit) | Both | Says where it has been | Tangles past six agents |
+| A crane at work (Cranes) | Opus | Posture says the state | Busy with twelve |
+
+Recommended: Tenants, with the route of the one agent you point at.
+
+## Commit history behind the city
+
+A bar a commit, newest on the right ([mockup](commits/bars.html)). Drawn in the city's own picture, so still at rest.
+Three readings of green, red and grey:
+
+- **Lines**: added up, removed down. One more git read, after the city shows.
+- **Kind**: feature, fix, other. Free: the city reads it already.
+- **Checks**: passed, failed, not run. Needs GitHub.
+
+Recommended: Lines, behind the city.
+
 ## Order
 
 1. An index (#1467, done).
-2. Controls as icons; the tour as an offer; follow's faults.
-3. Agents' motion on Core Animation.
-4. Layers.
+2. Controls as icons; the tour as an offer; follow's faults (#1472, done).
+3. Agents' motion on Core Animation (#1480).
+4. Layers, the commit bars among them.
 5. Every worktree's agents on the repository's checkout, then pull requests.
 6. Rain, once one is picked.

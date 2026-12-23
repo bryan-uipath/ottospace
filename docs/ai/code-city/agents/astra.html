@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code city · Agent studies</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#0a0e12;--surface:#101419;--edge:#262c33;--muted:#95a1ae;--white:#edf3fa;--ice:#88e3ed;--amber:#ffbc52;--mono:"SFMono-Regular",Menlo,Consolas,monospace}
+body{margin:0;background:#070a0d;color:var(--white);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;display:flex;align-items:center;justify-content:center;padding:0;gap:7px;border-radius:6px;white-space:nowrap}
+button:hover{background:#ffffff0c;color:white}
+button:focus-visible{outline:2px solid var(--ice);outline-offset:1px}
+svg{display:block}
+.icon{width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#app{height:100dvh;min-height:600px;display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;justify-content:space-between;background:var(--surface);padding:0 24px;flex:none;gap:16px}
+header{height:68px;border-bottom:1px solid var(--edge)}
+.brand,.segments,.transport,.heading,.legend,.summary,.stepper,.switch,.repo,.noteTitle,.activity,.subline,.status{display:flex;align-items:center}
+.brand{gap:10px;font-size:16px;font-weight:600;letter-spacing:-.4px}
+.brand svg{width:27px;height:29px;color:var(--ice)}
+.brand span{color:#53606a;font-weight:400;margin:0 3px}
+.brand small{font-size:14px;font-weight:500;color:#bcc6d0;letter-spacing:-.2px}
+.segments{background:#090c10;box-shadow:inset 0 0 0 1px #242b33;padding:4px;gap:2px;border-radius:9px}
+.segments button{height:32px;color:#a0acb8;font-size:13px;padding:0 13px;font-weight:500}
+.segments button[aria-pressed=true]{background:#262e37;box-shadow:inset 0 0 0 1px #343f49,0 1px 3px #0006;color:#fff}
+.segments button[aria-pressed=true] kbd{color:var(--ice);border-color:#487078;background:#1a3339}
+kbd{font:11px var(--mono);border:1px solid #30373f;color:#939fad;padding:2px 4px;line-height:12px;border-radius:4px}
+#sizes button{padding:0 10px;font-size:12px}
+#sizes .icon{width:16px}
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(308px,22vw,360px);width:100%;align-self:center}
+#map{position:relative;background:var(--bg);isolation:isolate;overflow:hidden}
+#base{transform:translateZ(0)}
+#base,#city{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#base text,#city text{user-select:none}
+.repo{position:absolute;left:25px;top:22px;gap:9px;color:#e1e9ef;font-size:14px;font-weight:550}
+.repo .icon{color:#93a7b7}
+.repo small{color:var(--muted);font:12px var(--mono);padding-left:9px;border-left:1px solid #35404b}
+.summary{position:absolute;left:25px;bottom:21px;gap:18px;font-size:12px;color:#beccd7}
+.status{gap:6px}
+.dot{display:inline-block;border-radius:50%;width:7px;height:7px;background:var(--ice)}
+.ask{color:var(--amber)}
+.done{color:var(--muted)}
+.summary .icon,.subline .icon{width:14px;height:14px}
+#clear{display:none;position:absolute;bottom:14px;right:20px;padding:7px 10px;background:#18212b;font-size:12px}
+aside{border-left:1px solid var(--edge);background:#101418;display:flex;flex-direction:column;min-height:0;overflow:auto}
+.heading{justify-content:space-between;padding:20px 20px 16px}
+h2{font-size:15px;margin:0;letter-spacing:-.2px;font-weight:600}
+#count{font:12px var(--mono);color:#9caebb;background:#20262d;border-radius:5px;padding:2px 6px;margin-left:5px}
+#stress{font-size:12px;border:1px solid #323943;color:#b1bdc9;height:28px;padding:0 9px}
+#stress[aria-pressed=true]{color:var(--ice);background:#142a30;border-color:#28505a}
+#list{flex:1;min-height:202px;overflow:auto;padding:0 10px 8px;scrollbar-width:thin}
+.task{width:100%;text-align:left;display:grid;grid-template-columns:35px minmax(0,1fr);align-items:start;gap:12px;padding:16px 10px;border-radius:7px;position:relative}
+.task+.task:before{content:"";position:absolute;top:0;left:10px;right:10px;height:1px;background:#22292f}
+.task[aria-pressed=true]{background:color-mix(in srgb,var(--color) 9%,transparent);box-shadow:inset 2px 0 var(--color)}
+.task[aria-pressed=true]:before,.task[aria-pressed=true]+.task:before{display:none}
+.id{font:700 14px var(--mono);letter-spacing:-.5px;color:var(--color);background:color-mix(in srgb,var(--color) 12%,#101418);border:1px solid color-mix(in srgb,var(--color) 27%,#101418);display:grid;place-items:center;height:35px;border-radius:8px}
+.taskBody{display:grid;gap:7px;align-content:start}
+.taskName{display:flex;gap:6px;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;letter-spacing:-.15px;line-height:19px}
+.taskName .dot{width:6px;height:6px;background:var(--color);margin-right:4px}
+.taskName .ask{font-size:11px;background:#ffbc5215;border-radius:4px;padding:1px 6px}
+.taskName .done{font-size:11px}
+.path,.activity,.subline{font:12px var(--mono);line-height:16px}
+.path{color:#93a5b5}
+.activity{color:#d3dfe9;gap:7px}
+.activity .icon{color:#9aabba;height:15px;width:15px}
+.activity.ask,.activity.ask .icon{color:var(--amber)}
+.plus{color:#80e4ad}.minus{color:#ff8e9c}
+.subline{color:var(--color);font:12px -apple-system,BlinkMacSystemFont,sans-serif;gap:5px}
+article{margin-top:auto;padding:21px 22px 24px;background:#13191f;border-top:1px solid var(--edge)}
+.noteTitle{gap:9px;font-weight:600;font-size:14px}
+.noteTitle .icon{color:var(--ice)}
+article p{font-size:13px;line-height:1.56;color:#adbbc8;margin:10px 0 0}
+footer{border-top:1px solid var(--edge);height:70px;gap:24px}
+.transport{gap:5px}
+.transport button{width:30px;height:34px;color:#bbc6d2}
+#play{background:#dceaf2;color:#0d151d;border-radius:50%;width:34px}
+#play:hover{background:white}
+.legend{gap:12px;min-width:218px}
+#counter{font:12px var(--mono);color:#90a2b1}
+#scene{font-size:13px;font-weight:500}
+.stepper{flex:1;gap:5px}
+.stepper button{height:32px;flex:1}
+.stepper button:after{content:"";height:5px;border-radius:2px;background:#313b46;width:100%}
+.stepper .past:after{background:#506d77}
+.stepper button[aria-current=true]:after{background:var(--ice)}
+.stepper button:hover:after{background:#cbf6ff}
+.switch{gap:10px;font-size:13px;white-space:nowrap;color:#c7d1db;cursor:pointer}
+.switch input{appearance:none;margin:0;width:30px;height:18px;border-radius:12px;background:#38434f;padding:3px;cursor:pointer}
+.switch input:checked{background:var(--ice)}
+.switch input:before{content:"";display:block;width:12px;height:12px;border-radius:50%;background:#f4f8fb}
+.switch input:checked:before{transform:translateX(12px);background:#0b1c22}
+.enter{animation:enter .38s cubic-bezier(.2,.78,.3,1) both}
+@keyframes enter{from{transform:translateY(7px)}to{transform:translateY(0)}}
+.lay{animation:lay .6s ease-out both;stroke-dasharray:1;stroke-dashoffset:0}
+@keyframes lay{from{stroke-dashoffset:1}}
+main.narrow{width:min(480px,100%);grid-template-columns:1fr;grid-template-rows:clamp(345px,48vh,510px) auto;display:grid;overflow:auto;align-content:start;outline:1px solid var(--edge);scrollbar-width:none}
+.narrow aside{border-left:0;border-top:1px solid var(--edge);overflow:visible}
+.narrow #list{flex:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:0 8px 8px;min-height:0;overflow:visible}
+.narrow .heading{padding:12px 15px 6px}
+.narrow .task{padding:10px 7px;display:block}
+.narrow .taskBody{gap:4px}
+.narrow .id{width:24px;height:21px;position:absolute;font-size:11px;border-radius:4px}
+.narrow .taskName{padding-left:30px;font-size:12px;gap:3px;line-height:21px}
+.narrow .taskName .ask{font-size:10px;padding:0 3px}
+.narrow .task:nth-child(2):before{display:none}
+.narrow .activity,.narrow .path{font-size:11px}
+.narrow .summary,.narrow .repo{left:15px;font-size:12px}
+.narrow .summary{bottom:12px}
+.narrow .repo{top:13px}
+.narrow .repo small{font-size:10px}
+.narrow article{padding:14px 16px}
+.narrow article p{font-size:12px;margin-top:7px}
+.narrow #clear{right:10px;bottom:6px}
+@media(max-width:1030px){
+  header,footer{padding:0 13px;gap:10px}
+  .brand span,.brand small{display:none}
+  .segments button{padding:0 8px}
+  .legend{min-width:185px;gap:7px}
+}
+@media(max-width:830px){
+  .brand,#sizes{display:none}
+  header{justify-content:center;height:56px}
+  .legend{min-width:0}
+  footer{height:78px;flex-wrap:wrap;gap:0 9px;padding:6px 12px}
+  .stepper{order:4;flex-basis:100%}
+  .stepper button{height:21px}
+  #counter{display:none}
+  .switch{font-size:11px;gap:5px}
+}
+@media(max-width:520px){
+  .segments{width:100%}
+  .segments button{flex:1;padding:0 3px;font-size:12px;gap:4px}
+  .transport{gap:0}
+  .transport button{width:26px}
+  #scene{font-size:12px}
+}
+@media(max-width:429px){
+  kbd{display:none}
+  .narrow #list{grid-template-columns:1fr}
+  .narrow .task:nth-child(2):before{display:block}
+  .narrow .task{padding-left:41px}
+  .narrow .taskName{padding:0}
+  .narrow .id{left:7px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+ <div class="brand"><svg viewBox="0 0 30 32" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"><path d="M2 9 15 2l13 7v14l-13 7-13-7zM2 9l13 7 13-7M15 16v14M8.5 12.5l13-7M8.5 12.5v7L15 23l13-7"/><path fill="currentColor" stroke="none" d="m15 2 6.5 3.5-13 7L2 9z"/></svg>ottospace <span>/</span><small>Code city</small></div>
+ <nav class="segments" id="tabs" aria-label="Agent view"></nav>
+ <div class="segments" id="sizes" aria-label="Preview size"></div>
+</header>
+<main>
+ <section id="map" aria-label="Code city">
+  <svg id="base" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+  <svg id="city" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g id="routes"></g><g id="markers"></g></svg>
+  <div class="repo"></div>
+  <div class="summary"></div>
+  <button id="clear">Clear focus ×</button>
+ </section>
+ <aside>
+  <div class="heading"><h2>Agents <span id="count"></span></h2><button id="stress" aria-pressed="false">Show 12</button></div>
+  <div id="list" aria-label="Focus a task"></div>
+  <article></article>
+ </aside>
+</main>
+<footer>
+ <div class="transport"><button id="prev" title="Previous event (←)"></button><button id="play"></button><button id="next" title="Next event (→)"></button></div>
+ <div class="legend"><span id="counter"></span><span id="scene"></span></div>
+ <div class="stepper" aria-label="Jump to event"></div>
+ <label class="switch"><input id="reduce" type="checkbox" role="switch">Reduce Motion</label>
+</footer>
+</div>
+<script>
+'use strict';
+const $=selector=>document.querySelector(selector);
+const paths={
+ window:'M3 4h18v16H3zM3 9h18M7 6.5h.1M10 6.5h.1',
+ pane:'M3 4h18v16H3zM14 4v16M17 8h1m-1 4h1m-1 4h1',
+ repo:'M3 6a1 1 0 0 1 1-1h6l2 2h8a1 1 0 0 1 1 1v11H3zM3 10h18',
+ pennant:'M5 22V3l15 2-4 5 4 5-15-2',
+ inlay:'M2 7 12 2l10 5v10l-10 5-10-5zM2 7l10 5 10-5M12 12v10M2 12l10 5 10-5',
+ transit:'M7 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M22 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M7 6h10a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h10',
+ today:'M6 3h12v12H6zM12 15v7',
+ read:'M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14',
+ edit:'m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4',
+ search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+ shell:'m4 5 7 7-7 7m9-1h7',
+ fetch:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+ think:'M8 16c0-3-3-3-3-8a7 7 0 0 1 14 0c0 5-3 5-3 8zM10 20h4',
+ talk:'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
+ wait:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v7m0 4h.1',
+ done:'m4 12 5 5L20 6',
+ sub:'M6 3v12q0 3 3 3h7M6 6h10m-2-2 2 2-2 2m0 8 2 2-2 2M6 12h10m-2-2 2 2-2 2',
+ prev:'M6 5v14m12-14-9 7 9 7z',next:'M18 5v14M6 5l9 7-9 7z',
+ pause:'M8 5v14M16 5v14',play:'M6 4v16l13-8z'
+};
+const icon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}" ${name==='pause'?'stroke-width="4"':''}/></svg>`;
+const studies=[
+ ['Pennants','pennant','Two flags on one mast share a file. Three tails mark helpers. A dashed rim means folder search. Amber calls for you. A lowered flag is done. Each flag takes a pole and two polygons. Tall buildings behind a mast compete with the fabric.'],
+ ['Inlays','inlay','Look for lit floors. Initials sit on the roof, helpers light three smaller roofs, and a finished task leaves just its outline. A few tinted faces replace each building’s materials. Quiet at high density, but small roofs leave little space for letters.'],
+ ['Transit','transit','Follow a line from the hollow stop to the initials at its destination. Spurs mark helpers. A check closes the route. Each move draws one stroke along the streets. Routes show where work came from, but shared streets get crowded.'],
+ ['Today','today','The current reference. A badge hangs above the file, with a tool glyph and command. Work without a file goes to the top edge. Short beams are easy to draw, but the labels compete with the city.']
+];
+const folders=['parser','engine','cache','views','sync','tests'];
+const files=['token.rs','queue.rs','store.rs','panel.rs','link.rs','suite.rs'];
+const tasks=[
+ ['TP','Tune parser','#54deed'],['RQ','Retry queue','#c09aff'],['FC','Fix cache','#ff839b'],['SV','Split views','#70e3ae'],
+ ['FT','Fold tokens','#87aaff'],['RS','Replay sync','#f3a5db'],['BC','Batch cache','#a1e0ff'],['LV','List views','#b2eaa0'],
+ ['CQ','Cap queue','#ff9690'],['UT','Unit tests','#958cff'],['TL','Trace links','#44c6b9'],['ST','Speed tests','#d5b5f9']
+];
+// Each event names a tool and its folder. Shell and fetch have no file.
+const events=[
+ ['Shared file',     'edit0','read0','wait2','search3+'],
+ ['Three helpers',   'read1','think0','wait2','edit3+'],
+ ['Changing folders','search1','edit4','read2','read5+'],
+ ['Shell command',   'shell','edit4','search2+','think5'],
+ ['Network fetch',   'fetch','wait4','edit1+','talk5'],
+ ['Review needed',   'wait1','talk4','edit1','shell'],
+ ['Reading tests',   'talk1','shell','think1','read5'],
+ ['Writing changes', 'edit0','fetch','shell','edit3'],
+ ['Checking results','think0','search5+','fetch','wait3'],
+ ['Reporting back',  'read5','read5+','talk2','fetch'],
+ ['Final edits',     'search0+','edit1','done2','talk3'],
+ ['Turn complete',   'done0','done1','done2','done3']
+];
+const commands=['check tokens','test retry','test store','check views'];
+const endpoints=['/grammar','/jobs','/entries','/layout'];
+const questions=['Keep aliases?','Retry failed jobs?','Clear stale keys?','Split this panel?'];
+const reports=['Tokens match','Retries bounded','Cache rebuilt','Views separated'];
+let view=0, step=0, stress=false, focusId=-1, paused=false, timer;
+const reduce=$('#reduce');
+reduce.checked=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function people(index){
+ const seats=folders.map(()=>0);
+ let dock=0;
+ const result=[];
+ const add=code=>{
+  const id=result.length, [initials,name,color]=tasks[id];
+  const [,kind,digit,helpers]=code.match(/^([a-z]+)(\d?)(\+?)$/);
+  const folder=digit===''?-1:Number(digit);
+  const slot=folder<0?dock++:seats[folder]++;
+  const i=id%4, plus=8+((id*7+index*3+10)%27), minus=2+((id*3+index+2)%9);
+  const action={read:'Reading',edit:`Editing +${plus} −${minus}`,search:'Searching folder',shell:commands[i],fetch:'GET '+endpoints[i],think:'Thinking',talk:reports[i],wait:questions[i],done:'Turn complete'}[kind];
+  const location=folder<0?(kind==='shell'?'Terminal':'Network'):folders[folder]+'/'+(kind==='search'?'':files[folder]);
+  result.push({id,initials,name,color,kind,folder,slot,helpers,action,location});
+ };
+ events[index].slice(1).forEach(add);
+ if(stress){
+  for(let pass=0;pass<2;pass++) seats.forEach((n,f)=>{
+   if(n<=pass && result.length<12) add(['read','edit','think','read'][result.length%4]+f);
+  });
+ }
+ return result;
+}
+function roster(agents){
+ $('#count').textContent=agents.length;
+ const nodes=$('#list');
+ const active=nodes.contains(document.activeElement)?document.activeElement.dataset.id:null;
+ const scroll=nodes.scrollTop;
+ nodes.innerHTML=agents.map(a=>{
+  const {kind,color,name,action,initials,id,location}=a;
+  const status=kind==='wait'?'<span class="ask">Needs you</span>':kind==='done'?'<span class="done">Done</span>':'<span class="dot" aria-label="Working"></span>';
+  const details=kind==='edit'?action.replace(/([+−]\d+)/g,m=>`<span class="${m[0]==='+'?'plus':'minus'}">${m}</span>`):action;
+  return `<button class="task" style="--color:${color}" data-id="${id}" aria-pressed="${focusId===id}" title="Focus ${name}">
+   <span class="id">${initials}</span><span class="taskBody">
+    <span class="taskName">${name}${status}</span><span class="path">${location}</span>
+    <span class="activity ${kind==='wait'?'ask':''}">${icon(kind)}${details}</span>
+    ${a.helpers?`<span class="subline">${icon('sub')}3 sub-agents</span>`:''}
+   </span></button>`;
+ }).join('');
+ nodes.scrollTop=scroll;
+ if(active!=null)nodes.children[active]?.focus({preventScroll:true});
+ const waiting=agents.filter(a=>a.kind==='wait').length, done=agents.filter(a=>a.kind==='done').length;
+ $('.summary').innerHTML=`<span class="status"><i class="dot"></i>${agents.length-done-waiting} working</span>`+
+ (waiting?`<span class="status ask">${icon('wait')}${waiting} ${waiting===1?'needs':'need'} you</span>`:'')+
+ (done?`<span class="status done">${icon('done')}${done} done</span>`:'');
+ $('#clear').style.display=focusId<0?'none':'flex';
+}
+// The ground plane, buildings and lettering stay cached between events.
+const ink='#0b151d', white='#edf6ff', amber='#ffbc52';
+const round=n=>Math.round(n*100)/100;
+const xy=p=>p.map(round).join(',');
+const points=ps=>ps.map(xy).join(' ');
+const poly=(ps,fill,stroke='none',weight=1,attr='')=>`<polygon points="${points(ps)}" fill="${fill}" stroke="${stroke}" stroke-width="${weight}" stroke-linejoin="round" ${attr}/>`;
+const line=(ps,color,width=1,attr='')=>`<polyline points="${points(ps)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" ${attr}/>`;
+const circle=([x,y],r,fill,stroke='none',w=1)=>`<circle cx="${round(x)}" cy="${round(y)}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${w}"/>`;
+const rect=(x,y,w,h,fill,r=0,stroke='none',weight=1)=>`<rect x="${round(x)}" y="${round(y)}" width="${round(w)}" height="${round(h)}" rx="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${weight}"/>`;
+const label=([x,y],str,size,fill=white,slope=0,extra='')=>`<text transform="matrix(1 ${round(slope)} 0 1 ${round(x)} ${round(y)})" y="${round(size*.34)}" font-size="${round(size)}" font-weight="600" fill="${fill}" text-anchor="middle" font-family="Menlo,monospace" ${extra}>${str}</text>`;
+const add=([x,y],dx,dy)=>[x+dx,y+dy];
+const blend=(hex,f)=>'#'+hex.slice(1).match(/../g).map(v=>Math.round(parseInt(v,16)*f).toString(16).padStart(2,'0')).join('');
+let W,H,s,t,z,ox,oy,compact,units,terminal;
+const pt=(u,v,h=0)=>[ox+(u-v*.78)*s,oy+(.37*u+.51*v)*t-h*z];
+const plane=(u,v,w,d,h)=>[pt(u,v,h),pt(u+w,v,h),pt(u+w,v+d,h),pt(u,v+d,h)];
+const roof=({u,v,w,d,h})=>plane(u,v,w,d,h);
+const center=(b,h=b.h)=>pt(b.u+b.w/2,b.v+b.d/2,h);
+const sides=(b,from,to)=>{
+ const [,c,d,e]=roof({...b,h:to}), [,f,g,k]=roof({...b,h:from});
+ return [[e,d,g,k],[d,c,f,g]];
+};
+function box(b,bottom,top,front,side,edge){
+ const [f,r]=sides(b,bottom,b.h);
+ return poly(f,front)+poly(r,side)+poly(roof(b),top,edge,Math.max(.6,s*.92));
+}
+const concrete=['#1e2933','#141d26','#101720','#385063'];
+const glass=['#39445c','#1b2131','#1a1e2d','#505970'];
+function block(b,i){
+ const {u,v,w,d,h}=b;
+ const tower=w<36;
+ let art=poly(plane(u+4,v+6,w,d,0),'#101820');
+ art+=box(b,0,...concrete);
+ const bands=tower?Math.floor(h/5):Math.floor(h/15);
+ for(let j=1;j<bands;j++){
+  const level=j*h/bands;
+  const [front,side]=sides(b,level,level+(tower?2.8:2));
+  const lit=tower?['#456582','#356888','#3c90a0'][i%3]:j%3===1?'#273b49':'#223341';
+  art+=poly(front,lit)+poly(side,tower?'#244762':'#1c2c38');
+ }
+ if(tower){
+  art+=box({u:u+3,v:v+3,w:w-6,d:d-6,h:h+5},h,...glass);
+  if(i%2===0) art+=line([center(b,h+5),center(b,h+17)],'#60748d',1)+circle(center(b,h+17),1.4,'#7eabbc');
+ }else{
+  const n=i%3===0?2:1;
+  const span=(w-12)/n;
+  for(let k=0;k<n;k++){
+   const inset={u:u+8+k*span,v:v+6,w:span-4,d:d-12,h:h+5};
+   art+=box(inset,h,'#171c28','#101620','#0e121d','#32394d');
+   art+=poly(plane(inset.u+2,v+8,inset.w-4,d-16,h+6),['#545977','#434d6a','#38425b','#3a4661'][i%4]);
+   if(i%4===1)for(let m=0;m<3;m++)art+=poly(plane(inset.u+4+m*5,v+10,2,d-20,h+7),'#252f45');
+  }
+  if(i%5===2)art+=box({u:u+w*.45,v:v+7,w:w*.34,d:d*.45,h:h+13},h+6,...concrete);
+ }
+ return art;
+}
+function terrain(){
+ W=$('#map').clientWidth; H=$('#map').clientHeight;
+ compact=W<720;
+ const margin=compact?16:Math.max(35,W*.053);
+ s=Math.min((W-margin*2)/1410,(H-105)/733);
+ t=Math.min((H-(compact?92:112))/722,s*(compact?1.42:1.1));
+ z=Math.min(1.55,Math.max(t,compact?.45:.6));
+ ox=(W-1410*s)/2+410*s;
+ oy=(H-634*t)/2+17*z;
+ const grid=[];
+ for(let k=-80;k<80;k++){
+  const u=k*64;
+  grid.push(line([pt(u,-5200,-50),pt(u,5200,-50)],k%5?'#101c23':'#14252d',.85));
+  grid.push(line([pt(-5200,u,-50),pt(5200,u,-50)],k%5?'#101c23':'#14252d',.85));
+ }
+ let art=rect(0,0,W,H,'#090d11')+grid.join('');
+ units=[];
+ for(let f=0;f<6;f++){
+  const u=f%3*350,v=Math.floor(f/3)*320;
+  const lot={u,v,w:300,d:204,h:0};
+  const main={u:u+74,v:v+119,w:132,d:68,h:[53,68,47,60,54,49][f]};
+  const blocks=[
+   [13,12,92,41,30],[117,11,69,43,51],[200,13,85,41,25],
+   [12,64,47,44,27],[72,65,92,42,30],[177,65,37,44,36],[226,65,59,44,37],
+   [13,121,49,64,25],[220,120,63,63,34]
+  ].map(([x,y,w,d,h],i)=>{
+   if(i===[2,6,3,3,0,0][f]){x+=(w-23)/2;w=23;h=[107,128,95,119,107,94][f];d=29}
+   else h+=((f*13+i*17)%19)-6;
+   return {u:u+x,v:v+y,w,d,h};
+  });
+  units.push({lot,main,blocks});
+  art+=poly(plane(u+7,v+7,300,204,-50),'#06090c');
+  art+=box({...lot,h:-6},-47,'#19252e','#10161c','#0c1319','#21323e');
+  art+=box(lot,-39,'#19232c','#151e25','#111a23','#457183');
+  art+=line([pt(u,v+204,-39),pt(u+300,v+204,-39),pt(u+300,v,-39)],'#263841',.9);
+  art+=label(pt(u+150,v+204,-20),folders[f].toUpperCase(),Math.max(10,19*s),'#cedce6',.37*t/s,'letter-spacing="1.4"');
+  for(let j=0;j<3;j++)art+=line([pt(u+300,v+20+j*7,-12),pt(u+300,v+20+j*7,-27)],'#435d6a',1.7*s);
+  for(let j=0;j<7;j++)art+=block(blocks[j],f*9+j);
+  art+=block(blocks[7],f*9+7)+block(main,f+12)+block(blocks[8],f*9+8);
+ }
+ // A terminal pier keeps work without a file off the buildings.
+ terminal=[0,1].map(i=>({u:610+i*116,v:-211,w:98,d:56,h:9}));
+ const pier={u:595,v:-224,w:244,d:83,h:0};
+ art+=box(pier,-31,'#16222c','#121b22','#10171f','#345363');
+ for(const bay of terminal){
+  art+=box(bay,0,'#233341','#192733','#12222e','#426073');
+  art+=label(center(bay),'›_',Math.max(11,16*s),'#87a9bc',.37*t/s);
+ }
+ art+=label(pt(717,-141,-16),'I/O',Math.max(9,14*s),'#b4c6d1',.37*t/s);
+ $('#city').setAttribute('viewBox',`0 0 ${W} ${H}`);
+ $('#base').innerHTML=art;
+}
+const size=()=>Math.max(.71,Math.min(1.3,s*1.15));
+function alertMark(pos){
+ const r=10*size();
+ return circle(pos,r,amber,ink,1.7)+label(pos,'!',r*1.42,ink);
+}
+function glow(b,color){
+ const r=roof({...b,h:b.h+7});
+ return poly(r,color,'none',1,'opacity=".19"')+line([...r,r[0]],color,1.55*size());
+}
+function flag(a,b,pair,animate){
+ const k=size(), search=a.kind==='search', sign=pair&&a.slot===0&&!search?-1:1;
+ const base=search?roof(units[a.folder].lot)[3]:center(b,b.h+7);
+ const height=(compact?57:81)*k;
+ const top=add(base,0,-height);
+ const done=a.kind==='done', waiting=a.kind==='wait';
+ const point=(x,y)=>add(top,x*sign*k,(y+(done?18:0))*k);
+ const c=done?blend(a.color,.68):a.color;
+ let pole=circle(base,4*k,ink,c,2*k)+line([base,top],ink,4*k)+line([base,top],'#c3dae5',1.7*k)+circle(top,2.4*k,white);
+ const fabric=[point(1,4),point(29,1),point(52,5),point(43,18),point(52,33),point(29,29),point(1,32)];
+ let art=poly(fabric,c,ink,1.3*k);
+ art+=poly([point(29,2),point(51,6),point(42,18),point(51,32),point(29,28)],blend(c,.78));
+ art+=line([point(2,5),point(29,2),point(50,6)],white,1,'opacity=".48"');
+ art+=label(point(17,16.5),a.initials,15*k,ink,-.09*sign);
+ if(a.helpers)for(let j=0;j<3;j++){
+  const y=35+j*6;
+  art+=poly([point(1,y),point(22-j*3,y+2),point(1,y+4.6)],c);
+ }
+ if(waiting)art+=alertMark(point(46,3));
+ if(!waiting){
+  const [x,y]=point(36,16);
+  art+=`<path transform="translate(${x-6*k} ${y-6*k}) scale(${k*.5})" d="${paths[a.kind]}" fill="none" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"/>`;
+ }
+ return pole+`<g class="${animate?'enter':''}">${art}</g>`;
+}
+function inlay(a,b,pair,animate){
+ const {u,v,d,h}=b;
+ const w=b.w/(pair?2:1), x=u+a.slot*w*(pair?1:0);
+ const r={u:x,v,w,d,h:h+7}, c=a.color, done=a.kind==='done';
+ const [front,side]=sides(r,0,h+7);
+ let art='';
+ if(!done){
+  art+=poly(front,blend(c,.45))+(a.slot||!pair?poly(side,blend(c,.29)):'');
+  for(let j=4;j<h+6;j+=7){
+   const [f,g]=sides(r,j,j+2.6);
+   art+=poly(f,blend(c,.73))+(a.slot||!pair?poly(g,blend(c,.56)):'');
+  }
+ }
+ art+=poly(roof(r),done?'#17232d':c,done?c:ink,1.5);
+ const k=Math.max(.73,Math.min(1.4,s));
+ art+=label(center(r),a.initials,(pair?17:22)*k,done?c:ink,.37*t/s);
+ if(a.kind==='wait')art+=line(roof(r).slice(1,4),amber,3*k);
+ return `<g class="${animate?'enter':''}">${art}</g>`;
+}
+// Routes use only the alleys in front of and beside each plinth.
+function transit(a,b,pair,animate){
+ const c=a.color,k=size(), r=15*k;
+ const position=(f,slot)=>{
+  const {u,v}=units[f].lot;
+  return [u+(slot?263:37),v+209+5*(a.id%4)];
+ };
+ let track='',route=[];
+ let dest=center(b,b.h+8);
+ if(a.folder>=0){
+  const [x,y]=position(a.folder,a.slot);
+  const streetPoint=(u,v)=>pt(u,v,-51);
+  dest=streetPoint(x,y);
+  let prev;
+  for(let j=step-1;j>=0;j--){
+   const p=people(j)[a.id];
+   if(p.folder>=0&&p.folder!==a.folder){prev=p;break}
+  }
+  if(prev){
+   const [px,py]=position(prev.folder,prev.slot);
+   const street=units[prev.folder].lot.u+(x>px?315:-35)+5*(a.id%4);
+   route=[streetPoint(px,py),streetPoint(street,py),streetPoint(street,y),dest];
+   if(Math.floor(a.folder/3)===Math.floor(prev.folder/3))route=[streetPoint(px,py),dest];
+   track=line(route,ink,5*k)+line(route,c,2.5*k,animate?'pathLength="1" class="lay"':'')+circle(route[0],5*k,ink,c,1.7*k);
+  }
+  const corner=a.kind==='search'?pt(x,b.v+b.d+17):pt(b.u+(a.slot?b.w:0),b.v+b.d,b.h+7);
+  track+=line([dest,pt(x,b.v+b.d+7,-20),corner],ink,4*k)+line([dest,pt(x,b.v+b.d+7,-20),corner],c,2*k)+circle(corner,3*k,c);
+ }
+ let station=circle(dest,r,ink,c,2.7*k)+label(dest,a.initials,14*k,c);
+ if(a.helpers)for(let i=-1;i<=1;i++){
+  const end=add(dest,(i*11-4)*k,22*k);
+  station=line([dest,end],c,1.4*k)+circle(end,3*k,c)+station;
+ }
+ if(a.kind==='wait')station+=alertMark(add(dest,r*.8,-r*.8));
+ if(a.kind==='done'){
+  const mark=(x,y)=>add(dest,x*k,y*k);
+  station+=circle(mark(12,-12),8*k,c)+line([mark(8,-12),mark(11,-9),mark(16,-15)],ink,2*k);
+ }
+ return [track,station];
+}
+function today(a,b,pair){
+ const k=size(),base=center(b,b.h+7), c=a.color;
+ const [x,y]=a.folder<0?[W*.5+(a.slot?70:-70),55]:add(base,pair?(a.slot?57:-57)*k:0,-(compact?59:92)*k);
+ const cmd=a.action+(a.helpers?' ×3':'');
+ const width=(cmd.length*6.9+10)*k;
+ let art=a.folder<0?'':line([base,[x,y]],c,1);
+ art+=rect(x-13*k,y-13*k,26*k,26*k,'#20242a',4,c,2)+label([x,y],a.initials,13*k);
+ art+=rect(x-width/2,y+17*k,width,18*k,'#191c22',4)+label([x,y+26*k],cmd,11*k);
+ const color=a.kind==='wait'?amber:c;
+ art+=circle([x+14*k,y-14*k],8*k,'#11151b',color,1.4);
+ return art+`<path transform="translate(${x+8*k} ${y-20*k}) scale(${k/2})" d="${paths[a.kind]}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
+}
+function paint(agents,previous=[]){
+ let tracks='',surfaces='',signs='',names='';
+ const displayed=agents.filter(a=>focusId<0||a.id===focusId);
+ for(const [i,{main,lot}] of units.entries()){
+  const tenants=displayed.filter(a=>a.folder===i);
+  const active=tenants.some(a=>a.kind!=='search');
+  if(active||!compact){
+   const [x,y]=pt(main.u+main.w/2,main.v+main.d,main.h*.43);
+   const fs=Math.max(compact?9:10.5,12*s),width=files[i].length*fs*.61+10;
+   names+=rect(x-width/2,y-fs*.78,width,fs*1.56,'#0e131b',3)+label([x,y],files[i],fs,active?'#f3f8fc':'#99aab9');
+  }
+  for(const a of tenants)if(a.kind==='search'){
+   const edge=roof(lot);
+   surfaces+=line(edge.slice(1),a.color,3*size(),'stroke-dasharray="7 4"');
+  }
+ }
+ for(const a of displayed){
+  const last=previous[a.id];
+  const moved=last&&(last.folder!==a.folder||last.slot!==a.slot);
+  const animate=moved||(last&&last.kind!==a.kind);
+  const b=a.folder<0?terminal[a.slot]:units[a.folder].main;
+  const pair=a.folder>=0&&displayed.some(p=>p!==a&&p.folder===a.folder&&(view!==1||p.kind!=='search'));
+  const c=a.kind==='done'?blend(a.color,.6):a.color;
+  const part=pair?{...b,u:b.u+a.slot*b.w/2,w:b.w/2}:b;
+  if((view===0||view===2)&&a.kind!=='search')surfaces+=glow(part,c);
+  if(view===0)signs+=flag(a,b,pair,animate);
+  if(view===1){
+   if(a.helpers)for(const block of units[a.folder].blocks.slice(0,3)){
+    surfaces+=poly(roof({...block,h:block.h+7}),a.color,ink,1);
+   }
+   if(a.kind==='search'){
+    const {lot}=units[a.folder];
+    const corner=pt(lot.u+32,lot.v+204,-20);
+    signs+=label(corner,a.initials,Math.max(11,s*19),a.color,.37*t/s);
+   }else surfaces+=inlay(a,b,pair,animate);
+   if(a.kind==='wait')signs+=alertMark(add(roof({...part,h:b.h+7})[0],0,-6*size()));
+  }
+  if(view===2){
+   const [track,station]=transit(a,b,pair,moved);
+   tracks+=track; signs+=station;
+  }
+  if(view===3)signs+=today(a,b,pair);
+ }
+ $('#routes').innerHTML=tracks;
+ $('#markers').innerHTML=surfaces+signs+names;
+}
+function render(previous=[]){
+ const agents=people(step);
+ roster(agents);
+ paint(agents,previous);
+ $('#scene').textContent=events[step][0];
+ $('#counter').textContent=String(step+1).padStart(2,'0')+' / '+events.length;
+ [...$('.stepper').children].forEach((button,i)=>{
+  button.classList.toggle('past',i<step);
+  button.setAttribute('aria-current',step===i);
+ });
+}
+function schedule(){
+ clearTimeout(timer);
+ if(!paused&&!document.hidden)timer=setTimeout(()=>jump(step+1),4800);
+}
+function jump(index){
+ const previous=paused||reduce.checked?[]:people(step);
+ step=(index+events.length)%events.length;
+ render(previous);
+ schedule();
+}
+function playback(){
+ const name=paused?'play':'pause';
+ $('#play').innerHTML=icon(name);
+ $('#play').title=(paused?'Play':'Pause')+' (Space)';
+ $('#play').setAttribute('aria-label',paused?'Play':'Pause');
+ if(paused)paint(people(step));
+ schedule();
+}
+function select(i){
+ view=i;
+ [...$('#tabs').children].forEach((b,j)=>b.setAttribute('aria-pressed',i===j));
+ const [name,symbol,note]=studies[i];
+ $('article').innerHTML=`<div class="noteTitle">${icon(symbol)}${name}</div><p>${note}</p>`;
+ paint(people(step));
+}
+function preview(narrow){
+ $('main').classList.toggle('narrow',narrow||innerWidth<=830);
+ [...$('#sizes').children].forEach((button,i)=>button.setAttribute('aria-pressed',Boolean(i)===narrow));
+}
+function setFocus(id){
+ focusId=id;
+ render();
+}
+$('#tabs').innerHTML=studies.map(([name],i)=>`<button><kbd>${i+1}</kbd>${name}</button>`).join('');
+$('#sizes').innerHTML=`<button>${icon('window')}Window</button><button>${icon('pane')}480 px</button>`;
+$('.repo').innerHTML=icon('repo')+'kiln / src <small>6 folders · 60 files</small>';
+$('.stepper').innerHTML=events.map(([name],i)=>`<button title="${i+1} · ${name}" aria-label="${name}"></button>`).join('');
+[...$('#tabs').children].forEach((b,i)=>b.onclick=()=>select(i));
+[...$('#sizes').children].forEach((b,i)=>b.onclick=()=>preview(Boolean(i)));
+[...$('.stepper').children].forEach((b,i)=>b.onclick=()=>jump(i));
+$('#prev').innerHTML=icon('prev');
+$('#next').innerHTML=icon('next');
+$('#prev').onclick=()=>jump(step-1);
+$('#next').onclick=()=>jump(step+1);
+$('#play').onclick=()=>{paused=!paused;playback()};
+$('#stress').onclick=()=>{
+ stress=!stress;
+ $('#stress').textContent=stress?'Show 4':'Show 12';
+ $('#stress').setAttribute('aria-pressed',stress);
+ setFocus(-1);
+};
+$('#list').onclick=e=>{
+ const task=e.target.closest('.task');
+ if(task){
+  const id=Number(task.dataset.id);
+  setFocus(focusId===id?-1:id);
+ }
+};
+$('#clear').onclick=()=>setFocus(-1);
+reduce.onchange=()=>paint(people(step));
+document.addEventListener('visibilitychange',schedule);
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.metaKey||e.ctrlKey)return;
+ if(/^[1-4]$/.test(e.key))select(Number(e.key)-1);
+ if(e.key==='ArrowLeft')jump(step-1);
+ if(e.key==='ArrowRight')jump(step+1);
+ if(e.key==='Escape')setFocus(-1);
+ if(e.code==='Space'&&!e.target.matches('input,button')){
+  e.preventDefault(); $('#play').click();
+ }
+});
+window.addEventListener('resize',()=>preview($('#sizes').lastElementChild.getAttribute('aria-pressed')==='true'));
+preview(false);
+terrain();
+select(0);
+render();
+playback();
+new ResizeObserver(()=>{
+ if(W!==$('#map').clientWidth||H!==$('#map').clientHeight){
+  terrain();
+  paint(people(step));
+ }
+}).observe($('#map'));
+</script>
+</body>
+</html>
