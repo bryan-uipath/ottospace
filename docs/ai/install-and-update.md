@@ -10,7 +10,7 @@ release yet.
 |---|---|
 | What is installed | `ottospace.app` (web panes: Chromium inside) in `~/Applications` and an `ottospace` script in `~/.local/bin` that runs its binary in place. Since osi 9 the only build (#1062) |
 | Where `main` builds come from | A rolling prerelease, tag `main-latest`, replaced on every push to `main` that changes more than docs |
-| Where pull request builds come from | Workflow artifacts of `build.yml`, fetched with `gh` |
+| Where pull request builds come from | Workflow artifacts of `build-web.yml`, fetched with `gh` |
 | Where releases come from | `release.yml` on a `v*` tag, the same files as `main-latest` (lite and web) |
 | Default channel of the one-liner | `main`, until there is a tagged release |
 | State | `~/.ottospace/install/` |
@@ -34,9 +34,11 @@ has an identity of its own, at the price above.
 
 **The lite build is gone** (osi 9, #1062): a bare binary, the default until osi 5, then `--lite`. It
 showed web features it could not run. `osi update` moves a lite install to the app, also when it is at
-the channel's newest commit. An osi older than 9 only follows lite builds, and gets a newer osi only
-from one: the last lite tarball, `BUILD` and `SHA256SUMS` stay in `main-latest`, with osi 9 in it. Its
-first update installs that, its second moves to the app.
+the channel's newest commit. A lite install whose osi is older than 9 follows lite builds, and gets a
+newer osi only from one: the last lite `.tar.gz`, `.app.zip`, `BUILD` and `SHA256SUMS` stay in
+`main-latest`, with osi 9 in it. Its first update installs that, its second moves to the app. An install
+of a pull request takes no osi from its build: `osi self-update` first. The app may be a commit older
+than the lite build it replaces while `main`'s newest is still being built; osi says so.
 
 **What the release certificate changes.** Builds of `main` and releases are signed with one
 self-signed certificate (`MACOS_SIGN_P12`, `MACOS_SIGN_PASSWORD`, secrets of the `release-signing`
@@ -92,15 +94,15 @@ release `main-latest`, creating it the first time. Release assets download with 
 
 ### Pull requests: workflow artifacts
 
-`build.yml`, on `pull_request`: the same files as one artifact, `ottospace-aarch64-apple-darwin`,
-kept 14 days. `osi install pr <n>` asks `gh` for the pull request, finds the
-`build.yml` run for its head commit, and downloads the artifact. A run that is queued or running
+`build-web.yml`, on `pull_request`: the app's files as one artifact, `ottospace-aarch64-apple-darwin-web`,
+kept 5 days. `osi install pr <n>` asks `gh` for the pull request, finds the
+`build-web.yml` run for its head commit, and downloads the artifact. A run that is queued or running
 is waited for (state, jobs and time on one line; `--no-wait` stops instead, an hour is the limit);
 a failed one is named with its link.
 
 Pull requests are built on request (2026-11-13). Every push to every pull request started five
-macOS jobs, and with several pull requests open the queue held back `main-latest`. `build.yml`
-builds a pull request only while it carries the label `pr-build`; then every push builds again.
+macOS jobs, and with several pull requests open the queue held back `main-latest`. `build-web.yml`
+builds a pull request only while it carries the label `pr-build-web`; then every push builds again.
 Without it the run's jobs are skipped and use no runner, and osi ignores such a run. Adding
 another label builds nothing, and such a run cannot cancel a build (its concurrency group is its
 own). `scripts.yml` still tests `scripts/test-osi.sh` on a pull request that changes the scripts.
@@ -108,7 +110,7 @@ own). `scripts.yml` still tests `scripts/test-osi.sh` on a pull request that cha
 - `osi install pr <n>` with no build: if the label is missing, osi adds it
   (`gh pr edit --add-label`) and says so, then waits as for a queued build. A run takes a moment
   to appear: "no build" while labelled is waited for up to two minutes (`OSI_START_MAX`), then osi
-  gives up with the reasons (not started, docs only, older than 14 days).
+  gives up with the reasons (not started, docs only, older than 5 days).
 - Adding a label needs write access. When it fails (a fork's author, say) osi stops and says to
   ask a maintainer; it does not retry.
 - `--no-wait` still adds the label, says the build was requested, and exits non-zero.
@@ -198,8 +200,7 @@ POSIX `sh`, at `scripts/osi`. Needs `curl`, `shasum`, `plutil`, `iconv`, `ditto`
   executable).
 
 `install.sh` downloads `scripts/osi` from `main`, installs it as `~/.local/bin/osi`, and runs
-`osi install main`. `OTTOSPACE_CHANNEL=stable` or `=v0.1.0` picks another build;
-`OTTOSPACE_LITE=1` installs the build without web panes, and `OTTOSPACE_APP=1` adds its app. osi itself has no checksum: like `install.sh`, it is trusted
+`osi install main`. `OTTOSPACE_CHANNEL=stable` or `=v0.1.0` picks another build. osi itself has no checksum: like `install.sh`, it is trusted
 because it comes over HTTPS from this repository.
 
 ## A running ottospace
