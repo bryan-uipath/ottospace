@@ -1,6 +1,6 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1"}}
 # A task's uses of a web page in its conversation (the web bundle: --bin its binary): each run on
-# one pane is one row, the robot and its steps; a refused one (a second read within a second) its own, with why. The page is served
+# one pane is one row, the robot and its steps, a look's picture under it; a refused one (a second read within a second) its own, with why. The page is served
 # on 127.0.0.1; the task's pass is the stand-in's (`FAKE_SAY_PASS`).
 {"cmd":"task_new","line":"book the flight"}
 {"section":"tasks"}
@@ -23,6 +23,9 @@
 {"sleep_ms":500}
 {"cmd":"web_type","pane":2,"ref":"{FIELD}","text":"Lisbon","pass":"{PASS}"}
 {"sleep_ms":500}
+{"sleep_ms":1100}
+{"cmd":"app_look","pane":2,"pass":"{PASS}"}
+{"sleep_ms":1100}
 {"cmd":"web_scroll","pane":2,"dy":200,"pass":"{PASS}"}
 {"ask":{"cmd":"app_read","pane":2,"pass":"{PASS}"}}
 {"ask":{"cmd":"app_read","pane":2,"pass":"{PASS}"}}
