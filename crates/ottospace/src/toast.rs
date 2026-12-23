@@ -10,9 +10,11 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, BoxShadow, DispatchPhase, Div, ElementId, MouseButton, MouseExitEvent, MouseMoveEvent};
-use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px, rgb};
+use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px};
 
 use ottospace_core::notice;
+
+use crate::look::rgb;
 
 /// How wide a card is, and the gap to the window's edge and between cards, in points.
 const WIDTH: f32 = 380.;

@@ -23,7 +23,7 @@ use alacritty_terminal::vi_mode::ViMotion;
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
 use gpui::{
     Bounds, ContentMask, FontFeatures, FontStyle, FontWeight, Hsla, Pixels, Size, StrikethroughStyle, TextRun,
-    UnderlineStyle, Window, fill, font, point, px, rgb, size,
+    UnderlineStyle, Window, fill, font, point, px, size,
 };
 use ottospace_core::keys::{self, Kitty, Mods};
 use ottospace_core::term_links::{self, Link};
@@ -35,6 +35,8 @@ use ottospace_core::workbook::{self, History};
 use ottospace_core::{cell_art, clip, palette, settings, theme};
 use ottospace_mac::process;
 use ottospace_mac::time::utc_offset;
+
+use crate::look::rgb;
 
 /// The font terminals draw with, once `choose_font` has run. Until then, the default.
 static FONT: OnceLock<settings::Terminal> = OnceLock::new();
@@ -1115,7 +1117,8 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
             fg = palette::dim(fg, bg);
         }
         let selected = selection.is_some_and(|s| s.contains(cell.point));
-        let bg = if selected { Some(theme::SELECTION) } else { (bg != palette::BACKGROUND).then_some(bg) };
+        let bg =
+            if selected { Some(crate::look::hex(theme::SELECTION)) } else { (bg != palette::BACKGROUND).then_some(bg) };
         let bold = cell.flags.contains(Flags::BOLD);
         let italic = cell.flags.contains(Flags::ITALIC);
         let strike = cell.flags.contains(Flags::STRIKEOUT);

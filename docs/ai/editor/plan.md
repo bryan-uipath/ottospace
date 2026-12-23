@@ -43,8 +43,8 @@ read and posted, with back-and-forth navigation.
   previous change, before / after), its deleted lines perhaps drawn in insets.
   Mockup: [diff-mockup.html](diff-mockup.html), its keys agreed by the owner 2026-12-23. The page is one side, whole; the other side's lines lie in
   insets. All open to start with, unchanged lines too, so the context shows (the owner, 2026-12-23); `za` or a click folds one
-  stretch, `zM` leaves only the changes, `zR` opens everything. `]c` / `[c` go on to the next file when pressed again at the last change,
-  `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen.
+  stretch, `zM` leaves only the changes, `zR` opens everything (folding: done). `]c` / `[c` go on to the next file when pressed again at the last change,
+  `]f` / `[f` by file, `gb` flips before and after with the caret's line held on screen (done; the other side's rows stay in their place, drawn sunk).
 - **The owner, 2026-12-23:** at the top, the file's full path, then what holds the line in the file (module, type, function), each
   part easy to go from. In the same mockup: a click, or `gs`, lists the changed files of a folder, or the types and functions beside one
   with what changed in each. It speaks of the caret's line, or of the first on show once the caret is scrolled out of sight.
@@ -56,6 +56,10 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
+- **The owner, 2026-12-23:** wants the editor and diffs in other places. Proposed, after breadcrumbs: first an
+  editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
+  new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
+  approved (today only its hash is kept). A conversation keeps its small diff cards; a click opens the diff.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
   retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.

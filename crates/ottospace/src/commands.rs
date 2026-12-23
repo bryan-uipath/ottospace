@@ -3,7 +3,7 @@
 
 use gpui::{
     Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, Keymap, Keystroke,
-    ParentElement, SharedString, Styled, StyledText, Window, actions, div, px, rgb,
+    ParentElement, SharedString, Styled, StyledText, Window, actions, div, px,
 };
 use ottospace_core::calendar::DayStep;
 use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, View};
@@ -12,6 +12,7 @@ use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::*;
 
 thread_local! {
@@ -495,12 +496,15 @@ impl Workspace {
 /// then its folder muted and cut first; the letters the query matched in bold.
 fn file_row(row: gpui::Stateful<gpui::Div>, file: &FileRow) -> gpui::Stateful<gpui::Div> {
     let kind = ottospace_core::city_kinds::kind(&file.path);
-    let swatch =
-        div().size(px(8.)).flex_none().rounded(px(2.)).bg(rgb(kind.map_or(theme::BORDER_STRONG, |k| k.colour())));
+    let swatch = div()
+        .size(px(8.))
+        .flex_none()
+        .rounded(px(2.))
+        .bg(rgb(kind.map_or(crate::look::hex(theme::BORDER_STRONG), |k| k.colour())));
     let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
     let skip = file.path.chars().count() - name.chars().count();
     // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
-    let lit = |text: &str, from: usize, colour: Option<u32>| {
+    let lit = |text: &str, from: usize, colour: Option<theme::Token>| {
         let style = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
             color: colour.map(|c| rgb(c).into()),

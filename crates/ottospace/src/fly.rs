@@ -5,10 +5,11 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, hsla, prelude::*, px, rgb};
+use gpui::{AnyElement, Bounds, Context, Pixels, Window, div, hsla, prelude::*, px};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::{fly, theme};
 
+use crate::look::rgb;
 use crate::motion::Clock;
 use crate::{PaneId, Workspace};
 
