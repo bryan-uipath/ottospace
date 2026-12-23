@@ -1749,6 +1749,16 @@ pub enum Action {
     RunHere {
         task: TaskId,
     },
+    /// The user's *Move to…*: a started task here goes on on a worker, its work with it (`model::sending`).
+    TaskMove {
+        task: TaskId,
+        to: crate::workers::WorkerId,
+    },
+    /// A moving task's work is all there, or why not (`Effect::WorkSend`). The shell's alone.
+    WorkSent {
+        task: TaskId,
+        sent: Result<crate::workers::Moved, String>,
+    },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
         text: String,
@@ -4515,6 +4525,8 @@ impl Action {
             | Action::TaskSuggest { .. }
             | Action::AskRouted { .. }
             | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::WorkSent { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
@@ -4842,7 +4854,9 @@ impl Action {
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
             | Action::AskRouted { .. }
-            | Action::RunHere { .. } => Some(Feature::Workers),
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::WorkSent { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
@@ -5607,6 +5621,14 @@ pub enum Effect {
     /// The user's *Run here*: the task's job is dropped, its `Start` never sent, its conversation
     /// ended.
     WorkerJobDrop(TaskId),
+    /// Send the checkout at `dir` to `worker`, for its folder `alias`; `WorkSent` says how it went.
+    WorkSend {
+        task: TaskId,
+        worker: crate::workers::WorkerId,
+        alias: String,
+        dir: String,
+        name: String,
+    },
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
@@ -6557,6 +6579,7 @@ pub mod reorder;
 pub mod repo_dots;
 mod review;
 mod rounds;
+mod sending;
 pub mod slots;
 pub mod threads;
 mod transcribe;
@@ -6869,6 +6892,9 @@ pub struct Model {
     /// Handovers picked in a task's model menu, waiting for the user's next message.
     #[serde(skip)]
     handing: Vec<chat::Handing>,
+    /// Tasks on their way to a worker, their agent ending or ended (`model::sending`).
+    #[serde(skip)]
+    sending: Vec<sending::Sending>,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -7523,6 +7549,7 @@ impl Default for Model {
             handoffs_open: Vec::new(),
             continuing: Vec::new(),
             handing: Vec::new(),
+            sending: Vec::new(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -9051,6 +9078,7 @@ impl Model {
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
         self.settle_asks();
+        self.settle_moves(&mut effects);
         self.settle_rounds(&mut effects);
         self.settle_calls(&mut effects);
         self.settle_spaces(origin, &home);
@@ -11833,6 +11861,9 @@ impl Model {
                 if let Some(place) = self.starting.iter().position(|(id, _)| *id == subject) {
                     let (_, runner) = self.starting.remove(place);
                     self.agents.push(subject.clone());
+                    if let Some(task) = subject.task() {
+                        self.move_started(task);
+                    }
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
                     let Some(task) = subject.task() else { return };
@@ -11926,7 +11957,7 @@ impl Model {
                 // Its worker's conversation ended for *Run here*: it starts on this Mac now.
                 if let Some(task) = subject.task().filter(|id| self.runs_here.contains(id)) {
                     self.runs_here.retain(|id| *id != task);
-                    return self.start_now(task, effects);
+                    return self.start_back(task, effects);
                 }
                 let Some(task) = subject.task() else {
                     if resume {
@@ -11990,6 +12021,7 @@ impl Model {
             }
             Action::TaskStop { id } => {
                 if let Some(task) = id.task() {
+                    self.move_drop(task);
                     self.call_stop(task, effects);
                 }
                 // A resume waiting on its read is asked for no more, nor a switch of view.
@@ -12205,7 +12237,9 @@ impl Model {
             | Action::TaskJob { .. }
             | Action::TaskSuggest { .. }
             | Action::AskRouted { .. }
-            | Action::RunHere { .. }) => self.worker_act(action, effects),
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::WorkSent { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -12473,6 +12507,8 @@ impl Model {
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
+            // Its work is on its way to a worker: nothing here writes to it meanwhile.
+            Subject::Task(id) if self.move_holds(*id) => None,
             // A call's: its mediator waits for the members, a member starts only while they work.
             Subject::Task(id) if self.tasks.get(*id).is_some_and(|t| t.session.is_none()) && !self.call_lets(*id) => {
                 None
@@ -12484,7 +12520,7 @@ impl Model {
             // the same job, which the worker's journal runs once.
             Subject::Task(id)
                 if self.tasks.get(*id).is_some_and(|t| {
-                    let kept = t.job.as_ref().is_some_and(crate::workers::Job::resumes);
+                    let kept = t.job.as_ref().is_some_and(crate::workers::Job::resumes) || self.work_of(*id).is_some();
                     t.machine.is_some() && t.started_at.is_some() && !(kept && self.features.on(Feature::Workers))
                 }) =>
             {
@@ -18057,6 +18093,8 @@ mod tests {
         Action::TaskSuggest { .. },
         Action::AskRouted { .. },
         Action::RunHere { .. },
+        Action::TaskMove { .. },
+        Action::WorkSent { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
         Action::RoutineArmsChanged,
@@ -18231,6 +18269,7 @@ mod tests {
             policy_rev: 0,
             vitals: None,
             offline_limit: 0,
+            moves: true,
             limits: false,
             host: None,
         }
@@ -18794,6 +18833,8 @@ mod tests {
             Action::TaskSuggest { task: 1, machine: crate::workers::WorkerId(1) },
             Action::AskRouted { route: 1 },
             Action::RunHere { task: 1 },
+            Action::TaskMove { task: 1, to: crate::workers::WorkerId(9) },
+            Action::WorkSent { task: 1, sent: Err("gone".into()) },
             Action::ActStarted {
                 pane: 1,
                 act: 1,
@@ -19557,12 +19598,16 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
+                    Action::WorkerPaired { .. }
+                    | Action::TaskMachine { .. }
+                    | Action::RunHere { .. }
+                    | Action::TaskMove { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::WorkSent { .. } if origin != Origin::System => Some(crate::workers::WORK_ALONE),
                     Action::MachinesPair
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
@@ -30367,12 +30412,16 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
+                    Action::WorkerPaired { .. }
+                    | Action::TaskMachine { .. }
+                    | Action::RunHere { .. }
+                    | Action::TaskMove { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
+                    Action::WorkSent { .. } if origin != Origin::System => Some(crate::workers::WORK_ALONE),
                     Action::MachinesPair
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel

@@ -193,14 +193,14 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, limits } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } => {
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        (w.offline_limit, w.limits) = (offline_limit, limits);
+                        (w.offline_limit, w.moves, w.limits) = (offline_limit, moves, limits);
                         (w.link, w.vitals) = (Link::Up, None);
                         let there = |t: &crate::tasks::Task| t.machine == Some(worker);
                         for chat in &mut self.chats {
@@ -226,7 +226,10 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
-            Action::TaskJob { task, job } => self.keep_job(task, job),
+            Action::TaskJob { task, job } => {
+                self.move_landed(task, job.as_ref(), effects);
+                self.keep_job(task, job);
+            }
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
             Action::RunHere { task } if self.run_here(task) => {
@@ -238,10 +241,12 @@ impl Model {
                 effects.push(Effect::WorkerJobDrop(task));
                 match self.agent_runs(&Subject::Task(task)) {
                     true => self.runs_here.push(task),
-                    false => self.start_now(task, effects),
+                    false => self.start_back(task, effects),
                 }
             }
             Action::RunHere { .. } => {}
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
+            Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
@@ -877,6 +882,7 @@ pub(super) mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            moves: true,
             limits: false,
             host: None,
         }
@@ -1124,6 +1130,8 @@ pub(super) mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
+            branch: None,
             stage: state,
             stopped: false,
         })
@@ -1290,6 +1298,7 @@ pub(super) mod tests {
             aliases: Vec::new(),
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
             limits: false,
         };
         // Another worker's word for it is refused, whole.
@@ -2231,6 +2240,7 @@ pub(super) mod tests {
             aliases,
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
             limits: false,
         };
         m.update(said(hello));
