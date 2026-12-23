@@ -67,6 +67,10 @@ pub struct Finishing {
     pub(crate) fell_back: Vec<(TaskId, Vec<crate::workbook::WorkbookId>)>,
     /// Done tasks opened again whose worktree git adds back: their session goes on once it is.
     pub(crate) resume: Vec<TaskId>,
+    /// The calls whose members' worktrees were asked to go before the mediator starts (`rounds`).
+    pub(crate) cleaned: Vec<TaskId>,
+    /// The members Done stopped: each one's worktree goes once its agent has, never under it.
+    pub(crate) leaving: Vec<TaskId>,
 }
 
 /// A task the user snoozed. `worked`: its agent has worked since; `mark`: the first item of its
@@ -90,6 +94,8 @@ pub struct DoneOffer {
     pub until: u64,
     /// Why its own worktree was kept: "Kept the worktree: 3 uncommitted changes".
     pub kept: Option<String>,
+    /// Its call's members' that were kept, and why: "Kept bob's worktree: 3 uncommitted changes".
+    pub(crate) members: Vec<String>,
     /// Its own workspace left the row with it (`Some`: whether it was on show): Undo brings it back.
     pub(crate) hid: Option<bool>,
     /// That workspace's entry in Workspaces, deleted with it (its file too): Undo adds it back.
@@ -215,11 +221,8 @@ impl Model {
     /// "Done · <task>" while its Undo is offered.
     pub fn done_notice(&self) -> Option<Notice> {
         let offer = self.finish.offer.as_ref()?;
-        let text = match &offer.kept {
-            Some(kept) => format!("Done · {} · {kept}", offer.title),
-            None => format!("Done · {}", offer.title),
-        };
-        Some(Notice { kind: notice::Kind::Undo, text })
+        let kept = offer.kept.iter().chain(&offer.members).map(|kept| format!(" · {kept}")).collect::<String>();
+        Some(Notice { kind: notice::Kind::Undo, text: format!("Done · {}{kept}", offer.title) })
     }
 
     pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -237,9 +240,10 @@ impl Model {
                 // Its workspace first: a terminal of it in the worktree has closed by then.
                 let (hid, book) = self.close_done_space(id, effects).unzip();
                 let kept = self.remove_worktree(id, effects);
+                let members = self.members_clean(id, true, effects);
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
-                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
+                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, members, hid, book });
                 // Its workspace gone from view: what needs the user next is on show instead, as ⌘J
                 // would. The seal plays over what is on show now, closed or not.
                 let closed = hid == Some(true);
@@ -286,6 +290,8 @@ impl Model {
                 let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
                 self.tasks.set_state(offer.task, before);
                 self.finish.away.retain(|id| *id != offer.task);
+                let tasks = &self.tasks;
+                self.finish.leaving.retain(|id| tasks.host(*id) != offer.task);
                 if let Some(book) = offer.book {
                     self.workbooks.add(book);
                 }
@@ -499,17 +505,23 @@ impl Model {
     /// a dirty one: `WorktreeRemoved` says), unless another task works there or a terminal is in
     /// it, which keeps it. The repository's own checkout and a worktree it did not make are never
     /// touched. `Some`: why it was kept.
-    fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
+    pub(super) fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
         let (made, kept) = self.done_worktree(id)?;
         if let Some(why) = kept {
             return Some(why.said().into());
         }
-        // The user's delete of it is at git already.
-        if self.deleting.iter().any(|d| d.path == made.path) {
+        // The user's delete of it is at git already, or this removal.
+        if self.deleting.iter().any(|d| d.path == made.path) || self.removing(&made.path).is_some() {
             return None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: None });
+        effects.push(Effect::RemoveWorktree {
+            task: Some(id),
+            repo: made.repo,
+            path: made.path,
+            branch: Some(made.branch),
+            force: false,
+        });
         None
     }
 
@@ -535,8 +547,8 @@ impl Model {
             offer.kept = None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        let force = Some(made.branch);
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force });
+        let branch = Some(made.branch);
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, branch, force: true });
     }
 
     /// The task's own worktree Done would remove, still listed on its branch, and why Done would
@@ -550,7 +562,9 @@ impl Model {
             return None;
         }
         let inside = |dir: &str| crate::sessions::below(dir, &made.path);
-        let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
+        // Its own members with no worktree of theirs have its place, and never start there.
+        let working =
+            |t: &&crate::tasks::Task| t.id != id && t.member_of != Some(id) && !t.dismissed && t.state != State::Done;
         let others = self.tasks.all().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
         let kept = if others {
             Some(Kept::Task)
@@ -604,6 +618,9 @@ impl Model {
         let Some(made) = self.tasks.get(id).and_then(|t| t.made.clone()).filter(|made| made.path == path) else {
             return;
         };
+        if self.tasks.host(id) != id {
+            return self.member_removed(id, made, kept, effects);
+        }
         // Kept: the Done line says why. Its line gone (an Undo, its time up): git's answer is no
         // act of the user's, so no notice.
         if let Some(why) = kept {
@@ -632,8 +649,39 @@ impl Model {
         }
     }
 
+    /// What git did with a member's: gone, or kept, which its task's Done line says. No question: its
+    /// changes are the mediator's to have read, and its tab's to look at.
+    fn member_removed(
+        &mut self,
+        id: TaskId,
+        made: crate::tasks::Made,
+        kept: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let host = self.tasks.host(id);
+        if let Some(why) = kept {
+            let said = self.member_kept(id, &why);
+            if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == host) {
+                offer.members.push(said);
+            }
+            return;
+        }
+        self.workbooks.default_gone(&made.path, &made.repo);
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.made = Some(crate::tasks::Made { removed: true, ..made });
+        }
+        effects.push(Effect::ReadRepos);
+    }
+
     /// The task's own worktree made after its Done (git was still at it): removed as Done would.
     pub(super) fn late_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // A member's, its call over meanwhile: nothing was made in it.
+        if self.tasks.host(id) != id {
+            if !self.call_waits(self.tasks.host(id)) {
+                self.remove_worktree(id, effects);
+            }
+            return;
+        }
         if self.put_away(id) && self.tasks.get(id).is_some_and(|t| t.state == State::Done) {
             let kept = self.remove_worktree(id, effects);
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
@@ -1390,7 +1438,8 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: None,
+            branch: Some("swift-robin".into()),
+            force: false,
         })
     }
 
@@ -1655,7 +1704,8 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: Some("swift-robin".into()),
+            branch: Some("swift-robin".into()),
+            force: true,
         };
         assert!(effects.contains(&force), "{effects:?}");
         assert_eq!((m.confirm.is_none(), m.done_notice().map(|n| n.text)), (true, Some("Done · fix login".into())));
@@ -2235,8 +2285,13 @@ mod tests {
         assert!(no.update(Action::QuitCancel).is_empty() && no.confirm.is_none());
         // Yes: git removes the linked worktree, with no `--force` (`RemoveWorktree`); no branch is deleted.
         let effects = m.update(Action::QuitConfirm);
-        let remove =
-            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into(), force: None };
+        let remove = Effect::RemoveWorktree {
+            task: None,
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            branch: None,
+            force: false,
+        };
         assert_eq!((effects, m.confirm.is_none()), (vec![remove], true));
         // Removed: said, and the list read again. Asked again meanwhile: no second removal.
         assert!(m.update(Action::WorktreeDelete { path: WORKTREE.into() }).is_empty() && m.confirm.is_none());
@@ -2382,7 +2437,13 @@ mod tests {
         m.update(Action::SetRepos { repos: app(&[WORKTREE, BY_HAND]) }.sent_by(Origin::System));
         m.update(Action::WorktreeDelete { path: BY_HAND.into() });
         assert_eq!(m.confirm.as_ref().and_then(|c| c.delete.as_deref()), Some(BY_HAND));
-        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into(), force: None };
+        let remove = Effect::RemoveWorktree {
+            task: None,
+            repo: "/code/app".into(),
+            path: BY_HAND.into(),
+            branch: None,
+            force: false,
+        };
         assert_eq!(m.update(Action::QuitConfirm), [remove]);
     }
 

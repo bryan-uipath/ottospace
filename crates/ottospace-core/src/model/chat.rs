@@ -830,6 +830,10 @@ impl Model {
     /// terminal at any time: the TUI is hung up on, as Stop does, whatever it was doing.
     pub fn talk_switchable(&self) -> bool {
         let Some(subject) = self.talk.as_ref().map(|talk| &talk.task) else { return false };
+        // A call goes on by its agents' events, which a terminal does not give.
+        if subject.task().is_some_and(|id| self.call_draws(id)) {
+            return false;
+        }
         let busy = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
         // Stopping: the stop stands; a switch now would start it again in the other view.
         self.drawable(subject) && !busy && !self.is_ending(subject) && !self.on_worker(subject)
@@ -889,7 +893,7 @@ impl Model {
     /// Its last turn failed on its account's limit (`Structured::limited`): its agent runs here,
     /// natively, and idles, with no subtask or side question open; its session is known; nothing
     /// was said since.
-    fn limit_stopped(&self, subject: &Subject) -> bool {
+    pub(super) fn limit_stopped(&self, subject: &Subject) -> bool {
         use crate::transcript::{Entry, Notice};
         let Some(chat) = self.chat(subject).filter(|_| self.talk_view(subject) == View::Native) else { return false };
         let Some(runner) = self.runner_of(subject) else { return false };

@@ -6,10 +6,11 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Remove…, or Delete…); another row gets one by naming its
 //! items in `row_items`.
 
 use crate::agent_mode::Level;
+use crate::hosts::Ask;
 use serde::Serialize;
 
 use crate::layout::{Axis, Rect};
@@ -119,6 +120,10 @@ pub enum Item {
     DesktopApp(u16),
     /// A level of an app's menu: what it grants agents on the desktop.
     Grant(crate::agent_mode::Level),
+    /// A paired machine's ⋯: its pairing forgotten, after a question.
+    RemoveMachine,
+    /// A provider's machine's ⋯: it is deleted, after a question.
+    DeleteMachine,
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -156,6 +161,8 @@ impl Item {
         match self {
             Item::Rename => "rename",
             Item::DeleteWorktree => "delete_worktree",
+            Item::RemoveMachine => "remove_machine",
+            Item::DeleteMachine => "delete_machine",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -215,6 +222,8 @@ impl Item {
         match self {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
+            Item::RemoveMachine => "Remove…",
+            Item::DeleteMachine => "Delete…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -318,6 +327,10 @@ pub enum MenuOf {
     DesktopApp(String),
     /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
     Front(crate::model::PaneId, crate::front::Field),
+    /// A paired machine's row in Machines: its ⋯, or a right click.
+    Machine(crate::workers::WorkerId),
+    /// A provider's machine's row there.
+    Host(crate::hosts::HostId),
 }
 
 impl From<ListRow> for MenuOf {
@@ -407,6 +420,12 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            // None over a question its row asks: its ⋯ is not drawn then.
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
+                &[Item::DeleteMachine]
+            }
+            MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
@@ -666,6 +685,9 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => {
+                self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
+            }
             MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
@@ -797,6 +819,8 @@ impl Model {
             }
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
@@ -971,6 +995,7 @@ impl Model {
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
+            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }
     }

@@ -667,7 +667,7 @@ impl Model {
     pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
         let typed = self.typed_comment(pane).map(|typed| typed.id);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        let insets = Insets::new(insets, view.rows());
+        let insets = Insets::new(insets, view.rows()).folding(view.insets.folds().to_vec());
         let was = view.insets.rows();
         view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
         view.top = view.insets.moved(view.top, &insets);
@@ -746,7 +746,78 @@ impl Model {
             } else {
                 view.change = None;
             }
+            // Its stretches by place, as many as before; else all folded still, or none.
+            let (all, was) = (view.only_changes(), view.stretches().len());
             view.read = read;
+            if fresh || view.stretches().len() != was {
+                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
+            }
+        }
+    }
+
+    /// Diff `pane`'s unchanged stretch at row `at`, folded or open again; `None`: every one.
+    pub(super) fn diff_fold(&mut self, pane: PaneId, at: Option<u32>) {
+        let Some(view) = self.viewers.get_mut(&pane) else { return };
+        let Some(at) = at else {
+            let all = !view.only_changes();
+            return self.diff_folds(pane, all);
+        };
+        let Some(n) = view.stretches().iter().position(|&[first, last]| first <= at && at <= last) else { return };
+        if !view.folded.remove(&n) {
+            view.folded.insert(n);
+        }
+        view.hold = Some(at);
+    }
+
+    /// `za` with no thread there: the unchanged stretch at `at`, else the next.
+    pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
+        let Some(view) = self.viewers.get(&pane) else { return };
+        let all = view.stretches();
+        if let Some(&[first, last]) = all.iter().find(|[_, last]| at <= *last) {
+            self.diff_fold(pane, Some(at.clamp(first, last)));
+            // Maybe off show: what is on show stays instead.
+            self.viewers.entry(pane).and_modify(|view| view.hold = None);
+        }
+    }
+
+    /// Every unchanged stretch of diff `pane` folded, or open.
+    pub(super) fn diff_folds(&mut self, pane: PaneId, fold: bool) {
+        if let Some(view) = self.viewers.get_mut(&pane) {
+            view.folded = (0..view.stretches().len()).filter(|_| fold).collect();
+        }
+    }
+
+    /// After every step: each diff's folds as its rows show them, all but a comment's rows, what is
+    /// held staying where it is.
+    pub(super) fn settle_folds(&mut self, effects: &mut Vec<Effect>) {
+        let folds = |view: &Viewer| !view.folded.is_empty() || !view.insets.folds().is_empty();
+        let panes: Vec<PaneId> = self.viewers.iter().filter(|(_, view)| folds(view)).map(|(id, _)| *id).collect();
+        for pane in panes {
+            let mut shows: Vec<[u32; 2]> = self.drawn_comments(pane).iter().map(|c| c.rows).collect();
+            shows.extend(self.typed_comment(pane).map(|typed| typed.rows));
+            let Some(view) = self.viewers.get_mut(&pane) else { continue };
+            // An inset not yet gone keeps its row, or the lines around it would open until it is.
+            shows.extend((0..).map_while(|n| view.insets.get(n)).map(|inset| [inset.after; 2]));
+            shows.sort_unstable();
+            let mut pieces = Vec::new();
+            for &[mut first, last] in view.folded.iter().filter_map(|n| view.stretches().get(*n)) {
+                for [from, to] in shows.iter().filter(|[from, _]| *from <= last) {
+                    pieces.extend(from.checked_sub(1).filter(|end| *end > first).map(|end| [first, end]));
+                    first = first.max(to + 1);
+                }
+                pieces.extend((first < last).then_some([first, last]));
+            }
+            let (held, next) = (view.hold.take().unwrap_or(view.here()), view.insets.clone().folding(pieces));
+            if next == view.insets {
+                continue;
+            }
+            let (was, less) = (view.top, view.insets.less());
+            let by = i64::from(next.shown(held)) - i64::from(view.insets.shown(held));
+            view.most = view.most.map(|most| most.saturating_add(less).saturating_sub(next.less()));
+            view.top = u32::try_from((i64::from(was) + by).max(0)).unwrap_or(u32::MAX);
+            view.top = view.most.map_or(view.top, |most| view.top.min(most));
+            let was = std::mem::replace(&mut view.insets, next).folds().to_vec();
+            effects.push(Effect::DiffFolded { pane, was, held });
         }
     }
 
@@ -1252,7 +1323,7 @@ mod tests {
         keys(&mut m, &["g"]);
         assert!(m.viewer_takes("w"));
         assert!(again(&keys(&mut m, &["w"])) && m.whitespace_ignored() && m.viewer_pending().is_none());
-        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false };
+        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane, path: SRC.into(), read }.sent_by(Origin::System));
         keys(&mut m, &["V", "j"]);
         assert!(again(&keys(&mut m, &["g", "w"])) && !m.whitespace_ignored());
@@ -1276,7 +1347,7 @@ mod tests {
         let mut m = Model::default();
         m.update(Action::OpenDiff { path: SRC.into(), beside: None });
         let id = m.focused.unwrap_or_default();
-        let diff = Read::Diff { rows: 90, hunks: vec![40, 44, 88], added: 9, removed: 4, cut: false };
+        let diff = Read::Diff { rows: 90, hunks: vec![40, 44, 88], added: 9, removed: 4, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         assert_eq!(m.viewer(id).map(|v| (v.top, v.change)), Some((37, Some(40))));
         m.update(Action::ViewerScrolled { pane: id, top: 37, most: 70, page: 20 }.sent_by(Origin::System));
@@ -1293,7 +1364,7 @@ mod tests {
         assert_eq!(step(&mut m, ["]", "c"]), (Some(40), 37));
         // Read again with 4 lines more above: the same change. One change fewer: none.
         let again = |hunks: &[u32]| {
-            let read = Read::Diff { rows: 94, hunks: hunks.to_vec(), added: 9, removed: 4, cut: false };
+            let read = Read::Diff { rows: 94, hunks: hunks.to_vec(), added: 9, removed: 4, cut: false, folds: vec![] };
             Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System)
         };
         m.update(again(&[44, 48, 92]));
@@ -1304,6 +1375,92 @@ mod tests {
         assert_eq!(step(&mut m, ["]", "c"]).0, Some(48));
         keys(&mut m, &["V", "j"]);
         assert_eq!(at(&m).0, None);
+    }
+
+    /// A diff of 60 rows, changed at 13 and 45, 20 on show from 10.
+    fn folding() -> (Model, PaneId) {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        refold(&mut m, id, vec![[0, 9], [17, 41], [49, 59]]);
+        m.update(Action::ViewerScrolled { pane: id, top: 10, most: 40, page: 20 }.sent_by(Origin::System));
+        (m, id)
+    }
+
+    fn refold(m: &mut Model, pane: PaneId, folds: Vec<[u32; 2]>) {
+        let read = Read::Diff { rows: 60, hunks: vec![13, 45], added: 2, removed: 0, cut: false, folds };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+    }
+
+    /// `za` folds the unchanged lines there, else the next ones; `zM`, `zR` and the header's button all. The
+    /// change gone to stays where it was on show.
+    #[test]
+    fn a_diffs_unchanged_lines_fold_and_what_is_held_stays() {
+        let (mut m, id) = folding();
+        let at = |m: &Model| {
+            let view = m.viewer(id).unwrap();
+            (view.top, view.insets.folds().to_vec(), view.most)
+        };
+        assert_eq!(at(&m), (10, vec![], Some(40)), "all open at first");
+        // At the change on row 13: the stretch after it, under it.
+        let folded = |was: &[[u32; 2]]| vec![Effect::DiffFolded { pane: id, was: was.to_vec(), held: 13 }];
+        assert_eq!(keys(&mut m, &["z", "a"]), folded(&[]));
+        assert_eq!(at(&m), (10, vec![[17, 41]], Some(16)));
+        assert_eq!(keys(&mut m, &["z", "a"]), folded(&[[17, 41]]));
+        // All: the first stretch, above, goes too, and the view with it.
+        assert_eq!(keys(&mut m, &["z", "M"]), folded(&[]));
+        assert_eq!(at(&m), (0, vec![[0, 9], [17, 41], [49, 59]], Some(0)), "19 rows, all on show");
+    }
+
+    #[test]
+    fn a_click_folds_and_the_button_folds_all_or_none() {
+        let (mut m, id) = folding();
+        let folds = |m: &Model| m.viewer(id).map(|v| (v.insets.folds().len(), v.only_changes()));
+        let fold = |m: &mut Model, at| drop(m.update(Action::DiffFold { pane: id, at }.sent_by(Origin::User)));
+        fold(&mut m, Some(17));
+        assert_eq!(folds(&m), Some((1, false)));
+        fold(&mut m, None);
+        assert_eq!(folds(&m), Some((3, true)));
+        // Read again with other stretches: all folded still; one of them opened, then others: none.
+        refold(&mut m, id, vec![[0, 9], [17, 41]]);
+        assert_eq!(folds(&m), Some((2, true)));
+        fold(&mut m, Some(20));
+        fold(&mut m, Some(13));
+        assert_eq!(folds(&m), Some((1, false)), "a changed row folds nothing");
+        refold(&mut m, id, vec![[0, 9]]);
+        assert_eq!(folds(&m), Some((0, false)));
+    }
+
+    /// A comment's lines show within folded ones; a selection steps over what is hidden.
+    #[test]
+    fn a_comment_shows_among_folded_lines_and_a_selection_steps_over_them() {
+        let (mut m, id) = folding();
+        keys(&mut m, &["z", "M"]);
+        let picked = |m: &Model| m.viewer(id).and_then(|v| v.select);
+        m.viewers.get_mut(&id).map(|v| v.select = Some([16, 16]));
+        keys(&mut m, &["j"]);
+        assert_eq!(picked(&m), Some([16, 17]));
+        keys(&mut m, &["j"]);
+        assert_eq!(picked(&m), Some([16, 42]));
+        keys(&mut m, &["k"]);
+        assert_eq!(picked(&m), Some([16, 17]));
+        keys(&mut m, &["k", "2", "j"]);
+        assert_eq!(picked(&m), Some([16, 42]), "a count steps as as many keys");
+        keys(&mut m, &["G"]);
+        assert_eq!(picked(&m), Some([16, 59]), "folded lines that end the file are all taken");
+        keys(&mut m, &["k"]);
+        assert_eq!(picked(&m), Some([16, 48]));
+        m.viewers.get_mut(&id).map(|v| v.select = Some([25, 26]));
+        keys(&mut m, &["c"]);
+        assert_eq!(m.viewer(id).map(|v| v.insets.folds().to_vec()), Some(vec![[0, 9], [17, 24], [27, 41], [49, 59]]));
+        // Given up: its opening still laid out, the lines around it stay folded; gone, they are one again.
+        let inset = |after| Action::ViewerInsets { pane: id, insets: vec![Inset { id: 1, after, rows: 3 }] };
+        m.update(inset(26).sent_by(Origin::System));
+        keys(&mut m, &["escape"]);
+        let folds = |m: &Model| m.viewer(id).map(|v| v.insets.folds().to_vec());
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 25], [27, 41], [49, 59]]));
+        m.update(Action::ViewerInsets { pane: id, insets: vec![] }.sent_by(Origin::System));
+        assert_eq!(folds(&m), Some(vec![[0, 9], [17, 41], [49, 59]]));
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`
@@ -1322,7 +1479,7 @@ mod tests {
         // A file's read is not a diff's: refused.
         read(&mut m, id, SRC, 40);
         assert_eq!(m.viewer(id).map(|v| v.read.clone()), Some(Read::Reading));
-        let diff = Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false };
+        let diff = Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false, folds: vec![] };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
         let top = |m: &Model| m.viewer(id).map(|v| v.top);
@@ -1347,7 +1504,10 @@ mod tests {
         read_as(&mut m, Read::NoChange);
         assert_eq!(top(&m), Some(0));
         m.update(Action::ViewerScrolled { pane: id, top: 5, most: 40, page: 20 }.sent_by(Origin::System));
-        read_as(&mut m, Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false });
+        read_as(
+            &mut m,
+            Read::Diff { rows: 60, hunks: vec![0, 20, 45], added: 9, removed: 4, cut: false, folds: vec![] },
+        );
         assert_eq!(top(&m), Some(0));
         // A file's own view of it, from the same opener: the file, not the diff.
         let effects = open(&mut m, SRC, Some(from), true);
