@@ -2044,7 +2044,6 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::LimitsAsk { now: g.time() },
     |g| Action::WorkerPaired { worker: g.worker() },
-    |g| Action::WorkerRemove { worker: g.worker_id() },
     |g| Action::WorkerSaid { worker: g.worker_id(), said: g.said() },
     |g| Action::WorkerLost { worker: g.worker_id(), at: g.time() },
     |_| Action::MachinesPair,
@@ -8059,7 +8058,8 @@ impl Run {
                     )
                 }
                 Effect::WorkerForget(worker) => {
-                    let removed = matches!(action, Action::WorkerRemove { worker: w } if w == *worker);
+                    let removed =
+                        matches!(action, Action::HostDo { ask: crate::hosts::Ask::Remove(w) } if w == *worker);
                     // Or its machine set up anew by another key, or deleted: the user's own acts, as they end.
                     let ended = matches!(
                         action,

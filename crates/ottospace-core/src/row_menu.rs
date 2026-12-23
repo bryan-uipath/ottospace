@@ -412,8 +412,11 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
-            MenuOf::Machine(id) if self.host_may(&Ask::Remove(*id)) => &[Item::RemoveMachine],
-            MenuOf::Host(id) if self.host_may(&Ask::Delete(id.clone())) => &[Item::DeleteMachine],
+            // None over a question its row asks: its ⋯ is not drawn then.
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
+                &[Item::DeleteMachine]
+            }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
@@ -655,7 +658,9 @@ impl Model {
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
-            MenuOf::Machine(_) | MenuOf::Host(_) => self.sidebar() == Some(Section::Machines),
+            MenuOf::Machine(_) | MenuOf::Host(_) => {
+                self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
+            }
             MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,

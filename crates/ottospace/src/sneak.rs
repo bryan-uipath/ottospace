@@ -420,7 +420,7 @@ impl Workspace {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    _ => Action::WorkerRemove { worker },
+                    _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
             ("host-list" | "host-new" | "host-create", _) => {

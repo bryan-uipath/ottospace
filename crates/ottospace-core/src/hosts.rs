@@ -154,6 +154,11 @@ pub struct Hosts {
 }
 
 impl Hosts {
+    /// Whether machine `id`'s row shows a question: Connect or Delete.
+    pub(crate) fn asks_of(&self, id: &HostId) -> bool {
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of)) if of == id)
+    }
+
     /// Every machine listed, provider by provider: a row's number is its place here.
     pub fn all(&self) -> impl Iterator<Item = &Host> {
         self.of.values().flat_map(|l| l.list.iter().flatten())

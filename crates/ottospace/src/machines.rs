@@ -552,15 +552,7 @@ impl Workspace {
             let ending = hosts.asked.as_ref() == Some(&delete);
             let going = hosts.deleting.as_ref() == Some(&host.id);
             let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
-            let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
-                ui::button((kind, at), look, ui::State::Rest)
-                    .child(self.controls.mark(format!("{kind}:{at}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        drop(this.dispatch(action.clone(), this.input, window, cx));
-                    }))
-                    .into_any_element()
-            };
+            let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
             let login = self.model.host_login(&host.id);
             let unsigned = hosts.signed.get(&host.id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
             let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
@@ -661,6 +653,24 @@ impl Workspace {
         children.extend(well(rows, 0.));
     }
 
+    /// A machine row's button: its act alone, never the row's click too.
+    fn machine_act(
+        &self,
+        kind: &'static str,
+        at: usize,
+        look: ui::Button,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        ui::button((kind, at), look, ui::State::Rest)
+            .child(self.controls.mark(format!("{kind}:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                drop(this.dispatch(action.clone(), this.input, window, cx));
+            }))
+            .into_any_element()
+    }
+
     /// Workers, then remote UIs, then trusted networks, each under its heading.
     pub(crate) fn render_machines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
@@ -673,21 +683,13 @@ impl Workspace {
             let removing = self.model.hosts.asked == ask;
             let menu = MenuOf::Machine(id);
             let ends: Vec<gpui::AnyElement> = if removing {
-                let button = |kind: &'static str, look: ui::Button, action: Action, cx: &mut Context<Self>| {
-                    ui::button((kind, at), look, ui::State::Rest)
-                        .child(self.controls.mark(format!("{kind}:{at}")))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            drop(this.dispatch(action.clone(), this.input, window, cx));
-                        }))
-                        .into_any_element()
-                };
                 vec![
-                    button("machine-keep", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
-                    button(
+                    self.machine_act("machine-keep", at, ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
+                    self.machine_act(
                         "machine-remove",
+                        at,
                         ui::Button::Danger("Remove".into()),
-                        Action::WorkerRemove { worker: id },
+                        Action::HostDo { ask: Ask::Remove(id) },
                         cx,
                     ),
                 ]

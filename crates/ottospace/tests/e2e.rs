@@ -33835,6 +33835,12 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "remove_machine");
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    // A right click on the row as it asks opens nothing.
+    let p = at(otto.control("machine:0"), 0.2, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "its question shows");
     otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
     assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));

@@ -1635,11 +1635,6 @@ pub enum Action {
     WorkerPaired {
         worker: crate::workers::Worker,
     },
-    /// The user removed a worker: it leaves the list. Its unstarted tasks run here again; started
-    /// ones keep their machine.
-    WorkerRemove {
-        worker: crate::workers::WorkerId,
-    },
     /// What a worker says of itself, from that worker alone.
     WorkerSaid {
         worker: crate::workers::WorkerId,
@@ -4460,7 +4455,6 @@ impl Action {
             | Action::SetPower { .. }
             | Action::LimitsAsk { .. }
             | Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -4784,7 +4778,6 @@ impl Action {
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
             Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -9060,7 +9053,7 @@ impl Model {
             self.leave_visual(&mut effects);
         }
         self.keep_path_rows();
-        self.settle_removing();
+        self.settle_asked();
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.
@@ -12084,7 +12077,6 @@ impl Model {
             }
             Action::LimitsAsk { .. } => {}
             action @ (Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
             | Action::WorkerSaid { .. }
             | Action::WorkerLost { .. }
             | Action::TaskMachine { .. }
@@ -17852,7 +17844,6 @@ mod tests {
         Action::SetPower { .. },
         Action::LimitsAsk { .. },
         Action::WorkerPaired { .. },
-        Action::WorkerRemove { .. },
         Action::WorkerSaid { .. },
         Action::WorkerLost { .. },
         Action::TaskMachine { .. },
@@ -18570,7 +18561,6 @@ mod tests {
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
-            Action::WorkerRemove { worker: crate::workers::WorkerId(1) },
             Action::WorkerSaid {
                 worker: crate::workers::WorkerId(1),
                 said: crate::workers::Said::Vitals(crate::workers::Vitals {
@@ -19370,10 +19360,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
@@ -29967,10 +29954,7 @@ mod tests {
                 let refused = match action {
                     _ if remote::sent_by_devices(action) => Some(remote::REMOTES_ALONE),
                     Action::WorkerSaid { .. } => Some(crate::workers::WORKERS_ALONE),
-                    Action::WorkerPaired { .. }
-                    | Action::WorkerRemove { .. }
-                    | Action::TaskMachine { .. }
-                    | Action::RunHere { .. }
+                    Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)

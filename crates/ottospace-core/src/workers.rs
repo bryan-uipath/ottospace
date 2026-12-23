@@ -340,20 +340,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (Action::WorkerSaid { worker, .. }, Origin::Worker(from)) if *worker == from => None,
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
-        (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
-            Origin::User,
-        ) => None,
-        (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
-            _,
-        ) => Some(USERS_ALONE),
+        (Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }, Origin::User) => None,
+        (Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }, _) => Some(USERS_ALONE),
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
@@ -778,7 +766,7 @@ mod tests {
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));
         assert_eq!(refusal(&own, Origin::System), Some(WORKERS_ALONE));
-        assert_eq!(refusal(&Action::WorkerRemove { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
+        assert_eq!(refusal(&Action::MachineOpen { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
         assert_eq!(refusal(&Action::NewTab, Origin::Worker(w)), Some(WORKERS_OWN));
         let assign = Action::TaskMachine { task: 1, machine: Some(w) };
         assert_eq!((refusal(&assign, Origin::User), refusal(&assign, Origin::Socket)), (None, Some(USERS_ALONE)));
