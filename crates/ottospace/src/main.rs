@@ -11675,7 +11675,11 @@ Open the conversation (⌘⇧R)"
         });
         // "Copied 3 lines", from anywhere: the status bar says each copy and paste.
         let clip = self.model.clip.as_ref().filter(|clip| clip.shows(now_ms())).map(|clip| clip.text.clone());
-        let pending = self.model.viewer_pending().or_else(|| self.model.explorer_pending());
+        // Past a diff's last change: the file the same keys go to.
+        let past = self.model.viewer_past().map(|(forward, path)| {
+            format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
+        });
+        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];

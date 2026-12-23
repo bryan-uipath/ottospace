@@ -836,18 +836,21 @@
 
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
-    const d = el("div", "think");
-    const g = el("span", "glyph", spun("think"));
-    g.dataset.spin = "think";
+    // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
+    const d = el("div", w.waits ? "think waits" : "think");
+    const g = el("span", "glyph", spun("think", w.waits || reduced()));
+    if (!w.waits) g.dataset.spin = "think";
     d.appendChild(g);
-    d.appendChild(el("span", "shimmer", w.label));
+    d.appendChild(el("span", w.waits ? "what" : "shimmer", w.label));
     const meta = el("span", "meta");
     const time = el("span", "elapsed");
     meta.appendChild(time);
     meta.appendChild(el("span", "tokens", w.tokens));
-    const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
-    meta.appendChild(stop);
+    if (!w.waits) {
+      const stop = el("span");
+      stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+      meta.appendChild(stop);
+    }
     d.appendChild(meta);
     return d;
   }
@@ -1788,7 +1791,7 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label;
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.waits === working.waits;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
@@ -1796,7 +1799,7 @@
       if (workingEl) stream.appendChild(workingEl);
     } else {
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
-      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      const g = workingEl.querySelector(".glyph"), now = spun("think", working.waits || reduced());
       if (g.textContent !== now) g.textContent = now;
       const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
       if (n.textContent !== count) n.textContent = count;

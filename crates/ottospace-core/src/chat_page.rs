@@ -21,7 +21,7 @@ pub struct View {
     pub rows: Vec<Row>,
     /// What its agent waits on the user for, docked over the composer (`foot_rows`).
     pub asks: Vec<FootRow>,
-    /// The thinking line at the stream's end, while a turn runs.
+    /// The thinking line at the stream's end, while a turn runs or background tasks do after it.
     pub working: Option<Working>,
     /// While none runs, when the last message came (`Transcript::said`, ms since 1970): the page
     /// says how long ago under the last row (`— 2h ago —`).
@@ -423,6 +423,8 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
+    /// No turn runs: it waits on a background task (`Transcript::waiting`). Still, nothing to stop.
+    pub waits: bool,
 }
 
 /// What `view` reads besides the transcript: the shell's look (rows and groups the user opened),
@@ -504,11 +506,20 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
 /// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
 /// again per key, a long transcript's echo was late).
 pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
-    let working = t.turn.as_ref().map(|turn| Working {
+    let turn = t.turn.as_ref().map(|turn| Working {
         label: crate::working::line(turn.tool.as_deref(), turn.since, look.now, look.calm),
         elapsed_ms: look.now.saturating_sub(turn.since),
         tokens: turn.tokens.map(|n| format!("↓ {} tokens", crate::working::tokens(n))),
+        waits: false,
     });
+    // The agent's own wait, not a sub-agent's drilled into.
+    let waiting = t.waiting().filter(|_| look.drilled.is_none()).map(|(open, more)| Working {
+        label: crate::working::waiting(&open.label, more),
+        elapsed_ms: look.now.saturating_sub(open.since),
+        tokens: None,
+        waits: true,
+    });
+    let working = turn.or(waiting);
     // A card the agent took back while its turn still runs is drawn stale; at the turn's end, a row.
     // A message sent into the turn meanwhile does not end it.
     for row in &mut rows {
@@ -3287,6 +3298,38 @@ mod tests {
         let view = super::view(&t, &look(&|_| false, &|_| false));
         let working = view.working.map(|w| (w.label, w.tokens));
         assert_eq!(working, Some(("Working · cargo test".into(), Some("↓ 2.1k tokens".into()))));
+    }
+
+    /// A turn over with a background task running is not at rest: the line says what it waits on,
+    /// in place of how long ago it spoke, until the last one ends.
+    #[test]
+    fn a_turn_over_with_a_background_task_running_says_what_it_waits_on() {
+        let subtask = |id: &str, words: &str| Event::Subtask { id: Some(id.into()), description: Text::new(words) };
+        let ended = |id: &str| Event::SubtaskEnded {
+            id: Some(id.into()),
+            status: Status::Completed,
+            summary: Text::new("done"),
+        };
+        let never = |_| false;
+        let shown = |t: &Transcript| {
+            let view = view(t, &look(&never, &never));
+            (view.working.map(|w| (w.label, w.elapsed_ms, w.waits)), view.said.is_some())
+        };
+        let mut t = transcript();
+        t.started(false);
+        t.fold(Event::TurnStarted, 1_000);
+        t.fold(subtask("a", "Review\nthe branch"), 11_000);
+        t.fold(subtask("b", "Smoke run"), 21_000);
+        assert!(shown(&t).0.is_some_and(|(_, _, waits)| !waits), "its turn's line");
+        t.fold(Event::TurnFinished { outcome: transcript::Outcome::Completed }, 31_000);
+        assert_eq!(shown(&t), (Some(("Waiting on 2 tasks · Smoke run".into(), 40_000, true)), false));
+        t.fold(ended("b"), 41_000);
+        assert_eq!(shown(&t), (Some(("Waiting · Review the branch".into(), 50_000, true)), false));
+        let mut drilled = look(&never, &never);
+        drilled.drilled = Some("a");
+        assert_eq!(view(&t, &drilled).working, None, "a sub-agent's view does not say its parent's wait");
+        t.fold(ended("a"), 51_000);
+        assert_eq!(shown(&t), (None, true));
     }
 
     #[test]
