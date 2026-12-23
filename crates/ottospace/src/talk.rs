@@ -651,6 +651,7 @@ impl Workspace {
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "offer-resume", _) => Action::TalkResume { on: true },
             ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
+            ("talk", "offer-wake", _) => Action::TalkWake,
             ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
