@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
-use ottospace_core::hosts::{self, Ask, Host, HostId, Stage};
+use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
 
@@ -50,9 +50,13 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
-/// Whether a task there finds Claude signed in: `signed-in:yes` or `no`.
-const SIGNED: &str = r#""$b" signed-in claude"#;
+/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`: `github:in`,
+/// `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
+/// that does not know `--no-refresh` renews none.
+const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
 const SIGN_IN: &str = r#""$b" login claude"#;
+/// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
+const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
 const CLONE: &str = r#""$b" clone"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
@@ -61,8 +65,8 @@ pub(crate) enum News {
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
     Cloned(HostId, Result<(), String>),
-    /// Whether Claude is signed in there, if it said.
-    Signed(HostId, u64, Option<bool>),
+    /// Whether Claude, then its `gh`, are signed in there, if it said.
+    Signed(HostId, u64, Option<bool>, Option<Gh>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
     SetUp(HostId, Vec<String>, SetUp),
 }
@@ -155,18 +159,25 @@ impl Machines {
         });
     }
 
-    /// Asks a machine set up whether Claude is signed in there.
+    /// Asks a machine set up whether Claude and its `gh` are signed in there.
     pub(crate) fn signed(&self, host: HostId, ask: u64, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
-            let said =
-                said.ok().and_then(|said| match said.lines().find_map(|l| l.trim().strip_prefix("signed-in:")) {
-                    Some("yes") => Some(true),
-                    Some("no") => Some(false),
-                    _ => None,
-                });
-            let _ = tx.send(News::Signed(host, ask, said));
+            let said = said.unwrap_or_default();
+            let answer = |mark| said.lines().find_map(|l| l.trim().strip_prefix(mark));
+            let claude = match answer("signed-in:") {
+                Some("yes") => Some(true),
+                Some("no") => Some(false),
+                _ => None,
+            };
+            let github = match answer("github:") {
+                Some("in") => Some(Gh::In),
+                Some("out") => Some(Gh::Out),
+                Some("none") => Some(Gh::Absent),
+                _ => None,
+            };
+            let _ = tx.send(News::Signed(host, ask, claude, github));
             ottospace_mac::wake::post();
         });
     }
@@ -266,8 +277,12 @@ fn unattended(provider: &Provider, host: &HostId, options: &[&str], script: &str
 }
 
 /// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
-pub(crate) fn sign_in(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
-    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{SIGN_IN}"));
+pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Result<Vec<String>, String> {
+    let script = match login {
+        Login::Claude => SIGN_IN,
+        Login::GitHub => SIGN_IN_GITHUB,
+    };
+    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
     *name = program.to_string_lossy().into_owned();

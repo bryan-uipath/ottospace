@@ -226,6 +226,12 @@ pub enum MarkInput {
     Comment {
         pane: PaneId,
         comment: Option<u32>,
+        /// It answers `comment`'s thread.
+        reply: bool,
+        /// Who will see it.
+        to: crate::model::threads::Audience,
+        /// Its field is the bigger one (⌃G).
+        tall: bool,
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -977,11 +983,10 @@ impl Model {
         // A slot is an app pane's record with a `slot` key: an older build reads a plain app pane.
         let extra: Extra = self.slot_record(pane.id).map(|slot| ("slot".to_string(), slot)).into_iter().collect();
         let kind = match &pane.kind {
-            // A Decisions card ends with its run, a review list is read again from Repos, a web page
+            // A review list is read again from Repos, a web page
             // (for now) ends with the app, its DevTools with its page, a page of ours with the app, a conversation comes back with
             // the drawer's (`settle_talk_pane`): nothing to keep.
             Kind::Empty
-            | Kind::Decision
             | Kind::Review { .. }
             | Kind::Web { .. }
             | Kind::WebTools { .. }
@@ -1000,7 +1005,7 @@ impl Model {
             }
             Kind::File { path } => {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
-                let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.top);
+                let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 RecordKind::File { path: path.clone(), top }
             }
             Kind::Explorer { root } => RecordKind::Explorer { root: root.clone() },
@@ -1028,9 +1033,6 @@ impl Model {
                 let pane = self.pane(id).ok_or_else(|| format!("no pane {id}"))?;
                 if pane.kind == Kind::Empty {
                     return Err("an empty pane has nothing to mark".into());
-                }
-                if pane.kind == Kind::Decision {
-                    return Err("a Decisions card ends with its run: nothing to mark".into());
                 }
                 if let Kind::Conversation { .. } = pane.kind {
                     return Err("a conversation is opened from Tasks again: nothing to mark".into());
@@ -1535,9 +1537,9 @@ impl Model {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
             }
-            Some(MarkInput::Comment { pane, comment, text }) => {
-                let (pane, comment, words) = (*pane, *comment, text.text().to_string());
-                self.comment_keep(pane, comment, &words);
+            Some(MarkInput::Comment { pane, comment, reply, to, text, .. }) => {
+                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, *to, text.text().to_string());
+                self.comment_keep(pane, comment, reply, to, &words);
                 // A read while it was written: found again.
                 self.comments_anchor_all(effects);
             }

@@ -359,7 +359,7 @@ pub enum Request {
         limit: Option<usize>,
     },
     /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of the
-    /// same repository (`session_send` flag): a card in Decisions, sent only by the user's ↵; to one
+    /// same repository (`session_send` flag): a row in its conversation, sent only by the user's Send; to one
     /// ottospace does not run, only copied by the user. `text`: up to 4000
     /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
     /// "draft":3}`, not the state. Refused: its own task, another repository's, a fourth waiting.
@@ -1034,11 +1034,11 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
-    /// Proposes one setting (`decision_sources`): `{"cmd":"settings_propose","key":"opacity",
-    /// "value":0.8,"why":".."}`. It writes nothing: a card in Decisions waits for the user's ↵. The
+    /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
+    /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
-    /// Refused: a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
-    /// the file would not take, six an hour; with `decisions` off, every one (no card to reach).
+    /// Refused: no live task pass (nowhere to ask), a key not in `setting_ask::PROPOSABLE`, a value that would not show as written or that
+    /// the file would not take, six an hour.
     SettingsPropose {
         key: String,
         value: serde_json::Value,
@@ -1052,60 +1052,9 @@ pub enum Request {
     Note {
         task: TaskId,
     },
-    /// Files a decision (`decision_sources`): `{"cmd":"decision_file","source":"slack",
-    /// "key":"slack:C0MADEUP:1763500000.000100","question":"Reply today, or hand it over?",..}`. The
-    /// same `source` and `key` again is the next revision of its decision, not another. The reply
-    /// is `{"ok":true,"id":..,"revision":..,"status":"open","triage":"pending"}`. Every word in it
-    /// is kept as untrusted text; nothing it says is done but by the user's key.
-    DecisionFile {
-        source: ottospace_core::filed::Source,
-        key: String,
-        #[serde(default)]
-        summary: String,
-        question: String,
-        #[serde(default)]
-        options: Vec<ottospace_core::filed::Choice>,
-        #[serde(default)]
-        recommend: Option<usize>,
-        #[serde(default)]
-        why: String,
-        #[serde(default)]
-        evidence: Vec<ottospace_core::filed::Evidence>,
-        #[serde(default)]
-        suggest: ottospace_core::filed::Suggest,
-        #[serde(default)]
-        claims: ottospace_core::filed::Claims,
-        #[serde(default)]
-        expires: Option<u64>,
-        #[serde(default)]
-        task: Option<TaskId>,
-    },
-    /// This week's focus (`decision_sources`), read-only: `{"ok":true,"week":"2026-W48","focus":
+    /// This week's focus, read-only: `{"ok":true,"week":"2026-W48","focus":
     /// {"untrusted":true,"warning":"..","areas":[{"name","projects","repos"}],"set_by":"user"}}`.
     WeekFocus,
-    /// Proposes this week's focus (`decision_sources`): `{"cmd":"focus_set","week":"2026-W48",
-    /// "areas":[{"name":"Login rewrite","projects":["atlas"]}],"provenance":{"path":"..","lines":[5,9],
-    /// "quote":".."}}`. It sets nothing: a card in Decisions waits for the user's ↵. The reply is
-    /// `{"ok":true,"status":"pending","revision":..}` (or `same`: it is set; `declined`: the user
-    /// declined it this week).
-    FocusSet {
-        /// Default: this week. Another week is refused.
-        #[serde(default)]
-        week: Option<String>,
-        areas: Vec<ottospace_core::focus::Area>,
-        #[serde(default)]
-        provenance: Option<ottospace_core::focus::Provenance>,
-    },
-    /// The decision of `source` and `key` is moot: it closes as withdrawn.
-    DecisionWithdraw {
-        source: ottospace_core::filed::Source,
-        key: String,
-    },
-    /// A filed decision, its words labelled untrusted: `{"ok":true,"decision":{"untrusted":true,
-    /// "warning":"..","id":..,"status":"open",..}}`, not the state. Read-only.
-    Decision {
-        id: u64,
-    },
     /// The marks, in the user's order: `{"ok":true,"marks":[{"name":"notes","key":"n",
     /// "kind":"terminal","open":true,"available":true,..}]}`, not the state.
     Marks,

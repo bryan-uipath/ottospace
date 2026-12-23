@@ -373,7 +373,7 @@ impl Model {
 
     /// The question cards waiting on the user, in ⌘J's order, with their questions.
     pub fn remote_cards(&self) -> Vec<Card> {
-        let card = |waiting: super::decisions::Waiting| {
+        let card = |waiting: super::needs::Waiting| {
             let form = self.chat(&Subject::Task(waiting.task))?.form().filter(|f| f.panes.is_empty())?;
             let questions = form.questions.iter().map(|q| Question {
                 header: q.header.text().to_string(),
@@ -395,7 +395,7 @@ impl Model {
                 questions: questions.collect(),
             })
         };
-        self.decision_queue().into_iter().filter_map(card).collect()
+        self.cards_waiting().into_iter().filter_map(card).collect()
     }
 
     /// The calls of task `task`'s `tools` row `group` (`Line::Tools::group`), their outputs whole
@@ -892,7 +892,7 @@ mod tests {
         assert_eq!(refusal(&said, Origin::Remote(READ)), Some(REFUSED));
         assert_eq!(refusal(&new, Origin::Remote(Grants { start: false, ..ALL })), Some(REFUSED));
         // Nothing else, whatever its grants: not a split, not the user's own answer.
-        assert_eq!(refusal(&Action::DecisionsOpen, Origin::Remote(ALL)), Some(REFUSED));
+        assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
             refusal(&Action::TalkAsk { ticket: 7, act: crate::ask::Act::Submit }, Origin::Remote(ALL)),
             Some(REFUSED)

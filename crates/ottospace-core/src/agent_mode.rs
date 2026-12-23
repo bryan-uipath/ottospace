@@ -37,6 +37,10 @@ pub const EVERY_MS: u64 = 1_000;
 /// The least time between two acts of one kind on one pane (two clicks): a form's field, its
 /// text and its Enter are three kinds.
 pub const ACT_EVERY_MS: u64 = 300;
+/// How long a task's use of a page keeps it live off show: outside a turn (its agent's turns not
+/// seen, in a terminal), as long as the longest `web_wait`; while the turn it came in runs, longer.
+pub const LIVE_MS: u64 = 60_000;
+pub const LIVE_TURN_MS: u64 = 300_000;
 /// Why an act is refused at See.
 pub const SEE_ONLY: &str = "it lets your task see it, not act on it";
 /// Why a page's act (`web_click`, …) is refused on an app pane.
@@ -276,13 +280,7 @@ pub struct ProfileView {
 pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, ProfileRule> {
     let mut rules: BTreeMap<String, ProfileRule> = BTreeMap::new();
     for (key, rule) in given {
-        let name = match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
-            true => DEFAULT_PROFILE.to_string(),
-            false => match crate::model::web::profile_name(key) {
-                Some(name) => name,
-                None => continue,
-            },
-        };
+        let Some(name) = profile_key(key) else { continue };
         let kept = rules.entry(name).or_insert_with(|| rule.clone());
         kept.agents = least(kept.agents, rule.agents);
         kept.devtools = least(kept.devtools, rule.devtools);
@@ -290,6 +288,14 @@ pub fn profile_rules(given: &BTreeMap<String, ProfileRule>) -> BTreeMap<String, 
         kept.reach = Some(kept.reach.unwrap_or_default().min(rule.reach.unwrap_or_default()));
     }
     rules
+}
+
+/// The profile a `web_profiles` key names, as panes keep it (` Work` is `work`); none: no pane can have it.
+pub fn profile_key(key: &str) -> Option<String> {
+    match key.trim().eq_ignore_ascii_case(DEFAULT_PROFILE) {
+        true => Some(DEFAULT_PROFILE.to_string()),
+        false => crate::model::web::profile_name(key),
+    }
 }
 
 /// The stricter of two settings: either one unset, the other.
@@ -360,6 +366,13 @@ pub struct Menu {
     pub selected: Option<usize>,
 }
 
+/// A task's last use of a web page: when, and the turn it came in (`Turn::from`), if one ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageUse {
+    pub at: u64,
+    pub turn: Option<u64>,
+}
+
 /// Agent mode's state. In the state: each app pane's grant, the default and the menu.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AgentMode {
@@ -396,6 +409,9 @@ pub struct AgentMode {
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
     pub landed: BTreeMap<PaneId, (String, String)>,
+    /// The web pages tasks' agents use now, by page and task: live off show too (`Model::web_paints`).
+    #[serde(skip)]
+    pub using: BTreeMap<(PaneId, TaskId), PageUse>,
 }
 
 impl Default for AgentMode {
@@ -415,6 +431,7 @@ impl Default for AgentMode {
             opened: BTreeMap::new(),
             terminals: BTreeMap::new(),
             landed: BTreeMap::new(),
+            using: BTreeMap::new(),
         }
     }
 }

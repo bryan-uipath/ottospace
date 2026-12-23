@@ -5,7 +5,6 @@
 //! A closed one slides back into its rail, drawn only: it takes no click, and the model has moved on.
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, CursorStyle, Div, Element, ElementId, GlobalElementId,
@@ -14,38 +13,11 @@ use gpui::{
 };
 use ottospace_core::Action;
 use ottospace_core::model::Left;
-use ottospace_core::model::overlay::{SLIDE_MS, slide, travel};
+use ottospace_core::model::overlay::SLIDE_MS;
+use ottospace_core::motion::{Anim, Why};
 
+use crate::motion::{Ease, Slide};
 use crate::{Mark, Workspace, mark};
-
-/// One side's slide: where it was (milliseconds in), since when, and whether it moves in.
-/// Zoom-out's zoom is one too (`zoom`).
-#[derive(Default)]
-pub(crate) struct Slide {
-    from: f32,
-    since: Option<Instant>,
-    opening: bool,
-}
-
-impl Slide {
-    /// This frame's share in (0 out of sight, 1 at rest), and whether it still moves. A close plays
-    /// the opening backwards from where it is; `at_once` (Reduce Motion, nothing to draw): no slide.
-    /// `ms`: how long the whole slide lasts.
-    pub(crate) fn step(&mut self, shown: bool, at_once: bool, ms: f32) -> (f32, bool) {
-        let now = Instant::now();
-        let at = |s: &Self| {
-            s.since.map_or(s.from, |since| travel(s.from, (now - since).as_secs_f32() * 1000., s.opening, ms))
-        };
-        if shown != self.opening {
-            (self.from, self.since, self.opening) = (at(self), Some(now), shown);
-        }
-        if at_once {
-            (self.from, self.since) = (if shown { ms } else { 0. }, None);
-        }
-        let at = at(self);
-        (slide(at, ms), if shown { at < ms } else { at > 0. })
-    }
-}
 
 /// What the open drawer showed that the model keeps once it folds, so it can slide back drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -68,9 +40,9 @@ pub(crate) struct Slides {
     pub(crate) ghost: Option<Kept>,
     /// The open drawer's width, kept while it slides back: a fold closes the btw column that widened it.
     inner: f32,
-    /// The drawer pulled out or back: its width then and since when, eased to the new one.
+    /// The drawer pulled out or back: its width, eased to the new one.
     /// `pulled`: as last drawn, so a change starts it.
-    grow: Option<(f32, Instant)>,
+    grow: Ease,
     pulled: bool,
     drawn_width: f32,
     /// The sidebar's width this frame: as dragged, but never over half the window past the rail.
@@ -79,34 +51,24 @@ pub(crate) struct Slides {
 
 impl Slides {
     /// The drawer's width this frame, on its way to `to`: eased from where it was when it was
-    /// pulled out or back (`pulled` changed), at once under Reduce Motion (`calm`) or for any other
-    /// change (a drag of its edge, the window). True while it moves: the caller asks for a frame.
-    pub(crate) fn drawer_width(&mut self, to: f32, pulled: bool, calm: bool) -> (f32, bool) {
-        let now = Instant::now();
+    /// pulled out or back (`pulled` changed), at once under Reduce Motion or for any other change (a
+    /// drag of its edge, the window). It asks for the next frame while it moves.
+    pub(crate) fn drawer_width(&mut self, to: f32, pulled: bool, window: &Window) -> f32 {
         if pulled != self.pulled {
             self.pulled = pulled;
-            self.grow = (!calm && self.drawn_width > 0.).then_some((self.drawn_width, now));
-        }
-        let width = match self.grow {
-            Some((from, since)) => {
-                let t = slide((now - since).as_secs_f32() * 1000., SLIDE_MS);
-                if t >= 1. {
-                    self.grow = None;
-                }
-                from + (to - from) * t
+            if self.drawn_width > 0. {
+                self.grow.go(Anim::DrawerWidth, self.drawn_width, SLIDE_MS);
             }
-            None => to,
-        };
-        self.drawn_width = width;
-        if self.grow.is_some() {
-            self.frames += 1;
         }
-        (width, self.grow.is_some())
+        let (width, moves) = self.grow.frame(to, window);
+        self.frames += u64::from(moves);
+        self.drawn_width = width;
+        width
     }
 
     /// Whether that side is open in the model, not only drawn sliding back.
     pub(crate) fn open(&self, left: bool) -> bool {
-        if left { self.left.opening } else { self.right.opening }
+        if left { self.left.open() } else { self.right.open() }
     }
 }
 
@@ -131,13 +93,16 @@ impl Workspace {
         let none_kept = self.slides.left_drawn.is_none();
         // Pinned and open is all the way in: unpinned, it stays where it is, not slid in again.
         let left_in = self.model.on_left.is_some();
+        // Why a side does not slide: beside the panes already, or nothing of it to draw.
+        let calm = calm.then_some(Why::ReduceMotion);
+        let left_not = calm.or(pinned.then_some(Why::Docked)).or((!left && none_kept).then_some(Why::Gone));
+        let right_not = calm.or((!right && last.is_none()).then_some(Why::Gone));
         let ((l, left_moves), (r, right_moves)) = (
-            self.slides.left.step(left_in, calm || pinned || (!left && none_kept), SLIDE_MS),
-            self.slides.right.step(right, calm || (!right && last.is_none()), SLIDE_MS),
+            self.slides.left.frame(Anim::LeftSlide, left_in, left_not, SLIDE_MS, window),
+            self.slides.right.frame(Anim::DrawerSlide, right, right_not, SLIDE_MS, window),
         );
         if left_moves || right_moves {
             self.slides.frames += 1;
-            window.request_animation_frame();
         }
         if right {
             self.slides.inner = inner;

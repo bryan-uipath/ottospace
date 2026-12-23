@@ -1130,7 +1130,7 @@
     },
     {
       "name": "settings_propose",
-      "description": "Propose a setting in Decisions. Only the user can apply it.",
+      "description": "Propose a setting. Only the user sets it, in this conversation.",
       "inputSchema": {
         "type": "object",
         "properties": {

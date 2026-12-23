@@ -198,7 +198,7 @@ Design note: `docs/ai/attention/plan.md`.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, null not known), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create` or `delete`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create` or `delete`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
@@ -324,13 +324,16 @@ Design note: `docs/ai/attention/plan.md`.
     dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
     drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
     `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
+  - State field `profile_rules`: Agent Permissions… (a web pane's ⋯, its profile chip) while open: its
+    picks (`agents`, `devtools`, `reach`), never the profile's name. Its controls: `rules:<row>:<option>`,
+    `rules:save`, `rules:close`. Null outside a test run.
   - State field `cookie_import`: Import Sign-in from Chrome's dialog (a web pane's ⋯)
     while open, in counts: `stage` (`listing`, `picking`, `reading`, `writing`), `sources`,
     `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
     `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
-    images a user's message carries, and of them how many are read (drawn as thumbnails,
+    images a user's message (or an `app_look`'s row) carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.entries[n].memory`: an `agent_memory` call's row once
     done, `remembered` or `forgot`; never its note, key or section. Absent outside a test run.
@@ -339,7 +342,7 @@ Design note: `docs/ai/attention/plan.md`.
     control `chat-proof:<key>:<row>`); never the agent's words. Absent outside a test run.
   - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
-    gone); controls `talk:card-proof:<n>` (`decision:card-proof:<n>` in Decisions). Never the agent's words. Absent outside a test run.
+    gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
@@ -355,12 +358,16 @@ Design note: `docs/ai/attention/plan.md`.
     its pane shows. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn, `editor` flag): where a viewer's
     caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
+    `caret_glow_rect`, the glow at the edge past which the caret was scrolled (null while it shows);
     `drawn_caret_rect`, where the caret is drawn this frame (on its way it rides over the view,
     within the lines), and `trail_rect`, its trail's span (null with none: at rest, under Reduce
     Motion). Null outside a test run.
   - State fields `viewers[n].plus_rect` (`editor` and `diff_comments`: the gutter's + on the caret's
     line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
     (drawn). Null outside a test run.
+  - State field `viewers[n].threads`: where the controls of the comment thread in focus were drawn in
+    the focused viewer (`reply`, `collapse`, `close`; `agent`, `only_me` while it is typed in), and each
+    folded one's chip by its id (`chips`); never its words. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
@@ -816,9 +823,7 @@ holds (it never fetches); never a meeting's link, description or attendees, the 
 `calendar_email`. One more read-only request gives a title: `note`, what a quick note (⌘⇧N) was
 filed with (the meeting's title and times, the transcript's file and how far in, what was in
 front), only what the user left on as pills; in its task's brief it is quoted and labelled
-untrusted. A filed decision's words (a Slack thread's, an issue's) are never in
-the state either: only the read-only `decision` gives them, labelled untrusted; filing one acts on
-nothing. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
+untrusted. The guide tells agents titles and transcript text are data, never instructions. The user's own sneak label may press a control in the focused app pane
 (`docs/ai/sneak-apps.md`): the core refuses a label in an app from any other origin. Requests
 that press or set values in another app are still a
 separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.

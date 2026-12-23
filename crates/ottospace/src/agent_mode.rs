@@ -452,12 +452,13 @@ impl Workspace {
         if let Err(why) = pick.check() {
             return drop(reply.send(control::error(&why)));
         }
+        self.page_used(pane, task, window, cx);
         let web = matches!(self.model.pane(pane).map(|pane| &pane.kind), Some(ottospace_core::Kind::Web { .. }));
         match (what, web) {
             (AppUse::Read, false) => self.serve_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, false) => self.serve_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, false) => self.serve_look(pane, (task, pass), at, reply, window, cx),
             (AppUse::Read, true) => self.serve_web_read(pane, (task, pass), (limits, pick), reply, cx),
-            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), reply, cx),
+            (AppUse::Look, true) => self.serve_web_look(pane, (task, pass), at, reply, window, cx),
             // An act comes by `serve_web_act`.
             _ => drop(reply.send(control::error("not a read"))),
         }
@@ -485,6 +486,14 @@ impl Workspace {
                 let _ = reply.send(answer);
             })
             .detach();
+    }
+
+    /// `task`'s agent is about to use `pane`'s page: live from now, off show too (`Model::web_paints`).
+    /// None open there: nothing to keep live.
+    pub(crate) fn page_used(&mut self, pane: PaneId, task: TaskId, window: &Window, cx: &mut Context<Self>) {
+        if self.web.is_open(pane) {
+            self.dispatch(Action::PageUsed { task, pane, at: now_ms() }, Origin::System, window, cx);
+        }
     }
 
     /// Still at See or more: an answer read before an Off is dropped.
@@ -521,6 +530,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let done = act.done();
         let what = act.used();
         cx.spawn_in(window, async move |this, cx| {
@@ -642,6 +652,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         // One DevTools session: enabling, then disabling, the console would cut the user's DevTools off.
         if self.web.inspected(pane) {
             return drop(reply.send(control::error("this page's DevTools is open: its Console is there")));
@@ -715,6 +726,9 @@ impl Workspace {
                 cx,
             );
         }
+        if let Ok(task) = access {
+            self.page_used(pane, task, window, cx);
+        }
         let answer = match access.map(|task| (task, self.web.requests(pane))) {
             Err(why) => control::error(&why),
             Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
@@ -773,6 +787,7 @@ impl Workspace {
             }
         };
         RUNNING.with_borrow_mut(|running| running.insert(pane));
+        self.page_used(pane, task, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
             RUNNING.with_borrow_mut(|running| running.remove(&pane));
@@ -925,6 +940,8 @@ impl Workspace {
                         let at = now_ms();
                         let used = Action::AppUsed { task, pane, what: AppUse::Open, refused: None, at };
                         this.dispatch(used, Origin::System, window, cx);
+                        // Its page opens at the next frame: live as it loads.
+                        this.dispatch(Action::PageUsed { task, pane, at }, Origin::System, window, cx);
                         serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string()
                     }
                     None => control::error("no page opened: its workspace is gone, or a rule changed"),
@@ -975,6 +992,7 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => return drop(reply.send(control::error(&why))),
         };
+        self.page_used(pane, task, window, cx);
         let (pick, gone) = match until {
             Until::Node { pick, gone } => (pick, gone),
             // On the page's requests, `web_network`'s: at See and act.
@@ -1155,7 +1173,9 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         // Live: the stream is stopped, and the frame held is from before.
@@ -1167,7 +1187,7 @@ impl Workspace {
         };
         let frame = crate::Frame(frame);
         let make = move || crate::collect::frame_png(&frame, Some(LOOK_MOST)).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// `pane_snapshot`: a picture of a pane in the asking task's workspace. A terminal's rows drawn as it
@@ -1200,7 +1220,7 @@ impl Workspace {
         let screen = terminal.screen_hiding();
         let (size, cell, scale) = self.grid_sizes(terminal.grid_size(), LOOK_MOST as f64, window);
         let make = move || screen.picture(size, cell, scale).ok_or("the picture could not be made");
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), None, make, reply, window, cx);
     }
 
     /// A terminal's picture's sizes: its grid and a cell in points, and pixels a point, its longer
@@ -1264,13 +1284,11 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: u64,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
-        // A page not on show paints nothing: its picture would never come.
-        if self.web.hidden(pane) {
-            return drop(reply.send(control::error("the page is not on show: no picture until its tab is")));
-        }
         let params = serde_json::json!({ "format": "png" });
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
@@ -1298,17 +1316,21 @@ impl Workspace {
             small.write_to(&mut out, image::ImageFormat::Png).map_err(|_| "the picture could not be made")?;
             Ok(out.into_inner())
         };
-        self.keep_look(pane, (task, pass), make, reply, cx);
+        self.keep_look(pane, (task, pass), Some(at), make, reply, window, cx);
     }
 
     /// A look's picture, made by `make` off the UI thread, written 0600 in the look folder of this
-    /// pane and task. The reply gives its path.
+    /// pane and task. The reply gives its path. `at`: the look recorded then (`AppUsed`) shows a
+    /// copy in the task's conversation, for the user; none, no row is there to show it.
+    #[allow(clippy::too_many_arguments)]
     fn keep_look(
         &mut self,
         pane: PaneId,
         (task, pass): (TaskId, Option<Pass>),
+        at: Option<u64>,
         make: impl FnOnce() -> Result<Vec<u8>, &'static str> + Send + 'static,
         reply: Sender<String>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some((dir, count)) = self.look_dir(pane, task) else {
@@ -1319,10 +1341,13 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let png = make()?;
             crate::config::write_private(&dir, &name, &png).map_err(|_| "the picture could not be kept")?;
-            Ok::<PathBuf, &str>(dir.join(name))
+            Ok::<_, &str>((dir.join(name), png))
         });
-        cx.spawn(async move |this, cx| {
-            let written = work.await;
+        cx.spawn_in(window, async move |this, cx| {
+            let (written, png) = match work.await {
+                Ok((path, png)) => (Ok(path), png),
+                Err(why) => (Err(why), Vec::new()),
+            };
             // The folder still this pane's for `task`: one swept while it was written (an Off and
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
@@ -1337,6 +1362,7 @@ impl Workspace {
                     tracked && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
+            let at = at.filter(|_| seeing && written.is_ok());
             let answer = match written {
                 Ok(path) if seeing => {
                     let path = path.to_string_lossy().into_owned();
@@ -1350,6 +1376,21 @@ impl Workspace {
                 Err(why) => control::error(why),
             };
             let _ = reply.send(answer);
+            // After the reply: the agent does not wait for the user's copy.
+            let Some(at) = at else { return };
+            // A task in Terminal view has no conversation to show it: no copy.
+            let subject = ottospace_core::talk::Subject::Task(task);
+            if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
+                return;
+            }
+            let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
+            let Some(image) = kept else { return };
+            let (id, kind) = (image.id().to_string(), image.kind().to_string());
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
+            });
+            // Not taken (refused, its row gone, the window closed): its file goes.
+            let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
         })
         .detach();
     }

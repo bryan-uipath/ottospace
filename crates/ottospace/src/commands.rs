@@ -104,7 +104,6 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
         Command::NextNeedsYou => Box::new(NextTask),
-        Command::Decisions => Box::new(OpenDecisions),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),
         Command::CommentAnywhere => Box::new(crate::comment::CommentAnywhere),

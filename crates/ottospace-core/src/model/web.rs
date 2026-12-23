@@ -27,6 +27,16 @@ pub enum Page {
     File { path: String },
 }
 
+/// How large a page's picture (`picture`, pixels, painted at `scale`) is drawn in its place (points): it
+/// fills the place once painted at its size (to a point: Chromium's sizes are whole points). Until
+/// then, its place resized, at its own size from the top left, cut or with ground beside it: never
+/// stretched. e.g. 500 wide in a place now 1000: 500.
+pub fn picture_size(place: (f32, f32), picture: (usize, usize), scale: f32) -> (f32, f32) {
+    let own = (picture.0 as f32 / scale, picture.1 as f32 / scale);
+    let near = |own: f32, place: f32| (own - place).abs() <= 1.;
+    if near(own.0, place.0) && near(own.1, place.1) { place } else { own }
+}
+
 /// A step through a page's history, or a reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -587,6 +597,16 @@ mod tests {
     use crate::layout::Axis;
     use crate::model::{Action, Origin};
 
+    #[test]
+    fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
+        let size = |place, picture| picture_size(place, picture, 2.);
+        assert_eq!(size((500.5, 300.), (1000, 600)), (500.5, 300.), "to a point: the place whole");
+        assert_eq!(size((1000., 300.), (1000, 600)), (500., 300.), "a pane beside it closed");
+        assert_eq!(size((250., 300.), (1000, 600)), (500., 300.), "narrower: cut");
+        assert_eq!(size((500., 150.), (1000, 600)), (500., 300.), "shorter: cut");
+        assert_eq!(picture_size((500., 300.), (500, 300), 1.), (500., 300.));
+    }
+
     fn web(m: &mut Model) -> PaneId {
         m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
         m.panes.iter().find(|p| matches!(p.kind, Kind::Web { .. })).map(|p| p.id).unwrap_or_default()
@@ -863,7 +883,7 @@ mod tests {
                 assert_eq!((choose(&mut m), m.keyboard_web()), (open, Some(open)), "from {from}");
             }
             m.update(Action::WebAt { pane: page, url: "about:blank".into() }.sent_by(Origin::System));
-            assert_eq!(m.menu_items(&row), [Item::CookieImport]);
+            assert_eq!(m.menu_items(&row), [Item::CookieImport, Item::ProfileRules]);
         }
     }
 

@@ -455,8 +455,9 @@ impl Model {
         };
         let chats = self.chats.iter().filter_map(|chat| {
             let task = chat.subject.task()?;
+            // Never a call's member: it is on no city, as on no list.
             let works = works(task);
-            works.then(|| Some((task, self.tasks.get(task)?.colour, &chat.transcript)))?
+            works.then(|| Some((task, self.tasks.live(task)?.colour, &chat.transcript)))?
         });
         let chats: Vec<_> = chats.collect();
         let now = self.now;
@@ -512,7 +513,7 @@ impl Model {
         // them shows by it, not twice.
         let mut drawn: Vec<&crate::sessions::Found> = Vec::new();
         let in_terminal = (self.at_work.iter()).filter_map(|s| {
-            let task = self.tasks.adopter(&s.runner, &s.id)?;
+            let task = self.tasks.adopter(&s.runner, &s.id).filter(|task| task.member_of.is_none())?;
             let works = works(task.id);
             let chatted = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.live);
             let agent = self.session_agent(s, Who::Task(task.id), task.colour, dir);
@@ -563,7 +564,13 @@ impl Model {
         // in its folder. Another session in the same folder hides no known pane's.
         let shown = |p: &crate::sessions::PaneAgent| match self.in_panes.iter().find(|at| at.pane == p.pane) {
             // A session that waits is drawn by its task or itself.
-            Some(at) => drawn.iter().chain(&waits).any(|s| s.id == at.id) || cards.iter().any(|(_, id)| *id == at.id),
+            Some(at) => {
+                // Nor a call's member's.
+                let member = |t: &crate::tasks::Task| t.session.as_ref().is_some_and(|link| link.id == at.id);
+                drawn.iter().chain(&waits).any(|s| s.id == at.id)
+                    || cards.iter().any(|(_, id)| *id == at.id)
+                    || self.tasks.members.iter().any(member)
+            }
             None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
         };
         // In this checkout, not one listed below it (a worktree inside it).
