@@ -121,6 +121,15 @@ impl Workspace {
         self.open_row_menu(MenuOf::Snooze(id), false, window, cx);
     }
 
+    /// Whether the disk is nearly full, as it changes: a call's members are then told not to build.
+    pub(crate) fn tell_disk(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((free, _)) = self.status_usage.disk else { return };
+        let low = free < ottospace_core::call::LOW_DISK;
+        if low != self.model.low_disk() {
+            self.dispatch(Action::DiskLow { low }, ottospace_core::Origin::System, window, cx);
+        }
+    }
+
     /// The local day's start, when it turns: what Done today counts from.
     pub(crate) fn tell_day(&mut self, window: &Window, cx: &mut Context<Self>) {
         let now = crate::now_ms();

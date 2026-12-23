@@ -1,0 +1,28 @@
+# A task filed for later, not started: its foot's chips pick its agent, repository, and this
+# checkout or a new worktree, before Start agent.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"write":"repos/app/README.md","text":"app\n"}
+{"commit":"repos/app"}
+{"write":"repos/web/README.md","text":"web\n"}
+{"commit":"repos/web"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"cmd":"repo_add","path":"{ROOT}/repos/web"}
+{"until":"repos_bar.1"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"tidy the made-up e2e helpers >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1500}
+{"shot":"deferred"}
+{"click":"talk:start-agent"}
+{"settle":600}
+{"shot":"agent"}
+# A click elsewhere only closes the open menu.
+{"click":"talk:start-repo"}
+{"settle":300}
+{"click":"talk:start-repo"}
+{"settle":600}
+{"shot":"repository"}
+{"click":"row-menu:2"}
+{"settle":600}
+{"shot":"picked"}

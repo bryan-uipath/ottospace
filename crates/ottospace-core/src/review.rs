@@ -276,6 +276,10 @@ pub struct File {
     /// Non-merge commits touching this path in the comparison range. Zero when unavailable.
     #[serde(default)]
     pub commits: u32,
+    /// Git's raw record of it (modes, both sides' blob ids, status) and its old path: another once the
+    /// change is. What the user's tick is of (`changes::Done`).
+    #[serde(default)]
+    pub seen: String,
 }
 
 impl File {
@@ -314,7 +318,17 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 _ => Status::Modified,
             };
             let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
-            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, commits: 0, binary: false });
+            let seen = format!("{raw} {}", from.as_deref().unwrap_or_default());
+            files.push(File {
+                path: path.to_string(),
+                from,
+                status,
+                added: 0,
+                removed: 0,
+                commits: 0,
+                seen,
+                binary: false,
+            });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
             let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
@@ -552,8 +566,6 @@ impl Change {
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
-    /// The files whose diff was opened from the list: ticked.
-    pub read: std::collections::BTreeSet<String>,
     /// The generated files shown.
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
@@ -562,7 +574,7 @@ pub struct Review {
 
 impl Default for Review {
     fn default() -> Self {
-        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
+        Review { change: Default::default(), selected: None, open: false, bracket: None }
     }
 }
 
@@ -749,6 +761,7 @@ index 1111111..2222222 100644
             added: size,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         }
     }

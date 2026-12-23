@@ -807,6 +807,8 @@ const HEADER_TITLE_MIN: f32 = 72.;
 /// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
 const HEADER_NARROW: f32 = 240.;
 const HEADER_NARROW_TITLE_MIN: f32 = 40.;
+/// A diff's header narrower than this has no Before and After: `gb` still turns it.
+const HEADER_SIDES: f32 = 340.;
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -2158,6 +2160,7 @@ impl Workspace {
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
+                        this.tell_disk(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
@@ -3327,14 +3330,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }
@@ -7987,6 +7990,18 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Space on a changed file: done, or not.
+        if key.key == "space"
+            && !event.is_held
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && self.model.sidebar() == Some(Section::Changes)
+            && self.model.rail_focus.is_none()
+            && let Some(row) = self.model.list
+        {
+            self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
+            return cx.notify();
+        }
         // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
         let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
         if let Some(key) = vim
@@ -8908,8 +8923,14 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, taken, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // What a call's member is told of its worktree, or its call why it has none.
+            let why = result.as_ref().err().cloned();
+            if why.is_some() || !left.is_empty() {
+                let said = Action::CallWorktree { asked: asked.clone(), left, why };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
                 // A bug report's repository need not be listed (`developer.ottospace_repo`): made
@@ -10234,8 +10255,12 @@ impl Workspace {
 
     /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
     pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        self.header_under(pane, HEADER_NARROW)
+    }
+
+    fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
-        width > 1. && width < HEADER_NARROW
+        width > 1. && width < least
     }
 
     /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
@@ -10318,30 +10343,33 @@ impl Workspace {
                     drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
                 }))
         });
-        // A diff's page: the file as it was, or as it is.
-        let sides =
-            self.model.viewer(id).filter(|view| matches!(view.read, ottospace_core::viewer::Read::Diff { .. })).map(
-                |view| {
-                    let side = |word: &'static str, before: bool| {
-                        let on = view.before == before;
-                        div()
-                            .id((word, id))
-                            .relative()
-                            .cursor_pointer()
-                            .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
-                            .hover(|s| s.text_color(rgb(theme::TEXT)))
-                            .child(word)
-                            .child(self.controls.mark(format!("diff-{}:{id}", if before { "before" } else { "after" })))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                drop(this.dispatch(Action::DiffSide { pane: id, before }, this.input, window, cx))
-                            }))
-                    };
-                    div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
-                },
-            );
-        // A diff's unchanged lines folded, all of them, or open again.
-        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty());
+        // A diff's page: the file as it was, or as it is. First to go where the header has no room.
+        let sides = self
+            .model
+            .viewer(id)
+            .filter(|view| {
+                matches!(view.read, ottospace_core::viewer::Read::Diff { .. }) && !self.header_under(id, HEADER_SIDES)
+            })
+            .map(|view| {
+                let side = |word: &'static str, before: bool| {
+                    let on = view.before == before;
+                    div()
+                        .id((word, id))
+                        .relative()
+                        .cursor_pointer()
+                        .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
+                        .hover(|s| s.text_color(rgb(theme::TEXT)))
+                        .child(word)
+                        .child(self.controls.mark(format!("diff-{}:{id}", if before { "before" } else { "after" })))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            drop(this.dispatch(Action::DiffSide { pane: id, before }, this.input, window, cx))
+                        }))
+                };
+                div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
+            });
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
             div()
                 .id(("folds", id))
