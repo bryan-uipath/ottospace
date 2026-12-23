@@ -778,12 +778,13 @@ impl Gen<'_> {
         (shown.filter(|_| !self.rng.one_in(5)).unwrap_or_else(|| self.subject()), id)
     }
 
-    fn card(&mut self) -> (Subject, u64) {
-        let front =
-            |chat: &crate::model::chat::Chat| Some((chat.subject.clone(), chat.transcript.cards.front()?.ticket));
-        match self.m.shown_chat().and_then(front).filter(|_| !self.rng.one_in(4)) {
+    fn card(&mut self) -> crate::model::chat::CardId {
+        use crate::model::chat::{CardId, Chat};
+        match self.m.shown_chat().and_then(Chat::card_shown).filter(|_| !self.rng.one_in(4)) {
+            // Now and then of its agent's run before.
+            Some(card) if self.rng.one_in(8) => CardId { run: card.run.saturating_sub(1), ..card },
             Some(card) => card,
-            None => (self.subject(), self.rng.below(3) as u64),
+            None => CardId { of: self.subject(), run: self.rng.below(3) as u64, ticket: self.rng.below(3) as u64 },
         }
     }
 
@@ -2874,18 +2875,9 @@ const MAKERS: &[Make] = &[
         kind: g.rng.pick(&["png", "jpeg", "tiff"]).to_string(),
     },
     |g| Action::ImageRemove { id: format!("{:016x}", g.rng.below(4)) },
-    |g| {
-        let (of, ticket) = g.card();
-        Action::TalkAnswer { of, allow: g.rng.coin(), ticket }
-    },
-    |g| {
-        let (of, ticket) = g.card();
-        Action::TalkExpand { of, ticket }
-    },
-    |g| {
-        let (of, ticket) = g.card();
-        Action::TalkAsk { of, ticket, act: g.ask_act() }
-    },
+    |g| Action::TalkAnswer { card: g.card(), allow: g.rng.coin() },
+    |g| Action::TalkExpand { card: g.card() },
+    |g| Action::TalkAsk { card: g.card(), act: g.ask_act() },
     // A device's answer: to a card that waits, or a stray one; picks in range or not.
     |g| {
         let (task, ticket) = g.waiting_card();
@@ -3026,10 +3018,7 @@ const MAKERS: &[Make] = &[
         Action::ZoomPlace { tab: g.tab_id(), at: [n(g), n(g)] }
     },
     |_| Action::ZoomTidy,
-    |g| {
-        let (of, ticket) = g.card();
-        Action::TalkDenyNote { of, ticket }
-    },
+    |g| Action::TalkDenyNote { card: g.card() },
     |_| Action::TalkEscape,
     |_| Action::TalkInterrupt,
     |g| {
@@ -6785,13 +6774,14 @@ impl Run {
             Some((place, chat.subject.clone()))
         };
         let card_before = shown_card(m);
+        let front_before = m.shown_chat().and_then(crate::model::chat::Chat::card_shown);
         let effects = m.update(sent);
         check(m)?;
         // An answer reaches the agent and the card it names, no other.
-        if let Some((of, ticket)) = action.card() {
+        if let Some(card) = action.card() {
             let other = effects.iter().find(|e| match e {
                 Effect::AgentAnswer { task, ticket: n, .. } | Effect::AgentAnswers { task, ticket: n, .. } => {
-                    (task, *n) != (of, ticket)
+                    (task, *n) != (&card.of, card.ticket) || front_before.as_ref() != Some(card)
                 }
                 _ => false,
             });

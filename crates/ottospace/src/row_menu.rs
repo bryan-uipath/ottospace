@@ -85,6 +85,12 @@ impl Workspace {
     /// A foot chip's menu whose conversation's page draws it.
     fn page_draws_menu(&self, row: &MenuOf) -> bool {
         match row {
+            // The composer's on show: its tab's page.
+            MenuOf::Model(subject) | MenuOf::Effort(subject)
+                if self.model.talk_addressed().as_ref() == Some(subject) =>
+            {
+                self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane))
+            }
             MenuOf::Model(subject) | MenuOf::Effort(subject) => self.chat_page_footed(subject),
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
             _ => false,

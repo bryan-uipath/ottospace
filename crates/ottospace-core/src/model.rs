@@ -2740,17 +2740,15 @@ pub enum Action {
     },
     /// Allow or Deny the shown conversation's first card. Allow only once a cut card was opened
     /// in full (`TalkExpand`). Deny carries the draft when the user wrote one for it
-    /// (`TalkDenyNote`). `of`, `ticket`: whose card the user saw and which (a ticket is counted by
-    /// agent); another on show by then gets nothing. Only the user's.
+    /// (`TalkDenyNote`). `card`: the one the user saw; another on show by then gets nothing. Only
+    /// the user's.
     TalkAnswer {
-        of: Subject,
+        card: chat::CardId,
         allow: bool,
-        ticket: u64,
     },
     /// "Show all" on the shown card, named as in `TalkAnswer`. Only the user's.
     TalkExpand {
-        of: Subject,
-        ticket: u64,
+        card: chat::CardId,
     },
     /// A task's agent attached evidence (`task_evidence`), checked and copied by the shell: kept as
     /// its task's next. Refused as `evidence::refusal` says, or for a task not there.
@@ -2924,15 +2922,13 @@ pub enum Action {
     /// A key or click on the shown question card (`ask::Act`), named as in `TalkAnswer`: a
     /// move, a pick, ↵ (the answers go) or Esc (declined). Only the user's.
     TalkAsk {
-        of: Subject,
-        ticket: u64,
+        card: chat::CardId,
         act: crate::ask::Act,
     },
     /// The composer takes the user's words for a Deny of the shown card, named as in `TalkAnswer`. Only the
     /// user's.
     TalkDenyNote {
-        of: Subject,
-        ticket: u64,
+        card: chat::CardId,
     },
     /// Esc in a native conversation: ends a Deny's message; while a turn runs, stops it; else the
     /// keyboard leaves to the workspace. Only the user's.
@@ -4799,19 +4795,20 @@ impl Action {
         )
     }
 
-    /// The feature the action is of: while it is off the action does nothing, whoever sent it
-    /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
-    /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
-    /// The card an answer, or a step to one, is for: whose, and its ticket.
-    pub fn card(&self) -> Option<(&Subject, u64)> {
+    /// The card an answer, or a step to one, is for.
+    pub fn card(&self) -> Option<&chat::CardId> {
         match self {
-            Action::TalkAnswer { of, ticket, .. }
-            | Action::TalkExpand { of, ticket }
-            | Action::TalkAsk { of, ticket, .. }
-            | Action::TalkDenyNote { of, ticket } => Some((of, *ticket)),
+            Action::TalkAnswer { card, .. }
+            | Action::TalkExpand { card }
+            | Action::TalkAsk { card, .. }
+            | Action::TalkDenyNote { card } => Some(card),
             _ => None,
         }
     }
+
+    /// The feature the action is of: while it is off the action does nothing, whoever sent it
+    /// (`Model::update`). `None`: of no flag. Every action is named, with no catch-all: a new
+    /// one must say. What only loads data (marks, pins, the Dock) is of none: it is kept.
 
     pub fn feature(&self) -> Option<Feature> {
         match self {
@@ -7174,8 +7171,10 @@ pub struct Model {
     #[serde(skip)]
     views: Vec<(Subject, crate::transcript::View)>,
     /// The tab picked in a call's conversation: its task, the member shown (`Model::lane`).
+    #[serde(skip)]
     lanes: Vec<(TaskId, TaskId)>,
     /// The agent whose card a call's conversation shows: it stays until that closes (`addressed`).
+    #[serde(skip)]
     carded: Option<(TaskId, TaskId)>,
     /// Dials the user collapsed (true) or opened again, by conversation (`Model::dial_collapsed`).
     #[serde(skip)]
@@ -18178,6 +18177,10 @@ mod tests {
     }
 
     /// One of each action.
+    fn seen() -> chat::CardId {
+        chat::CardId { of: Subject::Task(1), run: 0, ticket: 1 }
+    }
+
     fn samples() -> Vec<Action> {
         let text = String::new;
         let host = crate::hosts::HostId { provider: "p".into(), id: "h".into() };
@@ -18765,8 +18768,8 @@ mod tests {
             Action::AgentSendFailed { task: Subject::Task(1), text: "hi".into(), images: Vec::new() },
             Action::ImagePaste { id: "0123456789abcdef".into(), kind: "png".into() },
             Action::ImageRemove { id: "0123456789abcdef".into() },
-            Action::TalkAnswer { of: Subject::Task(1), allow: false, ticket: 1 },
-            Action::TalkExpand { of: Subject::Task(1), ticket: 1 },
+            Action::TalkAnswer { card: seen(), allow: false },
+            Action::TalkExpand { card: seen() },
             Action::SetWeek { week: "2026-W48".into() },
             Action::RestoreFocus { kept: crate::focus::Kept::default() },
             Action::FocusEditOpen,
@@ -18798,8 +18801,8 @@ mod tests {
             Action::ZoomCamera { step: canvas::CanvasStep::Fit },
             Action::ZoomPlace { tab: 1, at: [0., 0.] },
             Action::ZoomTidy,
-            Action::TalkAsk { of: Subject::Task(1), ticket: 1, act: crate::ask::Act::Submit },
-            Action::TalkDenyNote { of: Subject::Task(1), ticket: 1 },
+            Action::TalkAsk { card: seen(), act: crate::ask::Act::Submit },
+            Action::TalkDenyNote { card: seen() },
             Action::TalkEscape,
             Action::TalkInterrupt,
             Action::TalkModel { model: "claude-haiku-5-5".into() },

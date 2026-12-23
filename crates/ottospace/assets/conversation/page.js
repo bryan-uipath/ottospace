@@ -409,7 +409,6 @@
   function boardPost(r, p, i) {
     const d = el("div", "amsg post" + (p.n == null ? " pend" : ""));
     d.style.setProperty("--who", p.colour);
-    if (p.n != null) ctl(d, "chat-post:" + key + ":" + p.n);
     d.appendChild(icon("robot", "ic bot"));
     const b = d.appendChild(el("div", "amsg-b")), h = b.appendChild(el("div", "amsg-h")), w = h.appendChild(el("span", "amsg-w"));
     if (p.n != null) w.appendChild(el("span", "no", "#" + p.n));
@@ -1287,7 +1286,7 @@
       cf.appendChild(b);
     }
     const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
-    if (f.to) ctl(cf.appendChild(el("span", "chip to", f.to)), "talk:talk-to").title = "Who gets this message: the tab's agent";
+    if (f.to) cf.appendChild(el("span", "chip to", f.to)).title = "Who gets this message: the tab's agent";
     if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
     if (f.mode) cf.appendChild(el("span", "chip" + (f.bypass ? " warn" : ""), f.mode));
@@ -1571,7 +1570,6 @@
 
   // A call's tabs, its mediator's first: who, what it does, its light. A line that does not fit is
   // dropped from all (`tight`): the light and the tip still say it.
-  const LANE = { run: "led run", need: "led warn", done: "led", idle: "led idle", fail: "led fail" };
   let lanesOf = "";
   function drawLanes(list) {
     let box = headBox.querySelector(":scope > .lanes");
@@ -1579,7 +1577,7 @@
     if (!list.length) { if (box) box.remove(); return; }
     if (box && now === lanesOf) return;
     lanesOf = now;
-    const fresh = ctl(el("div", "lanes"), "talk:lanes");
+    const fresh = el("div", "lanes");
     for (const l of list) {
       const t = fresh.appendChild(headCtl(el("span", "lane" + (l.on ? " on" : "")), "lane:" + l.task));
       t.style.setProperty("--who", l.colour);
@@ -1587,7 +1585,7 @@
       t.appendChild(icon("robot", "ic bot"));
       const n = t.appendChild(el("span", "who", l.name));
       n.appendChild(el("small", l.state === "need" ? "need" : null, l.line));
-      t.appendChild(el("span", LANE[l.state]));
+      t.appendChild(el("span", LED[l.state]));
     }
     if (box) box.replaceWith(fresh); else headBox.appendChild(fresh);
     fitLanes();

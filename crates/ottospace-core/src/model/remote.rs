@@ -914,7 +914,7 @@ mod tests {
         assert_eq!(refusal(&Action::FocusEditOpen, Origin::Remote(ALL)), Some(REFUSED));
         assert_eq!(
             refusal(
-                &Action::TalkAsk { of: Subject::Task(1), ticket: 7, act: crate::ask::Act::Submit },
+                &Action::TalkAsk { card: Model::default().card_id(&Subject::Task(1), 7), act: crate::ask::Act::Submit },
                 Origin::Remote(ALL)
             ),
             Some(REFUSED)

@@ -1,8 +1,9 @@
 # A call: several agents on one task
 
 Step 12 of [agents.md](agents.md). Decided with the owner on 2026-12-22 (task 467), from two independent
-designs. Built: the member, kept apart, and the apart round's rules (`call`, `model/rounds.rs`), which
-nothing starts yet. The rest is planned, in the order at the end.
+designs. Built: the member, kept apart, the apart round's rules (`call`, `model/rounds.rs`), and its view
+(`board`, `model/lanes.rs`: tabs, board, whose card docks), which nothing starts yet. The rest is planned, in
+the order at the end.
 
 `@bob @alice why is login slow? fix it` calls two agents; the agent in the picker is the mediator.
 
@@ -26,6 +27,9 @@ nothing starts yet. The rest is planned, in the order at the end.
 - A member's post shows to the user at once, though it is sealed from the other members until all are through.
 - The composer writes to the picked tab's agent (its chip says `to bob`). On the mediator's tab, during the
   call, to every member (`to everyone`); there `@bob` writes to bob alone.
+- A member's card or question docks in the conversation on any tab, naming its agent, and stays until it closes or
+  another tab is picked. A draft on the shown tab keeps the composer: the asking tab says `needs you`.
+  An answer names the agent, its run and the ticket; Esc and Stop act on the shown tab's agent alone.
 - The new-task box says before ↵ who is called, the most turns, a worktree each, and `no builds` under 20 GB free.
 - Open: the tabs with four members in a narrow drawer (they may drop their second line).
 

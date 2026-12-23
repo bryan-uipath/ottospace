@@ -26,7 +26,7 @@ use ottospace_core::ask::{Act, Form};
 use ottospace_core::diff::{self, Change, Diff, Sign};
 use ottospace_core::gist;
 use ottospace_core::links::Target;
-use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::model::chat::{self, CardId, Key, Primary};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
@@ -172,21 +172,18 @@ fn rows_drawn(text: &str) -> usize {
     text.lines().map(|line| line.chars().count() / 60 + 1).sum()
 }
 
-/// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
-/// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 /// `#rrggbb`, else muted.
 pub(crate) fn hex(colour: &str) -> u32 {
     u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED)
 }
 
-/// A card drawn: whose, in which run of its agent (its tickets start again at each), its ticket.
-pub(crate) type Seen = (Subject, u64, u64);
-
 /// `card` was drawn by the surface on show: the page's record while it is `paged`, else the native's.
-fn saw_card(paged: bool, native: Option<&Seen>, page: Option<&Seen>, card: &Seen) -> bool {
+fn saw_card(paged: bool, native: Option<&CardId>, page: Option<&CardId>, card: &CardId) -> bool {
     (if paged { page } else { native }) == Some(card)
 }
 
+/// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
+/// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 fn message_card(
     colour: &str,
     who: String,
@@ -1198,10 +1195,8 @@ impl Workspace {
         }
     }
 
-    /// The user saw card `ticket` of `of`: what is on show, the page or the native drawer, drew it,
-    /// in this run of its agent.
-    fn card_drawn(&self, of: &Subject, ticket: u64) -> bool {
-        let Some(chat) = self.model.chat(of) else { return false };
+    /// The user saw `card`: what is on show, the page or the native drawer, drew it.
+    fn card_drawn(&self, card: &CardId) -> bool {
         // The editor's body draws the card natively; else the page, where it is the one to draw it.
         let lane = self.model.talk_lane().filter(|_| !self.model.editor_shown());
         let paged = lane.as_ref().is_some_and(|lane| self.chat_page_draws(lane));
@@ -1210,21 +1205,19 @@ impl Workspace {
             return false;
         }
         let page = self.drawer.page.borrow();
-        saw_card(paged, self.drawer.carded.borrow().as_ref(), page.drawn_card(), &(of.clone(), chat.run, ticket))
+        saw_card(paged, self.drawer.carded.borrow().as_ref(), page.drawn_card(), card)
     }
 
     /// A click on the native card: for the card it was drawn on, in that run of its agent.
     fn card_act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if action.card().is_some_and(|(of, ticket)| self.card_drawn(of, ticket)) {
+        if action.card().is_some_and(|card| self.card_drawn(card)) {
             self.dispatch(action, self.input, window, cx);
         }
     }
 
     /// The card on show the user saw: what a control's label or a client's test presses.
-    pub(crate) fn drawn_card(&self) -> Option<(Subject, u64)> {
-        let chat = self.model.shown_chat()?;
-        let card = (chat.subject.clone(), chat.transcript.cards.front()?.ticket);
-        self.card_drawn(&card.0, card.1).then_some(card)
+    pub(crate) fn drawn_card(&self) -> Option<CardId> {
+        self.model.shown_chat()?.card_shown().filter(|card| self.card_drawn(card))
     }
 
     /// A key while a native conversation has the keyboard. Only the user's: a client's key
@@ -1254,7 +1247,7 @@ impl Workspace {
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
             // A card not drawn yet takes no key: it was meant for what was on show.
-            Key::Act(action) if action.card().is_some_and(|(of, ticket)| !self.card_drawn(of, ticket)) => Key::Swallow,
+            Key::Act(action) if action.card().is_some_and(|card| !self.card_drawn(card)) => Key::Swallow,
             what => what,
         };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
@@ -1496,11 +1489,7 @@ impl Workspace {
         crate::chat_trace::mark("toggle", || serde_json::json!({ "id": id }));
         // A call's board: no transcript's row.
         if id == ottospace_core::model::lanes::BOARD {
-            let look = self.drawer.looks.entry(subject.clone()).or_default();
-            if !look.groups.remove(&id) {
-                look.groups.insert(id);
-            }
-            return cx.notify();
+            return self.toggle_row(subject, id, cx);
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
@@ -1702,6 +1691,12 @@ impl Workspace {
         self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
         let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
         let (mut children, mut placed) = (Vec::new(), Vec::new());
+        // A call's board: under the first message, as the page's (`lane_rows`).
+        let first = items.iter().take(2).find(|item| matches!(item.entry, Entry::User { .. })).map(|item| item.id);
+        let mut board = drilled.is_none().then(|| self.board_native(subject, cx)).flatten();
+        if first.is_none() {
+            children.extend(board.take().map(IntoElement::into_any_element));
+        }
         for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
             if let Some((group, rows)) = card.take_if(|(group, _)| !group.items.contains(n)) {
                 children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
@@ -1742,6 +1737,9 @@ impl Workspace {
                     });
                 }
             }
+            if first == Some(item.id) {
+                children.extend(board.take().map(IntoElement::into_any_element));
+            }
         }
         if let Some((group, rows)) = card {
             children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
@@ -1766,7 +1764,6 @@ impl Workspace {
             .gap_2()
             .children(dropped)
             .children(context.filter(|_| drilled.is_none()))
-            .children(self.board_native(subject, cx))
             .children(children)
             .child(self.drawer.texts.rows_end())
             .children(drilled.is_none().then(|| self.restart_line(subject, cx)).flatten())
@@ -3650,9 +3647,9 @@ impl Workspace {
     pub(crate) fn chat_card(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let card = chat.transcript.cards.front()?;
         // Forgotten as each frame begins (`render_talk`): only what this one draws counts.
-        *self.drawer.carded.borrow_mut() = Some((subject.clone(), chat.run, card.ticket));
+        *self.drawer.carded.borrow_mut() = chat.card_shown();
         if let Some(form) = chat.form() {
-            return Some(self.ask_card(subject, chat, form, card.ticket, cx));
+            return Some(self.ask_card(subject, chat, form, &chat.card_shown()?, cx));
         }
         let full = card.expanded.then(|| self.drawer.native.get(subject).and_then(|n| n.full(card.ticket))).flatten();
         let payload = full.unwrap_or_else(|| card.detail.text().to_string());
@@ -3678,10 +3675,10 @@ impl Workspace {
             .gap_0p5()
             .children(lines);
         // Each button names the card drawn: one the CLI withdrew meanwhile takes its click along.
-        let (ticket, of) = (card.ticket, subject.clone());
-        let expand = Action::TalkExpand { of: of.clone(), ticket };
-        let answer = |allow| Action::TalkAnswer { of: of.clone(), allow, ticket };
-        let (yes, no, why) = (answer(true), answer(false), Action::TalkDenyNote { of: of.clone(), ticket });
+        let on = chat.card_shown()?;
+        let expand = Action::TalkExpand { card: on.clone() };
+        let answer = |allow| Action::TalkAnswer { card: on.clone(), allow };
+        let (yes, no, why) = (answer(true), answer(false), Action::TalkDenyNote { card: on.clone() });
         let cut = (card.cut && !card.expanded).then(|| {
             let show = self
                 .talk_button("chat-show-all", "Show all (s)", "See all of it before you allow it")
@@ -3768,16 +3765,17 @@ impl Workspace {
         subject: &Subject,
         chat: &chat::Chat,
         form: &Form,
-        ticket: u64,
+        on: &CardId,
         cx: &mut Context<Self>,
     ) -> Div {
+        let ticket = on.ticket;
         let look = self.drawer.looks.get(subject);
         let (tab, row) = form.cursor;
         let n = form.questions.len();
         let tabs = (form.tabs() > 0).then(|| {
             let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
             for at in 0..=n {
-                buttons.push(self.ask_tab(form, at, (subject, ticket), cx));
+                buttons.push(self.ask_tab(form, at, on, cx));
             }
             let review = buttons.pop();
             // Many tabs scroll sideways: Review stays reachable.
@@ -3816,8 +3814,8 @@ impl Workspace {
             scroll.scroll_to_item(row);
         }
         let rows: Vec<AnyElement> = match form.review() {
-            true => (0..n).map(|q| self.review_row(form, q, (subject, ticket), cx)).collect(),
-            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, (subject, ticket), cx)).collect(),
+            true => (0..n).map(|q| self.review_row(form, q, on, cx)).collect(),
+            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, on, cx)).collect(),
         };
         let rows = div()
             .id(ElementId::Name(format!("chat-ask-rows:{ticket}:{tab}").into()))
@@ -3837,7 +3835,7 @@ impl Workspace {
             Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
         });
         let primary = |label: &'static str, tip: &'static str, act: Act| {
-            let act = Action::TalkAsk { of: subject.clone(), ticket, act };
+            let act = Action::TalkAsk { card: on.clone(), act };
             self.talk_button("chat-ask-send", label, tip)
                 .bg(rgb(theme::PRIMARY))
                 .text_color(rgb(theme::BACKGROUND))
@@ -3857,7 +3855,7 @@ impl Workspace {
                 primary("Next", "Answer this one and go on", Act::Submit),
             ),
         };
-        let declined = Action::TalkAsk { of: subject.clone(), ticket, act: Act::Decline };
+        let declined = Action::TalkAsk { card: on.clone(), act: Act::Decline };
         let decline = self
             .talk_button(
                 "chat-ask-decline",
@@ -3901,13 +3899,7 @@ impl Workspace {
 
     /// A question's tab, or Review's (`at` = the questions' count): ✓ once answered, amber on
     /// Review if left, underlined while on show. A click shows it.
-    fn ask_tab(
-        &self,
-        form: &Form,
-        at: usize,
-        (of, ticket): (&Subject, u64),
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    fn ask_tab(&self, form: &Form, at: usize, on: &CardId, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let n = form.questions.len();
         let answered = form.answered(at);
         let label = if at < n { clean(&form.name(at)) } else { "Review".to_string() };
@@ -3918,7 +3910,7 @@ impl Workspace {
             _ if form.review() && at < n => theme::SNEAK,
             _ => theme::MUTED,
         };
-        let show = Action::TalkAsk { of: of.clone(), ticket, act: Act::Show { tab: at } };
+        let show = Action::TalkAsk { card: on.clone(), act: Act::Show { tab: at } };
         div()
             .id(ElementId::Name(format!("chat-ask-tab:{at}").into()))
             .relative()
@@ -4021,7 +4013,7 @@ impl Workspace {
 
     /// Review's row for a question: its header and its answer, or "Not answered" in amber. A
     /// click goes back to it.
-    fn review_row(&self, form: &Form, q: usize, (of, ticket): (&Subject, u64), cx: &mut Context<Self>) -> AnyElement {
+    fn review_row(&self, form: &Form, q: usize, on: &CardId, cx: &mut Context<Self>) -> AnyElement {
         let name = clean(&form.name(q));
         let here = form.cursor.1 == q;
         let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
@@ -4051,7 +4043,7 @@ impl Workspace {
             .child(answer)
             .child(self.controls.mark(format!("talk:{id}")))
             .on_click(cx.listener({
-                let act = Action::TalkAsk { of: of.clone(), ticket, act: Act::Row { question: n, row: q } };
+                let act = Action::TalkAsk { card: on.clone(), act: Act::Row { question: n, row: q } };
                 move |this, _, window, cx| this.card_act(act.clone(), window, cx)
             }))
             .into_any_element()
@@ -4075,14 +4067,7 @@ impl Workspace {
 
     /// One row of a question: its mark, its number key, its label and description; "Other…"
     /// last, its words in a field while the cursor is on it. A click picks it.
-    fn ask_row(
-        &self,
-        form: &Form,
-        q: usize,
-        row: usize,
-        (of, ticket): (&Subject, u64),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn ask_row(&self, form: &Form, q: usize, row: usize, on: &CardId, cx: &mut Context<Self>) -> AnyElement {
         let question = &form.questions[q];
         let (here, picked) = (form.cursor == (q, row), form.picked(q, row));
         let mark = match (question.multi, picked) {
@@ -4143,7 +4128,7 @@ impl Workspace {
             // The field takes clicks in its own row: a click there places the cursor.
             .when(!(other && here), |d| {
                 d.on_click(cx.listener({
-                    let act = Action::TalkAsk { of: of.clone(), ticket, act: Act::Row { question: q, row } };
+                    let act = Action::TalkAsk { card: on.clone(), act: Act::Row { question: q, row } };
                     move |this, _, window, cx| this.card_act(act.clone(), window, cx)
                 }))
             })
@@ -5296,7 +5281,7 @@ mod tests {
 
     #[test]
     fn a_card_counts_as_seen_only_on_the_surface_on_show_and_in_its_run() {
-        let card = |run| (Subject::Task(7), run, 1);
+        let card = |run| CardId { of: Subject::Task(7), run, ticket: 1 };
         let (old, new) = (card(1), card(2));
         assert!(saw_card(false, Some(&old), None, &old));
         // The native drawer drew it, the page took over and has not: nothing until it does.
@@ -5308,7 +5293,7 @@ mod tests {
         assert!(!saw_card(false, Some(&old), None, &new));
         assert!(!saw_card(true, None, Some(&old), &new));
         // Another agent's with the same run and ticket.
-        assert!(!saw_card(true, None, Some(&(Subject::Task(8), 1, 1)), &old));
+        assert!(!saw_card(true, None, Some(&CardId { of: Subject::Task(8), ..old.clone() }), &old));
     }
 
     /// A file read a month on: its prompt and calls take their records' times, so the hover says

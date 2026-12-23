@@ -94,9 +94,9 @@ pub struct Post {
     /// `#3`; the user's have none (0).
     pub n: u32,
     pub by: Option<TaskId>,
-    /// The one member it is to; none: all.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to: Option<TaskId>,
+    /// The members it is to; none: all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<TaskId>,
     pub at: u64,
     pub text: String,
 }
@@ -135,9 +135,10 @@ impl Call {
         self.posts.iter().filter(|post| post.by.is_some())
     }
 
-    /// Keeps `text`: a member's post under the next number, or the user's message.
-    pub fn post(&mut self, by: Option<TaskId>, to: Option<TaskId>, text: &str, at: u64) {
-        if self.posts.len() >= MOST_POSTS {
+    /// Keeps `text`: a member's post under the next number, or the user's message; `MOST_POSTS` of
+    /// each, so the user's never take a member's place.
+    pub fn post(&mut self, by: Option<TaskId>, to: Vec<TaskId>, text: &str, at: u64) {
+        if self.posts.iter().filter(|post| post.by.is_some() == by.is_some()).count() >= MOST_POSTS {
             return;
         }
         let n = if by.is_some() { self.said().map(|post| post.n).max().unwrap_or(0) + 1 } else { 0 };
@@ -209,9 +210,9 @@ mod tests {
     #[test]
     fn posts_are_numbered_and_the_users_words_are_not() {
         let mut call = Call::new(vec![Member::new("bob".into(), None)]);
-        call.post(Some(2), None, " one ", 1);
-        call.post(None, Some(2), "look at auth", 2);
-        call.post(Some(3), None, &"é".repeat(MOST_TEXT), 3);
+        call.post(Some(2), Vec::new(), " one ", 1);
+        call.post(None, vec![2], "look at auth", 2);
+        call.post(Some(3), Vec::new(), &"é".repeat(MOST_TEXT), 3);
         let seen: Vec<_> = call.posts.iter().map(|p| (p.n, p.by, p.text.len() <= MOST_TEXT + 12)).collect();
         assert_eq!(seen, [(1, Some(2), true), (0, None, true), (2, Some(3), true)]);
         assert!(call.posts[0].text == "one" && call.posts[2].text.ends_with("… (cut)"));
@@ -227,7 +228,7 @@ mod tests {
         let mut call = Call::new(vec![Member::new("bob".into(), None), Member::new("ana".into(), None)]);
         (call.phase, call.members[0].task, call.members[1].task) = (Phase::Apart, Some(2), Some(9));
         call.members[0].seat = Seat::Through;
-        call.post(Some(2), None, "secret words", 1);
+        call.post(Some(2), Vec::new(), "secret words", 1);
         task.board = Some(call.clone());
         let state = serde_json::to_string(&task).unwrap();
         assert!(!state.contains("secret") && state.contains(r#""phase":"apart""#), "{state}");

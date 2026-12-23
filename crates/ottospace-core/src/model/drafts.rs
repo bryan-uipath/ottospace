@@ -11,6 +11,8 @@ use crate::talk::Subject;
 use crate::tasks::TaskId;
 
 /// Why a message cannot go now: its recipient's queue is full. It stays pending.
+/// Agents of one call answer apart: nothing goes between them until its mediator starts.
+pub(super) const APART: &str = "to: an agent of your call: each answers alone first";
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
 const RESTARTING: &str = "has an agent starting or stopping";
@@ -70,6 +72,10 @@ impl Model {
     pub fn draft_refusal(&self, from: TaskId, given: &Given, dirs: Option<&[String; 2]>) -> Option<String> {
         if given.to == Subject::Task(from) {
             return Some("to: your own task".into());
+        }
+        let host = self.tasks.host(from);
+        if given.to.task().is_some_and(|to| self.tasks.host(to) == host) && self.call_waits(host) {
+            return Some(APART.into());
         }
         if let Some(to) = given.to.task().filter(|to| !self.undone(*to)) {
             return Some(format!("to: no open task {to}"));

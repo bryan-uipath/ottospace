@@ -379,10 +379,10 @@ mod tests {
         m.update(Action::EditorKeys { on: false });
         assert!(!m.editor_keys() && m.editor_shown(), "the card has the keys; the editor stays on show");
         assert_eq!(
-            crate::model::chat::key("a", crate::keys::Mods::default(), Some((&one, 1))),
-            crate::model::chat::Key::Act(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 })
+            crate::model::chat::key("a", crate::keys::Mods::default(), Some(&m.card_id(&one, 1))),
+            crate::model::chat::Key::Act(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true })
         );
-        let effects = m.update(Action::TalkAnswer { of: one.clone(), allow: false, ticket: 1 });
+        let effects = m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: false });
         assert!(matches!(&effects[..], [Effect::AgentAnswer { allow: false, .. }]), "{effects:?}");
         // ⌃G: back to the editor, no second one.
         assert_eq!(m.update(Action::EditorOpen), []);

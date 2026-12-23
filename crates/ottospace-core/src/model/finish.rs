@@ -192,7 +192,9 @@ impl Model {
     pub fn done_key(&self) -> Option<Action> {
         let talk = self.talk.as_ref().filter(|talk| talk.open && talk.keys)?;
         let id = talk.task.task()?;
-        let idle = !self.works(&talk.task) && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
+        let idle = !self.call_waits(id)
+            && !self.works(&talk.task)
+            && !self.call(id).any(|task| self.works(&Subject::Task(task.id)));
         (idle && self.finish(&talk.task)?.done).then_some(Action::TaskDone { id })
     }
 

@@ -56,18 +56,8 @@ pub struct Lane {
     pub colour: String,
     /// What it does now: `waiting`, `working 3:40`, `needs you`.
     pub line: String,
-    pub state: LaneState,
+    pub state: crate::chat_page::HeadState,
     /// Its conversation is the one shown.
     pub on: bool,
     pub tip: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LaneState {
-    Run,
-    Need,
-    Done,
-    Idle,
-    Fail,
 }

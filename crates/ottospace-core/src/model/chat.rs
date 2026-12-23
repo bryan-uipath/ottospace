@@ -65,6 +65,15 @@ pub(crate) struct Handing {
     pub again: bool,
 }
 
+/// A card as the user saw it: whose, in which run of its agent (`Chat::run`), and its ticket. A
+/// ticket alone is another agent's too, and a later run's: each counts its own from the start.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CardId {
+    pub of: Subject,
+    pub run: u64,
+    pub ticket: u64,
+}
+
 /// One conversation drawn natively.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chat {
@@ -138,6 +147,12 @@ impl Chat {
         depth
     }
 
+    /// The card shown.
+    pub fn card_shown(&self) -> Option<CardId> {
+        let ticket = self.transcript.cards.front()?.ticket;
+        Some(CardId { of: self.subject.clone(), run: self.run, ticket })
+    }
+
     /// True if `ticket` is the card shown: an answer or Show all is for what the user saw.
     pub fn front_is(&self, ticket: u64) -> bool {
         self.transcript.cards.front().is_some_and(|card| card.ticket == ticket)
@@ -165,9 +180,13 @@ impl Chat {
         if key == "escape" && (self.switcher || self.drilled().is_some()) {
             return Key::Act(Action::TalkEscape);
         }
-        let card = self.transcript.cards.front().map(|card| (&self.subject, card.ticket)).filter(|_| !self.deny);
-        match (card, self.form()) {
+        let card = self.card_shown().filter(|_| !self.deny);
+        match (card.as_ref(), self.form()) {
             (Some(card), Some(form)) => ask_key(key, mods, card, form.on_other()),
+            // ↵ with a Deny's words: the Deny of the card they are under (the Deny takes them).
+            (None, _) if let Some(card) = self.card_shown().filter(|_| self.deny && key == "enter" && bare(mods)) => {
+                Key::Act(Action::TalkAnswer { card, allow: false })
+            }
             (card, _) => self::key(key, mods, card),
         }
     }
@@ -241,13 +260,17 @@ pub enum Key {
     Pass,
 }
 
-/// The key `key` with `mods`, while a card waits (`card`: whose, its ticket; no Deny's message is
+fn bare(mods: crate::keys::Mods) -> bool {
+    mods == crate::keys::Mods::default()
+}
+
+/// The key `key` with `mods`, while a card waits (`card`; no Deny's message is
 /// written) or not.
 /// On a card ↵ does nothing, so an Allow is never a reflex: `a` allows, `d` denies, `s` shows
 /// all, `m` writes a message for the Deny. In the composer ↵ sends (or denies with the message),
 /// ⇧↵ or ⌥↵ starts a new line, Esc leaves, or stops a running turn. ⌃G, card or not: the
 /// draft in the user's editor, or back to the editor that has it.
-pub fn key(key: &str, mods: crate::keys::Mods, card: Option<(&Subject, u64)>) -> Key {
+pub fn key(key: &str, mods: crate::keys::Mods, card: Option<&CardId>) -> Key {
     if mods.cmd {
         return Key::Pass;
     }
@@ -255,11 +278,11 @@ pub fn key(key: &str, mods: crate::keys::Mods, card: Option<(&Subject, u64)>) ->
     match key {
         "escape" => Key::Act(Action::TalkEscape),
         "g" if mods.ctrl && !mods.alt && !mods.shift => Key::Act(Action::EditorOpen),
-        _ if let Some((of, ticket)) = card => match key {
-            "a" if bare => Key::Act(Action::TalkAnswer { of: of.clone(), allow: true, ticket }),
-            "d" if bare => Key::Act(Action::TalkAnswer { of: of.clone(), allow: false, ticket }),
-            "s" if bare => Key::Act(Action::TalkExpand { of: of.clone(), ticket }),
-            "m" if bare => Key::Act(Action::TalkDenyNote { of: of.clone(), ticket }),
+        _ if let Some(card) = card => match key {
+            "a" if bare => Key::Act(Action::TalkAnswer { card: card.clone(), allow: true }),
+            "d" if bare => Key::Act(Action::TalkAnswer { card: card.clone(), allow: false }),
+            "s" if bare => Key::Act(Action::TalkExpand { card: card.clone() }),
+            "m" if bare => Key::Act(Action::TalkDenyNote { card: card.clone() }),
             _ => Key::Swallow,
         },
         "enter" if mods.shift || (mods.alt && !mods.ctrl) => Key::Newline,
@@ -271,12 +294,12 @@ pub fn key(key: &str, mods: crate::keys::Mods, card: Option<(&Subject, u64)>) ->
 /// A key on a question card (`typing`: the cursor is on an "Other…" row, whose words take the
 /// letters, digits and space). ↑/↓ or j/k move, space picks, 1 to 9 pick that row, ⇥ / ⇧⇥ go
 /// between questions, ↵ answers (and goes on, or sends), Esc declines.
-pub fn ask_key(key: &str, mods: crate::keys::Mods, (of, ticket): (&Subject, u64), typing: bool) -> Key {
+pub fn ask_key(key: &str, mods: crate::keys::Mods, card: &CardId, typing: bool) -> Key {
     if mods.cmd {
         return Key::Pass;
     }
     let bare = !mods.ctrl && !mods.alt && !mods.shift;
-    let act = |act| Key::Act(Action::TalkAsk { of: of.clone(), ticket, act });
+    let act = |act| Key::Act(Action::TalkAsk { card: card.clone(), act });
     let digit = key.parse::<usize>().ok().filter(|n| key.len() == 1 && *n > 0);
     match key {
         "escape" => act(Act::Decline),
@@ -312,10 +335,16 @@ impl Model {
         self.chat_mut(&subject).filter(|chat| chat.transcript.live)
     }
 
-    /// The shown conversation while its card is `of`'s `ticket`: an answer is for the card the user
-    /// saw, never another agent's with the same number.
-    fn carded_mut(&mut self, of: &Subject, ticket: u64) -> Option<&mut Chat> {
-        self.shown_chat_mut().filter(|chat| chat.subject == *of && chat.front_is(ticket))
+    /// The shown conversation while `card` is its card: an answer is for the card the user saw,
+    /// never another agent's, or an earlier run's, with the same number.
+    fn carded_mut(&mut self, card: &CardId) -> Option<&mut Chat> {
+        self.shown_chat_mut().filter(|chat| chat.card_shown().as_ref() == Some(card))
+    }
+
+    /// `of`'s card `ticket`, in the run its agent is in.
+    #[cfg(test)]
+    pub(crate) fn card_id(&self, of: &Subject, ticket: u64) -> CardId {
+        CardId { of: of.clone(), run: self.chat(of).map_or(0, |chat| chat.run), ticket }
     }
 
     /// The conversation the open drawer shows: its picked tab's, whoever its card is of.
@@ -336,9 +365,9 @@ impl Model {
     pub fn draft_open(&self, subject: &Subject) -> bool {
         let Some(chat) = self.chat(subject) else { return false };
         let native = self.talk_view(subject) == View::Native;
-        // The members work: what is written goes to them (`call_say`).
-        let calls = subject.task().is_some_and(|id| self.call_waits(id));
-        chat.transcript.live || calls || (native && !chat.transcript.watched && self.resumes(subject).is_some())
+        chat.transcript.live
+            || self.call_takes_words(subject)
+            || (native && !chat.transcript.watched && self.resumes(subject).is_some())
     }
 
     pub(super) fn shown_draft_chat_mut(&mut self) -> Option<&mut Chat> {
@@ -1239,17 +1268,12 @@ impl Model {
             self.send_message(subject, text, effects);
             return;
         }
-        self.keep_chat(subject);
-        if self.enqueue(subject, text, Vec::new(), effects) {
-            // Asked to go on: the queue read back at a restart goes with it, as `TalkSend` lets it.
-            if let Some(chat) = self.chat_mut(subject) {
-                chat.held = false;
-            }
-        }
+        // Asked to go on: the queue read back at a restart goes with it, as `TalkSend` lets it.
+        self.call_send(subject, text, Vec::new(), effects);
     }
 
-    /// The user's message at a call's composer to its member `subject`: now if it is idle, else
-    /// queued, one whose agent is still coming up too. The caller saw it fits (`queue_room`).
+    /// A message to `subject`, its agent up or still coming: now if it is idle, else queued, and
+    /// the queue goes on. At a call's composer, to a member; the caller saw it fits (`queue_room`).
     pub(super) fn call_send(
         &mut self,
         subject: &Subject,
@@ -1318,6 +1342,11 @@ impl Model {
     /// ⌘↵ in the shown conversation sends (`TalkSendNow`), not Done: a queue Send now sends (with
     /// what is written, idle too), or a message written while its turn runs.
     pub fn talk_sends(&self) -> bool {
+        // At the mediator's tab, to its members (`call_say`): none of its own runs yet.
+        let told = self.shown_draft_chat().filter(|chat| self.call_takes_words(&chat.subject));
+        if told.is_some_and(|chat| !chat.draft.text().trim().is_empty()) {
+            return true;
+        }
         self.shown_chat().filter(|chat| !chat.deny).is_some_and(|chat| {
             let written = !chat.draft.text().trim().is_empty();
             let handing = chat.subject.task().is_some_and(|id| self.handing(id).is_some());
@@ -1494,6 +1523,15 @@ impl Model {
             return chat.transcript.turn.is_some().then_some(Primary::Stop);
         }
         self.talk_resumes().map(|resumes| if resumes { Primary::Resume } else { Primary::Start })
+    }
+
+    /// The header's Stop on `subject`'s conversation, the open drawer's tab: its turn runs.
+    pub fn turn_stops(&self, subject: &Subject) -> bool {
+        let runs = |chat: &Chat| chat.transcript.live && !chat.transcript.watched && chat.transcript.turn.is_some();
+        self.talk_lane().as_ref() == Some(subject)
+            && self.talk_view(subject) == View::Native
+            && !self.is_ending(subject)
+            && self.chat(subject).is_some_and(runs)
     }
 
     /// True if the conversation's agent was asked to stop and its process has not exited yet:
@@ -1679,7 +1717,7 @@ impl Model {
 
     /// The shown conversation's dial, the other way: the user's pick, kept for its task.
     pub(super) fn dial_toggle(&mut self) {
-        let Some(subject) = self.talk.as_ref().filter(|talk| talk.open).map(|talk| talk.task.clone()) else { return };
+        let Some(subject) = self.talk_lane() else { return };
         if self.chat(&subject).is_none() || self.talk_view(&subject) != View::Native {
             return;
         }
@@ -1859,7 +1897,9 @@ impl Model {
                 }
             }
             // A comment's picture still being kept: sent without it, it would join the next message.
-            Action::TalkSend | Action::TalkSendNow if self.shown_chat().is_some_and(|chat| chat.commenting > 0) => {
+            Action::TalkSend | Action::TalkSendNow
+                if self.shown_draft_chat().is_some_and(|chat| chat.commenting > 0) =>
+            {
                 effects.push(Effect::Notice { text: COMMENT_PENDING.into() })
             }
             // ↵ while the user's editor has the draft: nothing is sent.
@@ -1872,6 +1912,16 @@ impl Model {
                 let subject = Subject::Task(host);
                 let text = self.chat(&subject).map_or("", |chat| chat.draft.text()).trim().to_string();
                 if !text.is_empty() && self.call_say(host, &text, self.draft_images(&subject), effects) {
+                    self.clear_draft(&subject);
+                }
+            }
+            // ↵ to a member still getting its worktree: kept for its agent, which its call starts.
+            Action::TalkSend | Action::TalkSendNow
+                if let Some(subject) = shown.clone().filter(|subject| self.member_comes(subject)) =>
+            {
+                let text = self.chat(&subject).map_or("", |chat| chat.draft.text()).to_string();
+                if !text.trim().is_empty() && self.queue_room(&subject, &text) {
+                    self.call_send(&subject, text, self.draft_images(&subject), effects);
                     self.clear_draft(&subject);
                 }
             }
@@ -1897,11 +1947,8 @@ impl Model {
             }
             // ↵ while the user writes a Deny's message: the Deny, with it.
             Action::TalkSend if self.shown_chat().is_some_and(|chat| chat.deny) => {
-                let front = self
-                    .shown_chat()
-                    .and_then(|chat| Some((chat.subject.clone(), chat.transcript.cards.front()?.ticket)));
-                if let Some((of, ticket)) = front {
-                    self.chat_act(Action::TalkAnswer { of, allow: false, ticket }, effects)
+                if let Some(card) = self.shown_chat().and_then(Chat::card_shown) {
+                    self.chat_act(Action::TalkAnswer { card, allow: false }, effects)
                 }
             }
             // ↵ in an ended conversation: its agent goes on (or starts), then gets the message.
@@ -2070,42 +2117,44 @@ impl Model {
                     chat.images.extend(images);
                 }
             }
-            Action::TalkAnswer { of, allow, ticket } => {
+            Action::TalkAnswer { card, allow } => {
                 let now = self.now;
-                let Some(chat) = self.carded_mut(&of, ticket) else { return };
+                let Some(chat) = self.carded_mut(&card) else { return };
                 let words = chat.note.text().trim().to_string();
                 let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
                 let Some(answered) = chat.transcript.answer_saying(allow, message.clone(), now) else { return };
-                debug_assert_eq!(answered, ticket);
+                debug_assert_eq!(answered, card.ticket);
                 (chat.deny, chat.note) = (false, Field::lines(MAX_DRAFT));
                 let subject = chat.subject.clone();
-                effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
+                effects.push(Effect::AgentAnswer { task: subject.clone(), ticket: card.ticket, allow, message });
                 self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
-            Action::TalkExpand { of, ticket } => {
-                if let Some(chat) = self.carded_mut(&of, ticket) {
+            Action::TalkExpand { card } => {
+                if let Some(chat) = self.carded_mut(&card) {
                     chat.transcript.expand();
                 }
             }
-            Action::TalkAsk { of, ticket, act } => {
-                if self.carded_mut(&of, ticket).is_some() {
-                    self.ask_act(&of, ticket, act, effects);
+            Action::TalkAsk { card, act } => {
+                if self.carded_mut(&card).is_some() {
+                    self.ask_act(&card.of, card.ticket, act, effects);
                 }
             }
             // Not while the editor has the draft: the message would have nowhere to be typed.
             Action::TalkDenyNote { .. }
                 if shown.as_ref().is_some_and(|subject| self.edits(subject) || !self.can_deny_note(subject)) => {}
-            Action::TalkDenyNote { of, ticket } => {
-                if let Some(chat) = self.carded_mut(&of, ticket) {
+            Action::TalkDenyNote { card } => {
+                if let Some(chat) = self.carded_mut(&card) {
                     (chat.deny, chat.note) = (true, Field::lines(MAX_DRAFT));
                 }
             }
             Action::TalkEscape => {
-                let Some(chat) = self.shown_chat_mut() else { return self.talk_keys(false, effects) };
-                if std::mem::take(&mut chat.deny) {
+                if self.shown_chat_mut().is_some_and(|chat| std::mem::take(&mut chat.deny)) {
                     return;
                 }
+                // Another agent's card is docked: Esc stops neither turn (the header's Stop, the tab's).
+                let docked = shown != self.talk_lane();
+                let Some(chat) = self.lane_chat_mut() else { return self.talk_keys(false, effects) };
                 // The list first, then a sub-agent's view: Esc goes up a level.
                 if std::mem::take(&mut chat.switcher) {
                     return;
@@ -2113,7 +2162,7 @@ impl Model {
                 if chat.drilled().is_some() {
                     return chat.back();
                 }
-                if chat.transcript.turn.is_none() {
+                if docked || chat.transcript.turn.is_none() {
                     return self.talk_keys(false, effects);
                 }
                 // Esc stops the turn, as in the agent's own CLI; what is queued waits for the user.
@@ -2138,7 +2187,7 @@ impl Model {
                 }
             }
             Action::TalkInterrupt => {
-                if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
+                if let Some(chat) = self.lane_chat_mut().filter(|chat| chat.transcript.turn.is_some()) {
                     chat.held = true;
                     let subject = chat.subject.clone();
                     // A handover picked ends with it: the messages wait for the user's ↵.
@@ -3081,7 +3130,7 @@ pub(in crate::model) mod tests {
         // A card first: what is queued waits behind the question.
         assert_eq!(turn(&mut m, vec![card(4, false)]), []);
         assert_eq!(queue(&m).len(), 2);
-        m.update(Action::TalkAnswer { of: one.clone(), allow: false, ticket: 4 });
+        m.update(Action::TalkAnswer { card: m.card_id(&one, 4), allow: false });
         // The turn ends: the next goes, alone; then the next.
         assert_eq!(turn(&mut m, done()), [Effect::AgentSend { task: one.clone(), text: "second".into() }]);
         assert_eq!(turn(&mut m, done()), [Effect::AgentSend { task: one.clone(), text: "third".into() }]);
@@ -3164,7 +3213,7 @@ pub(in crate::model) mod tests {
         events(&mut m, &one, vec![card(4, false)]);
         assert_eq!(m.update(Action::TalkSendNow), [], "no stop while a question waits");
         assert_eq!(texts(&m, &one), ["now"]);
-        m.update(Action::TalkAnswer { of: one.clone(), allow: false, ticket: 4 });
+        m.update(Action::TalkAnswer { card: m.card_id(&one, 4), allow: false });
         typed(&mut m, &"x".repeat(super::MAX_QUEUE));
         let full = m.update(Action::TalkSend);
         assert_eq!(full, [Effect::Notice { text: super::QUEUE_FULL.into() }]);
@@ -3615,13 +3664,14 @@ pub(in crate::model) mod tests {
         let (none, shift) = (Mods::default(), Mods { shift: true, ..Mods::default() });
         let cmd = Mods { cmd: true, ..Mods::default() };
         let of = Subject::Task(1);
-        let card = Some((&of, 4));
+        let on = CardId { of, run: 1, ticket: 4 };
+        let card = Some(&on);
         assert_eq!(key("enter", none, card), Key::Swallow, "no reflex Allow");
-        assert_eq!(key("a", none, card), Key::Act(Action::TalkAnswer { of: of.clone(), allow: true, ticket: 4 }));
+        assert_eq!(key("a", none, card), Key::Act(Action::TalkAnswer { card: on.clone(), allow: true }));
         assert_eq!(key("A", shift, card), Key::Swallow);
-        assert_eq!(key("d", none, card), Key::Act(Action::TalkAnswer { of: of.clone(), allow: false, ticket: 4 }));
-        assert_eq!(key("s", none, card), Key::Act(Action::TalkExpand { of: of.clone(), ticket: 4 }));
-        assert_eq!(key("m", none, card), Key::Act(Action::TalkDenyNote { of: of.clone(), ticket: 4 }));
+        assert_eq!(key("d", none, card), Key::Act(Action::TalkAnswer { card: on.clone(), allow: false }));
+        assert_eq!(key("s", none, card), Key::Act(Action::TalkExpand { card: on.clone() }));
+        assert_eq!(key("m", none, card), Key::Act(Action::TalkDenyNote { card: on.clone() }));
         assert_eq!(key("x", none, card), Key::Swallow);
         assert_eq!(key("escape", none, card), Key::Act(Action::TalkEscape));
         assert_eq!(key("enter", none, None), Key::Act(Action::TalkSend));
@@ -3639,11 +3689,10 @@ pub(in crate::model) mod tests {
         use crate::ask::Act;
         use crate::keys::Mods;
         let (none, shift) = (Mods::default(), Mods { shift: true, ..Mods::default() });
-        let of = Subject::Task(1);
-        let act = |act| Key::Act(Action::TalkAsk { of: of.clone(), ticket: 4, act });
+        let on = CardId { of: Subject::Task(1), run: 1, ticket: 4 };
+        let act = |act| Key::Act(Action::TalkAsk { card: on.clone(), act });
         let keys = |typing| {
-            ["up", "k", "down", "j", "space", "3", "0", "enter", "escape", "a"]
-                .map(|k| ask_key(k, none, (&of, 4), typing))
+            ["up", "k", "down", "j", "space", "3", "0", "enter", "escape", "a"].map(|k| ask_key(k, none, &on, typing))
         };
         let (down, up) = (act(Act::Move { down: true }), act(Act::Move { down: false }));
         let (submit, decline) = (act(Act::Submit), act(Act::Decline));
@@ -3679,10 +3728,10 @@ pub(in crate::model) mod tests {
                 field
             ]
         );
-        assert_eq!(ask_key("enter", shift, (&of, 4), false), Key::Swallow);
-        assert_eq!(ask_key("tab", none, (&of, 4), true), act(Act::Tab { forward: true }));
-        assert_eq!(ask_key("tab", shift, (&of, 4), false), act(Act::Tab { forward: false }));
-        assert_eq!(ask_key("q", Mods { cmd: true, ..none }, (&of, 4), false), Key::Pass);
+        assert_eq!(ask_key("enter", shift, &on, false), Key::Swallow);
+        assert_eq!(ask_key("tab", none, &on, true), act(Act::Tab { forward: true }));
+        assert_eq!(ask_key("tab", shift, &on, false), act(Act::Tab { forward: false }));
+        assert_eq!(ask_key("q", Mods { cmd: true, ..none }, &on, false), Key::Pass);
     }
 
     #[test]
@@ -3711,7 +3760,7 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskDecision { id, ticket: 3, question: Box::new(question) }.sent_by(Origin::Socket));
         assert_eq!(m.focused, Some(panes[1]));
         m.update(Action::TaskTalk { id });
-        let pick = Action::TalkAsk { of: one.clone(), ticket: 3, act: Act::Submit };
+        let pick = Action::TalkAsk { card: m.card_id(&one, 3), act: Act::Submit };
         m.update(pick.clone().sent_by(Origin::Socket));
         assert_eq!(m.chat(&one).unwrap().transcript.cards.front().map(|card| card.ticket), Some(3));
         assert!(m.remote_cards().is_empty());
@@ -3725,7 +3774,7 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskTalk { id });
         m.agent.panes.get_mut(&panes[1]).unwrap().level = crate::agent_mode::Level::Off;
         let before = m.focused;
-        let effects = m.update(Action::TalkAsk { of: one.clone(), ticket: 4, act: Act::Submit });
+        let effects = m.update(Action::TalkAsk { card: m.card_id(&one, 4), act: Act::Submit });
         assert!(effects.iter().any(|e| matches!(e, Effect::AgentAnswer { allow: false, .. })));
         assert_eq!(m.focused, before);
     }
@@ -4159,7 +4208,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.talk.as_ref().unwrap().task, one);
         m.update(m.next_needs_you());
         assert_eq!(m.talk.as_ref().unwrap().task, two, "⌘J: its conversation");
-        let send = Action::TalkAsk { of: two.clone(), ticket: 2, act: Act::Submit };
+        let send = Action::TalkAsk { card: m.card_id(&two, 2), act: Act::Submit };
         assert!(m.update(send.clone().sent_by(Origin::Socket)).is_empty());
         assert!(matches!(&m.update(send)[..], [Effect::AgentAnswers { ticket: 2, .. }]));
         assert_eq!(m.tasks.get(id).unwrap().state, State::Running);
@@ -4202,13 +4251,14 @@ pub(in crate::model) mod tests {
             Some(serde_json::json!({"questions": [{"options": 2, "multi": false, "picked": [], "answered": false},
                 {"options": 2, "multi": true, "picked": [], "answered": false}], "cursor": [0, 0], "tabs": 3}))
         );
-        let act = |act| Action::TalkAsk { of: one.clone(), ticket: 1, act };
+        let on = m.card_id(&one, 1);
+        let act = |act| Action::TalkAsk { card: on.clone(), act };
         assert_eq!(m.refusal(&act(Act::Submit), Origin::Socket), Some(super::USERS_ALONE));
         for act in [act(Act::Number { n: 2 }), act(Act::Submit), act(Act::Decline)] {
             assert_eq!(m.update(act.sent_by(Origin::Socket)), []);
         }
         assert_eq!(
-            m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }),
+            m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }),
             [],
             "never allowed as it came"
         );
@@ -4262,11 +4312,11 @@ pub(in crate::model) mod tests {
         };
         let question = |shown| Pending::Question { shown, of: 2 };
         assert_eq!(row(&m), Some((vec![question(1), Pending::Permission], 2)));
-        m.update(Action::TalkAsk { of: one.clone(), ticket: 1, act: Act::Tab { forward: true } });
+        m.update(Action::TalkAsk { card: m.card_id(&one, 1), act: Act::Tab { forward: true } });
         assert_eq!(row(&m), Some((vec![question(2), Pending::Permission], 2)));
-        m.update(Action::TalkAsk { of: one.clone(), ticket: 1, act: Act::Tab { forward: true } });
+        m.update(Action::TalkAsk { card: m.card_id(&one, 1), act: Act::Tab { forward: true } });
         assert_eq!(row(&m).map(|(p, _)| p[0]), Some(question(2)), "on Review, the last");
-        m.update(Action::TalkAsk { of: one.clone(), ticket: 1, act: Act::Decline });
+        m.update(Action::TalkAsk { card: m.card_id(&one, 1), act: Act::Decline });
         assert_eq!(row(&m), Some((vec![Pending::Permission, Pending::Permission], 1)));
         // A line's click: that card first, nothing answered; a client's moves nothing.
         assert_eq!(m.update(Action::TaskCard { id: 1, ticket: Some(3) }.sent_by(Origin::Socket)), []);
@@ -4299,7 +4349,7 @@ pub(in crate::model) mod tests {
         assert_eq!(last, Some(crate::transcript::Shape::Notice(crate::transcript::Notice::Declined)));
         // A permission card is not declined by it.
         events(&mut m, &one, vec![card(3, false)]);
-        assert_eq!(m.update(Action::TalkAsk { of: one.clone(), ticket: 3, act: Act::Decline }), []);
+        assert_eq!(m.update(Action::TalkAsk { card: m.card_id(&one, 3), act: Act::Decline }), []);
     }
 
     /// The owner: "learn which models are available at startup, and a command to recheck". The
@@ -4612,34 +4662,31 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskTalk { id: m.tasks.list[1].id });
         m.update(Action::TalkKeys { on: true });
         assert!(m.talk_typing());
-        assert_eq!(m.update(Action::TalkAnswer { of: two.clone(), allow: false, ticket: 1 }), [], "no card here");
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&two, 1), allow: false }), [], "no card here");
         typed(&mut m, "draft two");
         events(&mut m, &one, vec![Event::TextDelta { text: Text::new("more") }]);
         m.update(Action::TaskTalk { id: m.tasks.list[0].id });
         m.update(Action::TalkKeys { on: true });
         assert_eq!(m.chat(&two).map(|chat| chat.draft.text()), Some("draft two"), "its draft is kept");
-        assert_eq!(m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }), [], "cut: Show all first");
-        assert_eq!(m.update(Action::TalkExpand { of: one.clone(), ticket: 1 }.sent_by(Origin::Socket)), []);
-        assert_eq!(
-            m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }.sent_by(Origin::Socket)),
-            []
-        );
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [], "cut: Show all first");
+        assert_eq!(m.update(Action::TalkExpand { card: m.card_id(&one, 1) }.sent_by(Origin::Socket)), []);
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }.sent_by(Origin::Socket)), []);
         // Show all and Allow for another card than the one shown do nothing.
-        assert_eq!(m.update(Action::TalkExpand { of: one.clone(), ticket: 2 }), []);
+        assert_eq!(m.update(Action::TalkExpand { card: m.card_id(&one, 2) }), []);
         assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.cards[0].expanded));
-        m.update(Action::TalkExpand { of: one.clone(), ticket: 1 });
+        m.update(Action::TalkExpand { card: m.card_id(&one, 1) });
         let allowed = Effect::AgentAnswer { task: one.clone(), ticket: 1, allow: true, message: None };
-        assert_eq!(m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }), [allowed]);
-        assert_eq!(m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }), [], "answered once");
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [allowed]);
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [], "answered once");
         typed(&mut m, "half a thought");
         events(&mut m, &one, vec![card(2, false)]);
-        m.update(Action::TalkDenyNote { of: one.clone(), ticket: 2 });
+        m.update(Action::TalkDenyNote { card: m.card_id(&one, 2) });
         assert!(m.talk_typing());
         typed(&mut m, "use git diff");
         assert!(m.field_hidden(), "the Deny's words are never in the state");
         let denied =
             Effect::AgentAnswer { task: one.clone(), ticket: 2, allow: false, message: Some("use git diff".into()) };
-        assert_eq!(m.update(Action::TalkAnswer { of: one.clone(), allow: false, ticket: 2 }), [denied]);
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 2), allow: false }), [denied]);
         // The Deny's words were the card's: the composer's draft is as it was.
         assert_eq!(m.chat(&one).map(|chat| (chat.draft.text(), chat.deny)), Some(("half a thought", false)));
     }
@@ -4652,11 +4699,11 @@ pub(in crate::model) mod tests {
         typed(&mut m, "go");
         m.update(Action::TalkSend);
         events(&mut m, &one, vec![card(1, false), card(2, false)]);
-        m.update(Action::TalkDenyNote { of: one.clone(), ticket: 1 });
+        m.update(Action::TalkDenyNote { card: m.card_id(&one, 1) });
         typed(&mut m, "not that");
         events(&mut m, &one, vec![Event::PermissionClosed { ticket: 1 }]);
         assert!(m.chat(&one).is_some_and(|chat| !chat.deny), "the message was for the withdrawn card");
-        assert_eq!(m.update(Action::TalkAnswer { of: one.clone(), allow: true, ticket: 1 }), []);
+        assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), []);
         assert_eq!(m.chat(&one).map(|chat| chat.transcript.cards.len()), Some(1));
     }
 

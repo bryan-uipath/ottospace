@@ -12,6 +12,7 @@ use gpui::{
     Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
+use ottospace_core::model::chat::CardId;
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::row_menu::MenuOf;
@@ -50,7 +51,9 @@ pub struct Drawer {
     /// Where the conversation's terminal was last drawn.
     pub body: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The card the native drawer drew in its last frame; none while the page draws it (`card_drawn`).
-    pub carded: std::cell::RefCell<Option<crate::conversation::Seen>>,
+    pub carded: std::cell::RefCell<Option<CardId>>,
+    /// The card on show as sneak mode's labels were put on: a label answers it alone.
+    pub labelled: Option<CardId>,
     /// Its width at the last render: the draft's collecting state takes the same.
     pub width: f32,
     /// A read of new sessions under way, for agents whose runner names its own (Codex).
@@ -433,6 +436,11 @@ impl Workspace {
         terminal::send_key(&agent.terminal, event, cx);
     }
 
+    /// The card on show, if it is the one the labels were put on.
+    fn labelled_card(&self) -> Option<CardId> {
+        self.drawn_card().filter(|card| self.drawer.labelled.as_ref() == Some(card))
+    }
+
     /// A label typed in sneak mode on one of the drawer's or the empty
     /// workspace's controls: what a click on it does. False: not one of theirs.
     pub(crate) fn activate_drawer(&mut self, kind: &str, name: &str, window: &Window, cx: &mut Context<Self>) -> bool {
@@ -567,22 +575,22 @@ impl Workspace {
             }
             // The native conversation's buttons: the core says who may.
             ("talk", "chat-allow" | "chat-deny" | "chat-show-all", _) => {
-                let Some((of, ticket)) = self.drawn_card() else { return true };
+                let Some(card) = self.labelled_card() else { return true };
                 match name {
-                    "chat-allow" => Action::TalkAnswer { of, allow: true, ticket },
-                    "chat-deny" => Action::TalkAnswer { of, allow: false, ticket },
-                    _ => Action::TalkExpand { of, ticket },
+                    "chat-allow" => Action::TalkAnswer { card, allow: true },
+                    "chat-deny" => Action::TalkAnswer { card, allow: false },
+                    _ => Action::TalkExpand { card },
                 }
             }
-            ("talk", "chat-deny-note", _) => match self.drawn_card() {
-                Some((of, ticket)) => Action::TalkDenyNote { of, ticket },
+            ("talk", "chat-deny-note", _) => match self.labelled_card() {
+                Some(card) => Action::TalkDenyNote { card },
                 None => return true,
             },
             // The page's ↵ in a Deny's words: the Deny, with them; never a send of the composer.
             ("talk", "chat-deny-send", _) => {
                 let denying = self.model.shown_chat().is_some_and(|chat| chat.deny);
-                let Some((of, ticket)) = self.drawn_card().filter(|_| denying) else { return true };
-                Action::TalkAnswer { of, allow: false, ticket }
+                let Some(card) = self.labelled_card().filter(|_| denying) else { return true };
+                Action::TalkAnswer { card, allow: false }
             }
             // A task decision's proof tile: its piece, beside.
             ("talk", _, _) if let Some(n) = name.strip_prefix("card-proof:").and_then(|n| n.parse().ok()) => {
@@ -591,8 +599,7 @@ impl Workspace {
             }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`.
             ("talk", _, _) if name.starts_with("chat-ask") => {
-                let card = self.model.shown_chat().and_then(|chat| chat.transcript.cards.front());
-                let Some((of, ticket)) = self.drawn_card() else { return true };
+                let Some(card) = self.labelled_card() else { return true };
                 let row = name.strip_prefix("chat-ask:").and_then(|at| at.split_once(':'));
                 let row = row.and_then(|(q, r)| {
                     Some(ottospace_core::ask::Act::Row { question: q.parse().ok()?, row: r.parse().ok()? })
@@ -602,9 +609,9 @@ impl Workspace {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
                     "chat-ask-show-all" => {
-                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let Some(q) = tab {
-                            self.toggle_ask_context(&of, ticket, q, cx);
+                        let form = self.model.shown_chat().and_then(|chat| chat.form());
+                        if let Some(q) = form.map(|form| form.cursor.0) {
+                            self.toggle_ask_context(&card.of, card.ticket, q, cx);
                         }
                         return true;
                     }
@@ -614,7 +621,7 @@ impl Workspace {
                         None => return true,
                     },
                 };
-                Action::TalkAsk { of, ticket, act }
+                Action::TalkAsk { card, act }
             }
             // The editor and the card under it: the keyboard goes there.
             ("talk", "editor-terminal" | "editor-card", _) => {
@@ -1169,8 +1176,7 @@ impl Workspace {
         };
         // Stop beside Done while a native turn runs: the turn alone (esc).
         // The open conversation's turn: not another's under a fading seal (`render_seal`).
-        let open = self.model.talk_addressed().as_ref() == Some(subject);
-        let turn = open && self.model.composer_button() == Some(ottospace_core::model::chat::Primary::Stop);
+        let turn = self.model.turn_stops(subject);
         let stop = match () {
             _ if turn => {
                 Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on (esc)").on_click(
@@ -1265,11 +1271,11 @@ impl Workspace {
 
     /// A call's tabs under the native header, as the page's (`drawHead`): each agent, what it does.
     fn lane_tabs(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        use ottospace_core::board::LaneState;
+        use ottospace_core::chat_page::HeadState;
         let lanes = self.model.lanes(&self.model.hosted(subject));
         let tab = |lane: ottospace_core::board::Lane| {
             let who = rgb(crate::conversation::hex(&lane.colour));
-            let need = lane.state == LaneState::Need;
+            let need = lane.state == HeadState::Need;
             let line = div().text_xs().truncate().child(lane.line);
             let task = lane.task;
             div()

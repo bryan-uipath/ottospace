@@ -16,6 +16,7 @@ use gpui::{
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
+use ottospace_core::model::chat::CardId;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
@@ -110,7 +111,7 @@ pub(crate) struct Sent {
     /// The permission card's JSON as sent (`CardView`).
     card: String,
     /// The first push of the card on show, and the card: drawn once that push is.
-    carded: (u64, Option<crate::conversation::Seen>),
+    carded: (u64, Option<CardId>),
     /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
     pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
@@ -214,9 +215,9 @@ impl Sent {
         self.ready && self.painted >= self.began && self.painted > 0
     }
 
-    /// The card on show, once the page said it drew it: a key answers only a card the user can see.
-    pub(crate) fn drawn_card(&self) -> Option<&crate::conversation::Seen> {
-        self.carded.1.as_ref().filter(|_| self.drawn >= self.carded.0)
+    /// The card on show, once a paint showed it: a key answers only a card the user can see.
+    pub(crate) fn drawn_card(&self) -> Option<&CardId> {
+        self.carded.1.as_ref().filter(|_| self.painted >= self.carded.0)
     }
 
     /// A key came: its echo is timed from now, unless one is on its way. One a second old is lost.
@@ -851,8 +852,7 @@ impl Workspace {
             let tip = "Stop every agent in the call".into();
             controls.push(control("call-stop", "Stop", None, tip, ControlLook::Stop));
         }
-        let open = self.model.talk_addressed().as_ref() == Some(subject);
-        if open && self.model.composer_button() == Some(chat::Primary::Stop) {
+        if self.model.turn_stops(subject) {
             let tip = "Stop this turn; the session goes on (esc)".into();
             controls.push(control("chat-stop", "Stop", Some("esc"), tip, ControlLook::Stop));
         }
@@ -1318,8 +1318,7 @@ impl Workspace {
             patch["asks"] = asks_json;
             sent.asks = asks_text;
         }
-        let card = view.card.as_ref().map(|c| (c.by.clone(), c.run, c.ticket));
-        let card = card.or_else(|| view.ask.as_ref().map(|a| (a.by.clone(), a.run, a.ticket)));
+        let card = view.card.as_ref().map(|card| card.id()).or_else(|| view.ask.as_ref().map(|ask| ask.id()));
         if sent.carded.1 != card {
             sent.carded = (sent.serial, card);
         }
@@ -1880,7 +1879,9 @@ impl Workspace {
         }
         // Under the native drawer still: its paint may have come before this, and an idle
         // page paints no other. One more, so it shows.
-        let covered = serial >= sent.began && sent.painted < sent.began;
+        // So with a card: its keys wait for the paint that shows it.
+        let waits = |from: u64| serial >= from && sent.painted < from;
+        let covered = waits(sent.began) || (sent.carded.1.is_some() && waits(sent.carded.0));
         drop(sent);
         if covered {
             self.web.chat_repaint(host);
@@ -2093,26 +2094,24 @@ impl Workspace {
             Ask::Moving(on) => self.web.chat_moving(host, on),
             Ask::Frame => {}
             // A card's button as its key: the core refuses it if another card is first by then.
-            // Of an earlier run of its agent: that card is gone, this ticket another's.
-            Ask::Card { of, run, .. } | Ask::Question { of, run, .. } if !self.model.runs_as(&of, run) => {}
-            Ask::Card { of, ticket, act, .. } => {
+            Ask::Card { card, act } => {
                 let action = match act {
-                    CardAct::Allow => Action::TalkAnswer { of, allow: true, ticket },
-                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { of, allow: false, ticket },
-                    CardAct::All => Action::TalkExpand { of, ticket },
+                    CardAct::Allow => Action::TalkAnswer { card, allow: true },
+                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { card, allow: false },
+                    CardAct::All => Action::TalkExpand { card },
                     CardAct::Note => {
                         // Its words are typed: the keyboard to the drawer first.
                         self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                        Action::TalkDenyNote { of, ticket }
+                        Action::TalkDenyNote { card }
                     }
                 };
                 drop(self.dispatch(action, Origin::User, window, cx));
             }
             // A question card's control as its key: the core refuses it if another card is first.
-            Ask::Question { of, ticket, act, .. } => {
+            Ask::Question { card, act } => {
                 // Its "Other…" words are typed: the keyboard to the drawer first.
                 self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                drop(self.dispatch(Action::TalkAsk { of, ticket, act }, Origin::User, window, cx));
+                drop(self.dispatch(Action::TalkAsk { card, act }, Origin::User, window, cx));
             }
             // The model menu's row, as the native menu's click.
             Ask::Menu(n) => self.row_menu_choose(Some(n), window, cx),
@@ -2184,8 +2183,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             // A call's board: open, its posts numbered and not; never a word.
             "board": view.rows.iter().find_map(|row| match row {
                 Row::Board { open, board, .. } => {
-                    let said = board.posts.iter().filter(|post| post.n.is_some()).count();
-                    Some(json!({ "open": open, "posts": said, "others": board.posts.len() - said }))
+                    Some(json!({ "open": open, "posts": board.posts.iter().filter(|post| post.n.is_some()).count() }))
                 }
                 _ => None,
             }),
@@ -2219,8 +2217,6 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "unread": foot.unread.as_ref().map(|(n, _)| *n),
             "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
-            // Whom a call's composer writes to: said, by its member's name.
-            "to": foot.to.is_some(),
             "mic": foot.mic,
             "comment": foot.comment,
             "comments": foot.comments.len(),
@@ -2261,8 +2257,6 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "context": head.readout.context.as_ref().map(|c| c.used),
             "controls": head.controls.iter().map(|c| c.id).collect::<Vec<_>>(),
             "drawer": head.drawer,
-            // A call's tabs: whose, how each stands, the one shown.
-            "lanes": head.lanes.iter().map(|l| json!({ "task": l.task, "state": l.state, "on": l.on })).collect::<Vec<_>>(),
             // The faces drawn, how many more, the list open; never their words.
             "faces": head.faces.as_ref().map_or(0, |f| f.shown.len()),
             "faces_more": head.faces.as_ref().map_or(0, |f| f.more),
@@ -2294,9 +2288,6 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let ask = sent.view.as_ref().and_then(|view| view.ask.as_ref()).map(|ask| {
         let other = ask.rows.last().and_then(|row| row.other.as_ref());
         json!({
-            // Whose it is, and that the page said it drew it.
-            "task": ask.by.task(),
-            "drawn": sent.drawn_card().is_some(),
             "ticket": ask.ticket,
             "tabs": ask.tabs.len(),
             "answered": ask.answers,

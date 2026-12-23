@@ -6,9 +6,10 @@ use super::chat::{Chat, Handover};
 use super::mention::tagged;
 use super::{Action, Effect, Model};
 use crate::activity::clock;
-use crate::board::{Board, Lane, LaneState, Post, Step, StepState};
+use crate::board::{Board, Lane, Post, Step, StepState};
 use crate::call::{Call, Member, Phase, Seat};
-use crate::chat_page::Row;
+use crate::chat_page::{HeadState, Row};
+use crate::dictation::Target;
 use crate::talk::Subject;
 use crate::tasks::{Pasted, TaskId};
 use crate::transcript::Notice;
@@ -54,7 +55,7 @@ impl Model {
         let lane = self.lane(subject);
         let agents = self.call_agents(subject);
         let held = self.carded.filter(|(host, _)| subject.task() == Some(*host)).map(|(_, id)| Subject::Task(id));
-        if let Some(held) = held.filter(|of| agents.contains(of) && (self.cards_wait(of) || self.written_to(of))) {
+        if let Some(held) = held.filter(|of| agents.contains(of) && (self.cards_wait(of) || self.typing_to(of))) {
             return held;
         }
         if self.written_to(&lane) || self.cards_wait(&lane) {
@@ -63,21 +64,35 @@ impl Model {
         agents.into_iter().find(|of| self.cards_wait(of)).unwrap_or(lane)
     }
 
-    /// `of`'s agent is still its `run`th start: a card drawn in an earlier one is gone.
-    pub fn runs_as(&self, of: &Subject, run: u64) -> bool {
-        self.chat(of).is_some_and(|chat| chat.run == run)
-    }
-
     fn cards_wait(&self, of: &Subject) -> bool {
         self.chat(of).is_some_and(|chat| chat.transcript.live && !chat.transcript.cards.is_empty())
     }
 
-    /// The user is writing to `of`: a draft, images, a side question.
+    /// The user's words go to `of` this moment: the editor's, dictated, a side question's.
+    fn typing_to(&self, of: &Subject) -> bool {
+        let heard = self.dictation.as_ref().is_some_and(|on| on.target == Target::Reply(of.clone()));
+        let asks = self.chat(of).and_then(|chat| chat.btw.as_ref()).is_some_and(|btw| btw.keys);
+        heard || asks || self.edits(of)
+    }
+
+    /// The user is writing to `of`: also a draft, images, a side question left there.
     fn written_to(&self, of: &Subject) -> bool {
         let words = |chat: &Chat| {
             !chat.draft.text().is_empty() || !chat.images.is_empty() || chat.commenting > 0 || chat.btw.is_some()
         };
-        self.edits(of) || self.chat(of).is_some_and(words)
+        self.typing_to(of) || self.chat(of).is_some_and(words)
+    }
+
+    /// The composer at `subject` writes to its call's agents before its own is up: the mediator's to
+    /// the members at work, a member's while it gets its worktree.
+    pub(super) fn call_takes_words(&self, subject: &Subject) -> bool {
+        subject.task().is_some_and(|id| self.call_waits(id)) || self.member_comes(subject)
+    }
+
+    /// `subject` is a member still getting its worktree, or its agent: the call starts it.
+    pub(super) fn member_comes(&self, subject: &Subject) -> bool {
+        let member = self.call_of(subject).zip(subject.task()).and_then(|((_, call), id)| call.member(id));
+        member.is_some_and(|member| member.seat == Seat::Making) && !self.agent_runs(subject)
     }
 
     /// Keeps whose card is on show, once every step: `addressed` stays on it.
@@ -85,7 +100,7 @@ impl Model {
         let Some(host) = self.talk.as_ref().filter(|talk| talk.open).and_then(|talk| talk.task.task()) else { return };
         let to = self.addressed(&Subject::Task(host));
         let held = self.carded.is_some_and(|(_, id)| to == Subject::Task(id));
-        self.carded = to.task().filter(|_| self.cards_wait(&to) || (held && self.written_to(&to))).map(|id| (host, id));
+        self.carded = to.task().filter(|_| self.cards_wait(&to) || (held && self.typing_to(&to))).map(|id| (host, id));
     }
 
     /// The open drawer's conversation: its picked tab's.
@@ -108,6 +123,10 @@ impl Model {
 
     pub(super) fn lane_pick(&mut self, task: TaskId) {
         let host = self.tasks.host(task);
+        // The tab picked already: the card on show, and words under way in it, stay.
+        if self.lane(&Subject::Task(host)) == Subject::Task(task) {
+            return;
+        }
         let there = &self.tasks;
         self.carded = None;
         self.lanes.retain(|(of, _)| *of != host && there.get(*of).is_some());
@@ -116,13 +135,18 @@ impl Model {
         }
     }
 
-    /// The agent `name`'s colour, as its persona's; one with none, muted.
-    fn agent_hex(&self, name: &str) -> String {
+    /// The agent `name`'s colour: its persona's, a saved agent's own or the worker's.
+    fn agent_colour(&self, name: &str) -> Option<u8> {
         let personas = self.personas();
         let own = personas.iter().find(|p| self.is_saved(name) && p.name.eq_ignore_ascii_case(name));
         let worker = || personas.iter().find(|p| p.kind == super::personas::Kind::Worker);
         let colour = own.or_else(|| worker().filter(|_| name.eq_ignore_ascii_case(self.default_agent())));
-        format!("#{:06x}", crate::theme::identity(colour.map(|p| p.colour)))
+        colour.map(|p| p.colour)
+    }
+
+    /// As drawn; one with none, muted.
+    fn agent_hex(&self, name: &str) -> String {
+        format!("#{:06x}", crate::theme::identity(self.agent_colour(name)))
     }
 
     fn mediator(&self, host: TaskId) -> String {
@@ -133,21 +157,21 @@ impl Model {
     pub fn lanes(&self, subject: &Subject) -> Vec<Lane> {
         let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
         let shown = self.lane(subject);
-        let lane = |task: TaskId, name: String, (state, line, tip): (LaneState, String, String)| {
+        let lane = |task: TaskId, name: String, (state, line, tip): (HeadState, String, String)| {
             let on = shown == Subject::Task(task);
             Lane { task, colour: self.agent_hex(&name), name, line, state, on, tip }
         };
         let own = self.host_line(host, call);
         let mediator = lane(host, self.mediator(host), own);
-        let members =
-            call.members.iter().filter_map(|m| Some(lane(m.task?, m.name.clone(), self.member_line(call, m))));
+        let members = call.members.iter().filter_map(|m| {
+            let id = m.task?;
+            Some(lane(id, m.name.clone(), self.member_line(call, m, id)))
+        });
         std::iter::once(mediator).chain(members).collect()
     }
 
     fn asks_now(&self, id: TaskId) -> bool {
-        let chat = self.chat(&Subject::Task(id));
-        self.tasks.get(id).is_some_and(|task| task.asks)
-            || chat.is_some_and(|c| c.transcript.live && !c.transcript.cards.is_empty())
+        self.tasks.get(id).is_some_and(|task| task.asks || self.agent_asks(task))
     }
 
     fn turn_time(&self, id: TaskId) -> Option<u64> {
@@ -155,35 +179,34 @@ impl Model {
         Some(self.now.saturating_sub(turn.since))
     }
 
-    fn host_line(&self, host: TaskId, call: &Call) -> (LaneState, String, String) {
+    fn host_line(&self, host: TaskId, call: &Call) -> (HeadState, String, String) {
         let tip = "The task: the call's posts, then the answer".to_string();
         let (state, line) = match call.phase {
-            _ if self.asks_now(host) => (LaneState::Need, "needs you".to_string()),
-            _ if let Some(ms) = self.turn_time(host) => (LaneState::Run, format!("working {}", clock(ms))),
-            Phase::Paused => (LaneState::Idle, "paused".into()),
+            _ if self.asks_now(host) => (HeadState::Need, "needs you".to_string()),
+            _ if let Some(ms) = self.turn_time(host) => (HeadState::Run, format!("working {}", clock(ms))),
+            Phase::Paused => (HeadState::Idle, "paused".into()),
             Phase::Over if self.tasks.get(host).is_some_and(|task| task.session.is_some()) => {
-                (LaneState::Done, "answered".into())
+                (HeadState::Done, "answered".into())
             }
-            Phase::Over => (LaneState::Idle, "not started".into()),
-            Phase::Answer => (LaneState::Run, "starting".into()),
-            _ => (LaneState::Idle, "waiting".into()),
+            Phase::Over => (HeadState::Idle, "not started".into()),
+            Phase::Answer => (HeadState::Run, "starting".into()),
+            _ => (HeadState::Idle, "waiting".into()),
         };
         (state, line, tip)
     }
 
-    fn member_line(&self, call: &Call, member: &Member) -> (LaneState, String, String) {
+    fn member_line(&self, call: &Call, member: &Member, id: TaskId) -> (HeadState, String, String) {
         let name = &member.name;
         let tip = format!("{name}'s own conversation");
-        let Some(id) = member.task else { return (LaneState::Idle, String::new(), tip) };
         let spent = clock(member.spent);
         let (state, line) = match &member.seat {
-            _ if self.asks_now(id) => (LaneState::Need, "needs you".to_string()),
-            Seat::Working if call.phase == Phase::Apart => (LaneState::Run, format!("working {spent}")),
-            _ if let Some(ms) = self.turn_time(id) => (LaneState::Run, format!("working {}", clock(ms))),
-            Seat::Out(why) => return (LaneState::Fail, "out".into(), format!("{tip}\nOut: {why}")),
-            Seat::Through => (LaneState::Done, format!("answered {spent}")),
-            _ if call.phase == Phase::Paused => (LaneState::Idle, "paused".into()),
-            _ => (LaneState::Run, "getting its worktree".into()),
+            _ if self.asks_now(id) => (HeadState::Need, "needs you".to_string()),
+            Seat::Working if call.phase == Phase::Apart => (HeadState::Run, format!("working {spent}")),
+            _ if let Some(ms) = self.turn_time(id) => (HeadState::Run, format!("working {}", clock(ms))),
+            Seat::Out(why) => return (HeadState::Fail, "out".into(), format!("{tip}\nOut: {why}")),
+            Seat::Through => (HeadState::Done, format!("answered {spent}")),
+            _ if call.phase == Phase::Paused => (HeadState::Idle, "paused".into()),
+            _ => (HeadState::Run, "getting its worktree".into()),
         };
         (state, line, tip)
     }
@@ -251,7 +274,10 @@ impl Model {
                 Post {
                     n: post.by.map(|_| post.n),
                     who: post.by.map_or("you", member).to_string(),
-                    to: post.by.is_none().then(|| post.to.map_or("everyone", member).to_string()),
+                    to: post.by.is_none().then(|| match &post.to[..] {
+                        [] => "everyone".to_string(),
+                        some => super::rounds::and(&some.iter().map(|id| member(*id)).collect::<Vec<_>>()),
+                    }),
                     colour: post.by.map_or(self.muted(), |id| self.agent_hex(member(id))),
                     status,
                     text: post.text.clone(),
@@ -344,7 +370,8 @@ impl Model {
         let (host, call) = self.call_of(to)?;
         let id = to.task()?;
         match call.member(id) {
-            Some(member) => Some(format!("to {}", member.name)),
+            // One out, its agent gone, takes none.
+            Some(member) => self.draft_open(to).then(|| format!("to {}", member.name)),
             None => (id == host && call.phase.waits()).then(|| "to everyone".into()),
         }
     }
@@ -365,19 +392,13 @@ impl Model {
 
     /// The members the mediator's composer may name with `@`, while they work.
     pub(super) fn call_tags(&self, subject: &Subject) -> Vec<Handover> {
-        let Some((host, call)) = self.call_of(subject).filter(|(_, call)| call.phase.waits()) else {
-            return Vec::new();
-        };
-        if subject.task() != Some(host) {
-            return Vec::new();
-        }
-        let personas = self.personas();
-        let colour = |name: &str| personas.iter().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.colour);
+        let at = |(host, call): &(TaskId, &Call)| call.phase.waits() && subject.task() == Some(*host);
+        let Some((_, call)) = self.call_of(subject).filter(at) else { return Vec::new() };
         let tag = |m: &Member| Handover {
             key: m.name.clone(),
             tag: m.name.clone(),
             name: m.name.clone(),
-            colour: colour(&m.name),
+            colour: self.agent_colour(&m.name),
         };
         call.members.iter().map(tag).collect()
     }
@@ -415,9 +436,11 @@ impl Model {
             let member = Subject::Task(*id);
             self.call_send(&member, text.to_string(), images.clone(), effects);
         }
-        let (now, one) = (self.now, to.first().copied().filter(|_| to.len() == 1));
+        let now = self.now;
         if let Some(call) = self.tasks.get_mut(host).and_then(|task| task.board.as_mut()) {
-            call.post(None, one, text, now);
+            // None: everyone.
+            let to = if to.len() == call.members.len() { Vec::new() } else { to };
+            call.post(None, to, text, now);
         }
         true
     }
@@ -549,14 +572,14 @@ mod tests {
         assert_eq!(m.asker(&BOB).map(|(name, _)| name).as_deref(), Some("bob"));
         show(&mut m, 3);
         assert_eq!(m.talk_addressed(), Some(BOB));
-        let answered = m.update(Action::TalkAnswer { of: BOB, allow: true, ticket: 7 });
+        let answered = m.update(Action::TalkAnswer { card: m.card_id(&BOB, 7), allow: true });
         assert!(matches!(&answered[..], [Effect::AgentAnswer { task: BOB, .. }]), "{answered:?}");
         assert_eq!(m.talk_addressed(), Some(ALICE));
         // Words written to alice stay hers: bob's card waits behind them.
         typed(&mut m, "wait");
         card(&mut m, BOB, 8);
         assert_eq!(m.talk_addressed(), Some(ALICE));
-        assert!(m.lanes(&HOST).iter().any(|lane| lane.name == "bob" && lane.state == LaneState::Need));
+        assert!(m.lanes(&HOST).iter().any(|lane| lane.name == "bob" && lane.state == HeadState::Need));
     }
 
     fn note(m: &Model, of: &Subject) -> Option<String> {
@@ -570,30 +593,124 @@ mod tests {
     /// Each agent counts its tickets from the start: an answer names whose card the user saw.
     #[test]
     fn an_answer_reaches_the_drawn_cards_agent_though_anothers_has_its_number() {
-        let allow = |of| Action::TalkAnswer { of, allow: true, ticket: 1 };
         let (mut m, _) = working();
         card(&mut m, BOB, 1);
         // Alice asks between bob's card drawn and its answer: bob's stays, and takes it.
         card(&mut m, ALICE, 1);
         assert_eq!(m.talk_addressed(), Some(BOB));
-        assert_eq!(m.update(allow(ALICE)), [], "not the card on show");
-        let answered = m.update(allow(BOB));
+        let allow = |m: &Model, of| Action::TalkAnswer { card: m.card_id(&of, 1), allow: true };
+        assert_eq!(m.update(allow(&m, ALICE)), [], "not the card on show");
+        let answered = m.update(allow(&m, BOB));
         assert!(
             matches!(&answered[..], [Effect::AgentAnswer { task: BOB, ticket: 1, allow: true, .. }]),
             "{answered:?}"
         );
         assert_eq!(m.talk_addressed(), Some(ALICE), "then hers");
         // Bob's again, withdrawn before its answer: alice's, now on show, takes none of it.
-        assert_eq!(m.update(allow(BOB)), []);
-        let all = Action::TalkExpand { of: BOB, ticket: 1 };
-        let deny = Action::TalkDenyNote { of: BOB, ticket: 1 };
+        assert_eq!(m.update(allow(&m, BOB)), []);
+        let all = Action::TalkExpand { card: m.card_id(&BOB, 1) };
+        let deny = Action::TalkDenyNote { card: m.card_id(&BOB, 1) };
         assert_eq!((m.update(all), m.update(deny), note(&m, &ALICE)), (vec![], vec![], None));
         assert_eq!(m.chat(&ALICE).map(|chat| chat.transcript.cards.len()), Some(1));
         // A key is for the card it was read on.
         let key = m.shown_chat().map(|chat| chat.key("a", Default::default()));
         assert_eq!(key, Some(crate::model::chat::Key::Act(allow(ALICE))));
         // Nor one outside the call.
-        assert_eq!(m.update(allow(Subject::Task(9))), []);
+        assert_eq!(m.update(allow(&m, Subject::Task(9))), []);
+    }
+
+    /// A ticket is counted again in each run of an agent: an answer names the run too.
+    #[test]
+    fn an_answer_to_an_earlier_runs_card_reaches_nothing() {
+        let (mut m, _) = working();
+        card(&mut m, BOB, 1);
+        let seen = m.card_id(&BOB, 1);
+        let old = crate::model::chat::CardId { run: seen.run.wrapping_sub(1), ..seen.clone() };
+        for act in [
+            Action::TalkAnswer { card: old.clone(), allow: true },
+            Action::TalkExpand { card: old.clone() },
+            Action::TalkDenyNote { card: old.clone() },
+            Action::TalkAsk { card: old.clone(), act: crate::ask::Act::Submit },
+        ] {
+            assert_eq!(m.update(act), []);
+        }
+        assert_eq!(note(&m, &BOB), None);
+        assert!(!m.update(Action::TalkAnswer { card: seen, allow: true }).is_empty());
+    }
+
+    /// Esc and Stop act on the tab's agent, never on the one whose card is docked there.
+    #[test]
+    fn esc_and_stop_never_stop_the_agent_whose_card_is_docked() {
+        let (mut m, _) = working();
+        let stops = |effects: &[Effect]| {
+            let of = |e: &Effect| if let Effect::AgentInterrupt { task } = e { Some(task.clone()) } else { None };
+            effects.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        card(&mut m, BOB, 1);
+        system(&mut m, Action::AgentEvents { task: ALICE, events: vec![Event::TurnStarted], at: 1_500 });
+        // The mediator's tab: it has no turn to stop.
+        assert_eq!((stops(&m.update(Action::TalkEscape)), stops(&m.update(Action::TalkInterrupt))), (vec![], vec![]));
+        show(&mut m, 3);
+        assert_eq!(m.talk_addressed(), Some(BOB));
+        assert!(stops(&m.update(Action::TalkEscape)).is_empty());
+        assert_eq!(stops(&m.update(Action::TalkInterrupt)), [ALICE]);
+        show(&mut m, 2);
+        assert_eq!(stops(&m.update(Action::TalkEscape)), [BOB]);
+    }
+
+    /// Words left in bob's composer do not keep him docked once his card closed: alice's card shows.
+    #[test]
+    fn a_left_draft_docks_nobody_once_its_card_closed() {
+        let (mut m, _) = working();
+        show(&mut m, 2);
+        typed(&mut m, "later");
+        show(&mut m, 1);
+        card(&mut m, BOB, 1);
+        assert_eq!(m.talk_addressed(), Some(BOB));
+        card(&mut m, ALICE, 1);
+        closes(&mut m, BOB, 1);
+        assert_eq!(m.talk_addressed(), Some(ALICE));
+        closes(&mut m, ALICE, 1);
+        assert_eq!(m.talk_addressed(), Some(HOST));
+        assert_eq!(m.chat(&BOB).map(|chat| chat.draft.text()), Some("later"));
+    }
+
+    #[test]
+    fn at_the_mediators_tab_cmd_enter_sends_and_never_finishes_the_task() {
+        let (mut m, _) = working();
+        m.update(Action::TalkKeys { on: true });
+        assert_eq!((m.talk_sends(), m.done_key()), (false, None));
+        typed(&mut m, "skip the tests");
+        assert!(m.talk_sends());
+        m.update(Action::TalkSendNow);
+        assert!(m.chat(&HOST).is_none_or(|chat| chat.draft.text().is_empty()));
+    }
+
+    #[test]
+    fn two_of_three_named_are_kept_as_those_two() {
+        let mut call = Call::new(["bob", "alice", "carol"].map(|n| Member::new(n.into(), None)).to_vec());
+        call.post(None, vec![2, 3], "look at auth", 1);
+        for n in 0..200 {
+            call.post(None, vec![], &n.to_string(), 1);
+        }
+        call.post(Some(2), vec![], "found it", 2);
+        assert_eq!((call.posts[0].to.clone(), call.said().count()), (vec![2, 3], 1), "notes leave the posts room");
+    }
+
+    #[test]
+    fn members_apart_send_each_other_nothing() {
+        let (mut m, _) = working();
+        let given = |to| crate::drafts::Given { to, text: "cache it".into(), why: "it is slow".into() };
+        for to in [ALICE, HOST] {
+            assert_eq!(m.draft_refusal(2, &given(to), None).as_deref(), Some(super::super::drafts::APART));
+        }
+        for of in [BOB, ALICE] {
+            says(&mut m, of.clone(), "done");
+            gone(&mut m, of);
+        }
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        assert_ne!(m.draft_refusal(2, &given(ALICE), None).as_deref(), Some(super::super::drafts::APART));
     }
 
     #[test]
@@ -601,7 +718,7 @@ mod tests {
         let (mut m, _) = working();
         show(&mut m, 3);
         card(&mut m, BOB, 1);
-        m.update(Action::TalkDenyNote { of: BOB, ticket: 1 });
+        m.update(Action::TalkDenyNote { card: m.card_id(&BOB, 1) });
         typed(&mut m, "use the ");
         card(&mut m, ALICE, 1);
         typed(&mut m, "index");
@@ -614,12 +731,15 @@ mod tests {
         assert_eq!(m.talk_addressed(), Some(ALICE));
         // Withdrawn mid-word: the words go with it, never to the next card.
         card(&mut m, BOB, 2);
-        m.update(Action::TalkDenyNote { of: ALICE, ticket: 1 });
+        m.update(Action::TalkDenyNote { card: m.card_id(&ALICE, 1) });
         typed(&mut m, "no");
         closes(&mut m, ALICE, 1);
         assert_eq!((m.talk_addressed(), note(&m, &BOB)), (Some(BOB), None));
-        // Another tab: the user's own move.
+        // Its own tab clicked again moves nothing; another tab is the user's own move.
         card(&mut m, ALICE, 3);
+        show(&mut m, 3);
+        assert_eq!(m.talk_addressed(), Some(BOB));
+        show(&mut m, 1);
         show(&mut m, 3);
         assert_eq!(m.talk_addressed(), Some(ALICE));
     }
@@ -636,13 +756,13 @@ mod tests {
             system(m, Action::AgentEvents { task, events: vec![Event::TurnStarted, ask], at: 1_500 });
         };
         asks(&mut m, BOB);
-        m.update(Action::TalkAsk { of: BOB, ticket: 1, act: Act::Row { question: 0, row: 2 } });
+        m.update(Action::TalkAsk { card: m.card_id(&BOB, 1), act: Act::Row { question: 0, row: 2 } });
         assert!(m.shown_chat().is_some_and(|chat| chat.answers_other()));
         typed(&mut m, "neither: ");
         asks(&mut m, ALICE);
         typed(&mut m, "cache it");
-        assert_eq!(m.update(Action::TalkAsk { of: ALICE, ticket: 1, act: Act::Submit }), []);
-        let sent = m.update(Action::TalkAsk { of: BOB, ticket: 1, act: Act::Submit });
+        assert_eq!(m.update(Action::TalkAsk { card: m.card_id(&ALICE, 1), act: Act::Submit }), []);
+        let sent = m.update(Action::TalkAsk { card: m.card_id(&BOB, 1), act: Act::Submit });
         let [Effect::AgentAnswers { task: BOB, answers, .. }] = &sent[..] else { panic!("{sent:?}") };
         assert_eq!(answers[0].other.as_deref(), Some("neither: cache it"));
         // A device names the member too: alice's card takes hers alone.

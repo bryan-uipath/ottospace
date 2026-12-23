@@ -432,7 +432,7 @@ impl Model {
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
             MenuOf::Back => return (0..self.history_back().len().min(u8::MAX.into()) as u8).map(Item::Back).collect(),
             MenuOf::Model(subject) => {
-                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let shown = self.talk_addressed().as_ref() == Some(subject);
                 let count = if shown { self.talk_models(subject).len().min(u8::MAX.into()) } else { 0 };
                 // The agents first (their colours), then its runner's models, then the other runner's.
                 let list = if shown { self.talk_agents(subject) } else { Vec::new() };
@@ -449,7 +449,7 @@ impl Model {
                 return (0..count as u8).map(Item::Front).collect();
             }
             MenuOf::Effort(subject) => {
-                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == *subject);
+                let shown = self.talk_addressed().as_ref() == Some(subject);
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
                 let count = if levels == 0 { 0 } else { levels + 1 };
                 return (0..count as u8).map(Item::Effort).collect();

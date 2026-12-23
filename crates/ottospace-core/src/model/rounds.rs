@@ -305,7 +305,7 @@ impl Model {
             }
             let Some(call) = self.board(id) else { return };
             if let Some(text) = said {
-                call.post(Some(task), None, &text, now);
+                call.post(Some(task), Vec::new(), &text, now);
             }
             if let Some(member) = call.member_mut(task) {
                 member.seat = seat;
@@ -499,7 +499,10 @@ impl Model {
             said.push_str(fence("post", &format!("\n{}\n", post.text)).trim_end());
         }
         let notes: Vec<String> = (call.posts.iter().filter(|post| post.by.is_none()))
-            .map(|post| format!("\n- to {}: {}", name(post.to), post.text))
+            .map(|post| {
+                let to: Vec<&str> = post.to.iter().map(|id| name(Some(*id))).collect();
+                format!("\n- to {}: {}", if to.is_empty() { "all".into() } else { and(&to) }, post.text)
+            })
             .collect();
         if !notes.is_empty() {
             said.push_str(&format!("\n\nThe user told them meanwhile:{}", notes.concat()));
