@@ -34576,14 +34576,14 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     assert_eq!(status(&app), before, "nothing here changed");
     assert_eq!(status(&work).lines().count(), 1, "nor its user's checkout: {}", status(&work));
     // The conversation goes on here, the move a row of it.
-    otto.wait_for("its reply here", |_| {
-        let c = rig.chat();
-        (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 2).then_some(())
+    let (moves, entries) = otto.wait_for("its reply here, after the move", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let moved = entries.iter().position(|e| e["notice"] == "move" && e["stage"]["at"] == "moved")?;
+        entries[moved..].iter().find(|e| e["kind"] == "assistant")?;
+        let moves = entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone());
+        Some((json!(moves.collect::<Vec<_>>()), entries))
     });
-    let entries = rig.chat()["transcript"]["entries"].as_array().cloned().unwrap_or_default();
-    let moves: Vec<Value> = entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone()).collect();
-    let went = json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]);
-    assert_eq!(json!(moves), went, "{entries:?}");
+    assert_eq!(moves, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]), "{entries:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
 }
 
