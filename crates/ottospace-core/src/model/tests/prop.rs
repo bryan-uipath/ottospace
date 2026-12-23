@@ -6447,6 +6447,9 @@ impl Run {
         let box_folder = m.compose_folder().map(String::from);
         let box_no_repo = m.compose_picked.no_repo;
         let box_shared = m.box_shared_place().0;
+        // The user's new worktree in the box: a task filed for later works in its repository (#1400).
+        let box_new =
+            m.box_worktree().filter(|_| m.compose_worktree && origin == Origin::User).map(|new| new.fresh().repo);
         // Each pane's kind before: a terminal made now with no folder given starts in its space's default.
         let kinds_before: Vec<(PaneId, Kind)> = m.panes.iter().map(|p| (p.id, p.kind.clone())).collect();
         // The transcript on, while it hears the mic: its id.
@@ -8039,6 +8042,9 @@ impl Run {
                 let own = task.repo.is_some() && task.repo == box_shared;
                 let shares = repo.is_none() && (joined || own) && !box_no_repo;
                 let repo = if shares { task.repo.clone() } else { repo };
+                // Filed for later (⌘⇧↵, or a time) with a new worktree: that worktree's repository (`keep_place`).
+                let later = matches!(action, Action::ComposeSubmit { open: false }) || task.later.is_some();
+                let repo = box_new.clone().filter(|_| later).or(repo);
                 let project = quick_project.clone().or(draft.project.clone());
                 let read = (&draft.title, draft.priority.unwrap_or(3), &project, &repo, &draft.agent);
                 ensure!(
@@ -15806,4 +15812,37 @@ fn seed_457_a_clients_go_to_a_closed_tabs_mark_opens_no_page() {
     ];
     replay(&[&steps[..], &[go(Origin::Socket)]].concat()).unwrap();
     replay(&[&steps[..], &[go(Origin::User)]].concat()).unwrap();
+}
+
+/// Seed 245: ⌘⇧↵ with a new worktree, in a workspace on another repository's worktree, filed the task
+/// as that repository's (#1400); the check expected none.
+#[test]
+fn seed_245_a_task_filed_for_later_with_a_new_worktree_is_its_repositorys() {
+    // `/code/app`, task 1's checkout, listed as a worktree of `/tmp`.
+    let repo =
+        |name: &str, path: &str, worktrees| Repo { name: name.into(), path: path.into(), branch: None, worktrees };
+    let worktree =
+        Worktree { name: "2048".into(), path: "/code/app".into(), branch: Some("fix/zoom".into()), locked: false };
+    let added = "/w/app/steady-badger-claude";
+    replay(&[
+        Action::SetRepoDirs { dirs: RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None } }
+            .sent_by(Origin::User),
+        restore_tasks(
+            r#"[{"id":1,"title":"host","state":"triaged","priority":2,"dismissed":false,"project":null,"repo":"/code/app","agent":null,"paths":[],"resolved":[],"skills":[],"board":{"members":[{"name":"claude","seat":"making","task":null},{"name":"codex","seat":"making","task":null}],"no_builds":false,"phase":"filed","posts":0},"created":null,"session":null,"title_generated":false,"materials":[],"refs":[],"colour":0}]"#,
+            0,
+        )
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/w/app/steady-badger-codex".into(),
+            path: added.into(),
+            asked: added.into(),
+            fresh: false,
+            repos: vec![repo("2048", "/code/app-2", vec![]), repo("Ottospace", "/tmp", vec![worktree])],
+        }
+        .sent_by(Origin::System),
+        Action::ComposeSubmit { open: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
 }
