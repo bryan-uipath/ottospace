@@ -335,7 +335,7 @@ impl Model {
         match (key, view.select) {
             ("V", Some(_)) => view.select = None,
             ("V", None) => {
-                let at = view.insets.row(view.top).min(last);
+                let at = view.here().min(last);
                 (view.select, view.pending) = (Some([at, at]), vim::Keys::default());
             }
             ("escape", Some(_)) => (view.select, view.pending) = (None, vim::Keys::default()),
@@ -351,7 +351,7 @@ impl Model {
             (_, Some([anchor, cursor])) => match view.pending.press(key) {
                 Press::Move { motion, count } => {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
-                    view.select = Some([anchor, cursor]);
+                    (view.select, view.change) = (Some([anchor, cursor]), None);
                     // The cursor stays on show.
                     if let Some(top) = view.follow(cursor, [0, 0]) {
                         effects.push(Effect::ViewerScroll { pane: id, top });
@@ -599,14 +599,14 @@ impl Model {
         })
     }
 
-    /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
+    /// `]n` or `[n`: the next comment after the selection (else from the change gone to, or the top), or the one before,
     /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
     pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
         let comments = self.drawn_comments(id);
         // From the thread in focus, by its place: others may start on its row.
         let focused = self.focused_thread(id).and_then(|on| comments.iter().position(|c| c.id == on.id));
-        let (at, picked) = self.viewer_on(id).map_or((view.insets.row(view.top), false), |row| (row, true));
+        let (at, picked) = self.viewer_on(id).map_or((view.here(), false), |row| (row, true));
         let next = comments.partition_point(|c| c.rows[0] < at || (picked && c.rows[0] == at));
         let before = comments.partition_point(|c| c.rows[0] < at);
         let count = count.max(1) as usize;
