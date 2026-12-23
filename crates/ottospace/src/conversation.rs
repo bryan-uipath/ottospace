@@ -899,6 +899,7 @@ impl Workspace {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
+            NativeInput::ReadLimits => Input::ReadLimits,
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -919,7 +920,11 @@ impl Workspace {
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
-        if let Err(err) = native.driver.send(input) {
+        // The limits' read is ours: one that fails is not the user's to know.
+        let quiet = matches!(input, Input::ReadLimits);
+        if let Err(err) = native.driver.send(input)
+            && !quiet
+        {
             self.broke(err.to_string());
             return !sends;
         }
@@ -1140,7 +1145,7 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        // No page to draw them (Chromium off): only the cities' follows.
         let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
@@ -1206,6 +1211,10 @@ impl Workspace {
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            // A card its page has not drawn yet takes no answer: nobody saw what it asks.
+            Key::Act(
+                Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
+            ) if !footed && !self.model.editor_shown() && self.chat_page_draws(&subject) => Key::Swallow,
             what => what,
         };
         // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
@@ -1473,82 +1482,55 @@ impl Workspace {
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
         // Its page stopped (`web::PageStop`): why, in place of the conversation.
-        if self.chat_page_subject().as_ref() == Some(subject)
-            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
+        if self.chat_page_held().as_ref() == Some(subject)
+            && let Some(stop) = self.page_stop_at(None)
         {
             // The transcript's place only: its cards and composer stay native, the user's to answer.
             let rows = self.page_stop_body(None, stop, cx);
-            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
+            return self.chat_frame(subject, chat, rows, Vec::new(), cx);
         }
-        // The page draws the transcript and its working line (the web build); the foot stays native.
-        if let Some(page) = self.chat_page_body(subject, cx) {
-            let heads = self.chat_page_heads(subject);
-            // The page draws the composer too (slice 2): what docks on it, the offer line, the
-            // brief; native stay the context dot, the watch banner and an ended agent's details.
-            if self.chat_page_placed(subject) {
-                let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-                // With the page's header the context dot is over the page, under it (`chat_page_body`).
-                let drilled = chat.drilled().is_some() || heads;
-                let context =
-                    chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
-                let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, its ground covers it; past
-                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
-                // draws): never a stretched frame, nor the old drawer flashing before the page.
-                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
-                if let Some(wait) = wait {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(wait).await;
-                        drop(this.update(cx, |_, cx| cx.notify()));
-                    })
-                    .detach();
-                }
-                let cover = (!shown).then(|| {
-                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
-                    if !native {
-                        return ground;
-                    }
-                    let header = heads.then(|| self.talk_header(subject, cx)).flatten();
-                    let native = div().size_full().flex().flex_col().children(header);
-                    let native = native.child(self.chat_body_native(subject, chat, cx));
-                    let native = native.children(self.agent_foot(subject, cx));
-                    ground.child(native)
-                });
-                return div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .children(watching)
-                    .children(context.map(|dot| div().px_3().pt_2().child(dot)))
-                    .child(page)
-                    .children(self.chat_ended(subject, chat, cx))
-                    .children(cover)
-                    .into_any_element();
-            }
-            // What ottospace added stays native, over the page, and the offer and unread lines under
-            // it: slice 1's page draws neither.
-            let drilled = chat.drilled().is_some();
-            // The page's header leaves the context dot's room under it (`head_strip`).
-            let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
-                .map(|added| self.context_dot(subject, &key, added, cx));
-            let offer = (!drilled).then(|| self.restart_line(subject, cx)).flatten();
-            let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
-            let foot = (offer.is_some() || unread.is_some())
-                .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
-            let over = context.map(|dot| div().px_3().pt_2().child(dot).into_any_element());
-            let under = foot.map(IntoElement::into_any_element);
-            return self.chat_frame(subject, chat, over, page, under.into_iter().collect(), cx);
+        // The page draws the whole of it, the composer too; native stay the context dot (with the
+        // page's header it is over the page: `chat_page_body`), the watch banner and an ended agent's
+        // details. Until the page is laid out it takes the keys all the same, under its cover.
+        if self.chat_page_draws(subject) {
+            let page = self.chat_page_body(subject, cx).unwrap_or_else(|| {
+                let input = self.page_input("talk", None, None, false, cx);
+                div().relative().flex_1().min_h_0().child(input).into_any_element()
+            });
+            let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+            let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
+            let context =
+                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            return div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .children(watching)
+                .children(context.map(|dot| div().px_3().pt_2().child(dot)))
+                .child(page)
+                .children(self.chat_ended(subject, chat, cx))
+                .children(self.chat_cover(subject, cx))
+                .into_any_element();
+        }
+        // No Chromium to draw it: why, in the transcript's place. Its cards and composer stay native.
+        if let Some((why, again)) = self.web.off() {
+            let rows = self.chromium_off_body(why, again, cx);
+            let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
+            let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
+            let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+            return self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx);
         }
         self.chat_body_native(subject, chat, cx)
     }
 
     /// The conversation drawn natively, every part of it.
     fn chat_body_native(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> AnyElement {
+        self.native_chats.set(self.native_chats.get() + 1);
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
         self.drawer.texts.begin(subject);
@@ -1731,17 +1713,16 @@ impl Workspace {
         let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
         let rows =
             div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
-        self.chat_frame(subject, chat, None, rows, latest.into_iter().chain(working).collect(), cx)
+        self.chat_frame(subject, chat, rows, latest.into_iter().chain(working).collect(), cx)
     }
 
-    /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
+    /// The drawer round its transcript (`rows`: native, or the page): the watch banner
     /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
     /// composer. One place: both renderers get every part.
     fn chat_frame(
         &self,
         subject: &Subject,
         chat: &chat::Chat,
-        over: Option<AnyElement>,
         rows: AnyElement,
         under: Vec<AnyElement>,
         cx: &mut Context<Self>,
@@ -1761,7 +1742,6 @@ impl Workspace {
             .flex()
             .flex_col()
             .children(watching)
-            .children(over)
             .child(list)
             .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
             .children(brief)
@@ -2883,10 +2863,18 @@ impl Workspace {
 
     /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
     /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
+    /// The turn over, a background task running: what it waits on, still.
     fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
-        let turn = chat.transcript.turn.as_ref()?;
         let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let said: gpui::SharedString = working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()).into();
+        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
+            (Some(turn), _) => (
+                working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()),
+                working::clock(turn.since, now, turn.tokens),
+            ),
+            (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
+            (None, None) => return None,
+        };
+        let said = gpui::SharedString::from(said);
         let (phase, next) = self.sweep.now(still).unzip();
         Some(
             div()
@@ -2901,7 +2889,7 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
                 .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(working::clock(turn.since, now, turn.tokens)))
+                .child(div().flex_1().child(clock))
                 .children(next),
         )
     }
@@ -2914,7 +2902,9 @@ impl Workspace {
     fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
         let id = subject.task()?;
         let t = &chat.transcript;
-        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
+        // Waiting on a background task, `chat_working` has this row's place.
+        let taken = t.turn.is_some() || chat.waiting().is_some();
+        if !self.model.briefing().briefs || taken || t.items().next().is_none() {
             return None;
         }
         // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
@@ -3204,7 +3194,7 @@ impl Workspace {
     }
 
     /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    /// counts; its snippet; a chip for each piece of older code. A click opens a piece beside.
     fn proof_shelf(
         &self,
         id: ottospace_core::tasks::TaskId,
@@ -3221,10 +3211,35 @@ impl Workspace {
                 .text_xs()
                 .child(s.text)
         });
-        let stale = (shelf.stale > 0).then(|| {
-            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
-            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
-            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
+        // Named, never a bare count: each opens the copy kept then.
+        let chips: Vec<_> = shelf
+            .stale
+            .into_iter()
+            .map(|s| {
+                let n = s.n;
+                div()
+                    .id(ElementId::Name(format!("talk:proof:{n}").into()))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .text_xs()
+                    .cursor_pointer()
+                    .child(self.controls.mark(format!("talk:proof:{n}")))
+                    .child(div().text_color(rgb(theme::MUTED)).child(s.glyph))
+                    .child(crate::cut_text(s.label).max_w(px(260.)))
+                    .children(s.commit.map(|commit| div().text_color(rgb(theme::MUTED)).child(commit)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)),
+                    )
+            })
+            .collect();
+        let stale = (!chips.is_empty()).then(|| {
+            let words = div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::chat_page::STALE_WORDS);
+            div().flex().flex_col().gap_1().child(words).child(div().flex().flex_wrap().gap_1().children(chips))
         });
         div()
             .pt_1()
@@ -3466,7 +3481,7 @@ impl Workspace {
         true
     }
 
-    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it
     /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
     pub(crate) fn draws_as_page(&self, path: &str) -> bool {
         ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)
@@ -4498,6 +4513,7 @@ pub enum NativeInput {
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
     SetModel(String),
+    ReadLimits,
 }
 
 impl Native {
@@ -4602,6 +4618,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Compaction => Event::Compaction,
         Said::Limit { resets } => Event::Limit { resets },
+        Said::Windows { windows, whole } => Event::Windows { windows, whole },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.
@@ -5119,8 +5136,8 @@ fn code_font(d: Div) -> Div {
     d.font_family(crate::terminal::font_family()).text_xs()
 }
 
-/// A task item's box, ticked when done.
-fn task_box(done: bool) -> Div {
+/// A task item's box, ticked when done; a reviewed file's.
+pub(crate) fn task_box(done: bool) -> Div {
     let tick = div().text_size(px(9.)).text_color(rgb(theme::BACKGROUND)).child("✓");
     div()
         .flex_none()
@@ -5373,5 +5390,5 @@ pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde
         .iter()
         .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
         .collect();
-    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale.len() })
 }

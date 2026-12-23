@@ -13,6 +13,7 @@ use gpui::{
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::repo_dots::Activity;
+use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
@@ -187,8 +188,11 @@ impl Workspace {
         }
         folder_there(cwd)?;
         let task = subject.task();
-        let brief =
-            brief.zip(task).and_then(|(dir, task)| collect::task_dir(task, dir)).map(|dir| dir.join("brief.md"));
+        // A call's member reads its task's.
+        let brief = brief
+            .zip(task)
+            .and_then(|(dir, task)| collect::task_dir(self.model.tasks.host(task), dir))
+            .map(|dir| dir.join("brief.md"));
         let brief = brief.as_ref().and_then(|path| path.to_str());
         // Drawn natively: the runner's structured mode, not its TUI.
         if self.model.talk_view(subject) == ottospace_core::transcript::View::Native {
@@ -486,6 +490,10 @@ impl Workspace {
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
             }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
+            }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
                 .and_then(|n| n.parse().ok())
@@ -618,6 +626,10 @@ impl Workspace {
                 if let Some(subject) = shown {
                     self.open_row_menu(MenuOf::Effort(subject), true, window, cx);
                 }
+                return true;
+            }
+            ("talk", _, Some(id)) if let Some(pick) = StartPick::ALL.into_iter().find(|p| p.control() == name) => {
+                self.open_row_menu(MenuOf::Start(id, pick), true, window, cx);
                 return true;
             }
             ("talk", "talk-done", Some(id)) => {
@@ -925,6 +937,12 @@ impl Workspace {
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
     pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        // Not started: what its start uses, each chip opening its menu.
+        if let Some(id) = subject.task()
+            && let Some(chips) = self.start_chip_row(id, cx)
+        {
+            return Some(chips.children(self.effort_button(subject, cx)));
+        }
         let line = self.agent_line(subject);
         let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
         let dir = self.agent_dir(subject);
@@ -997,6 +1015,33 @@ impl Workspace {
                 }))
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
         )
+    }
+
+    /// The chips of a task not started (`Model::start_picks`).
+    fn start_chip_row(&self, id: TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let picks = self.model.start_picks(id);
+        let open = self.model.row_menu_of();
+        let chips = picks.iter().map(|(pick, label)| {
+            let (pick, of) = (*pick, MenuOf::Start(id, *pick));
+            div()
+                .id(pick.control())
+                .min_w_0()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(rgb(theme::BORDER_STRONG))
+                .cursor_pointer()
+                .when(open == Some(&of), |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+                .child(div().truncate().child(format!("{label} ▾")))
+                .child(self.controls.mark(format!("talk:{}", pick.control())))
+                // The press must not reach the drawer, which takes the keyboard on a press.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(pick.tip().into()))))
+        });
+        let row = div().flex_none().px_3().pb_1().w_full().flex().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        (!picks.is_empty()).then(|| row.children(chips))
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1385,7 +1430,7 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
+        // The page draws it (`chat_page_heads`), or its cover while it loads (`chat_cover`).
         let header = match self.chat_page_heads(&talk.task) {
             true => None,
             false => Some(self.talk_header(&talk.task, cx)?),
@@ -1440,9 +1485,8 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
-            // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)))
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
@@ -1460,7 +1504,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {

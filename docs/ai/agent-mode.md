@@ -322,8 +322,8 @@ default ("keep default the permissions to see + act like we added to agent mode"
   Off ends it at once. A page no task uses is hidden as before, and one never on show is not
   opened. Its paints draw no frame of the window (`Frame::behind`). Cost, a page animating all of
   1200x900: 6% of a core in Chromium's GPU process and 3% in its renderer (a dev build), so no cap
-  and no lower frame rate. The keyboard and what is on show never move: behind, a
-  page's file picker is cancelled (`Files`). The status bar says `1 page behind`.
+  and no lower frame rate. The keyboard and what is on show never move: off show,
+  recorded too, a page's file picker is cancelled (`Files`, `Frame::off_show`). The status bar says `1 page behind`.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

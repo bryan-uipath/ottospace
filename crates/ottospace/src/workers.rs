@@ -123,8 +123,6 @@ pub(crate) struct Link {
     drawn: Option<Instant>,
     /// The pairing dialog's disclosure open: every line the worker allows.
     pub(crate) details: bool,
-    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
-    pub(crate) removing: Option<WorkerId>,
     /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
     played: bool,
     /// The interfaces as last read for the pane, and when.
@@ -158,7 +156,6 @@ impl Default for Link {
             confirmed: None,
             drawn: None,
             details: false,
-            removing: None,
             played: false,
             nics: None,
             jobs: job::Jobs::default(),
@@ -507,11 +504,7 @@ impl Workspace {
         if self.model.pairing.is_none() {
             self.workers.details = false;
         }
-        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
-        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
-            self.workers.removing = None;
-        }
         self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
@@ -686,6 +679,7 @@ impl Workspace {
                             aliases: hello.aliases,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
+                            limits: hello.version >= ottospace_link::msg::LIMITS,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -764,7 +758,9 @@ impl Workspace {
             self.workers.jobs.vitals(worker, &v.jobs);
             let vitals = Vitals {
                 cpu: v.cpu.min(100),
+                cores: v.cores,
                 memory: v.memory.min(100),
+                ram: Some(v.ram),
                 disk: Some(v.disk),
                 on_battery: v.on_battery,
                 jobs: v.jobs.len().try_into().unwrap_or(u32::MAX),
@@ -1225,12 +1221,14 @@ impl Workspace {
                 let run_here: Vec<u32> =
                     self.model.worker_tasks(w.id).iter().map(|t| t.id).filter(|id| self.model.run_here(*id)).collect();
                 // Its load while up only: the last reading is stale once its link is lost.
-                let up = w.vitals.filter(|_| w.link == WorkerLink::Up);
+                let up = w.vitals.as_ref().filter(|_| w.link == WorkerLink::Up);
                 serde_json::json!({
                     "name": w.name,
                     "state": crate::machines::state_word(w, now),
                     "cpu": up.map(|v| v.cpu),
+                    "cores": up.map(|v| crate::status_bar::heats(&v.cores)),
                     "memory": up.map(|v| v.memory),
+                    "ram": up.and_then(|v| v.ram).map(|(used, total)| serde_json::json!({"used": used, "total": total})),
                     "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
@@ -1281,6 +1279,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
+                Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
@@ -1309,6 +1308,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         policy_rev: 0,
         vitals: None,
         offline_limit: 0,
+        limits: false,
         host: p.host.clone(),
     }
 }

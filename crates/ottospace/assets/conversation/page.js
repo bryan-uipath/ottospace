@@ -836,18 +836,21 @@
 
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
-    const d = el("div", "think");
-    const g = el("span", "glyph", spun("think"));
-    g.dataset.spin = "think";
+    // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
+    const d = el("div", w.waits ? "think waits" : "think");
+    const g = el("span", "glyph", spun("think", w.waits || reduced()));
+    if (!w.waits) g.dataset.spin = "think";
     d.appendChild(g);
-    d.appendChild(el("span", "shimmer", w.label));
+    d.appendChild(el("span", w.waits ? "what" : "shimmer", w.label));
     const meta = el("span", "meta");
     const time = el("span", "elapsed");
     meta.appendChild(time);
     meta.appendChild(el("span", "tokens", w.tokens));
-    const stop = el("span");
-    stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
-    meta.appendChild(stop);
+    if (!w.waits) {
+      const stop = el("span");
+      stop.appendChild(el("kbd", null, "esc")); stop.appendChild(document.createTextNode(" stop"));
+      meta.appendChild(stop);
+    }
     d.appendChild(meta);
     return d;
   }
@@ -877,8 +880,8 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
-  // went stale. A click opens a piece beside, as the native drawer's.
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
+  // each piece of older code. A click opens a piece beside, as the native drawer's.
   // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
   function shelf(s, card) {
     const w = el("div", "shelf");
@@ -914,7 +917,20 @@
     });
     w.appendChild(tiles);
     if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
-    if (s.stale) w.appendChild(el("div", "stale", "◌ " + (s.stale === 1 ? "1 piece of proof is" : s.stale + " pieces of proof are") + " of older code"));
+    if (s.stale.length) {
+      // As the core's `STALE_WORDS`; each chip opens the copy kept then.
+      w.appendChild(el("div", "stale", "Proof from before the latest code changes"));
+      const chips = el("div", "olds");
+      s.stale.forEach(p => {
+        const c = ctl(el("span", "old"), "talk:proof:" + p.n);
+        c.dataset.brief = "proof"; c.dataset.n = p.n;
+        c.appendChild(el("span", "at", p.glyph));
+        c.appendChild(el("span", "label", p.label));
+        if (p.commit) c.appendChild(el("span", "at", p.commit));
+        chips.appendChild(c);
+      });
+      w.appendChild(chips);
+    }
     return w;
   }
 
@@ -1084,8 +1100,8 @@
 
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
-  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
+  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
+  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;
@@ -1214,6 +1230,13 @@
     }
     c.appendChild(field);
     const cf = el("div", "cfoot");
+    // A task not started: its agent, repository and worktree, each a menu.
+    for (const p of f.picks || []) {
+      const on = !!menu && menu.head === p.title;
+      const b = ctl(el("span", "chip switch pick" + (on ? " c8-on" : ""), p.label + (on ? " ▴" : " ▾")), "talk:" + p.id);
+      b.dataset.act = p.id; b.title = p.tip;
+      cf.appendChild(b);
+    }
     const mOn = menu && menu.head === "Model", eOn = menu && menu.head === "Effort";
     if (f.model) { const m = el("span", "chip model" + (f.switch ? " switch" : "") + (mOn ? " c8-on" : ""), f.model + (f.switch ? (mOn ? " ▴" : " ▾") : "")); if (f.switch) { ctl(m, "talk:talk-model"); m.dataset.act = "model"; m.title = "Change model: from the next turn"; } cf.appendChild(m); }
     if (f.effort) { const e = ctl(el("span", "chip switch" + (eOn ? " c8-on" : ""), f.effort + (eOn ? " ▴" : " ▾")), "talk:talk-effort"); e.dataset.act = "effort"; e.title = "Change effort"; cf.appendChild(e); }
@@ -1775,7 +1798,7 @@
       placed = placing;
     }
     // The working line kept while its words are (its shimmer runs on), its clock from this push.
-    const same = workingEl && patch.working && working && patch.working.label === working.label;
+    const same = workingEl && patch.working && working && patch.working.label === working.label && patch.working.waits === working.waits;
     working = patch.working ? { ...patch.working, at: performance.now() } : null;
     if (!same) {
       if (workingEl) workingEl.remove();
@@ -1783,7 +1806,7 @@
       if (workingEl) stream.appendChild(workingEl);
     } else {
       // Its glyph as `still` says now: a turn waiting on the user draws ●.
-      const g = workingEl.querySelector(".glyph"), now = spun("think");
+      const g = workingEl.querySelector(".glyph"), now = spun("think", working.waits || reduced());
       if (g.textContent !== now) g.textContent = now;
       const n = workingEl.querySelector(".tokens"), count = working.tokens || "";
       if (n.textContent !== count) n.textContent = count;

@@ -1,0 +1,5 @@
+# ottospace starts with a conversation open and Chromium, which draws it, does not start: the
+# conversation says so in its place and offers Relaunch; its composer stays.
+{"env":{"OTTOSPACE_E2E_WEB":"fails","OTTOSPACE_FEATURES":"pane_tabs"}}
+{"settle":1500}
+{"shot":"off"}

@@ -363,6 +363,7 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
         policy_rev: 1,
         effort: None,
         told: None,
+        work: None,
     };
     let wire = main.seal(&start).unwrap();
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));
@@ -519,10 +520,10 @@ fn handshake_messages_never_exceed_the_pre_handshake_budget() {
     assert!(msg1.len() + msg3 <= limits.handshake_bytes);
 }
 
-/// An older worker's `Vitals` without `disk` reads as not read, `(0, 0)`.
+/// An older worker's `Vitals` without `disk`, `ram` or `cores` reads as not read.
 #[test]
-fn vitals_without_disk_read_as_unknown() {
+fn an_older_workers_vitals_read_as_unknown() {
     let old = r#"{"t":"vitals","cpu":5,"memory":40,"on_battery":false,"locked":false,"jobs":[]}"#;
     let Ok(ToMain::Vitals(v)) = serde_json::from_str::<ToMain>(old) else { panic!("an older worker's vitals") };
-    assert_eq!((v.cpu, v.disk), (5, (0, 0)));
+    assert_eq!((v.cpu, v.disk, v.ram, v.cores), (5, (0, 0), (0, 0), vec![]));
 }

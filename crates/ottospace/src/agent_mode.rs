@@ -500,6 +500,15 @@ impl Workspace {
         }
     }
 
+    /// How `pane`'s page is seen now, as its browser is told.
+    pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
+        crate::web::Seen {
+            shown: self.model.shown_panes().contains(&pane),
+            drawn: self.model.web_drawn(pane),
+            live: self.model.web_paints(pane),
+        }
+    }
+
     /// Still at See or more: an answer read before an Off is dropped.
     fn still_sees(&self, pane: PaneId) -> bool {
         // A local file the user opened meanwhile: none of it reaches a task. An address none (a
@@ -845,9 +854,9 @@ impl Workspace {
             Caller::Unknown => return drop(reply.send(control::error("this pass is no running agent's"))),
             Caller::Anyone => return drop(reply.send(control::error(agent_mode::NO_PASS))),
         };
-        // No Chromium (a lite build, or it failed to start): no page would load.
+        // No Chromium (it failed to start): no page would load.
         if !self.web.running() {
-            return drop(reply.send(control::error("no web pages in this build or run: Chromium is not running")));
+            return drop(reply.send(control::error("no web pages: Chromium is not running")));
         }
         // One open a task at a time: its name lookup holds a worker until it answers.
         if !OPENING.with_borrow_mut(|opening| opening.insert(task)) {

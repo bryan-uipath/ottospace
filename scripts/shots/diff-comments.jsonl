@@ -15,7 +15,7 @@
 {"settle": 1200}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "diff"}
-{"cmd": "key", "keys": "shift-v 1 6 j o 1 3 j c", "as": "user"}
+{"cmd": "key", "keys": "g g shift-v 1 5 j o 1 2 j c", "as": "user"}
 {"cmd": "key", "keys": "t a k e space s h o u l d space s a y space w h a t space i t space r e t u r n s", "as": "user"}
 {"settle": 400}
 {"shot": "writing"}

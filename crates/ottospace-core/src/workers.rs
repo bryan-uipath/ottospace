@@ -21,11 +21,15 @@ pub enum Os {
 }
 
 /// The worker's load, as it last said, and when that came (`at`, ms).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vitals {
     /// Percent.
     pub cpu: u8,
+    /// Each core's percent; empty: not said.
+    pub cores: Vec<u8>,
     pub memory: u8,
+    /// Memory used and all there is, in bytes; `None`: not said.
+    pub ram: Option<(u64, u64)>,
     /// Free and total bytes of its shared folders' volume with the least free; `None`: not said.
     pub disk: Option<(u64, u64)>,
     pub on_battery: bool,
@@ -183,6 +187,8 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
+    /// It can say its runners' usage limits: an older worker cannot.
+    pub limits: bool,
     /// The provider's machine it is, reached over SSH this Mac keeps up.
     pub host: Option<crate::hosts::HostId>,
 }
@@ -190,7 +196,7 @@ pub struct Worker {
 impl Worker {
     pub fn state(&self, now: u64) -> State {
         match self.link {
-            Link::Up if self.vitals.is_some_and(|v| v.jobs > 0) => State::Busy,
+            Link::Up if self.vitals.as_ref().is_some_and(|v| v.jobs > 0) => State::Busy,
             Link::Up => State::Online,
             Link::Lost { since } | Link::New { since } if now.saturating_sub(since) >= RECONNECTING => {
                 State::Offline { since }
@@ -204,7 +210,7 @@ impl Worker {
     /// None: no lease runs (up, idle, or the limit not said).
     pub fn lease_left(&self, now: u64) -> Option<u64> {
         let Link::Lost { since } = self.link else { return None };
-        let busy = self.vitals.is_some_and(|v| v.jobs > 0);
+        let busy = self.vitals.as_ref().is_some_and(|v| v.jobs > 0);
         (busy && self.offline_limit > 0).then(|| since.saturating_add(self.offline_limit).saturating_sub(now))
     }
 }
@@ -312,6 +318,7 @@ pub enum Said {
         aliases: Vec<String>,
         policy_rev: u64,
         offline_limit: u64,
+        limits: bool,
     },
     Vitals(Vitals),
 }
@@ -336,20 +343,8 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (Action::WorkerSaid { worker, .. }, Origin::Worker(from)) if *worker == from => None,
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
-        (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
-            Origin::User,
-        ) => None,
-        (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
-            _,
-        ) => Some(USERS_ALONE),
+        (Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }, Origin::User) => None,
+        (Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. }, _) => Some(USERS_ALONE),
         (Action::WorkerLost { .. }, Origin::System) => None,
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
@@ -447,16 +442,29 @@ pub struct Choice {
     pub reason: String,
 }
 
+impl Worker {
+    /// Whether it shares a folder named `alias`, whatever the case.
+    pub fn shares(&self, alias: &str) -> bool {
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias))
+    }
+}
+
+/// Why `worker` does not run `runner`. None: it does.
+pub(crate) fn unrun(worker: &Worker, runner: RunnerId) -> Option<String> {
+    // A runner the worker cannot confine is refused, whatever its `Hello` claims.
+    if runner.spec().confined.is_none() {
+        return Some(format!("does not run {}", runner.name()));
+    }
+    (!worker.runners.contains(&runner)).then(|| format!("has no {}", runner.name()))
+}
+
 /// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
-    let granted = |alias: &str| worker.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias));
     match ask.alias {
-        // A runner the worker cannot confine is refused, whatever its `Hello` claims.
-        _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
-        _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
+        _ if unrun(worker, runner).is_some() => unrun(worker, runner),
         None => Some("needs a repository".into()),
-        Some(alias) if !granted(alias) => Some(format!("has no {alias}")),
+        Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
 }
@@ -552,11 +560,21 @@ pub struct Listed {
     pub tasks: Vec<ListedTask>,
     /// Percent, while up and once said.
     pub cpu: Option<u8>,
+    /// How many cores; none said: null.
+    pub cores: Option<usize>,
     pub memory: Option<u8>,
+    /// Bytes.
+    pub ram: Option<Ram>,
     /// Bytes: a worker's shared folders' volume with the least free; this Mac's startup disk.
     pub disk: Option<Disk>,
     /// Its link lost with jobs running: ms until it stops them.
     pub lease_left: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Ram {
+    pub used: u64,
+    pub total: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -608,6 +626,7 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            limits: false,
             host: None,
         }
     }
@@ -645,7 +664,16 @@ mod tests {
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
-        w.vitals = Some(Vitals { cpu: 5, memory: 40, disk: None, on_battery: false, jobs: 1, at: 0 });
+        w.vitals = Some(Vitals {
+            cpu: 5,
+            cores: Vec::new(),
+            memory: 40,
+            ram: None,
+            disk: None,
+            on_battery: false,
+            jobs: 1,
+            at: 0,
+        });
         assert_eq!(w.state(0), State::Busy);
         w.link = Link::Lost { since: 1_000 };
         assert_eq!(w.state(1_000 + RECONNECTING - 1), State::Reconnecting);
@@ -735,12 +763,21 @@ mod tests {
     #[test]
     fn a_worker_says_only_its_own_status_and_only_the_user_pairs_removes_or_assigns() {
         let w = WorkerId(7);
-        let vitals = Said::Vitals(Vitals { cpu: 1, memory: 2, disk: None, on_battery: false, jobs: 0, at: 0 });
+        let vitals = Said::Vitals(Vitals {
+            cpu: 1,
+            cores: Vec::new(),
+            memory: 2,
+            ram: None,
+            disk: None,
+            on_battery: false,
+            jobs: 0,
+            at: 0,
+        });
         let own = Action::WorkerSaid { worker: w, said: vitals.clone() };
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));
         assert_eq!(refusal(&own, Origin::System), Some(WORKERS_ALONE));
-        assert_eq!(refusal(&Action::WorkerRemove { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
+        assert_eq!(refusal(&Action::MachineOpen { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
         assert_eq!(refusal(&Action::NewTab, Origin::Worker(w)), Some(WORKERS_OWN));
         let assign = Action::TaskMachine { task: 1, machine: Some(w) };
         assert_eq!((refusal(&assign, Origin::User), refusal(&assign, Origin::Socket)), (None, Some(USERS_ALONE)));

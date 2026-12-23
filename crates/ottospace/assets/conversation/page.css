@@ -123,6 +123,9 @@ body.clear .say pre code, body.clear .diffcard { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
 .think .tokens:empty { display: none; }
+/* Its turn over, a background task runs: its words may be a whole command, cut to one line. */
+.think.waits .what { color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.think.waits .meta { flex: none; }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
 .foot { flex: none; position: relative; padding-top: 12px; }
 .foot:empty { display: none; }
@@ -166,6 +169,7 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 /* Short of room the model is cut, never the mode after it. */
 .cfoot .chip.model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch { cursor: pointer; }
+.cfoot .chip.pick { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; }
 .cfoot .chip.switch:hover { color: var(--fg); border-color: var(--brand-hi); }
 .cfoot .chip.warn { color: var(--warn); border-color: rgba(251,191,36,.4); }
 .cfoot .hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -274,7 +278,7 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 /* The box's lower part (tools, dropdowns, hint) sits a shade darker under a hairline: where you
    type stands apart from what you set. */
@@ -333,6 +337,10 @@ body.box .composer { container-type: inline-size; }
 .shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
 .shelf .stale { font-size: 11px; color: var(--muted); }
+.shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
+.shelf .old:hover { background: var(--overlay); }
+.shelf .old .at { flex: none; font: 10px var(--mono); color: var(--muted); }
 /* A dispatcher's ask (`View::dispatched`): the `.brief` readout first in the scroll, its lines `.c8-says`' label and fact. */
 #pre:empty, #dnote:empty { display: none; }
 .brief.pre { margin: 12px 12px 0; }

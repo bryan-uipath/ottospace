@@ -19,7 +19,7 @@ pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
 const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
-fn resume_time(at: u64) -> String {
+pub(crate) fn resume_time(at: u64) -> String {
     use ottospace_core::calendar::{clock, day_name};
     let (now, offset) = (crate::now_ms(), crate::calendar::zone_offset(at));
     let today = day_name(now, crate::calendar::zone_offset(now)) == day_name(at, offset);
@@ -119,6 +119,15 @@ impl Workspace {
         // Its times (1 hour, tomorrow) count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.open_row_menu(MenuOf::Snooze(id), false, window, cx);
+    }
+
+    /// Whether the disk is nearly full, as it changes: a call's members are then told not to build.
+    pub(crate) fn tell_disk(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((free, _)) = self.status_usage.disk else { return };
+        let low = free < ottospace_core::call::LOW_DISK;
+        if low != self.model.low_disk() {
+            self.dispatch(Action::DiskLow { low }, ottospace_core::Origin::System, window, cx);
+        }
     }
 
     /// The local day's start, when it turns: what Done today counts from.

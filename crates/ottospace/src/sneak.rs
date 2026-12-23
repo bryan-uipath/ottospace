@@ -401,18 +401,26 @@ impl Workspace {
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
             }
-            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
-            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
-            ("machine-more" | "machine-keep", _) => {
+            // ⋯ as its click: its menu, the keys on its first item.
+            ("machine-more", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
-                self.workers.removing = worker.filter(|_| kind == "machine-more");
-                return cx.notify();
+                if let Some(id) = worker {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Machine(id), true, window, cx);
+                }
+                None
+            }
+            ("host-more", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                if let Some(id) = host {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Host(id), true, window, cx);
+                }
+                None
             }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    _ => Action::WorkerRemove { worker },
+                    _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
             ("host-list" | "host-new" | "host-create", _) => {
@@ -423,13 +431,12 @@ impl Workspace {
                     _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
-            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+            ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
-                        "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
@@ -725,6 +732,10 @@ impl Workspace {
                 if let Some(pane) = pane {
                     self.page_reload_press(pane, window, cx);
                 }
+                None
+            }
+            ("chromium-relaunch", _) => {
+                self.relaunch(window, cx);
                 None
             }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),

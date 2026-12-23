@@ -155,7 +155,7 @@ change harness edit "$e2e" '    fn launch(name: &str) -> Self {' $'    fn launch
 run "$for_" main
 check "exits 0" [ "$status" = 0 ]
 check "says it reaches every test" says "(Otto, not a test) reaches every test"
-check "prints the full suite" says "cargo nextest run -p ottospace --features web --test e2e --run-ignored only --profile e2e"
+check "prints the full suite" says "cargo nextest run -p ottospace --test e2e --run-ignored only --profile e2e"
 check "lists no test" [ "$(printf '%s\n' "$out" | grep -cE '^  [a-z_]+$')" = 0 ]
 run "$for_" main --smoke
 check "--smoke: the smoke set, not the full suite" picks splits_are_drawn_where_the_layout_says
