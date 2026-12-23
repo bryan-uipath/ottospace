@@ -135,6 +135,26 @@ fn hunk_header(line: &str) -> Option<(u32, u32, u32)> {
     Some((start(old)?, start(new)?, len(new)?))
 }
 
+/// Where `rows` of a file's whole diff are in `few`, the same diff without its changes of white
+/// space. `None`: an end is left out, or lines between no longer adjoin. A removed line is only ever
+/// itself; an added one may read as unchanged there.
+pub fn within(whole: &[Row], [first, last]: [u32; 2], few: &[Row]) -> Option<[u32; 2]> {
+    let at = |row: u32| {
+        let row = whole.get(row as usize)?;
+        let same = |other: &Row| match (row, other) {
+            (Row::Line { sign, new, text, .. }, Row::Line { sign: to, new: now, text: said, .. }) => {
+                row == other || (*sign == Sign::Added && *to == Sign::Context && new == now && text == said)
+            }
+            _ => row == other,
+        };
+        few.iter().position(same).map(|at| at as u32)
+    };
+    let to = [at(first)?, at(last)?];
+    let folds = |rows: &[Row]| rows.iter().filter(|row| matches!(row, Row::Hunk { .. })).count();
+    let (was, now) = (whole.get(first as usize..=last as usize)?, few.get(to[0] as usize..=to[1] as usize)?);
+    (folds(was) == folds(now)).then_some(to)
+}
+
 /// The hunk `]c` (`forward`) or `[c` goes to from row `top`: the next one below it, or the last
 /// one above it. `None`: there is none that way.
 pub fn step(hunks: &[u32], top: u32, forward: bool) -> Option<u32> {
@@ -615,6 +635,20 @@ index 1111111..2222222 100644
     }
 
     /// `]c` goes to the next hunk below the top, `[c` to the last one above; none past the ends.
+    #[test]
+    fn rows_are_found_without_white_space_only_as_the_same_lines() {
+        // Line 2 indented, 5 changed; a brace like the indented one is added as 6.
+        let whole = parse("@@ -1,5 +1,6 @@\n a\n-}\n+  }\n c\n d\n-e\n+E\n+  }\n").rows;
+        let few = parse("@@ -1,5 +1,6 @@\n a\n   }\n c\n d\n-e\n+E\n+  }\n").rows;
+        assert_eq!(within(&whole, [3, 3], &few), Some([2, 2]), "added there, unchanged here");
+        assert_eq!(within(&whole, [2, 2], &few), None, "its old self is left out");
+        assert_eq!(within(&whole, [8, 8], &few), Some([7, 7]), "the other brace is itself");
+        assert_eq!(within(&whole, [3, 7], &few), Some([2, 6]));
+        // Its hunk left out: not the brace that reads the same.
+        let far = parse("@@ -4,2 +4,3 @@\n d\n-e\n+E\n+  }\n").rows;
+        assert_eq!((within(&whole, [3, 3], &far), within(&whole, [3, 7], &far)), (None, None));
+    }
+
     #[test]
     fn the_hunk_steps_go_down_and_up_and_stop_at_the_ends() {
         let hunks = [0, 6, 30];

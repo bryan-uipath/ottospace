@@ -469,6 +469,10 @@ impl Model {
                 _ => {}
             }
         }
+        // Before a selection's keys: its rows are other lines after.
+        if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
+            return self.whitespace_turn(effects);
+        }
         if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
@@ -479,10 +483,6 @@ impl Model {
         // With a caret, the view's top stays on a line: the spare rows under the last never fill it.
         let last = self.view_doc(id).filter(|(view, _)| view.caret.is_some()).map(|(_, doc)| doc.buffer.lines() - 1);
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.diff && key == "w" && view.pending.after_g() {
-            view.pending = vim::Keys::default();
-            return self.whitespace_turn(effects);
-        }
         match view.pending.press(key) {
             Press::Move { motion, count } => {
                 let lines = view.rows().saturating_sub(1);
@@ -561,8 +561,17 @@ impl Model {
         }
     }
 
-    fn diffs_again(&self, effects: &mut Vec<Effect>) {
-        effects.extend(self.viewers.iter().filter(|(_, view)| view.diff).map(|(&pane, _)| Effect::DiffAgain { pane }));
+    /// Every diff read again, its selection ended; one with a comment being typed stays as it is.
+    fn diffs_again(&mut self, effects: &mut Vec<Effect>) {
+        let typed = |pane| self.typed_comment(pane).is_some();
+        let panes: Vec<PaneId> =
+            self.viewers.iter().filter(|(pane, view)| view.diff && !typed(**pane)).map(|(pane, _)| *pane).collect();
+        for pane in panes {
+            if let Some(view) = self.viewers.get_mut(&pane) {
+                (view.select, view.delete, view.pending) = (None, false, vim::Keys::default());
+            }
+            effects.push(Effect::DiffAgain { pane });
+        }
     }
 
     /// The shell drew viewer `pane`: where it is, and how far it goes.
@@ -1163,7 +1172,11 @@ mod tests {
         keys(&mut m, &["g"]);
         assert!(m.viewer_takes("w"));
         assert!(again(&keys(&mut m, &["w"])) && m.whitespace_ignored() && m.viewer_pending().is_none());
+        let read = Read::Diff { rows: 9, hunks: vec![0], added: 3, removed: 1, cut: false };
+        m.update(Action::ViewerRead { pane, path: SRC.into(), read }.sent_by(Origin::System));
+        keys(&mut m, &["V", "j"]);
         assert!(again(&keys(&mut m, &["g", "w"])) && !m.whitespace_ignored());
+        assert_eq!(m.viewer(pane).and_then(|v| v.select), None, "its rows are other lines now");
         let set = |m: &mut Model, text: &str| {
             m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
         };

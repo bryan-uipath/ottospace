@@ -26821,7 +26821,8 @@ fn gw_hides_a_diffs_white_space_but_never_a_commented_line() {
     let pane = counts(&otto, [3, 3, 0]);
     otto.user_key("g w");
     counts(&otto, [1, 1, 2]);
-    otto.user_key("g w");
+    // Turned twice before either read is done, lines selected: back as it was.
+    otto.user_key("shift-v g w g w");
     counts(&otto, [3, 3, 0]);
     // A comment on an indented line's old self, which hidden white space would leave out.
     otto.user_key("g g 4 j shift-v c o k enter escape");

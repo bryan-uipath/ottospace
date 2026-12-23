@@ -831,7 +831,9 @@ impl Model {
     /// (while discarded, or while one was written).
     pub(crate) fn comments_anchor_all(&self, effects: &mut Vec<Effect>) {
         for (&pane, view) in &self.viewers {
-            if view.selectable() && self.anchors(pane) {
+            // Also a diff with no rows: its comments may be on white space it hides.
+            let hides = view.diff && view.read == crate::viewer::Read::NoChange;
+            if (view.selectable() || hides) && self.anchors(pane) {
                 effects.push(Effect::CommentsAnchor { pane });
             }
         }

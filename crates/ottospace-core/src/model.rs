@@ -7200,7 +7200,9 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
+    #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
+    #[serde(skip)]
     pub(crate) whitespace_turned: Option<bool>,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]

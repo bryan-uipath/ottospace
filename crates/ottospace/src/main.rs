@@ -3350,7 +3350,10 @@ impl Workspace {
                 | Effect::EditSettings { .. }
                 | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
-                Effect::ViewFile { pane } => self.forget_viewer(*pane),
+                Effect::ViewFile { pane } => {
+                    self.diffs_held.remove(pane);
+                    self.forget_viewer(*pane)
+                }
                 Effect::DiffAgain { pane } => self.diff_again(*pane),
                 // A built-in's file as it runs now: never over one already there.
                 Effect::AgentSeed { path, text } => {
@@ -9099,7 +9102,7 @@ impl Workspace {
                 let space = self.viewers.get(&pane.id).and_then(viewer::FileView::space_said);
                 let said = match (same, space) {
                     // With no other change: what is hidden is all there is.
-                    (true, Some(_)) => "only white space changed".into(),
+                    (true, Some(space)) => format!("{space}, no others"),
                     (true, None) => "no change".into(),
                     (false, Some(space)) => format!("diff · {space}"),
                     (false, None) => "diff".into(),
