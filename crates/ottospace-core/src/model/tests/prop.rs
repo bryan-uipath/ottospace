@@ -3007,6 +3007,15 @@ const MAKERS: &[Make] = &[
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
     |g| {
+        let to = g.worker_id();
+        let named = g.m.workers.iter().find(|w| w.id == to).map(|w| w.name.clone());
+        Action::MovePropose { task: g.task(), machine: named.unwrap_or_default(), why: g.text(), now: g.time() }
+    },
+    |g| {
+        let waiting = g.m.move_asks.pending.first().map(|ask| ask.revision).filter(|_| !g.rng.one_in(4));
+        Action::MoveAnswer { revision: waiting.unwrap_or(1), go: g.rng.coin() }
+    },
+    |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let from = g.task();
         // A task's agent, or a session: a task's, or one no task has.
@@ -3144,6 +3153,7 @@ const MAKERS: &[Make] = &[
         Action::TaskAwait { id: g.task(), until }
     },
     |_| Action::DoneUndo,
+    |g| Action::DoneBack { pane: g.pane() },
     |_| Action::DoneNewTask,
     |g| {
         // What the shell says runs in the task's workspace, half the time a pane's program.
@@ -3932,6 +3942,7 @@ fn selects_tab(action: &Action) -> bool {
             // Done on its own workspace's last task hides it; Undo shows it again.
             | Action::TaskDone { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
@@ -7307,8 +7318,10 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -7398,8 +7411,10 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -12348,6 +12363,28 @@ fn a_permission_after_its_agent_exited_puts_up_no_card() {
                 at: 5000,
             },
         ),
+    ])
+    .unwrap();
+}
+
+/// A tab opened by ottospace took the keys from a put-away task's conversation, and closed it (seed 1175).
+#[test]
+fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.into(),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .into(),
+        restore_tasks("[]", 1000000000).into(),
+        Action::ComposeEnter.into(),
+        Action::TaskAwait { id: 1000000001, until: None }.into(),
+        Action::FocusCycle { delta: 1 }.into(),
+        by(Origin::System, Action::NewEmptyTab),
     ])
     .unwrap();
 }

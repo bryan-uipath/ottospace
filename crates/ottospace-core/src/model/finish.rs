@@ -225,6 +225,17 @@ impl Model {
         Some(Notice { kind: notice::Kind::Undo, text: format!("Done · {}{kept}", offer.title) })
     }
 
+    /// The task of conversation pane `pane`, if done, whoever said so: with its conversation not
+    /// shown, the pane says so and offers Undo.
+    pub fn done_pane(&self, pane: super::PaneId) -> Option<TaskId> {
+        match self.pane(pane).map(|p| &p.kind) {
+            Some(super::Kind::Conversation { subject }) => {
+                subject.task().filter(|id| self.tasks.live(*id).is_some_and(|t| t.state == State::Done))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::TaskDone { id } => {
@@ -283,38 +294,50 @@ impl Model {
             }
             Action::DoneUndo => {
                 let Some(offer) = self.finish.offer.take() else { return };
-                if self.tasks.live(offer.task).is_none_or(|t| t.state != State::Done) {
-                    return;
+                if self.tasks.live(offer.task).is_some_and(|t| t.state == State::Done) {
+                    self.undo_done(offer.task, Some(offer), effects);
                 }
-                // Done mid-turn stopped its agent: the turn is over, the task needs the user.
-                let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
-                self.tasks.set_state(offer.task, before);
-                self.finish.away.retain(|id| *id != offer.task);
-                let tasks = &self.tasks;
-                self.finish.leaving.retain(|id| tasks.host(*id) != offer.task);
-                if let Some(book) = offer.book {
-                    self.workbooks.add(book);
-                }
-                self.readd_worktree(offer.task, effects);
-                match offer.hid {
-                    Some(true) => self.open_space(Owner::Task { id: offer.task }, effects),
-                    Some(false) => self.add_space(&Owner::Task { id: offer.task }),
-                    None => {}
-                }
-                self.set_front(offer.task);
-                // Back where it was: the drawer on it, if its workspace is the one on show.
-                if self.task_space(offer.task) == *self.space() {
-                    if let Some(talk) = &mut self.talk {
-                        talk.open = true;
-                    }
-                    self.drawer_open = true;
-                }
+            }
+            Action::DoneBack { pane } => {
+                let Some(id) = self.done_pane(pane) else { return };
+                // Another task's offer stays on the toast.
+                let offer = self.finish.offer.take_if(|offer| offer.task == id);
+                self.undo_done(id, offer, effects);
+                self.act(Action::Focus { pane }, effects);
             }
             Action::WorktreeRemoved { task: Some(task), path, kept, changes } => {
                 self.worktree_removed(task, &path, kept, changes, effects)
             }
             Action::WorktreeRemoved { task: None, path, kept, .. } => self.worktree_deleted(&path, kept, effects),
             _ => {}
+        }
+    }
+
+    /// Done task `id` back as it was before, as `offer` kept it; its offer over, it needs the user.
+    fn undo_done(&mut self, id: TaskId, offer: Option<DoneOffer>, effects: &mut Vec<Effect>) {
+        let (before, hid, book) = offer.map_or((State::NeedsYou, None, None), |o| (o.before, o.hid, o.book));
+        // Done mid-turn stopped its agent: the turn is over, the task needs the user.
+        let before = if before == State::Running { State::NeedsYou } else { before };
+        self.tasks.set_state(id, before);
+        self.finish.away.retain(|task| *task != id);
+        let tasks = &self.tasks;
+        self.finish.leaving.retain(|task| tasks.host(*task) != id);
+        if let Some(book) = book {
+            self.workbooks.add(book);
+        }
+        self.readd_worktree(id, effects);
+        match hid {
+            Some(true) => self.open_space(Owner::Task { id }, effects),
+            Some(false) => self.add_space(&Owner::Task { id }),
+            None => {}
+        }
+        self.set_front(id);
+        // Back where it was: the drawer on it, if its workspace is the one on show.
+        if self.task_space(id) == *self.space() {
+            if let Some(talk) = &mut self.talk {
+                talk.open = true;
+            }
+            self.drawer_open = true;
         }
     }
 
@@ -1281,6 +1304,7 @@ mod tests {
                 Action::TaskDone { id: 1 },
                 Action::TaskAwait { id: 1, until: None },
                 Action::DoneUndo,
+                Action::DoneBack { pane: 1 },
                 Action::TalkInterrupt,
             ] {
                 assert!(m.refusal(&action, origin).is_some(), "{action:?} from {origin:?}");
@@ -1323,6 +1347,57 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
+    }
+
+    /// Undo in its pane works long after the toast's went, and leaves another task's on the toast.
+    #[test]
+    fn undo_in_a_done_tasks_pane_brings_it_back_however_late() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        assert_eq!(m.done_pane(pane), None, "not done");
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.done_pane(pane), Some(1));
+        m.update(Action::Tick { now: 10_000 + DONE_MS }.sent_by(Origin::System));
+        assert_eq!((m.done_notice(), m.done_pane(pane)), (None, Some(1)));
+        m.update(Action::TaskDone { id: 2 });
+        let other = m.done_notice();
+        assert!(other.is_some());
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 2), m.done_notice()), (Some(State::Done), other));
+        assert_eq!((state(&m, 1), m.put_away(1), m.done_pane(pane)), (Some(State::NeedsYou), false, None));
+        let shown = m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE);
+        assert_eq!((shown, m.focused), (true, Some(pane)));
+        // In time: its state before, as the toast's.
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 1), m.done_notice()), (Some(State::NeedsYou), None));
+        assert_eq!(m.focused, Some(pane));
+    }
+
+    /// The pane's Undo takes the keyboard as a click on the pane does: from the new-task box, whose
+    /// line is put aside, and from the task list.
+    #[test]
+    fn undo_in_a_done_tasks_pane_takes_the_keyboard_as_a_click_does() {
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        assert_eq!(m.mode(), crate::Mode::Compose);
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 1), m.focused), (Some(State::NeedsYou), Some(pane)));
+        assert_ne!(m.mode(), crate::Mode::Compose);
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::FocusList);
+        assert_eq!(m.mode(), crate::Mode::List);
+        m.update(Action::DoneBack { pane });
+        assert_ne!(m.mode(), crate::Mode::List);
     }
 
     /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its

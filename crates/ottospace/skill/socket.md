@@ -727,6 +727,17 @@ task's agent (no conversation to ask in), a key not in
 a value the file would not take (the reply says which, as the toast would), more than six an
 hour. You cannot apply, decline or see the user's answer: read `settings` again later.
 
+Moving a task to a machine:
+
+```sh
+ottospace ctl '{"cmd":"task_move","machine":"atlas","why":"the full test run needs its cores"}'
+```
+
+A task's agent proposes that its task goes on on that worker (`machines` names them). Nothing moves: the foot of its
+conversation asks the user, Move or Stay here. It replies `{"ok":true,"status":"pending","revision":1}`. One waits a task: a
+newer one takes its place. Refused, saying why: a caller that is no task's agent, a machine that is not paired or
+cannot take the task now, a seventh proposal in an hour.
+
 The week's focus: up to four areas the user set for the week, each
 linked to projects (by a Projects entry's name) and listed repositories. What is theirs comes first
 under Needs you. Read it:

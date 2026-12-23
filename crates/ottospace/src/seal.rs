@@ -20,7 +20,7 @@ use crate::motion::Clock;
 
 /// The ring's radius at rest, and the dark disc under it that keeps the ✓ clear of what it is over.
 const RING: f32 = 28.;
-const GROUND: f32 = 44.;
+pub(crate) const GROUND: f32 = 44.;
 /// The sun's radius; the horizon under the middle, and how deep the grid goes from it.
 const SUN_R: f32 = 34.;
 const HORIZON: f32 = 22.;
