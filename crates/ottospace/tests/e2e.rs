@@ -18799,8 +18799,9 @@ fn the_new_agent_box_page_keeps_its_workspace_choice() {
     otto.user_click(at(add, 0.5, 0.5));
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
     otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
-    otto.wait_for("its workspace choice", |o| o.control_opt("pick:worktree"));
-    assert!(otto.control_opt("picker:>").is_none(), "no repository to pick");
+    let rects = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_rects"].clone();
+    let drawn = otto.wait_for("its agent picker", |o| Some(rects(o)).filter(|r| !r["picker:@"].is_null()));
+    assert!(!drawn["pick:worktree"].is_null() && drawn["picker:>"].is_null(), "{drawn}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
