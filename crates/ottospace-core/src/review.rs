@@ -597,9 +597,13 @@ impl Review {
     /// The next row (`forward`) or the previous one from the selected one (none selected: the
     /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
     pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
+        self.step_from(self.selected.as_ref(), forward, files)
+    }
+
+    pub(crate) fn step_from(&self, from: Option<&Pick>, forward: bool, files: bool) -> Option<Pick> {
         let rows = self.rows();
         let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
-        let at = self.selected.as_ref().and_then(|s| picks.iter().position(|p| p == s));
+        let at = from.and_then(|s| picks.iter().position(|p| p == s));
         let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
         let found = match (at, forward) {
             (Some(at), true) => picks[at + 1..].iter().find(wanted),

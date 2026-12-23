@@ -259,9 +259,12 @@ pub struct Viewer {
     pub playing: Option<bool>,
     /// Shows the file's change since the last commit, not the file (`review`): `top` is a row.
     pub diff: bool,
-    /// The change it opens at, by its place among them (past the last: the last); else the first.
+    /// The change picked in the city it opens at, by its place among them; else the first.
     #[serde(skip)]
     pub start_hunk: Option<u32>,
+    /// It opens at its last change: `[c` came from the file after.
+    #[serde(skip)]
+    pub start_last: bool,
     /// The first row of the change `]c` or `[c` went to, drawn marked: until a move, or a read without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub change: Option<u32>,

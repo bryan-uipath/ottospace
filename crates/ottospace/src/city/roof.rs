@@ -747,7 +747,9 @@ mod tests {
     #[test]
     fn replacements_and_trailing_deletion_keep_their_hunk() {
         let patch = review::parse("@@ -2 +2,2 @@\n-old\n+first\n+second\n@@ -13 +13,0 @@\n-gone\n");
+        let changes = patch.hunks().len();
         let parts = edits(patch, 13);
+        assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
             vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]

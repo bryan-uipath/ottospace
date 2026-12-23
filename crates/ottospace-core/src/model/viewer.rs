@@ -519,7 +519,12 @@ impl Model {
     /// that way, the next file is named (`viewer_past`); again, its first change (`[c`: its last).
     fn change_step(&mut self, id: PaneId, forward: bool, effects: &mut Vec<Effect>) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        let Read::Diff { hunks, .. } = &view.read else { return };
+        // No line changed (a rename, a picture): on to the next file.
+        let hunks: &[u32] = match &view.read {
+            Read::Reading => return,
+            Read::Diff { hunks, .. } => hunks,
+            _ => &[],
+        };
         // From the change it is at, else from the top.
         let at = match view.change_shown() {
             Some(at) => crate::review::step(hunks, at, forward),
@@ -538,8 +543,7 @@ impl Model {
         }
         let again = view.past == Some(forward);
         view.past = None;
-        let Some(list) = self.review_of(id) else { return };
-        if self.reviews.get(&list).and_then(|review| review.step(forward, true)).is_none() {
+        if self.review_next(id, forward).is_none() {
             return;
         }
         if !again {
@@ -548,14 +552,32 @@ impl Model {
             }
             return;
         }
+        let Some(list) = self.review_of(id) else { return };
         self.review_step(list, forward, effects);
         if let Some(view) = self.focused.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
-            view.start_hunk = (!forward).then_some(u32::MAX);
+            view.start_last = !forward;
         }
     }
 
     /// The review list that opened diff `id`, its cursor on the file shown.
     fn review_of(&mut self, id: PaneId) -> Option<PaneId> {
+        let (list, shown) = self.review_shown(id)?;
+        let review = self.reviews.get_mut(&list)?;
+        if shown.is_some() {
+            review.selected = shown;
+        }
+        Some(list)
+    }
+
+    /// The file after the one diff `id` shows in its review list, or before it, wherever the list's cursor is.
+    fn review_next(&self, id: PaneId, forward: bool) -> Option<crate::review::Pick> {
+        let (list, shown) = self.review_shown(id)?;
+        let review = self.reviews.get(&list)?;
+        review.step_from(shown.as_ref().or(review.selected.as_ref()), forward, true)
+    }
+
+    /// The review list that opened diff `id`, and the file of it shown, if it is one.
+    fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
         let view = self.viewers.get(&id)?;
         let list = view.opener.filter(|opener| self.reviews.contains_key(opener))?;
         let rel = match (&self.pane(id)?.kind, &view.base) {
@@ -563,18 +585,16 @@ impl Model {
             _ => None,
         };
         let rel = rel.map(|rel| rel.trim_start_matches('/').to_string());
-        let review = self.reviews.get_mut(&list)?;
-        if let Some(rel) = rel.filter(|rel| review.files().iter().any(|file| file.path == *rel)) {
-            review.selected = Some(crate::review::Pick::File(rel));
-        }
-        Some(list)
+        let files = self.reviews.get(&list)?.files();
+        let shown = rel.filter(|rel| files.iter().any(|file| file.path == *rel));
+        Some((list, shown.map(crate::review::Pick::File)))
     }
 
     /// Past its last change the focused diff goes on to this file, by `]c` (`true`) or `[c` again.
     pub fn viewer_past(&self) -> Option<(bool, String)> {
-        let view = self.viewer(self.keyboard_viewer()?)?;
-        let forward = view.past?;
-        match self.reviews.get(&view.opener?)?.step(forward, true)? {
+        let id = self.keyboard_viewer()?;
+        let forward = self.viewer(id)?.past?;
+        match self.review_next(id, forward)? {
             crate::review::Pick::File(path) => Some((forward, path)),
             crate::review::Pick::Generated => None,
         }
@@ -621,6 +641,9 @@ impl Model {
         let (typed, on) = (self.typed_comment(pane).map(|typed| typed.id), self.viewer_on(pane));
         let [lead, _] = self.viewer_clear(pane);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
+        if view.top != top.min(most) {
+            view.past = None;
+        }
         (view.top, view.most, view.page) = (top.min(most), Some(most), page);
         // A comment just kept, its inset laid out: its words on show, the view moving as little as
         // it can; one taller than the view, from its line, the caret on show; typed in, its field.
@@ -705,9 +728,16 @@ impl Model {
                 view.top = 0;
             }
             // A diff opens at the change asked for, else its first.
-            let start = view.start_hunk.take();
+            let last = std::mem::take(&mut view.start_last).then_some(u32::MAX);
+            let start = view.start_hunk.take().or(last);
             if let Read::Diff { hunks, .. } = &read {
-                view.change = view.change.filter(|at| hunks.contains(at));
+                // Read again, the change gone to is by its place among as many; else none.
+                let was = match &view.read {
+                    Read::Diff { hunks: was, .. } if was.len() == hunks.len() => was.as_slice(),
+                    _ => &[],
+                };
+                let place = view.change.and_then(|at| was.iter().position(|was| *was == at));
+                view.change = place.map(|n| hunks[n]);
                 let start = start.or(fresh.then_some(0)).map(|n| (n as usize).min(hunks.len().saturating_sub(1)));
                 if let Some(at) = start.and_then(|n| hunks.get(n)).copied() {
                     view.change = Some(at);
@@ -1261,6 +1291,19 @@ mod tests {
         assert_eq!(step(&mut m, ["[", "c"]), (Some(44), 41));
         assert_eq!(step(&mut m, ["g", "g"]), (None, 0));
         assert_eq!(step(&mut m, ["]", "c"]), (Some(40), 37));
+        // Read again with 4 lines more above: the same change. One change fewer: none.
+        let again = |hunks: &[u32]| {
+            let read = Read::Diff { rows: 94, hunks: hunks.to_vec(), added: 9, removed: 4, cut: false };
+            Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System)
+        };
+        m.update(again(&[44, 48, 92]));
+        assert_eq!(m.viewer(id).and_then(|v| v.change), Some(44));
+        m.update(again(&[48, 92]));
+        assert_eq!(m.viewer(id).and_then(|v| v.change), None);
+        // A selection's move leaves it too: the next V is from the top.
+        assert_eq!(step(&mut m, ["]", "c"]).0, Some(48));
+        keys(&mut m, &["V", "j"]);
+        assert_eq!(at(&m).0, None);
     }
 
     /// A diff view (`review`) takes a diff's reads only, steps between hunks with `]c` and `[c`

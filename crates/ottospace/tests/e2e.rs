@@ -27676,9 +27676,9 @@ fn a_pull_requests_review_threads_show_in_its_diff() {
         otto.wait_for("four threads", |o| Some(threads(o)).filter(|t| t.as_array().is_some_and(|t| t.len() == 4)));
     let mut all: Vec<_> = all.as_array().unwrap().clone();
     all.sort_by_key(|t| t["rows"][0].as_u64());
-    // Rows: the hunk's own first, then a line each; the removed line 4 before the added one.
+    // Rows: a line each, the whole file; the removed line 4 before the added one.
     let of = |t: &Value| (t["rows"].clone(), t["said"].clone(), t["folded"].clone(), t["to"].clone());
-    let expected = [([4, 4], 1, false), ([10, 10], 1, true), ([10, 10], 1, true), ([14, 15], 2, false)];
+    let expected = [([3, 3], 1, false), ([9, 9], 1, true), ([9, 9], 1, true), ([13, 14], 2, false)];
     let expected = expected.map(|(rows, said, folded)| (json!(rows), json!(said), json!(folded), json!("pr")));
     assert_eq!(all.iter().map(of).collect::<Vec<_>>(), expected);
     let state = otto.wait_for("two insets", |o| {

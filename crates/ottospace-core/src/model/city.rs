@@ -2977,7 +2977,7 @@ src/main.rs:9:loop
                 Action::CityDiff {
                     at,
                     id: id.into(),
-                    hunk: Some(super::Hunk { row: 12, head: "b".repeat(40), base: "a".repeat(40) }),
+                    hunk: Some(super::Hunk { row: 1, head: "b".repeat(40), base: "a".repeat(40) }),
                 }
                 .sent_by(by),
             );
@@ -2996,7 +2996,7 @@ src/main.rs:9:loop
         m.viewer_read(
             pane,
             "/code/app/src/a.rs",
-            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12], added: 2, removed: 1, cut: false },
+            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12, 18], added: 2, removed: 1, cut: false },
         );
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.

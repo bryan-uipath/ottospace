@@ -383,6 +383,24 @@ mod tests {
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
         read(&mut m, "store.rs");
         assert_eq!(change(&m), Some(30), "its last");
+        assert_eq!(m.viewer(viewer).and_then(|v| v.start_hunk), None, "not the city's pick: white space stays hidden");
+        m.update(Action::ViewerScrolled { pane: viewer, top: 27, most: 40, page: 10 }.sent_by(Origin::System));
+        // The list's cursor moved meanwhile: still the file after the one shown.
+        keys(&mut m, &["]", "c"]);
+        m.reviews.get_mut(&id).unwrap().selected = Some(Pick::File("README.md".into()));
+        assert_eq!(m.viewer_past(), Some((true, "src/store_test.rs".into())));
+        // Scrolled by hand: `]c` is armed no more.
+        m.update(Action::ViewerScrolled { pane: viewer, top: 20, most: 40, page: 10 }.sent_by(Origin::System));
+        assert_eq!(m.viewer_past(), None);
+        // A file with no line changed is passed as one at its last change.
+        let read = Action::ViewerRead {
+            pane: viewer,
+            path: format!("{ROOT}/src/store.rs"),
+            read: crate::viewer::Read::NoChange,
+        };
+        m.update(read.sent_by(Origin::System));
+        keys(&mut m, &["]", "c", "]", "c"]);
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
     }
 
     /// The generated files' row turns them, by ↵ or a click.

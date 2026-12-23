@@ -808,7 +808,14 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
     let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
     match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
         Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
-        None => anchor_alone(&c.quote, texts),
+        // Alone among the lines of its hunks: the whole file has many a `}`.
+        None => {
+            let held = |(at, text): (usize, &String)| match patch {
+                Some(patch) if !ottospace_core::pr_threads::near(&patch.rows, at) => String::new(),
+                _ => text.clone(),
+            };
+            anchor_alone(&c.quote, &texts.iter().enumerate().map(held).collect::<Vec<_>>())
+        }
     }
 }
 
@@ -824,7 +831,10 @@ fn comment_within(c: &DiffComment, whole: &review::Patch, rows: [u32; 2], few: &
     let lines = lines(to[0]).zip(lines(to[1]));
     let said = c.quote.is_empty()
         || lines.is_some_and(|(a, b)| quoted_at(&c.quote, [a, b], few, &diff_texts(&few.rows)).is_some());
-    said.then_some(to)
+    // Written on a line added, it is on a change: not where that reads as unchanged.
+    let changed = |(quote, row): (&String, &review::Row)| !quote.starts_with('+') || row.changed();
+    let kept = few.rows.get(to[0] as usize..=to[1] as usize)?;
+    (said && c.quote.iter().zip(kept).all(changed)).then_some(to)
 }
 
 /// Whether a comment or a pull request's thread of viewer `pane` is on a line of `whole` that `few`, the
@@ -846,7 +856,15 @@ fn commented_space(
     let at_head = model.viewer_pr_threads(pane).filter(|(of, _)| whole.head.as_ref() == Some(&of.head));
     let Some((_, threads)) = at_head else { return false };
     let place = |thread| ottospace_core::pr_threads::place(thread, &whole.rows);
-    let left_out = |rows| few.is_none_or(|few| review::within(&whole.rows, rows, &few.rows).is_none());
+    // As many changed lines there as here: one of white space alone reads as unchanged.
+    let count = |all: &review::Patch, [first, last]: [u32; 2]| {
+        all.rows[first as usize..=last as usize].iter().filter(|row| row.changed()).count()
+    };
+    let left_out = |rows| {
+        few.is_none_or(|few| {
+            review::within(&whole.rows, rows, &few.rows).is_none_or(|to| count(whole, rows) != count(few, to))
+        })
+    };
     threads.into_iter().filter_map(place).any(left_out)
 }
 
@@ -2486,17 +2504,19 @@ impl Workspace {
             Body::Diff(patch, _) => Some(patch),
             _ => None,
         };
+        let whole = match &view.space {
+            Some(Space::Hidden(hidden)) => diff_texts(&hidden.whole.rows),
+            _ => Vec::new(),
+        };
         let moved: Vec<_> = (self.model.viewer_comments(pane).iter())
             .filter(|c| c.github.is_none())
             .map(|c| {
                 // White space hidden: where the whole diff has it, as `commented_space` looks.
                 let rows = match (&view.space, patch) {
-                    (Some(Space::Hidden(hidden)), Some(few)) => {
-                        comment_at(c, &diff_texts(&hidden.whole.rows), Some(&hidden.whole)).map_or_else(
-                            || comment_at(c, &texts, Some(few)),
-                            |rows| comment_within(c, &hidden.whole, rows, few),
-                        )
-                    }
+                    (Some(Space::Hidden(hidden)), Some(few)) => comment_at(c, &whole, Some(&hidden.whole)).map_or_else(
+                        || comment_at(c, &texts, Some(few)),
+                        |rows| comment_within(c, &hidden.whole, rows, few),
+                    ),
                     _ => comment_at(c, &texts, patch.map(|patch| &**patch)),
                 };
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
