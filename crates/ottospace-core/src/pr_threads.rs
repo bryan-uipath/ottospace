@@ -1,0 +1,241 @@
+//! A pull request's review threads as gh answers (`QUERY`), and where each is on the diff on
+//! show. Every word is another's: untrusted, never in the state. Design: `docs/ai/editor/plan.md`.
+
+use serde::Deserialize;
+
+use crate::review::Row;
+
+/// One page of a pull request's threads: `owner`, `name`, `number` and `after` are its variables.
+pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String){\
+repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid \
+reviewThreads(first:50,after:$after){pageInfo{hasNextPage endCursor} \
+nodes{id isResolved isOutdated path line startLine diffSide startDiffSide \
+comments(first:50){totalCount nodes{author{login} body viewerDidAuthor state}}}}}}}";
+
+/// The most threads kept of a pull request.
+pub const MAX_THREADS: usize = 500;
+/// The most characters kept of a comment.
+pub const MAX_BODY: usize = 8000;
+
+/// The side of the diff a line is numbered on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Side {
+    /// The old file's.
+    Left,
+    /// The new file's.
+    Right,
+}
+
+/// One comment of a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    /// Its author's login; none: a deleted account.
+    pub by: Option<String>,
+    /// The user wrote it.
+    pub mine: bool,
+    /// The user's, in a review not submitted yet.
+    pub pending: bool,
+    pub words: String,
+}
+
+/// A review thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thread {
+    /// GitHub's id: what a reply names.
+    pub id: String,
+    /// The file, from the repository's top.
+    pub path: String,
+    pub resolved: bool,
+    /// Its first and last line, each with its side; none: outdated, or on the whole file.
+    pub lines: Option<[(Side, u32); 2]>,
+    pub said: Vec<Said>,
+    /// Comments past the ones read.
+    pub more: usize,
+}
+
+/// One page of gh's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// The commit the lines are numbered at.
+    pub head: String,
+    pub threads: Vec<Thread>,
+    /// Where the next page starts, if there is one.
+    pub next: Option<String>,
+}
+
+mod wire {
+    use serde::Deserialize;
+
+    use super::Side;
+
+    #[derive(Deserialize)]
+    pub struct Answer {
+        pub data: Data,
+    }
+    #[derive(Deserialize)]
+    pub struct Data {
+        pub repository: Repository,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Repository {
+        pub pull_request: PullRequest,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct PullRequest {
+        pub head_ref_oid: String,
+        pub review_threads: Threads,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Threads {
+        pub page_info: PageInfo,
+        pub nodes: Vec<Thread>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct PageInfo {
+        pub has_next_page: bool,
+        pub end_cursor: Option<String>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Thread {
+        pub id: String,
+        pub is_resolved: bool,
+        pub is_outdated: bool,
+        pub path: String,
+        pub line: Option<u32>,
+        pub start_line: Option<u32>,
+        pub diff_side: Side,
+        pub start_diff_side: Option<Side>,
+        pub comments: Comments,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Comments {
+        pub total_count: usize,
+        pub nodes: Vec<Comment>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct Comment {
+        pub author: Option<Author>,
+        pub body: String,
+        pub viewer_did_author: bool,
+        pub state: String,
+    }
+    #[derive(Deserialize)]
+    pub struct Author {
+        pub login: String,
+    }
+}
+
+/// gh's answer to `QUERY`.
+pub fn parse(text: &str) -> Result<Page, String> {
+    if text.len() > crate::prs::MAX_BYTES {
+        return Err("gh's answer is too long".into());
+    }
+    // serde's own words could quote the answer.
+    let answer: wire::Answer = serde_json::from_str(text).map_err(|_| "gh's answer does not read".to_string())?;
+    let pr = answer.data.repository.pull_request;
+    let threads = pr.review_threads.nodes.into_iter().map(|t| Thread {
+        lines: t.line.filter(|_| !t.is_outdated).map(|last| {
+            let first = t.start_line.map_or((t.diff_side, last), |n| (t.start_diff_side.unwrap_or(t.diff_side), n));
+            [first, (t.diff_side, last)]
+        }),
+        more: t.comments.total_count.saturating_sub(t.comments.nodes.len()),
+        said: t.comments.nodes.into_iter().map(said).collect(),
+        id: t.id,
+        path: t.path,
+        resolved: t.is_resolved,
+    });
+    let info = pr.review_threads.page_info;
+    Ok(Page { head: pr.head_ref_oid, threads: threads.collect(), next: info.end_cursor.filter(|_| info.has_next_page) })
+}
+
+fn said(c: wire::Comment) -> Said {
+    Said {
+        by: c.author.map(|a| a.login),
+        mine: c.viewer_did_author,
+        pending: c.state == "PENDING",
+        words: crate::transcript::clean(&c.body.replace("\r\n", "\n")).chars().take(MAX_BODY).collect(),
+    }
+}
+
+/// The rows of `rows` thread `thread` is on. None: outdated, or a line the diff does not show.
+/// The diff must end at the commit the threads were read at (`Page::head`).
+pub fn place(thread: &Thread, rows: &[Row]) -> Option<[u32; 2]> {
+    let row = |(side, line): (Side, u32)| {
+        let on = |row: &Row| match (row, side) {
+            (Row::Line { old, .. }, Side::Left) => *old == Some(line),
+            (Row::Line { new, .. }, Side::Right) => *new == Some(line),
+            (Row::Hunk { .. }, _) => false,
+        };
+        rows.iter().position(on).map(|at| at as u32)
+    };
+    let [first, last] = thread.lines?;
+    let (first, last) = (row(first)?, row(last)?);
+    (first <= last).then_some([first, last])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(line: &str, start: &str, side: &str, outdated: bool) -> String {
+        format!(
+            r#"{{"id":"T1","isResolved":false,"isOutdated":{outdated},"path":"src/a.rs","line":{line},
+            "startLine":{start},"diffSide":"{side}","startDiffSide":{},"comments":{{"totalCount":3,"nodes":[
+            {{"author":{{"login":"ada"}},"body":"why?\r\nhere\u001b[31m","viewerDidAuthor":false,"state":"SUBMITTED"}},
+            {{"author":null,"body":"ok","viewerDidAuthor":true,"state":"PENDING"}}]}}}}"#,
+            if start == "null" { "null".into() } else { format!("\"{side}\"") }
+        )
+    }
+
+    fn page(node: &str, more: bool) -> Page {
+        let text = format!(
+            r#"{{"data":{{"repository":{{"pullRequest":{{"headRefOid":"abc","reviewThreads":{{
+            "pageInfo":{{"hasNextPage":{more},"endCursor":"c1"}},"nodes":[{node}]}}}}}}}}}}"#
+        );
+        parse(&text).unwrap()
+    }
+
+    /// Old 1..3, new 1..4: line 2 changed to two.
+    fn rows() -> Vec<Row> {
+        crate::review::parse("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+2b\n three\n")
+            .rows
+    }
+
+    #[test]
+    fn a_page_reads_its_threads_and_where_the_next_starts() {
+        let read = page(&node("3", "2", "RIGHT", false), true);
+        assert_eq!((read.head.as_str(), read.next.as_deref()), ("abc", Some("c1")));
+        let t = &read.threads[0];
+        assert_eq!((t.lines, t.more), (Some([(Side::Right, 2), (Side::Right, 3)]), 1));
+        assert_eq!((t.said[0].by.as_deref(), t.said[0].words.as_str()), (Some("ada"), "why?\nhere"));
+        assert_eq!((t.said[1].by.as_deref(), t.said[1].mine, t.said[1].pending), (None, true, true));
+        assert_eq!(page(&node("3", "null", "RIGHT", false), false).next, None);
+        assert!(parse(r#"{"data":{"repository":null}}"#).is_err());
+    }
+
+    #[test]
+    fn a_thread_is_placed_by_its_sides_line() {
+        let at =
+            |line, start, side, outdated| place(&page(&node(line, start, side, outdated), false).threads[0], &rows());
+        let row = |text: &str| {
+            let is = |row: &Row| matches!(row, Row::Line { text: t, .. } if t == text);
+            rows().iter().position(is).unwrap() as u32
+        };
+        // Line 2 is another row on each side.
+        assert_eq!(at("2", "null", "LEFT", false), Some([row("two"); 2]));
+        assert_eq!(at("2", "null", "RIGHT", false), Some([row("2"); 2]));
+        assert_eq!(at("3", "2", "RIGHT", false), Some([row("2"), row("2b")]));
+        // Outdated, on the whole file, and past the diff: nowhere.
+        assert_eq!(at("2", "null", "RIGHT", true), None);
+        assert_eq!(at("null", "null", "RIGHT", false), None);
+        assert_eq!(at("90", "null", "RIGHT", false), None);
+    }
+}
