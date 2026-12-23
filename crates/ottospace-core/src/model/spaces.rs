@@ -258,7 +258,7 @@ impl Model {
     /// priority, then the older.
     pub(crate) fn urgency(&self, id: TaskId) -> (u8, u8, TaskId) {
         let task = self.tasks.get(id);
-        let group = task.and_then(|task| task.state.group()).map_or(u8::MAX, |group| group as u8);
+        let group = task.and_then(|task| task.shown().group()).map_or(u8::MAX, |group| group as u8);
         (group, task.map_or(u8::MAX, |task| task.priority), id)
     }
 

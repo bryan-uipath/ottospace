@@ -71,7 +71,8 @@ impl Model {
     /// terminal's is not kept up). Its key (its item and words: a rebuilt chat numbers items again)
     /// and its words.
     pub(super) fn last_reply(&self, id: TaskId) -> Option<(u64, &str)> {
-        let needs = self.tasks.get(id).is_some_and(|task| task.group() == Some(Group::NeedsYou));
+        // A call's ask is no word of its own agent's.
+        let needs = self.tasks.get(id).is_some_and(|t| t.call.is_none() && t.group() == Some(Group::NeedsYou));
         let subject = Subject::Task(id);
         let native = needs && self.talk_view(&subject) == View::Native;
         let transcript = &self.chat(&subject).filter(|_| native)?.transcript;

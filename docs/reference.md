@@ -2180,6 +2180,11 @@ it into `~/workspace` (none there: its home folder), by its own `gh` where that 
 and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
 
+A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
+`SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
+command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
+older ottospace installed gets the model alone: update it first.
+
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
