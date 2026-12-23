@@ -41,7 +41,7 @@ impl Model {
     }
 
     /// Why ↵ does not start the box's call; its line stays.
-    pub(super) fn call_refused(&self) -> Option<&'static str> {
+    pub(super) fn box_call_refused(&self) -> Option<&'static str> {
         let draft = self.compose_draft().filter(|draft| self.box_calls(draft))?;
         if !self.by_user {
             return Some("only the user calls several agents");

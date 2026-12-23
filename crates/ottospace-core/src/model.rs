@@ -10366,7 +10366,7 @@ impl Model {
                     self.compose_note = Some(why);
                     return;
                 }
-                if let Some(why) = self.call_refused() {
+                if let Some(why) = self.box_call_refused() {
                     self.compose_note = Some(why.into());
                     return;
                 }
@@ -10410,7 +10410,7 @@ impl Model {
                         self.agent_draft(id, name);
                     }
                     if let Some(agents) = called {
-                        // Never too many: `call_refused`.
+                        // Never too many: `box_call_refused`.
                         let _ = self.call_file(id, agents);
                     }
                     self.compose = None;
