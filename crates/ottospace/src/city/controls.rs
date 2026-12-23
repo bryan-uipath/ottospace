@@ -4,17 +4,16 @@ use super::*;
 use gpui::{ClickEvent, svg};
 use ottospace_core::tasks::Caller;
 
-/// A tour's names are cut past this width: a task's title is any length.
-const NAME: f32 = 220.;
+/// A task's title is cut past this many bytes in an offer: it is any length.
+const NAME: usize = 40;
 
-/// `card` in the city's top left corner, never wider than the city.
-fn corner(card: gpui::Div) -> AnyElement {
-    div().absolute().top(px(8.)).left(px(8.)).right(px(8.)).flex().child(card).into_any_element()
-}
-
-fn card() -> gpui::Div {
+/// In the city's top left corner, at most `room` wide.
+fn card(room: Pixels) -> gpui::Div {
     div()
-        .min_w_0()
+        .absolute()
+        .top(px(8.))
+        .left(px(8.))
+        .max_w(room)
         .flex()
         .gap(px(theme::SPACE_2))
         .px(px(theme::SPACE_2))
@@ -86,6 +85,8 @@ impl Workspace {
         trail: Option<&[(String, usize)]>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let width = self.city_drawn.borrow().places.get(&self.floor_of(at)).map(|place| place.bounds.size.width);
+        let room = width.unwrap_or_default() - px(16.);
         let last = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
         if let Some(trail) = trail {
             let end = crate::ui::Button::Ghost(crate::ui::Face::Label("End tour".into()));
@@ -99,8 +100,8 @@ impl Workspace {
                 let number = div().text_color(rgb(theme::identity(Some(first as u8)))).child(format!("{}", n + 1));
                 div().flex().gap(px(theme::SPACE_2)).child(number).child(last(path))
             });
-            let card = card().flex_col().items_start().children(stops);
-            return Some(corner(card.child(end)));
+            let card = card(room).flex_col().items_start().children(stops);
+            return Some(card.child(end).into_any_element());
         }
         let asked = self.model.tour_asked(at)?;
         let who = match asked.caller {
@@ -123,11 +124,11 @@ impl Workspace {
             move |this, window, cx| this.city_step(at, CameraStep::Decline, window, cx),
             cx,
         );
-        let name = |text: String| crate::cut_text(text).max_w(px(NAME));
-        // Narrow: the names are cut, the words and the answers stay.
-        let says = div().flex_none().child("wants to show you");
-        let words = div().min_w_0().flex().gap_1().child(name(who)).child(says).child(name(what));
-        Some(corner(card().items_center().child(words).child(show).child(no.flex_none())))
+        // One line, cut at its end in a narrow pane: a long title first, so the words stay.
+        let short = ottospace_core::transcript::cut(&who, NAME);
+        let dots = if short.len() < who.len() { "…" } else { "" };
+        let words = crate::cut_text(format!("{short}{dots} wants to show you {what}"));
+        Some(card(room).items_center().child(words).child(show).child(no.flex_none()).into_any_element())
     }
 
     /// The user's Show: the city is the agents' to guide, and goes where the one that asked said. Not
