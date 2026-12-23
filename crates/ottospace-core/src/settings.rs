@@ -2171,7 +2171,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

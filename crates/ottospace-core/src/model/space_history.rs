@@ -1,4 +1,4 @@
-//! Back and forward through the spaces visited (⌃-, ⌃⇧-), as a browser's: a new task's or a
+//! Back and forward through the spaces visited (⌃-, ⌃=), as a browser's: a new task's or a
 //! bug report's workspace opens, and ⌃- is back where the user was.
 
 use super::{Effect, Model, Owner};

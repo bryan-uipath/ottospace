@@ -40,10 +40,12 @@ pub enum Feature {
     ChangeDots,
     WarmTarget,
     SessionSend,
+    PrThreads,
+    PrPost,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 11] = [
+pub const ALL: [Feature; 13] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -55,6 +57,8 @@ pub const ALL: [Feature; 11] = [
     Feature::ChangeDots,
     Feature::WarmTarget,
     Feature::SessionSend,
+    Feature::PrThreads,
+    Feature::PrPost,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -129,6 +133,8 @@ impl Feature {
             Feature::ChangeDots => "change_dots",
             Feature::WarmTarget => "warm_target",
             Feature::SessionSend => "session_send",
+            Feature::PrThreads => "pr_threads",
+            Feature::PrPost => "pr_post",
         }
     }
 
@@ -144,7 +150,9 @@ impl Feature {
             | Feature::GhostCursor
             | Feature::ChangeDots
             | Feature::WarmTarget
-            | Feature::SessionSend => Stage::Experimental,
+            | Feature::SessionSend
+            | Feature::PrThreads
+            | Feature::PrPost => Stage::Experimental,
         }
     }
 
@@ -167,6 +175,8 @@ impl Feature {
             Feature::ChangeDots => "Change dots in the city",
             Feature::WarmTarget => "Warm Cargo target in new worktrees",
             Feature::SessionSend => "Messages between agents",
+            Feature::PrThreads => "Pull request threads in diffs",
+            Feature::PrPost => "Pull request reviews from diffs",
         }
     }
 
@@ -211,6 +221,12 @@ impl Feature {
             Feature::SessionSend => {
                 "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
+            Feature::PrThreads => {
+                "A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
+            }
+            Feature::PrPost => {
+                "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
+            }
         }
     }
 
@@ -232,6 +248,8 @@ impl Feature {
             Feature::ChangeDots => "feature off: change_dots",
             Feature::WarmTarget => "feature off: warm_target",
             Feature::SessionSend => "feature off: session_send",
+            Feature::PrThreads => "feature off: pr_threads",
+            Feature::PrPost => "feature off: pr_post",
         }
     }
 }
@@ -363,6 +381,8 @@ mod tests {
             Feature::ChangeDots,
             Feature::WarmTarget,
             Feature::SessionSend,
+            Feature::PrThreads,
+            Feature::PrPost,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -386,7 +406,9 @@ mod tests {
                 Feature::GhostCursor,
                 Feature::ChangeDots,
                 Feature::WarmTarget,
-                Feature::SessionSend
+                Feature::SessionSend,
+                Feature::PrThreads,
+                Feature::PrPost
             ])
         );
         assert_eq!(
@@ -401,10 +423,12 @@ mod tests {
                 .with(Feature::GhostCursor, true)
                 .with(Feature::ChangeDots, true)
                 .with(Feature::WarmTarget, true)
-                .with(Feature::SessionSend, true),
+                .with(Feature::SessionSend, true)
+                .with(Feature::PrThreads, true)
+                .with(Feature::PrPost, true),
             Features::all()
         );
-        let list = " session_send,warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,editor,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -452,7 +476,9 @@ mod tests {
                     ("ghost_cursor", false),
                     ("change_dots", false),
                     ("warm_target", false),
-                    ("session_send", false)
+                    ("session_send", false),
+                    ("pr_threads", false),
+                    ("pr_post", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -477,7 +503,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, editor, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

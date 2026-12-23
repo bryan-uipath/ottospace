@@ -1,0 +1,14 @@
+# Vim's text objects in the editor: `ci(` waits as `ci`, then takes what the brackets hold; `vip` selects a
+# paragraph. Made-up code.
+{"env": {"OTTOSPACE_FEATURES": "editor"}}
+{"write": "home/settings.json", "text": "{\"features\":{\"editor\":true},\"editor\":{\"vim\":true},\"restore_layout\":false}", "first": true}
+{"write": "code/tides.rs", "text": "//! Made-up tide tables.\n\npub struct Tide {\n    pub at: u32,\n    pub metres: f32,\n}\n\n/// The next high tide after `now`.\npub fn next(tides: &[Tide], now: u32) -> Option<&Tide> {\n    tides.iter().find(|tide| tide.at > now)\n}\n\npub fn highest(tides: &[Tide]) -> Option<&Tide> {\n    tides.iter().max_by(|a, b| a.metres.total_cmp(&b.metres))\n}\n", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/tides.rs"}
+{"until": "viewers.1.lines_rect", "exists": true}
+{"settle": 600}
+{"cmd": "key", "keys": "9 j w w c i", "as": "user"}
+{"settle": 600}
+{"shot": "waits"}
+{"cmd": "key", "keys": "( escape j v i p", "as": "user"}
+{"settle": 3000}
+{"shot": "paragraph"}

@@ -33,6 +33,8 @@ pub struct Patch {
     pub removed: u32,
     /// More than `MAX_ROWS`: the rest not kept.
     pub cut: bool,
+    /// The commit it ends at, where its read asked for one.
+    pub head: Option<String>,
 }
 
 impl Patch {

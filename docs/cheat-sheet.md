@@ -39,13 +39,13 @@ ottospace            # opens on the Repos list
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Select in a code viewer (`editor`) | Click, drag, ⇧-click, double-click a word; arrows move (⌥ words, ⌘ ends, ⇧ extends); ⌘A all, ⌘C copies, Esc clears |
 | Edit a file in its viewer (`editor`) | Type; ⌫ (⌥ or ⌃W word, ⌘ line), ⌘X ⌘V, ⌘Z / ⇧⌘Z; ⌘S saves (● unsaved); changed on disk meanwhile: Keep mine, Take theirs or Show diff; the gutter's speech bubble comments |
-| Vim's keys in the editor (`editor`, setting `editor.vim`) | Opens in Normal (a block): `hjkl wbe 0^$ gg G`, `%` (the other bracket), counts (`3j`, `12gg`); `gm` comments, or goes to the comment there, `]n` `[n` go between comments (there `r` answers, ⌃G a bigger box, `x` closes, ⇥ who sees it), `za` folds one, `zM` `zR` all; `i a I A o O` type, Esc back; `v`/`V` select; `/` `?` search, `n`/`N`; ⌘ keys work throughout |
+| Vim's keys in the editor (`editor`, setting `editor.vim`) | Opens in Normal (a block): `hjkl wbe WBE 0^$ gg G`, `f F t T` and a character (`;` `,` again), `{ }` by paragraph, `%` (the other bracket), counts (`3j`, `12gg`); `gm` comments, or goes to the comment there, `]n` `[n` go between comments (there `r` answers, ⌃G a bigger box, `x` closes, ⇥ who sees it), `za` folds one, `zM` `zR` all; `i a I A o O` type, Esc back; `d c y` with a motion, doubled, or a text object (`ciw`, `di(`, `yap`), `D C Y x s`, `p P`, `u` ⌃R (`y` copies to the clipboard too); `v`/`V` select; `/` `?` search, `n`/`N`; ⌘ keys work throughout |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
 | Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page, or its header's ⋯; again goes back and forth |
 | Open a web page right / below (web bundle) | ⌘B / ⌘⇧B, type its address (or a file's `/path`), ↵. ‹ › ↻ in its header, ↗ opens it (a local file too) in your browser; click its address to type another; its profile chip picks whose logins |
 | Browse the checkout's files | ⌘O: the File Explorer (⌘⇧O below). `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): its change since the last commit beside; `]c` / `[c` next and previous hunk |
-| Comment on a diff's lines | In a viewer: V selects, moves extend it, c writes a comment (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent or Only me, `x` closes (Undo), `za` folds; ⌘↵ sends them to the agent, the tray's × discards (Undo) |
+| Comment on a diff's lines | In a viewer: V selects, moves extend it, c writes a comment (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent or Only me, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
 | Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order; ↵ a file's diff (ticked), `]f` / `[f` next and previous file. Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
@@ -54,7 +54,7 @@ ottospace            # opens on the Repos list
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks |
 | Go to Welcome (the home screen, off the top row) | Go to Welcome in the palette |
-| Back to the workspace you were on (a new task's or bug report's opened) | ⌃-, or ‹ on the top row; ⌃⇧- forward again. Right-click ‹ (or hold it) for the last 10 |
+| Back to the workspace you were on (a new task's or bug report's opened) | ⌃-, or ‹ on the top row; ⌃= (or ⌃+, ⌃⇧-), or ›, forward again. Right-click ‹ (or hold it) for the last 10 |
 | Tabs in panes | A task's conversation and the inspector are panes, each pane with tabs of its own; the top row heads the workspace: repository › worktree, its title, pull request. Tools sit at the foot of the left rail. Where this sheet says the drawer, read the conversation's pane |
 | Conversation as a page (web build) | A native conversation is drawn by a page of ottospace's own: transcript, header, composer, permission and question cards, the model menu; and the new-task box, its where and who as one-click rows. The lite build draws it natively |
 | New workspace | ⌘T on Welcome |
@@ -187,6 +187,7 @@ Key Counts forgets it.
 | See a task's tabs | Click its row, or ⌘J for the next that needs you: its space |
 | Let tasks see an app pane | Every app pane is at See and act for every task by default (`agent_mode` setting). The robot in the pane's header, or ⌘⌃V, changes one pane: Off, See, See and act (presses controls, sets text fields). Every read is a row in the reading task's chat |
 | What agents may do in a web profile | A web pane's ⋯ or its profile chip → Agent Permissions…: agents, DevTools, where they go. Or `web_profiles` in the settings: per profile, the most agents get (`agents`: `off`, `see`, `act`), `devtools`, `reach` (where agents may send its pages: `public`, `local` the default, `network`) and `about` (your words on its logins). `off` hides the profile from agents |
+| Let a site load from `localhost` | Allow on the card over its page; its ⋯, Ask Again About Local Access, takes it back |
 | Transcribe an app pane's audio (macOS 26) | ⌘⌃T starts on the focused app pane, and stops it from anywhere. Any app, in a pane or not: the transcript on the drawer's rail, Transcribe a window… (the app playing sound first). Today's finished ones (a minute or more, a line heard) are listed there, under Earlier today, each a click from read-only. While on: a red dot and ■ (stop) in the header of the pane heard (each pane of an app picked), on its workspace and tab, selected or not, and on the drawer's rail (click any for the drawer's lines and the time). The drawer's header shows the level and says Hearing speech, Listening or No sound for 30 s, with ⏸ (pause; ▶ resumes) and ■ (stop), each saying on hover what it does (Pause or Resume also in the palette and the menu bar's dot). Kept as Markdown in `transcripts_dir` (its header names the calendar's meetings on at the start): its path under the header opens it read-only |
 | Dictate | Hold Right ⌥ and talk: the words go into the new-task box, a reply or a terminal, heard on this Mac |
 | Point at something for a task ("this message", "this error") | ⌃⌥⌘Space, from any app: the pane in use freezes as a picture and a draft opens on the right. Drag to circle, ⇧-drag a box, ⌥-drag a line, click to type a note. ↵, type what you want, ↵ starts it (⌘⇧↵ for later). Esc leaves the picture; Esc in the title cancels the draft. The task keeps the pictures and the text under what you circled as its brief: [Capture](reference.md#capture) |
@@ -247,7 +248,8 @@ ottospace ctl '{"cmd":"split","axis":"down"}'
 ottospace ctl '{"cmd":"type","pane":3,"text":"cargo test; echo done-7f3a-$?\r"}'
 ottospace ctl '{"cmd":"wait","pane":3,"pattern":"^done-7f3a-[0-9]+$","timeout_ms":600000}'
 ottospace ctl '{"cmd":"capture","pane":3,"history":true}'
-ottospace skill                                                    # the full guide for agents
+ottospace skill                                                    # the guide for agents
+ottospace skill --socket                                           # every request and state field
 ```
 
 A shell started by ottospace has `$OTTOSPACE_PANE` and `$OTTOSPACE_TAB`: the tab it started in.

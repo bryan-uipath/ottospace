@@ -1,0 +1,6 @@
+# Comments after a restart: home/layout.json is what a quit wrote, a file's pane with a comment the task's agent
+# answered and one for the user alone. Made-up code.
+{"env":{"OTTOSPACE_FEATURES":"editor"}}
+{"until":"viewers.1.lines_rect","exists":true}
+{"settle":800}
+{"shot":"back"}
