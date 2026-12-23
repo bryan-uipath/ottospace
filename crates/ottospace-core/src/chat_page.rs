@@ -3382,9 +3382,9 @@ mod tests {
         assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
         assert_eq!(edit.words, "src/a.rs");
         assert!(edit.file, "its path opens it");
-        let far = view(&t, &Look { elsewhere: true, ..look(&|_| false, &|_| true) });
-        let files = |view: &View| view.rows.iter().filter(|row| matches!(row, Row::Call(call) if call.file)).count();
-        assert_eq!(files(&far), 0, "a worker's file is not this Mac's");
+        let far = super::view(&t, &Look { elsewhere: true, ..look(&|id| id == first, &|_| false) });
+        let Row::Group { calls: far, .. } = &far.rows[1] else { panic!("{:?}", far.rows[1]) };
+        assert!(far.iter().all(|call| !call.file), "a worker's file is not this Mac's");
         assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
     }
 
