@@ -696,18 +696,20 @@ fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
     let limits = |m: &ToMain| matches!(m, ToMain::Limits { .. });
     let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     assert!(!seen.iter().any(limits), "its turn said them, but no one asked: {seen:#?}");
+    let whole = |m: &ToMain| matches!(m, ToMain::Limits { whole: true, .. });
     let ask = |conn: &mut Conn| {
         conn.send(&ToWorker::ReadLimits { job: job.clone() });
-        conn.until(limits, 10).pop().unwrap()
+        conn.until(whole, 10)
     };
     let window = |mins, used| msg::Window { mins, used, resets: None };
     let want = ToMain::Limits { job: job.clone(), windows: vec![window(300, 43), window(10_080, 5)], whole: true };
-    assert_eq!(ask(&mut conn), want);
+    let kept = |windows| ToMain::Limits { job: job.clone(), windows, whole: false };
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 44)]), want.clone()], "what its turn said first");
     drop(conn);
     let mut conn = w.accept();
     let again = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     assert!(!again.iter().any(limits), "not replayed: {again:#?}");
-    assert_eq!(ask(&mut conn), want);
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 43), window(10_080, 5)]), want]);
 }
 
 #[test]

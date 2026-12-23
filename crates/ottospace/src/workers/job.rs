@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use ottospace_agents::{Answer, Event, Input, MAX_DETAIL, MAX_TEXT, Process, Ticket, Untrusted};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Question};
-use ottospace_core::limits::Window;
+use ottospace_core::limits::{MAX_WINDOWS, Window};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_core::workers::{Job as Kept, JobState, WorkerId};
@@ -406,7 +406,7 @@ impl Jobs {
             }
             M::Limits { windows, whole, .. } => {
                 let window = |w: msg::Window| Window::new(w.mins, w.used.into(), w.resets);
-                let windows = windows.into_iter().filter_map(window).collect();
+                let windows = windows.into_iter().filter_map(window).take(MAX_WINDOWS).collect();
                 say(j, Event::Windows { windows, whole });
             }
             M::Exited { code, signal, .. } => {

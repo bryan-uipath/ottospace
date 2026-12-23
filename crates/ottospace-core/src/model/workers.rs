@@ -203,6 +203,12 @@ impl Model {
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
                         (w.offline_limit, w.limits) = (offline_limit, limits);
                         (w.link, w.vitals) = (Link::Up, None);
+                        let there = |t: &crate::tasks::Task| t.machine == Some(worker);
+                        for chat in &mut self.chats {
+                            if chat.subject.task().and_then(|id| self.tasks.get(id)).is_some_and(there) {
+                                chat.transcript.limits.relinked();
+                            }
+                        }
                     }
                     // A disk of no size is none said; never more free than its size.
                     Said::Vitals(vitals) => {

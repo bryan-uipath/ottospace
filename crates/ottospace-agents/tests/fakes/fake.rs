@@ -25,6 +25,11 @@ fn append(name: &str, text: &str) {
 
 /// Writes a fixture's lines to stdout, but `_fixture` notes; `{"_sleep":1.5}` pauses instead.
 fn replay(name: &str) {
+    replay_as(name, "");
+}
+
+/// The same, `{ID}` in it the request it answers.
+fn replay_as(name: &str, id: &str) {
     let Ok(text) = std::fs::read_to_string(PathBuf::from(var("FAKE_FIXTURES")).join(name)) else { return };
     let mut out = std::io::stdout().lock();
     for line in text.lines() {
@@ -37,7 +42,7 @@ fn replay(name: &str) {
             std::thread::sleep(Duration::from_secs_f64(seconds.parse().unwrap_or(0.0)));
             continue;
         }
-        writeln!(out, "{line}").unwrap();
+        writeln!(out, "{}", line.replace("{ID}", id)).unwrap();
     }
     out.flush().unwrap();
 }
@@ -82,9 +87,7 @@ fn claude() -> i32 {
         } else if line.contains(r#""subtype":"get_usage""#) && exists("usage.jsonl") {
             // Its answer names the request: `{ID}`.
             let id = line.split(r#""request_id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or("");
-            let fixture = std::path::Path::new(&var("FAKE_FIXTURES")).join("usage.jsonl");
-            print!("{}", std::fs::read_to_string(fixture).unwrap().replace("{ID}", id));
-            std::io::stdout().flush().unwrap();
+            replay_as("usage.jsonl", id);
         }
     });
     eprintln!("fake claude: stdin closed");

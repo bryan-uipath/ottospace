@@ -131,6 +131,8 @@ struct Live {
     tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
     last_text: String,
     exit: Option<(Option<i32>, Option<i32>)>,
+    /// Its usage windows as last said, for a main that asks later.
+    limits: Vec<msg::Window>,
 }
 
 impl Live {
@@ -144,6 +146,7 @@ impl Live {
             tickets: BTreeMap::new(),
             last_text: String::new(),
             exit: None,
+            limits: Vec::new(),
         }
     }
 }
@@ -642,6 +645,11 @@ impl Worker<'_> {
                 if let Some(conn) = self.conns.get_mut(&main) {
                     conn.limits = true;
                 }
+                // What its turns said before it was asked, or while the main was away.
+                let said = self.live.get(&(main, job.clone())).map(|live| live.limits.clone()).unwrap_or_default();
+                if !said.is_empty() {
+                    self.send(main, &ToMain::Limits { job: job.clone(), windows: said, whole: false });
+                }
                 self.input(main, &job, Input::ReadLimits);
             }
             ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
@@ -926,6 +934,10 @@ impl Worker<'_> {
             Carried::Ev(ev) => self.emit(main, &job, ev),
             Carried::Dropped => {}
             Carried::Limits { windows, whole } => {
+                if let Some(live) = self.live.get_mut(&(main, job.clone())) {
+                    live.limits.retain(|w| !windows.iter().any(|new| new.mins == w.mins));
+                    live.limits.extend(windows.iter().cloned());
+                }
                 if self.conns.get(&main).is_some_and(|conn| conn.limits) {
                     self.send(main, &ToMain::Limits { job, windows, whole });
                 }

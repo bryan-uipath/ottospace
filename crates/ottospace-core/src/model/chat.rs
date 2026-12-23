@@ -4778,6 +4778,22 @@ pub(in crate::model) mod tests {
             let shown = m.limits_shown(1).expect("its place is held");
             assert_eq!((shown.machine.as_deref(), shown.older), (Some("atlas"), older));
         }
+        // It cannot say but by its turns: not asked again, until a new link, which needs one ask.
+        events(&mut m, &one, vec![Event::Windows { windows: Vec::new(), whole: true }]);
+        let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
+        assert_eq!(ask(&mut m), 0);
+        let hello = crate::workers::Said::Hello {
+            os: atlas.os,
+            arch: atlas.arch,
+            runners: atlas.runners,
+            aliases: atlas.aliases,
+            policy_rev: 1,
+            offline_limit: 0,
+            limits: true,
+        };
+        let worker = WorkerId(9);
+        m.update(Action::WorkerSaid { worker, said: hello }.sent_by(Origin::Worker(worker)));
+        assert_eq!((ask(&mut m), ask(&mut m)), (1, 0));
     }
 
     /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute

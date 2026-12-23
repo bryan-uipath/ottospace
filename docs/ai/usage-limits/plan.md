@@ -36,6 +36,7 @@ the last 15 seconds. How much is used is in the state in a test run only.
   the session at a message it does not know: it is not asked, and the hover says to update it.
 - The worker says `Limits` only to a main that asked on that connection: it is not told a main's
   version, and an older one would end the session. Never in the job's ring, so never replayed.
+  Each new link is asked once, even a token's account; the answer starts with what turns said before.
 - Probed on a Janus VM signed in to Claude there (2.1.355): `get_usage` answers with both windows.
 
 ## Slices

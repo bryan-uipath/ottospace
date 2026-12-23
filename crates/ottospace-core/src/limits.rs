@@ -16,7 +16,7 @@ pub const AGAIN_MS: u64 = 15_000;
 /// A reading older than this is drawn dimmed.
 pub const STALE_MS: u64 = 10 * 60_000;
 /// The most windows kept of an account: a worker may name any.
-const MAX_WINDOWS: usize = 4;
+pub const MAX_WINDOWS: usize = 4;
 /// Only ottospace's own clock asks an agent for its limits.
 pub const CLOCKS: &str = "only ottospace reads an agent's limits";
 
@@ -65,10 +65,20 @@ impl Limits {
         for window in windows {
             self.windows.retain(|(w, _)| w.mins != window.mins);
             self.windows.push((window, now));
+            // The oldest reading goes, as each comes: a long list costs no more than its length.
+            if self.windows.len() > MAX_WINDOWS
+                && let Some(oldest) = (0..self.windows.len()).min_by_key(|n| self.windows[*n].1)
+            {
+                self.windows.remove(oldest);
+            }
         }
-        // The last said stay.
-        self.windows.drain(..self.windows.len().saturating_sub(MAX_WINDOWS));
         self.windows.sort_by_key(|(w, _)| w.mins);
+    }
+
+    /// Its worker's link is new: asked again, even one that could not say, as the worker says a turn's
+    /// readings only once asked on this link.
+    pub fn relinked(&mut self) {
+        (self.asked, self.untold) = (None, false);
     }
 
     fn wanted(&self, now: u64, every: u64) -> bool {
@@ -270,6 +280,9 @@ mod tests {
         limits.read((1..100).map(|mins| window(mins, 1., 0)).collect(), false, NOW + 4);
         limits.read(vec![window(5, 1., 0), window(5, 2., 0)], false, NOW + 5);
         assert_eq!(said(&limits), [(5, 2, 5), (97, 1, 4), (98, 1, 4), (99, 1, 4)], "a few, each once");
+        limits.read(vec![window(5, 3., 0)], false, NOW + 6);
+        limits.read(vec![window(200, 1., 0)], false, NOW + 7);
+        assert!(said(&limits).contains(&(5, 3, 6)), "the oldest reading goes, not the shortest window");
     }
 
     #[test]
