@@ -272,7 +272,28 @@ pub enum Row {
         message: Option<String>,
         after: Option<String>,
         stale: bool,
+        /// The user's last answer: its mark glows.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        win: Option<WinMark>,
     },
+}
+
+/// The last answer's mark (`model::wins`): how bright, 1 to 3, its `5 of 7`, and whether it is just
+/// given: only then does it play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WinMark {
+    pub level: usize,
+    pub count: Option<(usize, usize)>,
+    pub fresh: bool,
+}
+
+/// How long after its answer a mark may still play, in milliseconds.
+const WIN_FRESH_MS: u64 = 2000;
+
+impl WinMark {
+    pub fn of(win: &crate::model::wins::Win, now: u64) -> Self {
+        Self { level: win.nth.clamp(1, 3), count: win.count, fresh: now.saturating_sub(win.at) < WIN_FRESH_MS }
+    }
 }
 
 /// What came of a card.
@@ -440,6 +461,8 @@ pub struct Look<'a> {
     pub now: u64,
     pub calm: bool,
     pub still: bool,
+    /// This conversation's row with the user's last answer (`model::wins`).
+    pub win: Option<(u64, WinMark)>,
 }
 
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
@@ -527,6 +550,11 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         if let Row::Answer { id, verdict: Verdict::Withdrawn, stale, .. } = row {
             *stale = t.turn.as_ref().is_some_and(|turn| *id >= turn.from);
         }
+        if let (Row::Answer { id, win, .. }, Some((of, mark))) = (row, &look.win)
+            && *id == *of
+        {
+            *win = Some(*mark);
+        }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
     // A watched session has no turn: a call running says it is busy.
@@ -587,6 +615,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
                 message: None,
                 after: None,
                 stale: false,
+                win: None,
             }
         }
         Entry::Note { note, text } => {
@@ -614,6 +643,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             message: None,
             after: None,
             stale: false,
+            win: None,
         },
         Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
     })
@@ -635,6 +665,7 @@ fn answer(id: u64, verdict: Verdict, tool: &str, label: &str, said: &transcript:
         message: message.map(clean),
         after: said.after.map(crate::activity::clock),
         stale: false,
+        win: None,
     }
 }
 
@@ -3100,6 +3131,7 @@ mod tests {
             now: 61_000,
             calm: false,
             still: false,
+            win: None,
         }
     }
 

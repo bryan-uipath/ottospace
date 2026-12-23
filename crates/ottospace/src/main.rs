@@ -73,6 +73,7 @@ use screencapturekit::prelude::*;
 
 mod agent_mode;
 mod agents_section;
+mod all_clear;
 mod app_wheel;
 mod apps;
 mod ask_panel;
@@ -1407,6 +1408,7 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    all_clear: all_clear::AllClear,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -2398,6 +2400,7 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            all_clear: all_clear::AllClear::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -11706,7 +11709,9 @@ Open the conversation (⌘⇧R)"
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .relative()
             .child(mark(&self.marks, Mark::Status))
+            .children(self.all_clear_sweep())
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
                 div().flex_none().w(px(slot)).flex().child(match mode.is_empty() {
@@ -12893,6 +12898,7 @@ impl Render for Workspace {
         let panes = Instant::now();
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame

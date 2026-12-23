@@ -44,6 +44,8 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// The status bar's sweep and "all clear".
+    AllClear,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

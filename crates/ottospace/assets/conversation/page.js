@@ -798,7 +798,15 @@
   function answered(r) {
     const d = el("div", "call answer");
     const [cls, word] = VERDICT[r.verdict];
-    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), "⠿");
+    const won = r.win;
+    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), won ? "" : "⠿");
+    if (won) {
+      // Your last answer: its mark glows, brighter along a run, and plays once as it lands.
+      const id = "w" + key + ":" + r.id;
+      const fresh = won.fresh && !sealed.has(id) && !reduced();
+      sealed.add(id);
+      mark.appendChild(el("span", "win l" + won.level + (fresh ? " in" : ""), cls === "no" ? "×" : "✓"));
+    }
     d.appendChild(mark);
     const ic = icon(r.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = r.tool; d.appendChild(ic);
     const desc = el("span", "desc");
@@ -809,6 +817,7 @@
     if (r.message) desc.appendChild(el("span", "c8-quote", "“" + r.message + "”"));
     else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
+    if (won && won.count) desc.appendChild(el("span", "win-n", won.count[0] + " of " + won.count[1]));
     d.appendChild(desc);
     d.appendChild(el("span", "dur"));
     return d;

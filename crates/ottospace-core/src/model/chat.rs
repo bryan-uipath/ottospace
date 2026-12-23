@@ -2013,7 +2013,7 @@ impl Model {
                 }
             }
             Action::TalkAnswer { allow, ticket } => {
-                let now = self.now;
+                let (now, needed) = (self.now, self.needs_you());
                 let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) else { return };
                 let words = chat.note.text().trim().to_string();
                 let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
@@ -2024,6 +2024,7 @@ impl Model {
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket, allow, message });
                 self.end_snooze(&subject);
                 self.chat_state(&subject);
+                self.answered(&subject, needed);
             }
             Action::TalkExpand { ticket } => {
                 if let Some(chat) = self.shown_chat_mut().filter(|chat| chat.front_is(ticket)) {
@@ -2185,7 +2186,7 @@ impl Model {
     /// A key or click on `subject`'s question card `ticket`, while its agent runs: a move or a
     /// pick, ↵ (the answers go) or Esc (declined).
     pub(super) fn ask_act(&mut self, subject: &Subject, ticket: u64, act: Act, effects: &mut Vec<Effect>) {
-        let now = self.now;
+        let (now, needed) = (self.now, self.needs_you());
         let waits = |chat: &&mut Chat| chat.transcript.live && chat.front_is(ticket) && !chat.deny;
         let Some(chat) = self.chat_mut(subject).filter(waits) else { return };
         match act {
@@ -2224,6 +2225,7 @@ impl Model {
         }
         self.end_snooze(subject);
         self.chat_state(subject);
+        self.answered(subject, needed);
     }
 
     /// The task follows its native agent: running while a turn runs or a background task it
@@ -4121,6 +4123,44 @@ pub(in crate::model) mod tests {
             claim: Text::default(),
             questions,
         }
+    }
+
+    /// Each answer of the user's marks its row, further into the run; a task that asks more counts
+    /// none; the last one clears all, once, and the next starts a run.
+    #[test]
+    fn answers_in_a_row_count_what_they_clear_and_the_last_clears_all() {
+        let mut m = two_live();
+        let one = first(&m);
+        let two = m.tasks.all().map(|t| Subject::Task(t.id)).find(|s| *s != one).unwrap();
+        for (task, tickets) in [(&one, vec![1, 2]), (&two, vec![3])] {
+            events(&mut m, task, vec![Event::TurnStarted]);
+            for ticket in tickets {
+                events(&mut m, task, vec![card(ticket, false)]);
+            }
+        }
+        assert_eq!(m.needs_you(), 2);
+        let answer = |m: &mut Model, subject: &Subject, ticket| {
+            if let Some(id) = subject.task() {
+                m.update(Action::TaskTalk { id });
+            }
+            m.update(Action::TalkAnswer { allow: true, ticket }.sent_by(Origin::Socket));
+            let was = m.wins.clone();
+            assert!(!m.update(Action::TalkAnswer { allow: true, ticket }).is_empty());
+            assert_ne!(was, m.wins, "a client's answer marks nothing");
+            let win = m.wins.last.clone().unwrap();
+            assert_eq!(Some(win.item), m.chat(subject).and_then(|c| c.transcript.items().last()).map(|i| i.id));
+            (win.nth, win.count, m.wins.clears)
+        };
+        assert_eq!(answer(&mut m, &one, 1), (1, None, 0), "its task asks more");
+        assert_eq!(answer(&mut m, &one, 2), (2, Some((1, 2)), 0));
+        assert_eq!(answer(&mut m, &two, 3), (3, Some((2, 2)), 1), "all clear");
+        // Alone: a run of its own, no count, clear again.
+        events(&mut m, &one, vec![card(4, false)]);
+        assert_eq!(answer(&mut m, &one, 4), (1, None, 2));
+        // Snoozed, not answered: nothing clears.
+        events(&mut m, &one, vec![card(5, false)]);
+        m.update(Action::TaskSnooze { id: one.task().unwrap(), until: 900_000 });
+        assert_eq!((m.needs_you(), m.wins.clears), (0, 2));
     }
 
     /// The user picks, types under "Other…" and sends with ↵: one answer per question, by index
