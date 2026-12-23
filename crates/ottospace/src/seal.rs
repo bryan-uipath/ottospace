@@ -5,8 +5,8 @@ use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Background, Bounds, BoxShadow, ContentMask, Corners, Hsla, PathBuilder, Pixels, Point, Rgba, Window,
-    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size,
+    AnyElement, Background, Bounds, BoxShadow, ContentMask, Corners, Hsla, PathBuilder, Pixels, Point, Window, canvas,
+    div, fill, linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use ottospace_core::model::Owner;
 use ottospace_core::motion::{Anim, Why};
@@ -121,7 +121,7 @@ fn paint_seal(frame: &Frame, style: Style, bounds: Bounds<Pixels>, window: &mut 
 /// `path` as a neon tube: a wide dim stroke either side of a thin bright one.
 fn neon(window: &mut Window, width: f32, hue: Hsla, path: impl Fn(f32) -> PathBuilder) {
     for (wider, alpha) in [(8., 0.1), (4., 0.2), (0., 1.)] {
-        stroke(window, path(width + wider), hue.opacity(alpha * hue.a));
+        stroke(window, path(width + wider), hue.opacity(alpha));
     }
 }
 
@@ -168,7 +168,7 @@ fn paint_sun(frame: &Frame, c: Point<Pixels>, window: &mut Window) {
         let round = Bounds::centered_at(middle, size(px(SUN_R * 2.), px(SUN_R * 2.)));
         window.paint_shadows(round, Corners::all(px(SUN_R)), &[glow]);
         // From the sun's middle, in points: whole to just under it, then bands with gaps between.
-        let bands = [(-SUN_R, 2.), (4., 9.), (12., 16.), (19.5, 22.5), (26.5, 29.)];
+        let bands = [(-SUN_R, 2.), (4., 9.), (12., 16.), (19.5, 22.5)];
         for (top, foot) in bands {
             let steps = 24;
             let edge = |i: usize, side: f32| {
@@ -183,7 +183,7 @@ fn paint_sun(frame: &Frame, c: Point<Pixels>, window: &mut Window) {
             let hue = |y: f32| {
                 let down = (y + SUN_R) / (SUN_R * 2.);
                 let (a, b, at) = if down < 0.5 { (YELLOW, CORAL, down * 2.) } else { (CORAL, PINK, down * 2. - 1.) };
-                mixed(a, b, at).opacity(frame.alpha)
+                colour(ottospace_core::strata::mix(a, b, at)).opacity(frame.alpha)
             };
             if let Ok(path) = path.build() {
                 window.paint_path(path, blend(180., hue(top), hue(foot)));
@@ -261,13 +261,6 @@ fn paint_piece(n: usize, piece: &Piece, c: Point<Pixels>, window: &mut Window) {
         shape[1..].iter().for_each(|corner| path.line_to(at(*corner)));
         path
     });
-}
-
-/// `at` of the way from colour `a` to `b`, by channel: by hue, orange to pink would pass red's end.
-fn mixed(a: u32, b: u32, at: f32) -> Hsla {
-    let (a, b) = (rgb(a), rgb(b));
-    let way = |a: f32, b: f32| a + (b - a) * at;
-    Rgba { r: way(a.r, b.r), g: way(a.g, b.g), b: way(a.b, b.b), a: 1. }.into()
 }
 
 fn dist(a: gpui::Point<Pixels>, b: gpui::Point<Pixels>) -> f32 {
