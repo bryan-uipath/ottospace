@@ -13,7 +13,7 @@ use ottospace_mac::{input, wheel};
 
 use crate::ask_panel::test_run;
 use crate::motion::Slide;
-use crate::{Workspace, float_panel, loop_ms, ns_view};
+use crate::{Workspace, float_panel, fly, loop_ms, ns_view};
 
 /// A press on the rail, carried out on the next tick in the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,21 +32,24 @@ const GAP: f32 = 4.;
 const BESIDE: f32 = 260.;
 const SHADOW: f32 = 20.;
 
-/// The new-task box beside the rail: its width, the gap to the rail, the clear margin its shadow has
-/// in its panel, and that panel's height, with room for its lists.
-const BOX_WIDTH: f32 = 480.;
-const BOX_GAP: f32 = 12.;
+/// The new-task box on the rail's display: the clear margin its shadow has in its panel, and that
+/// panel's height, with room for its lists.
 const BOX_MARGIN: f32 = 12.;
 const BOX_HIGH: f64 = 540.;
 
-/// The box's panel: beside the rail, its top at the New task cell's.
-fn box_frame(rail: Shown) -> Frame {
-    let (f, w) = (rail.frame, f64::from(BOX_WIDTH + 2. * BOX_MARGIN));
-    let gap = f64::from(BOX_GAP - BOX_MARGIN);
-    let x = if rail.side == Side::Left { f.x + f.w + gap } else { f.x - gap - w };
-    let y = f.y + f64::from(Press::NewTask.middle(0.) - CELL / 2. - BOX_MARGIN);
-    Frame { x, y, w, h: BOX_HIGH.min(f.h) }
+/// The box's panel on a display `screen`, the rail's: centred, its top as far down as the box's over
+/// the panes (`fly.rs`).
+fn box_frame(rail: Shown, screen: Frame) -> Frame {
+    let (f, w) = (rail.frame, f64::from(fly::WIDTH + 2. * BOX_MARGIN).min(screen.w));
+    let down = (f.h * 0.4).round();
+    let (x, y) = (screen.x + ((screen.w - w) / 2.).round(), f.y + down - f64::from(BOX_MARGIN));
+    Frame { x, y, w, h: BOX_HIGH.min(f.h - down) }
 }
+
+/// A press on the rail moved this far is a drag. The room its label has.
+const DRAG: f64 = 4.;
+const CHIP_WIDTH: f64 = 220.;
+const CHIP_HIGH: f64 = 32.;
 
 impl Press {
     /// The middle of its cell, down a rail this tall.
@@ -73,15 +76,15 @@ impl Press {
 #[derive(Default)]
 pub(crate) struct SideRail {
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
-    /// Last, the new-task box.
-    panels: [float_panel::Panel; 4],
+    /// Then the new-task box, and what a drag of the rail carries.
+    panels: [float_panel::Panel; 5],
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
     keys: Option<Option<i32>>,
     /// The box is to take the keyboard: it opened, or was clicked.
     take: bool,
     /// Where the box is, or was until its keyboard is given back.
     box_at: Option<Frame>,
-    /// It was beside the rail at the last tick.
+    /// It was on the rail's display at the last tick.
     beside: bool,
     /// The cell under the pointer.
     hovered: Option<Press>,
@@ -96,6 +99,9 @@ pub(crate) struct SideRail {
     pressed: Vec<Press>,
     /// The user holds the rail, and where the pointer is.
     held: Option<[f64; 2]>,
+    /// Where it was taken, and whether it has moved from there: a drag, not a click.
+    from: [f64; 2],
+    dragged: bool,
     /// Where it was let go: the pointer may be elsewhere by the next tick.
     released: Option<[f64; 2]>,
     /// The pointer's moves are heard.
@@ -152,7 +158,7 @@ impl Workspace {
                 }
                 self.dispatch(Action::SideRail(Act::Box { beside: true }), Origin::User, window, cx);
                 self.side_rail.take = self.model.side_rail_box();
-                // Refused a place beside the rail, the box is in ottospace's window.
+                // Refused a place there, the box is in ottospace's window.
                 if !self.side_rail.take {
                     self.side_rail_to_main(window, cx);
                 }
@@ -173,6 +179,8 @@ impl Workspace {
             let released = self.side_rail.released.take();
             if released.is_none() && input::left_button_down() {
                 self.side_rail.held = Some([at.x, at.y]);
+                let [x, y] = self.side_rail.from;
+                self.side_rail.dragged |= (at.x - x).hypot(at.y - y) >= DRAG;
                 return;
             }
             self.side_rail.held = None;
@@ -197,7 +205,11 @@ impl Workspace {
             self.side_rail.hovered = None;
         }
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
-        let drawn = format!("{shown:?} {target:?} {} {hovered:?} {share:.2}", self.model.comment.is_some());
+        let drawn = format!(
+            "{shown:?} {target:?} {} {hovered:?} {share:.2} {}",
+            self.model.comment.is_some(),
+            self.side_rail.held.is_some()
+        );
         let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
             let (f, w) = (rail.frame, f64::from(BESIDE));
             Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
@@ -207,10 +219,14 @@ impl Workspace {
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
         // The box's stays, empty, until ↵ is up, its display gone too: its repeats never reach the app
         // under it.
-        let now = shown.filter(|rail| rail.boxed).map(box_frame);
+        let screen = |rail: &Shown| self.model.displays()[rail.display].frame;
+        let now = shown.filter(|rail| rail.boxed).map(|rail| box_frame(rail, screen(&rail)));
         self.side_rail.box_at = now.or(self.side_rail.box_at.filter(|_| self.side_rail.keys.is_some()));
         let boxed = self.side_rail.box_at;
-        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed];
+        // Just off the pointer, as a dragged pane's.
+        let chip = self.side_rail.held.filter(|_| self.side_rail.dragged && shown.is_some());
+        let chip = chip.map(|[x, y]| Frame { x: x + 12., y: y + 10., w: CHIP_WIDTH, h: CHIP_HIGH });
+        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed, chip];
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
@@ -247,6 +263,7 @@ impl Workspace {
         let view = match at {
             2 => self.side_rail_beside(f32::from(window.viewport_size().height)),
             3 => self.side_rail_box_view(window, cx),
+            4 => Some(self.side_rail_chip()),
             _ => self.side_rail_view(window, cx),
         };
         view.unwrap_or_else(|| div().into_any_element())
@@ -267,9 +284,9 @@ impl Workspace {
         let rail = from_edge(0., WIDTH as f32).child(view);
         let beside = beside.map(|beside| from_edge(WIDTH as f32, BESIDE).child(beside));
         let boxed = self.model.side_rail_box().then(|| {
-            let top = Press::NewTask.middle(0.) - CELL / 2.;
-            let at = from_edge(WIDTH as f32 + BOX_GAP, BOX_WIDTH).top(px(crate::TOP_BAR + top));
-            at.child(self.native_task_centred(cx))
+            let down = f32::from(window.viewport_size().height) * 0.4;
+            let place = div().absolute().inset_0().flex().justify_center().items_start().pt(px(down));
+            place.child(div().w(px(fly::WIDTH)).child(self.native_task_centred(cx)))
         });
         Some(div().absolute().inset_0().child(rail).children(beside).children(boxed).into_any_element())
     }
@@ -306,6 +323,22 @@ impl Workspace {
         let margin = px(BOX_MARGIN);
         let root = root.child(clicks.absolute().size_0());
         Some(root.px(margin).pt(margin).child(self.native_task_centred(cx)).into_any_element())
+    }
+
+    /// What a drag carries: what a drop here does.
+    fn side_rail_chip(&self) -> AnyElement {
+        let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
+        let says = match target {
+            Some(target) if target.swap => "Swap with ottospace",
+            Some(_) => "Move the rail here",
+            None => "Drag to the other display",
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_start()
+            .child(crate::ui::tooltip(says.into(), crate::ui::Tip::Drag))
+            .into_any_element()
     }
 
     /// A ⌘ key in the box's panel: the box's own; no binding of ottospace's window runs there.
@@ -422,7 +455,11 @@ impl Workspace {
         }
         let left = rail.side == Side::Left;
         let (width, hidden) = (WIDTH as f32, (1. - share) * WIDTH as f32);
-        let grip = div().w(px(18.)).h(px(4.)).border_t_1().border_b_1().border_color(rgb(theme::SCROLL_THUMB_HELD));
+        // Taken, it says so before it moves: its grip and edge lit, the hand closed.
+        let held = self.side_rail.held.is_some();
+        let (lines, edge) =
+            if held { (theme::PRIMARY, theme::PRIMARY) } else { (theme::SCROLL_THUMB_HELD, theme::BORDER) };
+        let grip = div().w(px(18.)).h(px(4.)).border_t_1().border_b_1().border_color(rgb(lines));
         let column = div()
             .id("side-rail")
             .absolute()
@@ -436,15 +473,16 @@ impl Workspace {
             .items_center()
             .gap(px(GAP))
             .bg(rgb(theme::BACKGROUND))
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(edge))
             .map(|d| if left { d.border_r_1() } else { d.border_l_1() })
-            .cursor_grab()
+            .map(|d| if held { d.cursor_grabbing() } else { d.cursor_grab() })
             // Held anywhere but on a button, it is dragged: the tick follows the pointer.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
                     let at = wheel::pointer();
-                    this.side_rail.released = None;
+                    (this.side_rail.released, this.side_rail.dragged) = (None, false);
+                    this.side_rail.from = [at.x, at.y];
                     this.side_rail.held = (!test_run()).then_some([at.x, at.y]);
                     ottospace_mac::wake::post();
                 }),

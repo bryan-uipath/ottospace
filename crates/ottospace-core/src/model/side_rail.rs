@@ -41,7 +41,7 @@ pub enum Act {
     Pointer { x: f64, y: f64, now: u64 },
     /// Kept out, or let go. The user's.
     Pin,
-    /// The open new-task box is drawn beside the rail, where it was asked for, or back in ottospace's
+    /// The open new-task box is drawn on the rail's display, where it was asked for, or back in ottospace's
     /// window. The user's.
     Box { beside: bool },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
@@ -72,7 +72,7 @@ pub struct Shown {
     pub side: Side,
     pub out: bool,
     pub pinned: bool,
-    /// The new-task box is drawn beside it: it stays out.
+    /// The new-task box is drawn on its display: it stays out.
     pub boxed: bool,
     /// Where it is while out.
     pub frame: Frame,
@@ -152,7 +152,7 @@ impl Model {
         Some(Shown { display, side, out, pinned, boxed, frame: Frame { x, w: WIDTH, ..area } })
     }
 
-    /// The new-task box is drawn beside the rail, not in ottospace's window. The rail gone (one display,
+    /// The new-task box is drawn on the rail's display, not in ottospace's window. The rail gone (one display,
     /// the Curtain), or the line in the user's editor: the window has it.
     pub fn side_rail_box(&self) -> bool {
         self.side_rail().is_some_and(|rail| rail.boxed)

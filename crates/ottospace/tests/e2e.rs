@@ -22548,9 +22548,9 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     });
     at(2000.0, 2000);
     assert_eq!(rail(&at(2000.0, 9000)), is(1, "right", true, true));
-    // New task opens its box beside it.
+    // New task opens its box on that display.
     press("side-rail:new-task");
-    let beside = otto.wait_for("the box beside the rail", |o| {
+    let beside = otto.wait_for("the box on the rail's display", |o| {
         let s = o.call(json!({"cmd": "state"}));
         (s["side_rail"]["boxed"] == true && !s["compose_rects"].is_null()).then_some(s)
     });
