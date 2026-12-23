@@ -918,11 +918,11 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
     served && runner.spec().mcp.is_some()
 }
 
-/// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
+/// The tools `ottospace mcp` serves, read-only but `settings_propose` and `task_move` (cards: the user acts),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 31] = [
+pub const MCP_TOOLS: [&str; 32] = [
     "workspace",
     "windows",
     "displays",
@@ -953,6 +953,7 @@ pub const MCP_TOOLS: [&str; 31] = [
     "calendar",
     "settings",
     "settings_propose",
+    "task_move",
     "guide",
 ];
 

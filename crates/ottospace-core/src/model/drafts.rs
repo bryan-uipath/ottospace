@@ -194,6 +194,7 @@ impl Model {
     /// declined waits for its recipient, not for the user.
     pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
         self.setting_asks.of(task).is_some()
+            || self.move_ask(task).is_some_and(|(_, _, fits)| fits.is_ok())
             || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
     }
 

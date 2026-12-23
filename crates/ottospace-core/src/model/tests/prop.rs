@@ -3000,6 +3000,11 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::SettingAccept { revision: g.setting_revision() },
     |g| Action::SettingDecline { revision: g.setting_revision() },
+    |g| Action::MovePropose { task: g.task(), to: g.worker_id(), why: g.text(), now: g.time() },
+    |g| {
+        let waiting = g.m.move_asks.pending.first().map(|ask| ask.revision).filter(|_| !g.rng.one_in(4));
+        Action::MoveAnswer { revision: waiting.unwrap_or(1), go: g.rng.coin() }
+    },
     |g| {
         let text = g.rng.pick(&["the cause is X", "a\nb", "", "a\u{202e}b"]).to_string();
         let from = g.task();

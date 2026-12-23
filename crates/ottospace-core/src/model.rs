@@ -1749,6 +1749,18 @@ pub enum Action {
     RunHere {
         task: TaskId,
     },
+    /// A task's agent proposes to go on on a machine (`task_move`): a card in its conversation; nothing moves.
+    MovePropose {
+        task: crate::tasks::TaskId,
+        to: crate::workers::WorkerId,
+        why: String,
+        now: u64,
+    },
+    /// The user's answer to the card of `revision`, the one they were shown: Move, or Stay here.
+    MoveAnswer {
+        revision: u32,
+        go: bool,
+    },
     /// The user's *Move to…*: a started task here goes on on a worker, its work with it (`model::sending`).
     TaskMove {
         task: TaskId,
@@ -4771,6 +4783,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::MovePropose { .. }
+            | Action::MoveAnswer { .. }
             | Action::SessionSendDraft { .. }
             | Action::SessionSendDecide { .. }
             | Action::CityCamera { .. }
@@ -5013,6 +5027,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::MovePropose { .. }
+            | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
             | Action::HiddenPeek { .. }
             | Action::MarkAdd { .. }
@@ -6895,6 +6911,9 @@ pub struct Model {
     /// Tasks on their way to a worker, their agent ending or ended (`model::sending`).
     #[serde(skip)]
     sending: Vec<sending::Sending>,
+    /// Moves agents propose, one a task, for the user to answer.
+    #[serde(skip)]
+    pub(crate) move_asks: sending::MoveAsks,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -7550,6 +7569,7 @@ impl Default for Model {
             continuing: Vec::new(),
             handing: Vec::new(),
             sending: Vec::new(),
+            move_asks: Default::default(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -8509,6 +8529,7 @@ impl Model {
             | Action::FocusEditToggle { .. }
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+            Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -11803,6 +11824,8 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            Action::MovePropose { task, to, why, now } => self.move_propose(task, to, &why, now),
+            Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
                 self.drafts_act(action, effects)
             }
@@ -18137,6 +18160,8 @@ mod tests {
         Action::SettingPropose { .. },
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
+        Action::MovePropose { .. },
+        Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
         Action::SessionSendDecide { .. },
         Action::ZoomOut,
@@ -18887,6 +18912,8 @@ mod tests {
             },
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
+            Action::MovePropose { task: 1, to: crate::workers::WorkerId(1), why: text(), now: 0 },
+            Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,
                 given: Box::new(crate::drafts::Given { to: talk::Subject::Task(2), text: text(), why: text() }),
@@ -19867,6 +19894,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -30681,6 +30709,7 @@ mod tests {
                     | Action::FocusEditToggle { .. }
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
+                    Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)

@@ -34529,6 +34529,18 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         let t = rig.chat()["transcript"].clone();
         (t["live"] == true && t["turn"].is_null()).then_some(())
     });
+    // Its agent proposes it: a client's click moves nothing, and the user's Stay here ends it.
+    let ask = json!({"cmd": "task_move", "machine": "atlas", "why": "made-up-why", "pass": pass});
+    let pending = otto.raw(&ask.to_string());
+    assert_eq!(pending["status"], "pending", "{pending}");
+    let button = |act: &str| format!("chat-move:1:{}:{act}", pending["revision"]);
+    let go = otto.wait_for("its Move", |o| o.control_opt(&button("move")));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("made-up-why"), "its words in the state");
+    otto.click(at(go, 0.5, 0.5), 1);
+    assert!(otto.control_opt(&button("move")).is_some(), "still asked");
+    assert!(!std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("task_handoff"), "not moved");
+    otto.user_click(at(otto.control(&button("stay")), 0.5, 0.5));
+    otto.wait_for("it gone", |o| o.control_opt(&button("move")).is_none().then_some(()));
     // The user's pick in its row's menu.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:1"), 0.3, 0.3);

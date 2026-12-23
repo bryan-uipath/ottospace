@@ -40,6 +40,31 @@ impl Stage {
     }
 }
 
+/// The most moves agents propose in an hour, taken or refused.
+const PROPOSALS_PER_HOUR: usize = 6;
+
+fn within_hour(at: u64, now: u64) -> bool {
+    at.saturating_add(crate::sessions::HOUR_MS) > now
+}
+
+/// A move its task's agent proposes, waiting for the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveAsk {
+    pub task: TaskId,
+    pub to: WorkerId,
+    /// The agent's words: data.
+    pub why: String,
+    /// One more for each newer proposal: a click names the one it was shown.
+    pub revision: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct MoveAsks {
+    pub pending: Vec<MoveAsk>,
+    recent: Vec<u64>,
+    revisions: u32,
+}
+
 /// A worker as what a task may go on with: `%atlas`.
 fn as_target(w: &Worker) -> Handover {
     Handover { key: format!("%{}", w.name), tag: String::new(), name: w.name.clone(), colour: None }
@@ -128,6 +153,66 @@ impl Model {
         }
         self.send_queued(&subject, effects);
         true
+    }
+
+    /// The machine named `name` for a move of `task` its agent proposes, or why it is refused.
+    pub fn move_proposable(&self, task: TaskId, name: &str, now: u64) -> Result<WorkerId, String> {
+        if self.move_asks.recent.iter().filter(|at| within_hour(**at, now)).count() >= PROPOSALS_PER_HOUR {
+            return Err(format!("{PROPOSALS_PER_HOUR} proposals in the last hour: wait"));
+        }
+        let name = crate::capture::plain(name.trim_start_matches('%'), 64);
+        let to = self.movers(task).into_iter().find(|w| w.name.eq_ignore_ascii_case(&name)).map(|w| w.id);
+        let to = to.ok_or_else(|| format!("no machine named {name} this task can move to: `machines` lists them"))?;
+        if self.sending.iter().any(|m| m.task == task) || self.handing(task).is_some() {
+            return Err("it is handed over already".into());
+        }
+        self.move_fits(task, to).map(|_| to)
+    }
+
+    /// One a task: a newer one takes its place, the same again changes nothing.
+    pub(super) fn move_propose(&mut self, task: TaskId, to: WorkerId, why: &str, now: u64) {
+        self.move_asks.recent.retain(|at| within_hour(*at, now));
+        let full = self.move_asks.recent.len() >= PROPOSALS_PER_HOUR;
+        let why = crate::capture::plain(why, crate::setting_ask::MAX_WHY);
+        let same = |ask: &MoveAsk| (ask.task, ask.to, &ask.why) == (task, to, &why);
+        if full || self.move_fits(task, to).is_err() || self.move_asks.pending.iter().any(same) {
+            return;
+        }
+        let asks = &mut self.move_asks;
+        asks.recent.push(now);
+        asks.revisions = asks.revisions.saturating_add(1);
+        asks.pending.retain(|ask| ask.task != task);
+        asks.pending.push(MoveAsk { task, to, why, revision: asks.revisions });
+    }
+
+    /// The user's click on the card on show: Move is as their own *Move to…*.
+    pub(super) fn move_answer(&mut self, revision: u32, go: bool, effects: &mut Vec<Effect>) {
+        let Some(at) = self.move_asks.pending.iter().position(|ask| ask.revision == revision) else { return };
+        if !self.foot_on_show(self.move_asks.pending[at].task) {
+            return;
+        }
+        let (task, to) = (self.move_asks.pending[at].task, self.move_asks.pending[at].to);
+        // One that cannot go now stays, to be answered once it can.
+        if !go || self.task_move(task, to, effects) {
+            self.move_asks.pending.retain(|ask| ask.revision != revision);
+        }
+    }
+
+    /// What task `task`'s agent proposes: the machine's name, and whether it can go now.
+    pub fn move_ask(&self, task: TaskId) -> Option<(&MoveAsk, &str, Result<String, String>)> {
+        let ask = self.move_asks.pending.iter().find(|ask| ask.task == task)?;
+        let to = self.workers.iter().find(|w| w.id == ask.to)?;
+        Some((ask, &to.name, self.move_fits(task, ask.to)))
+    }
+
+    /// A card leaves with its machine, or once its task moves, ends or goes on elsewhere.
+    pub(super) fn settle_move_asks(&mut self) {
+        let gone = |ask: &MoveAsk| {
+            let there = self.movers(ask.task).iter().any(|w| w.id == ask.to);
+            !there || self.sending.iter().any(|m| m.task == ask.task) || self.handing(ask.task).is_some()
+        };
+        let gone: Vec<u32> = self.move_asks.pending.iter().filter(|ask| gone(ask)).map(|ask| ask.revision).collect();
+        self.move_asks.pending.retain(|ask| !gone.contains(&ask.revision));
     }
 
     fn move_row(&mut self, subject: &Subject, to: &str, stage: MoveStage) {
@@ -629,6 +714,40 @@ mod tests {
         assert!(why(&|w| w.link = Link::Lost { since: 0 }).contains("atlas"));
         let effects = m.update(Action::TaskMove { task: id, to: ATLAS }.sent_by(Origin::Socket));
         assert!(effects.is_empty(), "the user's alone");
+    }
+
+    /// Its agent only proposes: the card waits, the user's Move alone moves it, at the card they were shown.
+    #[test]
+    fn an_agent_proposes_a_move_and_only_the_users_click_moves_it() {
+        let (mut m, two, id) = live();
+        assert_eq!(m.move_proposable(id, "%Atlas", 0), Ok(ATLAS));
+        assert!(m.move_proposable(id, "nope", 0).is_err_and(|why| why.contains("nope")));
+        let propose = |m: &mut Model, why: &str, now| {
+            m.update(Action::MovePropose { task: id, to: ATLAS, why: why.into(), now }.sent_by(Origin::Socket))
+        };
+        assert!(propose(&mut m, "a long build", 1).is_empty() && rows(&m, &two).is_empty(), "nothing moves");
+        let card = crate::chat_page::foot_rows(&m, &two).pop().expect("a card");
+        assert_eq!((card.asks.of, card.asks.id, card.asks.why.as_str()), ("move", 1, "a long build"));
+        assert!(card.asks.ready && m.tasks.get(id).is_some_and(|t| t.asks), "it needs the user");
+        let answer = |m: &mut Model, revision, go, by| m.update(Action::MoveAnswer { revision, go }.sent_by(by));
+        assert!(!asked(&answer(&mut m, 1, true, Origin::Socket)), "never an agent's");
+        propose(&mut m, "and a quieter Mac", 2);
+        assert!(!asked(&answer(&mut m, 1, true, Origin::User)), "a newer one took its place");
+        answer(&mut m, 2, false, Origin::User);
+        assert!(m.move_ask(id).is_none() && rows(&m, &two).is_empty(), "stays");
+        propose(&mut m, "again", 3);
+        m.workers[0].moves = false;
+        assert!(crate::chat_page::foot_rows(&m, &two).pop().is_some_and(|c| !c.asks.ready), "dimmed, saying why");
+        answer(&mut m, 3, true, Origin::User);
+        assert!(m.move_ask(id).is_some(), "refused, it waits");
+        m.workers[0].moves = true;
+        assert!(asked(&answer(&mut m, 3, true, Origin::User)));
+        assert_eq!(rows(&m, &two), [MoveStage::Asking]);
+        assert!(m.move_ask(id).is_none() && m.move_proposable(id, "atlas", 4).is_err());
+        let (mut m, _, id) = live();
+        (0..9).for_each(|n| drop(m.update(Action::MovePropose { task: id, to: ATLAS, why: n.to_string(), now: n })));
+        assert_eq!(m.move_ask(id).map(|(ask, ..)| ask.revision), Some(6), "six an hour");
+        assert!(m.move_proposable(id, "atlas", 9).is_err_and(|why| why.contains("hour")));
     }
 
     /// Each machine in the task's menu and its conversation's: one that cannot take it greyed, saying why.

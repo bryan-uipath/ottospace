@@ -2239,7 +2239,8 @@ and files you told git to assume unchanged go as committed. A repository inside 
 move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
 its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
 the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
-agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task.
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
+its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
