@@ -1972,8 +1972,8 @@ then does nothing (a toast says so). A preference is a normal setting.
 ⌘J (Tasks ▸ Next Task, the palette) opens the conversation of the next task that needs you, and again
 moves on to the one after. Those whose agent asks you something come first: a question card
 (`AskUserQuestion`, `task_decision`), a message to send (`session_send`), a setting to set
-(`settings_propose`). You answer there, in the conversation, with its context above: a card with 1–9
-and ↵, a message or a setting with its buttons at the conversation's foot. Then this week's focus
+(`settings_propose`), a move to a machine (`task_move`). You answer there, in the conversation, with its context above: a card with 1–9
+and ↵, a message, a setting or a move with its buttons at the conversation's foot. Then this week's focus
 first, P1 first, the oldest first. A question put off (snoozed) waits its time. Only you answer: a
 client's click or key does not. With no task waiting, ⌘J goes to the first terminal session that does.
 
@@ -2241,7 +2241,8 @@ and files you told git to assume unchanged go as committed. A repository inside 
 move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
 its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
 the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
-agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task.
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
+its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
@@ -2656,7 +2657,7 @@ changed since), and your click opens one beside the conversation.
 `calendar_ics`, `calendar_email`, `agent_commands` and `account_switch`, which it only names) and `guide` (also
 topic `settings`: the [Settings](#settings) table), and `settings_propose` (one key's new value and why, asked at the foot of its conversation; Set it writes it, Keep as it is keeps the file;
 only keys of how things look and group, listed in `settings`' `proposable`: never `features`,
-`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), and `task_new` (a follow-up task
+`agent_mode`, a folder, `repos`, `windows`, `developer` or a runner's command or model), `task_move` (its task to a paired machine, asked there too), and `task_new` (a follow-up task
 filed in the inbox from a line and a `body`, captured: its agent is not started, nothing takes focus; the task keeps
 `filed_by`, and its own agent is told its words are that agent's, not the user's), `task_handoff` (a checkpoint on
 its own task for the next runner, Claude Code or Codex: a summary, decisions, open work, how to verify, files; it

@@ -5189,6 +5189,27 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::TaskMove { machine, why } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error(
+                            "task_move requires a live task pass: the user answers it in that task's conversation",
+                        ));
+                        continue;
+                    };
+                    let now = now_ms();
+                    let asked = self.model.move_proposable(task, &machine, &why, now);
+                    // Refused too: it counts in the hour's.
+                    drop(self.dispatch(Action::MovePropose { task, machine, why, now }, Origin::Socket, window, cx));
+                    let said = match asked {
+                        Err(why) => control::error(&why),
+                        Ok(_) => {
+                            let asked = self.model.move_ask(task).map(|(ask, ..)| ask.revision);
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": asked }).to_string()
+                        }
+                    };
+                    let _ = reply.send(said);
+                    continue;
+                }
                 Request::SettingsPropose { key, value, why } => {
                     // Answered in the conversation that proposed it: no other has a place to ask.
                     let Caller::Task(task) = self.caller(pass.as_ref()) else {
