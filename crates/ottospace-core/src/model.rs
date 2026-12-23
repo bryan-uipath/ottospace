@@ -8703,7 +8703,7 @@ impl Model {
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let answer = decisions::answers(&sent.action);
         let overlays = self.overlay_before(&sent);
-        let states: Vec<(TaskId, State)> = self.tasks.list.iter().map(|task| (task.id, task.state)).collect();
+        let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
@@ -9504,7 +9504,7 @@ impl Model {
                             removed: false,
                             own: true,
                         };
-                        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == making.task) {
+                        if let Some(task) = self.tasks.get_mut(making.task) {
                             task.made = Some(made);
                         }
                         self.worktree_made(making.task, path, effects);
@@ -10449,10 +10449,8 @@ impl Model {
                 if let Some(cwd) = cwd {
                     self.agent_cwd(&work.runner, &work.session, cwd, effects);
                 }
-                let of = |task: &Task| {
-                    task.session.as_ref().is_some_and(|link| (&link.runner, &link.id) == (&work.runner, &work.session))
-                };
-                if let Some(task) = self.tasks.list.iter_mut().find(|task| of(task)) {
+                let of = self.tasks.adopter(&work.runner, &work.session).map(|task| task.id);
+                if let Some(task) = of.and_then(|id| self.tasks.get_mut(id)) {
                     progress::record(&mut task.work, work);
                 }
             }
@@ -11526,7 +11524,7 @@ impl Model {
             }
             Action::AgentSessions { found, home, now } => {
                 // Every task's session, followed or not, and those of the conversations no task owns.
-                let links = self.tasks.list.iter().filter_map(|task| task.session.as_ref());
+                let links = self.tasks.all().filter_map(|task| task.session.as_ref());
                 let mut taken: Vec<(String, String)> =
                     links.map(|link| (link.runner.clone(), link.id.clone())).collect();
                 let open =
@@ -12090,7 +12088,7 @@ impl Model {
         let subjects = self.agents.iter().chain(starting).chain(&self.awaiting).filter(|s| !self.ending.contains(s));
         let left = self.resume_left.iter().chain(&self.resume_reads).copied();
         let tasks = subjects.filter_map(Subject::task).chain(left);
-        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.live(*id).is_some()).collect();
+        let mut tasks: Vec<_> = tasks.filter(|id| self.tasks.there(*id).is_some()).collect();
         tasks.sort_unstable();
         tasks.dedup();
         tasks
@@ -12388,10 +12386,10 @@ impl Model {
             };
             Some((link.runner.clone(), link.id.clone(), until))
         };
-        let left: Vec<_> = self.tasks.list.iter().filter(idle).filter_map(until).collect();
+        let left: Vec<_> = self.tasks.all().filter(idle).filter_map(until).collect();
         let stale = |task: &&Task| task.session.as_ref().is_some_and(|l| l.state == Some(State::Running));
         let links = |task: &Task| (task.id, task.state == State::Running && !task.dismissed);
-        let links: Vec<_> = self.tasks.list.iter().filter(idle).filter(stale).map(links).collect();
+        let links: Vec<_> = self.tasks.all().filter(idle).filter(stale).map(links).collect();
         self.left = (left, None);
         for (id, ran) in links {
             // Not a dismissed task's state: a state set would bring it back.
@@ -13726,7 +13724,7 @@ impl Model {
         // The box's images, with its first message: only the user's own filing of their line.
         if own && self.by_user && !self.compose_theirs {
             let images = std::mem::take(&mut self.compose_images);
-            if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) {
+            if let Some(task) = self.tasks.get_mut(id) {
                 task.images = images;
             }
         }
@@ -14616,7 +14614,7 @@ impl Model {
     /// A task with no folder of its own works where the workspace it would join does (`shared_place`).
     pub(crate) fn share_place(&mut self, id: TaskId) {
         let (repo, folder) = self.shared_place();
-        if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id && task.dir().is_none()) {
+        if let Some(task) = self.tasks.get_mut(id).filter(|task| task.dir().is_none()) {
             (task.repo, task.folder) = (repo, folder);
         }
     }
@@ -15093,7 +15091,7 @@ impl Model {
             }
             Some((task.id, next))
         };
-        let moves: Vec<(TaskId, State)> = self.tasks.list.iter().filter_map(follows).collect();
+        let moves: Vec<(TaskId, State)> = self.tasks.all().filter_map(follows).collect();
         for (id, state) in moves {
             self.tasks.set_state(id, state);
             self.tasks.followed(id, state);
@@ -15107,7 +15105,7 @@ impl Model {
             let link = task.session.as_ref().filter(|link| link.state == Some(task.state))?;
             Some((link.runner.clone(), link.id.clone()))
         };
-        self.tasks.list.iter().filter_map(follows).collect()
+        self.tasks.all().filter_map(follows).collect()
     }
 
     /// The time of the last `Tick` (milliseconds since 1970).
@@ -15154,7 +15152,7 @@ impl Model {
             Some(tasks::Group::Done) => lately(task),
             group => group.is_some(),
         };
-        let mut linked: Vec<&Task> = self.tasks.list.iter().filter(read).filter(|t| t.session.is_some()).collect();
+        let mut linked: Vec<&Task> = self.tasks.all().filter(read).filter(|t| t.session.is_some()).collect();
         linked.sort_by_key(|task| task.group().map(Heading::from));
         let key =
             |task: &Task| task.session.as_ref().map(|link| (link.runner.clone(), link.id.clone(), task.dir().cloned()));
@@ -16385,7 +16383,7 @@ impl Model {
 
     /// The checkouts live tasks work in (`task_worktree`), each once.
     pub fn worked_checkouts(&self) -> std::collections::HashSet<&str> {
-        self.tasks.list.iter().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
+        self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.

@@ -474,7 +474,7 @@ impl Gen<'_> {
     }
 
     fn task(&mut self) -> TaskId {
-        let real: Vec<TaskId> = self.m.tasks.list.iter().map(|t| t.id).collect();
+        let real: Vec<TaskId> = self.m.tasks.all().map(|t| t.id).collect();
         self.one_of(&real, Self::stray)
     }
 
@@ -1179,6 +1179,7 @@ impl Gen<'_> {
             resolved: self.names(DIRS, 2),
             skills: self.names(SKILLS, 2),
             filed_by: self.rng.coin().then(|| self.task()),
+            member_of: self.rng.one_in(4).then(|| self.task()),
             line: None,
             body: None,
             queued: Vec::new(),
@@ -4507,7 +4508,38 @@ fn check_workers(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
+/// A call's member is by id alone: on no list, in no space, and of a task on the list.
+fn check_members(m: &Model) -> Result<(), String> {
+    ensure!(m.tasks.list.iter().all(|t| t.member_of.is_none()), "a member is on the list");
+    let member = |id: &TaskId| m.tasks.members.iter().any(|t| t.id == *id);
+    ensure!(!m.tasks.list.iter().any(|t| member(&t.id)), "a member's id is on the list too");
+    for t in &m.tasks.members {
+        let host = t.member_of.filter(|id| m.tasks.list.iter().any(|h| h.id == *id));
+        ensure!(host.is_some(), "member {} of {:?}, which is not on the list", t.id, t.member_of);
+        ensure!(m.task_space(t.id) == m.task_space(m.tasks.host(t.id)), "member {} is not in its task's space", t.id);
+    }
+    if m.tasks.members.is_empty() {
+        return Ok(());
+    }
+    // By id, the ways that do not start from the list.
+    let of = |owner: &Owner| owner.task().is_some_and(|id| member(&id));
+    ensure!(!m.tabs.iter().any(|tab| of(&tab.space)), "a tab is a member's");
+    for space in &m.spaces {
+        ensure!(!of(&space.of), "a space is a member's");
+        ensure!(!m.members(&space.of).iter().any(member), "a member joined {:?}", space.of);
+    }
+    ensure!(!m.workbooks.list.iter().any(|b| b.task.is_some_and(|id| member(&id))), "a workspace is bound to a member");
+    ensure!(!m.remote_agents().iter().any(|a| a.task.is_some_and(|id| member(&id))), "a phone's agents hold a member");
+    ensure!(
+        !m.unsent().iter().any(|u| u.of.as_ref().and_then(Subject::task).is_some_and(|id| member(&id))),
+        "a draft is a member's"
+    );
+    ensure!(!m.opened.iter().filter_map(Subject::task).any(|id| member(&id)), "a member's conversation is on the rail");
+    Ok(())
+}
+
 fn check(m: &Model) -> Result<(), String> {
+    check_members(m)?;
     // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
     if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
         return Err(format!("task {} keeps a job not its worker's", t.id));
@@ -6153,13 +6185,13 @@ fn check_layout(m: &Model) -> Result<(), String> {
         return Ok(());
     }
     let mut fresh = Model::default();
-    let floor = m.tasks.list.iter().map(|task| task.id).max().unwrap_or(0);
+    let floor = m.tasks.all().map(|task| task.id).max().unwrap_or(0);
     let (on, notify, links_only) = (m.calendar.on, m.calendar.notify, m.calendar.links_only);
     let (hide_free, colors) = (m.calendar.hide_free, m.calendar.rules.clone());
     for action in [
         // The settings are read before the layout, as at a start.
         Action::SetCalendar { on, notify, links_only, hide_free, colors },
-        Action::RestoreTasks { tasks: m.tasks.list.clone(), floor },
+        Action::RestoreTasks { tasks: m.tasks.all().cloned().collect(), floor },
         Action::SetRepos { repos: m.repos.clone() },
         Action::RestoreMarks { marks: m.marks.list.clone(), extra: m.marks.extra.clone() },
         Action::RestoreLayout { layout: Box::new(read), gone: Vec::new(), home: None, launch: false },
@@ -6167,7 +6199,7 @@ fn check_layout(m: &Model) -> Result<(), String> {
         fresh.update(action.sent_by(Origin::System));
     }
     // A task a file would not keep (an id past `tasks::MAX_ID`) is not one the comparison can use.
-    let ids = |m: &Model| m.tasks.list.iter().map(|task| task.id).collect::<Vec<_>>();
+    let ids = |m: &Model| m.tasks.all().map(|task| task.id).collect::<Vec<_>>();
     if ids(&fresh) != ids(m) {
         return Ok(());
     }
@@ -8134,7 +8166,8 @@ impl Run {
                         let job = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(crate::workers::Job::resumes);
                         w.state(m.now) == crate::workers::State::Busy
                             || w.lease_left(m.now).is_some_and(|ms| ms > 0)
-                            || (w.link == WorkerLink::Up && m.worker_tasks(w.id).iter().any(job))
+                            || (w.link == WorkerLink::Up
+                                && m.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).any(|t| job(&t)))
                     });
                     ensure!(
                         user && matches!(action, Action::HostDo { .. }) && going && !busy,
@@ -9865,6 +9898,37 @@ const DECISIONS: &[(&str, Setup)] = &[(
     ],
 )];
 
+/// A call's start, apart too: a task (1) and two members of it, their native agents running; one
+/// member asks, the other works.
+const CALLS: &[(&str, Setup)] = &[(
+    "call",
+    &[
+        |_| filed("host"),
+        |_| filed("bob"),
+        |_| filed("ana"),
+        |_| Action::TaskTalk { id: 1 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 },
+        |_| Action::TaskTalk { id: 2 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(2), session: None, at: 1 },
+        |_| Action::TaskTalk { id: 3 },
+        |_| Action::TalkStart,
+        |_| Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 },
+        |m| {
+            let mut tasks: Vec<Task> = m.tasks.all().cloned().collect();
+            tasks.iter_mut().filter(|t| t.id != 1).for_each(|t| t.member_of = Some(1));
+            Action::RestoreTasks { tasks, floor: 0 }
+        },
+        |_| asks(2),
+        |_| Action::AgentEvents { task: Subject::Task(3), events: vec![Said::TurnStarted], at: 5 },
+    ],
+)];
+
+fn filed(title: &str) -> Action {
+    Action::TaskAdd { title: title.into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+}
+
 const MODES: &[(Mode, Setup)] = &[
     // Esc out of an open sidebar's list too: it closes (an overlay).
     (Mode::Normal, &[|_| Action::Leave, |_| Action::LeaveList]),
@@ -10845,6 +10909,12 @@ fn random_actions_keep_the_model_sound() {
 #[test]
 fn random_actions_keep_decisions_sound() {
     explore(DECISIONS, 300, 200, true);
+}
+
+/// The same from a call at work: random runs rarely start a member's agent.
+#[test]
+fn random_actions_keep_calls_sound() {
+    explore(CALLS, 300, 200, true);
 }
 
 /// `cargo test -p ottospace-core --release -- --ignored random_actions`: minutes.
@@ -16021,4 +16091,32 @@ fn seed_38_a_task_started_here_with_the_flag_off_is_this_macs() {
         Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 61 }.sent_by(Origin::System),
     ])
     .unwrap();
+}
+
+/// Seed 135 of a call: a client's focus brought a pane whose inspector had waited behind it, whose
+/// pane then took the keys from the chat. It waits on until the user leaves the chat.
+#[test]
+fn an_inspector_that_waited_takes_no_keys_from_the_chat_at_a_clients_focus() {
+    let talked = |id| [Action::TaskTalk { id }.into(), Action::TalkStart.into()];
+    let task = |title: &str, member_of: &str| {
+        format!(
+            r#"{{"id":{},"title":"{title}","state":"running","priority":2,{member_of}"dismissed":false,"started_at":1}}"#,
+            if member_of.is_empty() { 1 } else { 2 }
+        )
+    };
+    let call = format!("[{},{}]", task("host", ""), task("ana", r#""member_of":1,"#));
+    let mut steps: Vec<Envelope> = vec![filed("host").into(), filed("ana").into()];
+    steps.extend([1, 2].into_iter().flat_map(talked));
+    steps.extend([
+        restore_tasks(&call, 0).into(),
+        Action::InspectorOpen { pane: 2, app: "app".into() }.into(),
+        Action::PaneTabAt { index: 1 }.into(),
+        Action::Focus { pane: 2 }.sent_by(Origin::Socket),
+    ]);
+    replay(&steps).unwrap();
+    // Nor at the user's next key there.
+    let mut m = Model::default();
+    steps.push(Action::FieldEdit { edit: crate::edit::Edit::Insert("h".into()) }.into());
+    steps.into_iter().for_each(|step| drop(m.update(step)));
+    assert!(m.talk.as_ref().is_some_and(|talk| talk.keys) && m.inspector.as_ref().is_some_and(|i| !i.filtering));
 }
