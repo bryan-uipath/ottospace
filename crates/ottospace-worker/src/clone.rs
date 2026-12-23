@@ -172,7 +172,7 @@ fn finish(mut command: Command, gone: &AtomicBool, within: Duration) -> Result<R
 }
 
 /// gh and the git it started.
-fn end(child: &mut Child) {
+pub(crate) fn end(child: &mut Child) {
     #[cfg(unix)]
     // SAFETY: its own group, its leader not yet reaped.
     unsafe {
