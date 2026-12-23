@@ -887,10 +887,11 @@ before/after or a diagram.
   agent's words.
 - **Shelf**: what the task's brief shows of it, picked by the core (`evidence::shelf`): a picture (a
   before/after pair, else a demo, else a screenshot), the newest test verdict (failing leads), one
-  HTML page and one snippet, only those still current; stale ones are counted. The reply to an
+  HTML page and one snippet, only those still current; stale ones are named under them. The reply to an
   attach says where it landed (`shown`, `held`, `hidden`, `stale`). The task's brief draws it
   (`summarize.task_summaries`): open, its tiles (a pair's two pictures, a run's `✓ 812` or `✗ 3 of 812`, a
-  page), the snippet and how many went stale; folded, a glyph each after its words (`◧ ✗3 ▤`). A
+  page), the snippet and, under "Proof from before the latest code changes", a chip for each stale
+  piece (`▣ the legend under the plot 1a2b3c4`: what it shows, the commit it was attached at); folded, a glyph each after its words (`◧ ✗3 ▤`). A
   click opens a piece beside: a picture or a log in a viewer, a page as a page. Checked again as a
   turn ends. In the transcript each `task_evidence` call is a proof row, never folded in a run of
   calls: the piece's picture or verdict, its summary, its commit and where it is now (`on the
@@ -2762,6 +2763,8 @@ first brainstorm:
 [pick-and-app-profiles.md](ai/pick-and-app-profiles.md): Pick on screen (task context picked in panes), the apps' extended accessibility mode on demand with its header icon, and app profiles as data; the spike's measurements and the slices. Slice 1 built (sneak mode and comment mode its reasons); the rest not built.
 
 [attention/plan.md](ai/attention/plan.md): human attention as the scarcest resource: a Decisions session with visual aids, agents and roles, a secretary agent, a machine-wide stray-sessions inbox, Slack ping to draft reply, a quick note, focus mode; what exists on main for each. Not built.
+
+[small-wins/plan.md](ai/small-wins/plan.md): dopamine hits and moments of delight, told apart: how to add one, what not to do, the moments. Done's is built; the rest proposed.
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 

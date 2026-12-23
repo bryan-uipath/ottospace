@@ -44,7 +44,9 @@ Goals, which the rules below serve:
 - **A command center for your agents.** You are the captain: ottospace makes it easy to see what
   the agents are doing and to digest the decisions that are yours.
 - **Flow and joy.** The loop is now delegate, wait, decide, verify: ottospace gives quick wins,
-  shows progress, and makes the right things satisfying to do.
+  shows progress, and makes the right things satisfying to do. Small wins keep the person in flow,
+  almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
+  delight now and then in how the app looks and moves.
 
 Design rules for every feature. Each change answers to all four.
 
@@ -90,6 +92,9 @@ Design rules for every feature. Each change answers to all four.
 - A reward marks an outcome (a decision made, a stack landed, main green), never activity.
 - It plays over a model that has already moved on; under Reduce Motion it is at once.
 - Nothing celebrates by itself: no animation, sound or badge arrives uninvited.
+- No points, badges or daily streaks: they reward being busy.
+
+Design note, hits and delights apart, how to add one and which are next: `docs/ai/small-wins/plan.md`.
 
 ### Wherever the conversation happens (wording proposed)
 
