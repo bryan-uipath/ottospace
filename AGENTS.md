@@ -175,6 +175,8 @@ Design note: `docs/ai/attention/plan.md`.
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
   An E2E run that names none lists none, and never starts an app.
+- `OTTOSPACE_RECENT_APPS` (paths of made-up apps, `:` between them, the last used first) is the side rail
+  grid's Recent, read only under `OTTOSPACE_E2E`; a test run that names none has none, never the user's.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `cores` each core's, `ram` `[used, total]`
   and `disk` `[free, total]` in bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`

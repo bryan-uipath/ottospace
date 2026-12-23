@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px, rgb, svg};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_PAD, SLIVER, Shown, Side, WIDTH};
+use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, SLIVER, Shown, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::settings::Installed;
 use ottospace_core::{Action, Origin, theme};
@@ -261,11 +261,13 @@ impl Workspace {
                 self.side_rail_open(named, path.as_deref(), window, cx);
             }
             Press::Grid => {
+                let mut recent = Vec::new();
                 if !self.model.side_rail().is_some_and(|rail| rail.grid) {
                     self.side_rail.bars = Bars::default();
                     self.offer_installed(cx);
+                    recent = crate::apps::recent_bundles();
                 }
-                self.dispatch(Action::SideRail(Act::Grid), Origin::User, window, cx);
+                self.dispatch(Action::SideRail(Act::Grid { recent }), Origin::User, window, cx);
             }
             Press::Comment => {
                 self.error = self.comment_start(Origin::User, false, window, cx).err();
@@ -301,7 +303,7 @@ impl Workspace {
         if matches!(action, Action::Focus { .. }) {
             // Chosen from the grid: that is done with.
             if self.model.side_rail().is_some_and(|rail| rail.grid) {
-                self.dispatch(Action::SideRail(Act::Grid), Origin::User, window, cx);
+                self.dispatch(Action::SideRail(Act::Grid { recent: Vec::new() }), Origin::User, window, cx);
             }
             self.side_rail_to_main(window, cx);
         }
@@ -467,7 +469,7 @@ impl Workspace {
     /// Every app, those running first (a dot under each, as in the Dock); its pin at its corner.
     fn side_rail_grid_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.model.side_rail_grid_frame()?;
-        let cells: Vec<AnyElement> = (self.model.side_rail_grid().iter().enumerate())
+        let mut cells: Vec<AnyElement> = (self.model.side_rail_grid().iter().enumerate())
             .map(|(at, (app, runs))| self.side_rail_grid_cell(at, app, *runs, cx).into_any_element())
             .collect();
         let none =
@@ -475,7 +477,15 @@ impl Workspace {
         self.side_rail.bars.begin();
         // Its edge is of its padding.
         let grid = div().id("side-rail-grid").size_full().overflow_y_scroll().p(px(GRID_PAD as f32 - 1.));
-        let grid = grid.child(div().flex().flex_wrap().children(cells)).children(none);
+        let rest = cells.split_off(self.model.side_rail_recent());
+        let head = |says: &'static str| {
+            let head = div().h(px(GRID_HEAD as f32)).flex_none().flex().items_center().justify_between().px(px(6.));
+            head.text_size(px(11.)).text_color(rgb(theme::MUTED)).child(says)
+        };
+        let recent = (!cells.is_empty()).then(|| [head("Recent"), div().flex().flex_wrap().children(cells)]);
+        let grid = grid.children(recent.into_iter().flatten());
+        let grid = grid.child(head("All apps").child("Pin up to four to the rail"));
+        let grid = grid.child(div().flex().flex_wrap().children(rest)).children(none);
         let fade = Fade { radius: (8., 8.), ..Fade::to(theme::RAISED) };
         let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
         let panel = panel.border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
@@ -518,7 +528,7 @@ impl Workspace {
             .p(px(4.))
             .rounded(px(5.))
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-            .when(!lit, |d| d.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)))
+            .when(!lit, |d| d.opacity(0.35).group_hover(group.clone(), |s| s.opacity(1.)))
             .child(mark)
             .children(test_run().then(|| self.controls.mark(format!("side-rail:grid-pin-{at}"))))
             .on_click(choose(pin.unwrap_or_else(|| app.name.clone()), path.clone(), true));
