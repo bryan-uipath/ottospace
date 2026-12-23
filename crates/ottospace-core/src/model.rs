@@ -1626,9 +1626,10 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
-    /// The user's Sign in to Claude…: a terminal at the sign-in on that machine, over its SSH.
+    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
     HostSignIn {
         host: crate::hosts::HostId,
+        login: crate::hosts::Login,
     },
     /// The user's Clone…: the clone dialog, for that machine.
     HostClone {
@@ -1639,11 +1640,12 @@ pub enum Action {
         host: crate::hosts::HostId,
         result: Result<(), String>,
     },
-    /// Whether Claude is signed in there; `None`: it could not be asked. The shell's alone.
+    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        signed: Option<bool>,
+        claude: Option<bool>,
+        github: Option<crate::hosts::Gh>,
     },
     /// How a making or a deletion ended. The shell's alone.
     HostDone {
@@ -5494,18 +5496,19 @@ pub enum Effect {
     HostConnect {
         host: crate::hosts::Host,
     },
-    /// The user's Sign in to Claude…: `pane`'s terminal runs the worker's `login claude` there, not a
-    /// shell. In one step with the pane's `Opened`, as `EditSettings`.
+    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditSettings`.
     HostSignIn {
         pane: PaneId,
         host: crate::hosts::HostId,
+        login: crate::hosts::Login,
     },
     /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
     HostClone {
         host: crate::hosts::HostId,
         remote: crate::clone::Remote,
     },
-    /// Ask a machine set up whether Claude is signed in there (`Action::HostSigned`).
+    /// Ask a machine set up what is signed in there (`Action::HostSigned`).
     HostSignCheck {
         host: crate::hosts::HostId,
         ask: u64,
@@ -18262,10 +18265,10 @@ mod tests {
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
-            Action::HostSignIn { host: host.clone() },
+            Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
-            Action::HostSigned { host: host.clone(), ask: 1, signed: Some(true) },
+            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },

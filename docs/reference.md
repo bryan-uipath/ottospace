@@ -2168,6 +2168,11 @@ terminal at the sign-in there, which closes once you have signed in. Asked after
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
 
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
+page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
+still counts as one: `gh auth login` there.
+
 **Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
 it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. Never over a folder already there. It cannot be stopped from here, and a

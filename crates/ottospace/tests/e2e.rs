@@ -32695,10 +32695,13 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
-    // Signed in; `missing/…` is not on GitHub.
+    // Signed in once `auth login` was given ↵; `missing/…` is not on GitHub.
     script(
         "bin/gh",
-        r#"[ "$1" = auth ] && exit 0
+        r#"case "$2" in
+login) echo "$*" > "$D/gh-login"; echo "Enter the code, then press return"; read -r _; touch "$D/gh-in"; exit ;;
+token) [ -f "$D/gh-in" ]; exit ;;
+esac
 echo "$1 $2 $3" >> "$D/gh"
 case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
 exec mkdir "$4/.git"
@@ -32746,7 +32749,7 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null}));
+    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "github": null}));
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -32767,40 +32770,47 @@ echo $! > "$D/run"
     let count = |o: &Otto| o.drawn()["terminals"].as_object().map(serde_json::Map::len);
     let terminals = count(&otto);
     let sign_in = otto.wait_for("Sign in to Claude", |o| o.control_opt("host-sign-in:0"));
-    assert_eq!(row(&otto)["signed_in"], false);
+    assert_eq!((&row(&otto)["signed_in"], &row(&otto)["github"]), (&json!(false), &json!(false)));
     otto.click(at(sign_in, 0.5, 0.5), 1);
     assert_eq!(count(&otto), terminals, "a client's click opens none");
-    otto.user_click(at(otto.control("host-sign-in:0"), 0.5, 0.5));
-    let pane = otto.wait_for("the sign-in", |o| {
-        let state = o.drawn();
-        let said = |t: &Value| t["lines"].to_string().contains("Open the link");
-        state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
-    });
-    otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
-    otto.wait_for("signed in", |o| (row(o)["signed_in"] == true).then_some(()));
-    assert_eq!(otto.control_opt("host-sign-in:0"), None);
-    otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
-    // The terminal had taken the keyboard, and the sidebar gone with it.
-    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
-    // A repository cloned there: named by the user, shared at once.
-    let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
-    otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
-    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
     let machines = || {
         // Asked for as it shows, it closes.
         if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "machines" {
             otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
         }
     };
-    let clone = |keys: &str| {
+    // Where it rests, the sidebar's slide over: the same twice running.
+    let press = |id: &str| {
         machines();
-        // Where it rests, the sidebar's slide over: the same twice running.
-        let button = otto.wait_for("Clone…", |o| {
-            let was = o.control_opt("host-clone:0")?;
+        let button = otto.wait_for(id, |o| {
+            let was = o.control_opt(id)?;
             std::thread::sleep(Duration::from_millis(100));
-            (o.control_opt("host-clone:0")? == was).then_some(was)
+            (o.control_opt(id)? == was).then_some(was)
         });
         otto.user_click(at(button, 0.5, 0.5));
+    };
+    // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
+    for (says, is) in [("Open the link", "signed_in"), ("Enter the code", "github")] {
+        press("host-sign-in:0");
+        let pane = otto.wait_for("the sign-in", |o| {
+            let state = o.drawn();
+            let said = |t: &Value| t["lines"].to_string().contains(says);
+            state["terminals"].as_object()?.iter().find(|(_, t)| said(t))?.0.parse::<u64>().ok()
+        });
+        otto.call(json!({"cmd": "type", "pane": pane, "text": "\r"}));
+        otto.wait_for("signed in", |o| (row(o)[is] == true).then_some(()));
+        otto.wait_for("its terminal closed", |o| (count(o) == terminals).then_some(()));
+    }
+    let login = std::fs::read_to_string(vm.0.join("gh-login")).unwrap();
+    assert_eq!(login, "auth login --hostname github.com --git-protocol https --web\n");
+    machines();
+    assert_eq!(otto.control_opt("host-sign-in:0"), None);
+    // A repository cloned there: named by the user, shared at once.
+    let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
+    otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
+    let clone = |keys: &str| {
+        press("host-clone:0");
         otto.user_key(keys);
         assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
         otto.user_key("enter");
