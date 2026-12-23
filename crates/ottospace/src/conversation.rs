@@ -2140,11 +2140,23 @@ impl Workspace {
                         None => line.into_any_element(),
                     }
                 }
-                None => self
-                    .picked_text(Some(subject), &format!("notice:{id}"), &notice_text(notice))
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .into_any_element(),
+                None => {
+                    let words =
+                        self.picked_text(Some(subject), &format!("notice:{id}"), &notice_text(notice)).text_xs();
+                    // A move to another machine stands out, as on the page.
+                    let Notice::Move { stage, .. } = notice else {
+                        return words.text_color(rgb(theme::MUTED)).into_any_element();
+                    };
+                    let failed = matches!(stage, ottospace_core::transcript::MoveStage::Failed { .. });
+                    let edge = if failed { theme::ERROR } else { theme::PRIMARY };
+                    words
+                        .px_3()
+                        .py_1p5()
+                        .border_l_2()
+                        .border_color(rgb(edge))
+                        .text_color(rgb(theme::TEXT))
+                        .into_any_element()
+                }
             },
         }
     }

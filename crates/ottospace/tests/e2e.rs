@@ -33966,13 +33966,18 @@ struct Rig {
 
 impl Rig {
     fn new(name: &str, fixtures: &[(&str, Vec<String>)]) -> Self {
+        Self::with(name, "terminal", fixtures, &[])
+    }
+
+    /// `view`: how this Mac's own conversations show; `env`: more of the app's.
+    fn with(name: &str, view: &str, fixtures: &[(&str, Vec<String>)], env: &[(&str, &str)]) -> Self {
         use std::process::Stdio;
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         // This Mac's `app` too: Run here runs there, never in the home folder.
         let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
         fake_repo(&app);
         let app = app.canonicalize().unwrap();
-        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
+        let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": view, "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
         // A saved agent, and two skills: a page, and one with more files.
         let skills = home.join("made-up/.claude/skills");
@@ -33986,10 +33991,10 @@ impl Rig {
             std::fs::write(file, text).unwrap();
         }
         let made_up = home.join("made-up");
-        let otto = Otto::launch_with(
-            name,
-            &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", made_up.to_str().unwrap())],
-        );
+        let mut vars =
+            vec![("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", made_up.to_str().unwrap())];
+        vars.extend(env);
+        let otto = Otto::launch_with(name, &vars);
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
         // Short: its control socket's path has room for about 100 bytes.
         let wdir = support::temp(&format!("ottospace-e2e-wt-{}", std::process::id()));
@@ -34279,6 +34284,116 @@ fn a_task_filed_while_its_worker_is_away_waits_across_a_quit_and_runs_here_on_th
         .wait_for("the other's prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("Task: there")));
     assert!(!stdin.contains("Task: here"), "never sent: {stdin}");
     rig.otto().wait_for("no Run here once written", |_| (rig.run_here() == json!([])).then_some(()));
+}
+
+/// A task started here moves to a paired worker by the user's pick in its menu: its agent saves a handoff
+/// and ends, the checkout's commits, changes and new files land there in a worktree of their own, and the
+/// agent there starts from the handoff. Nothing here changes, and the conversation says each step.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
+    // This Mac's agent, apart from the worker's: its second turn lasts while the handoff is saved.
+    let here = support::temp(&format!("ottospace-e2e-moves-{}", std::process::id()));
+    let (bin, record, fixtures) = (here.join("bin"), here.join("record"), here.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(fake, bin.join("claude")).unwrap();
+    let init = rig_init().replace("{work}", &json!(here).to_string());
+    let turn = [init, rig_text("Begun."), rig_result()].join("\n") + "\n";
+    std::fs::write(fixtures.join("turn1.jsonl"), &turn).unwrap();
+    std::fs::write(fixtures.join("turn2.jsonl"), format!("{{\"_sleep\":5}}\n{turn}")).unwrap();
+    let path = |p: &Path| p.to_str().unwrap().to_string();
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", path(&bin)),
+        ("FAKE_DIR", path(&record)),
+        ("FAKE_FIXTURES", path(&fixtures)),
+        ("FAKE_SAY_PASS", "1".to_string()),
+    ];
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let there = vec![rig_init(), rig_text("Going on from atlas."), rig_result()];
+    let rig = Rig::with("machines-move", "native", &[("turn1.jsonl", there)], &env);
+    // One history: the worker's folder is a clone, then a commit, a change and a new file here.
+    let app = support::temp(&format!("ottospace-e2e-mac-{}", std::process::id())).join("app");
+    let commit = |words: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", words]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.txt"), "one\n").unwrap();
+    std::fs::write(app.join(".gitignore"), ".env\n").unwrap();
+    commit("first");
+    let work = rig.wdir.join("work");
+    git(&app, &["clone", "-q", app.to_str().unwrap(), work.to_str().unwrap()]);
+    std::fs::write(app.join("c.txt"), "committed\n").unwrap();
+    commit("second");
+    for (file, text) in [("a.txt", "one\ntwo\n"), ("b.txt", "new\n"), (".env", "KEY=made-up\n")] {
+        std::fs::write(app.join(file), text).unwrap();
+    }
+    let status = |dir: &Path| {
+        let out = Command::new("git").arg("-C").arg(dir).args(["status", "--porcelain=v1", "-b"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let before = status(&app);
+
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "fix it >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    otto.wait_for("the turn's end", |_| {
+        let t = rig.chat()["transcript"].clone();
+        (t["live"] == true && t["turn"].is_null()).then_some(())
+    });
+    // The user's pick in its row's menu.
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = otto.wait_for("Move to atlas", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|i| i["label"] == "Move to atlas" && i["rect"].is_array())
+    });
+    assert!(item["why"].is_null(), "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("the handoff asked for", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
+    });
+    assert!(rig.stdin().is_empty(), "nothing runs there yet");
+    otto.call(json!({"cmd": "task_handoff", "pass": pass, "summary": "half done-7f3a"}));
+    let stdin = otto.wait_for("the agent there told", |_| Some(rig.stdin()).filter(|s| s.contains("<handoff>")));
+    assert!(stdin.contains("half done-7f3a") && stdin.contains("fix it"), "{stdin}");
+    assert!(rig.tasks()[0]["machine"].is_u64(), "atlas's now");
+    // Its work: the commit, the change and the new file, the last two not committed there either.
+    let trees: Vec<PathBuf> = (std::fs::read_dir(work.join(".ottospace/worktrees")).unwrap())
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .collect();
+    let [tree] = trees.as_slice() else { panic!("one worktree: {trees:?}") };
+    let read = |file: &str| std::fs::read_to_string(tree.join(file)).unwrap_or_default();
+    assert_eq!(
+        (read("a.txt"), read("b.txt"), read("c.txt")),
+        ("one\ntwo\n".into(), "new\n".into(), "committed\n".into())
+    );
+    assert!(!tree.join(".env").exists(), "an ignored file stays");
+    let there = status(tree);
+    assert!(there.contains(" M a.txt") && there.contains("?? b.txt") && !there.contains("c.txt"), "{there}");
+    assert_eq!(status(&app), before, "nothing here changed");
+    assert_eq!(status(&work).lines().count(), 1, "nor its user's checkout: {}", status(&work));
+    // The conversation goes on here, the move a row of it.
+    otto.wait_for("its reply here", |_| {
+        let c = rig.chat();
+        (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 2).then_some(())
+    });
+    let rows = otto.wait_for("the page's rows", |o| {
+        Some(o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["moves"].clone()).filter(|m| m.is_array())
+    });
+    assert_eq!(rows, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
 }
 
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let

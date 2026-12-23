@@ -1360,6 +1360,10 @@ impl Workspace {
                 let word = divider(notice).map(|(word, _)| word);
                 value["text"] = json!(word.map_or_else(|| notice_text(notice), str::to_string));
                 value["divider"] = json!(word.is_some());
+                // A move to another machine stands out: whose words follow changes there.
+                if let ottospace_core::transcript::Notice::Move { stage, .. } = notice {
+                    value["move"] = json!(stage);
+                }
             }
             _ => {}
         }
@@ -2073,6 +2077,11 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
             "resumed": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Resumed { .. }, .. })),
+            // A move's rows: how far each is, never its branch or why.
+            "moves": view.rows.iter().filter_map(|row| match row {
+                Row::Notice { notice: ottospace_core::transcript::Notice::Move { stage, .. }, .. } => Some(json!(stage)),
+                _ => None,
+            }).collect::<Vec<_>>(),
             "working": view.working.is_some(),
             // The idle line saying how long ago the last message came; never when.
             "said": view.said.is_some(),

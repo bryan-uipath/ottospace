@@ -410,6 +410,7 @@ mod tests {
         use crate::list::ListRow;
         use crate::row_menu::{Item, MenuOf};
         let (mut m, two, id) = live();
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
         for row in [MenuOf::Row(ListRow::Task(id)), MenuOf::Model(two.clone())] {
             m.update(Action::RowMenu { row, dots: None, keys: true });
             let (_, items) = m.row_menu().expect("open");

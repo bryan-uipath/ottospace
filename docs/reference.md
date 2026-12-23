@@ -2216,6 +2216,16 @@ A task on any worker takes its `@agent`'s model, effort and instructions with it
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
 older ottospace installed gets the model alone: update it first.
 
+**Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
+task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
+handoff as its turn ends, then stops; its work goes over the same link; the agent there starts from the handoff. The
+conversation says each step in a row: asked, sending, then **Moved to atlas** with the commits and changed files that
+went, what stayed and the branch there. What goes is the checkout as it is: commits, changes not committed (still not
+committed there) and new files. Ignored files (`.env`, builds), stashes, submodules' contents and LFS objects stay.
+Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
+its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. If a step fails the
+task stays here, and the row says why. A worker an older ottospace installed: Set up again… first. Only you move a task.
+
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's ⋯, then Delete, deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
