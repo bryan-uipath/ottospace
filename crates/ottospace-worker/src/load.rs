@@ -48,17 +48,23 @@ fn ticks_of(stat: &str) -> Vec<(u64, u64)> {
     stat.lines().filter_map(core).collect()
 }
 
+/// The Mach host's port, taken once: each call adds a reference to it.
+#[cfg(target_os = "macos")]
+fn host() -> libc::mach_port_t {
+    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
+    // SAFETY: no arguments.
+    #[allow(deprecated)] // As `ticks`'.
+    *HOST.get_or_init(|| unsafe { libc::mach_host_self() })
+}
+
 /// Each core's user, system, idle and nice ticks, from the Mach host.
 #[cfg(target_os = "macos")]
 fn ticks() -> Vec<(u64, u64)> {
-    // Taken once: each call adds a reference to the port.
-    static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
     let (mut cores, mut info, mut len) = (0, std::ptr::null_mut::<libc::c_int>(), 0);
     // SAFETY: the kernel fills `info` with `len` integers, 4 a core, and gives them to this task: read, then freed.
-    #[allow(deprecated)] // libc's own two port calls: `mach2` is no dependency here.
+    #[allow(deprecated)] // libc's own port calls: `mach2` is no dependency here.
     unsafe {
-        let host = *HOST.get_or_init(|| libc::mach_host_self());
-        let got = libc::host_processor_info(host, libc::PROCESSOR_CPU_LOAD_INFO, &mut cores, &mut info, &mut len);
+        let got = libc::host_processor_info(host(), libc::PROCESSOR_CPU_LOAD_INFO, &mut cores, &mut info, &mut len);
         if got != 0 || info.is_null() {
             return Vec::new();
         }
@@ -120,19 +126,26 @@ fn ram_of(meminfo: &str) -> Option<(u64, u64)> {
     Some((total.saturating_sub(free), total))
 }
 
-/// Memory used and all there is, in bytes; `(0, 0)`: not read. `kern.memorystatus_level` is the percent free.
+/// Memory used and all there is, in bytes; `(0, 0)`: not read. Used as Activity Monitor counts it: app memory
+/// (internal less purgeable), wired and compressed.
 #[cfg(target_os = "macos")]
 pub(crate) fn ram() -> (u64, u64) {
-    let (mut free, mut total) = (0i32, 0u64);
-    // SAFETY: each a value of the size the kernel says it by, and that size.
-    let read = |name: &std::ffi::CStr, value: *mut std::ffi::c_void, mut size: usize| unsafe {
-        libc::sysctlbyname(name.as_ptr(), value, &mut size, std::ptr::null_mut(), 0) == 0
-    };
-    if !read(c"kern.memorystatus_level", (&raw mut free).cast(), 4) || !read(c"hw.memsize", (&raw mut total).cast(), 8)
-    {
-        return (0, 0);
+    let (mut total, mut size) = (0u64, size_of::<u64>());
+    let mut len = libc::HOST_VM_INFO64_COUNT;
+    // SAFETY: `hw.memsize` is a 64-bit integer; `stats` is the struct asked for, `len` its size in integers.
+    unsafe {
+        let mut stats: libc::vm_statistics64 = std::mem::zeroed();
+        let sized =
+            libc::sysctlbyname(c"hw.memsize".as_ptr(), (&raw mut total).cast(), &mut size, std::ptr::null_mut(), 0);
+        let read = libc::host_statistics64(host(), libc::HOST_VM_INFO64, (&raw mut stats).cast(), &mut len);
+        if sized != 0 || read != 0 {
+            return (0, 0);
+        }
+        let pages = u64::from(stats.internal_page_count.saturating_sub(stats.purgeable_count))
+            + u64::from(stats.wire_count)
+            + u64::from(stats.compressor_page_count);
+        ((pages * libc::vm_page_size as u64).min(total), total)
     }
-    (total / 100 * (100 - free.clamp(0, 100)) as u64, total)
 }
 
 /// Memory used and all there is, in bytes; `(0, 0)`: not read.
@@ -169,6 +182,7 @@ mod tests {
         load.read();
         assert!(!load.cores.is_empty() && load.cores.iter().all(|c| *c <= 100), "{:?}", load.cores);
         let (used, total) = ram();
+        eprintln!("{} {:?} {}", load.cpu, load.cores, load::ram_text((used, total)));
         assert!(used > 0 && used <= total, "{used} of {total}");
     }
 
