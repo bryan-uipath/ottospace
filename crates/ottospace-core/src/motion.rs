@@ -42,6 +42,8 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// The edge between panes, one of them opened or closed.
+    PaneSlide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -51,6 +51,31 @@ pub struct Rect {
     pub h: f32,
 }
 
+/// How long the edge between panes slides once one opened or closed, in milliseconds. Drawn only.
+pub const PANE_SLIDE_MS: f32 = 180.;
+
+/// What covers the panes, laid out as they stay, while that edge slides: `rect`, shrinking onto its
+/// `onto` side. Opened, onto the edge it came to; closed, onto the side the pane left by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    pub rect: Rect,
+    pub onto: Dir,
+}
+
+impl Cover {
+    /// What it covers `share` of the way through.
+    pub fn at(&self, share: f32) -> Rect {
+        let Rect { x, y, w, h } = self.rect;
+        let left = 1. - share.clamp(0., 1.);
+        match self.onto {
+            Dir::Left => Rect { w: w * left, ..self.rect },
+            Dir::Up => Rect { h: h * left, ..self.rect },
+            Dir::Right => Rect { x: x + w * (1. - left), w: w * left, ..self.rect },
+            Dir::Down => Rect { y: y + h * (1. - left), h: h * left, ..self.rect },
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Node {
@@ -151,6 +176,34 @@ impl Node {
             Node::Leaf(id) => vec![*id],
             Node::Split { a, b, .. } => [a.leaves(), b.leaves()].concat(),
         }
+    }
+
+    /// From `was` to this tree, one pane opened or closed and the rest as they were: what slides, in
+    /// shares of the whole. `None`: anything else.
+    pub fn slid_from(&self, was: &Node) -> Option<Cover> {
+        let (now, before) = (self.leaves(), was.leaves());
+        let (bigger, more, fewer) = if now.len() > before.len() { (self, &now, &before) } else { (was, &before, &now) };
+        let id = *more.iter().find(|id| !fewer.contains(id))?;
+        if !more.iter().filter(|leaf| **leaf != id).eq(fewer) {
+            return None;
+        }
+        let whole = Rect { x: 0., y: 0., w: 1., h: 1. };
+        let rect = bigger.rects(whole).into_iter().find(|(leaf, _)| *leaf == id)?.1;
+        let (axis, first) = bigger.side(id)?;
+        let onto = match (axis, first == (now.len() > before.len())) {
+            (Axis::Right, true) => Dir::Right,
+            (Axis::Right, false) => Dir::Left,
+            (Axis::Down, true) => Dir::Down,
+            (Axis::Down, false) => Dir::Up,
+        };
+        Some(Cover { rect, onto })
+    }
+
+    /// The axis of the split leaf `id` is a half of, and whether it is the first half.
+    fn side(&self, id: u32) -> Option<(Axis, bool)> {
+        let Node::Split { axis, a, b, .. } = self else { return None };
+        let leaf = Node::Leaf(id);
+        if **a == leaf || **b == leaf { Some((*axis, **a == leaf)) } else { a.side(id).or_else(|| b.side(id)) }
     }
 
     /// Each leaf's rect when the tree fills `area`.
@@ -473,7 +526,36 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, Axis::*, Dir, Node, Node::Leaf, Rect, Zone};
+    use super::{Axis, Axis::*, Cover, Dir, Node, Node::Leaf, Rect, Zone};
+
+    #[test]
+    fn a_pane_opened_or_closed_slides_its_edge_and_nothing_else_does() {
+        let one = Leaf(1);
+        let two = one.clone().insert(Some(1), 2, Right);
+        let right = Rect { x: 0.5, y: 0., w: 0.5, h: 1. };
+        let opened = two.slid_from(&one).unwrap();
+        // Opened on the right: uncovered from the far side to the edge between them.
+        assert_eq!(opened, Cover { rect: right, onto: Dir::Left });
+        assert_eq!((opened.at(0.), opened.at(0.5), opened.at(1.).w), (right, Rect { w: 0.25, ..right }, 0.));
+        // Closed: the one that stays is uncovered towards where the other went.
+        let closed = one.slid_from(&two).unwrap();
+        assert_eq!(closed, Cover { rect: right, onto: Dir::Right });
+        assert_eq!(closed.at(0.5), Rect { x: 0.75, w: 0.25, ..right });
+        // The first half closed: the edge goes left.
+        assert_eq!(Leaf(2).slid_from(&two).unwrap().onto, Dir::Left);
+        // Under another, in its half alone.
+        let three = two.clone().insert(Some(2), 3, Down);
+        let low = Cover { rect: Rect { y: 0.5, h: 0.5, ..right }, onto: Dir::Up };
+        assert_eq!(three.slid_from(&two), Some(low));
+        // The same panes moved or resized, two at once, another tab's.
+        let mut swapped = two.clone();
+        swapped.swap(1, 2);
+        let mut wider = two.clone();
+        assert!(wider.resize(1, Dir::Right));
+        for (now, was) in [(&two, &two), (&swapped, &two), (&wider, &two), (&three, &one), (&Leaf(9), &one)] {
+            assert_eq!(now.slid_from(was), None, "{was:?} to {now:?}");
+        }
+    }
 
     #[test]
     fn a_drop_zone_is_the_centre_or_the_nearest_edge() {

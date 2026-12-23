@@ -154,6 +154,7 @@ mod new_task;
 mod notices;
 mod overlays;
 mod pane_record;
+mod pane_slide;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -1398,6 +1399,7 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -2369,6 +2371,7 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -12801,6 +12804,7 @@ impl Render for Workspace {
         let panes = Instant::now();
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        let slide = self.pane_cover(covered, window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -12962,6 +12966,7 @@ impl Render for Workspace {
                                                     .children(home)
                                                     .children(behind)
                                                     .children(tree)
+                                                    .children(slide)
                                                     .child(self.zoom_area())
                                                     .children(zoom),
                                             ),
