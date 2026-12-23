@@ -137,6 +137,8 @@ struct Conn {
     link: u64,
     session: Session,
     stream: TcpStream,
+    /// It asked for usage limits: it knows `ToMain::Limits`.
+    limits: bool,
 }
 
 /// A job the worker knows this run: running (`driver`), or ended and not yet acked.
@@ -150,6 +152,8 @@ struct Live {
     tickets: BTreeMap<Ticket, (agents::Ticket, msg::Pending)>,
     last_text: String,
     exit: Option<(Option<i32>, Option<i32>)>,
+    /// Its usage windows as last said, for a main that asks later.
+    limits: Vec<msg::Window>,
 }
 
 impl Live {
@@ -163,6 +167,7 @@ impl Live {
             tickets: BTreeMap::new(),
             last_text: String::new(),
             exit: None,
+            limits: Vec::new(),
         }
     }
 }
@@ -531,7 +536,7 @@ impl Worker<'_> {
                     let _ = stream.shutdown(Shutdown::Both);
                     return;
                 }
-                if let Some(old) = self.conns.insert(main, Conn { link, session, stream }) {
+                if let Some(old) = self.conns.insert(main, Conn { link, session, stream, limits: false }) {
                     let _ = old.stream.shutdown(Shutdown::Both);
                 }
                 self.connected(main);
@@ -687,6 +692,17 @@ impl Worker<'_> {
                 }
             }
             ToWorker::Answer(answer) => self.answer(main, answer),
+            ToWorker::ReadLimits { job } => {
+                if let Some(conn) = self.conns.get_mut(&main) {
+                    conn.limits = true;
+                }
+                // What its turns said before it was asked, or while the main was away.
+                let said = self.live.get(&(main, job.clone())).map(|live| live.limits.clone()).unwrap_or_default();
+                if !said.is_empty() {
+                    self.send(main, &ToMain::Limits { job: job.clone(), windows: said, whole: false });
+                }
+                self.input(main, &job, Input::ReadLimits);
+            }
             ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
             ToWorker::Stop { job } => {
                 self.stop(main, &job);
@@ -1089,6 +1105,15 @@ impl Worker<'_> {
         match convert::carry(event) {
             Carried::Ev(ev) => self.emit(main, &job, ev),
             Carried::Dropped => {}
+            Carried::Limits { windows, whole } => {
+                if let Some(live) = self.live.get_mut(&(main, job.clone())) {
+                    live.limits.retain(|w| !windows.iter().any(|new| new.mins == w.mins));
+                    live.limits.extend(windows.iter().cloned());
+                }
+                if self.conns.get(&main).is_some_and(|conn| conn.limits) {
+                    self.send(main, &ToMain::Limits { job, windows, whole });
+                }
+            }
             Carried::Ask { ticket, tool, station, label, detail, questions } => {
                 self.ask(main, job, ticket, (tool, station, label, detail, questions));
             }

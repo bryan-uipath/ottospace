@@ -211,6 +211,8 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
+    /// It can say its runners' usage limits: an older worker cannot.
+    pub limits: bool,
     /// The provider's machine it is, reached over SSH this Mac keeps up.
     pub host: Option<crate::hosts::HostId>,
     /// It takes a started task's work (`Hello.version`).
@@ -343,6 +345,7 @@ pub enum Said {
         policy_rev: u64,
         offline_limit: u64,
         moves: bool,
+        limits: bool,
     },
     Vitals(Vitals),
 }
@@ -370,19 +373,11 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
         (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. }
-            | Action::TaskMove { .. },
+            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
             Origin::User,
         ) => None,
         (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. }
-            | Action::TaskMove { .. },
+            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
             _,
         ) => Some(USERS_ALONE),
         (Action::WorkerLost { .. } | Action::WorkSent { .. }, Origin::System) => None,
@@ -490,13 +485,20 @@ impl Worker {
     }
 }
 
+/// Why `worker` does not run `runner`. None: it does.
+pub(crate) fn unrun(worker: &Worker, runner: RunnerId) -> Option<String> {
+    // A runner the worker cannot confine is refused, whatever its `Hello` claims.
+    if runner.spec().confined.is_none() {
+        return Some(format!("does not run {}", runner.name()));
+    }
+    (!worker.runners.contains(&runner)).then(|| format!("has no {}", runner.name()))
+}
+
 /// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
-        // A runner the worker cannot confine is refused, whatever its `Hello` claims.
-        _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
-        _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
+        _ if unrun(worker, runner).is_some() => unrun(worker, runner),
         None => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
@@ -661,6 +663,7 @@ mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            limits: false,
             host: None,
         }
     }
@@ -811,7 +814,7 @@ mod tests {
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));
         assert_eq!(refusal(&own, Origin::System), Some(WORKERS_ALONE));
-        assert_eq!(refusal(&Action::WorkerRemove { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
+        assert_eq!(refusal(&Action::MachineOpen { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
         assert_eq!(refusal(&Action::NewTab, Origin::Worker(w)), Some(WORKERS_OWN));
         let assign = Action::TaskMachine { task: 1, machine: Some(w) };
         assert_eq!((refusal(&assign, Origin::User), refusal(&assign, Origin::Socket)), (None, Some(USERS_ALONE)));

@@ -6,15 +6,17 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Remove…, or Delete…); another row gets one by naming its
 //! items in `row_items`.
 
 use crate::agent_mode::Level;
+use crate::hosts::Ask;
 use serde::Serialize;
 
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
+use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::workbook::WorkbookId;
 
@@ -120,6 +122,13 @@ pub enum Item {
     DesktopApp(u16),
     /// A level of an app's menu: what it grants agents on the desktop.
     Grant(crate::agent_mode::Level),
+    /// A paired machine's ⋯: its pairing forgotten, after a question.
+    RemoveMachine,
+    /// A provider's machine's ⋯: it is deleted, after a question.
+    DeleteMachine,
+    /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
+    /// row at its place closes the menu).
+    Start(u16, u64),
 }
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
@@ -154,6 +163,8 @@ impl Item {
         match self {
             Item::Rename => "rename",
             Item::DeleteWorktree => "delete_worktree",
+            Item::RemoveMachine => "remove_machine",
+            Item::DeleteMachine => "delete_machine",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -205,6 +216,7 @@ impl Item {
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
             Item::Grant(_) => "grant",
+            Item::Start(..) => "start",
         }
     }
 
@@ -213,6 +225,8 @@ impl Item {
         match self {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
+            Item::RemoveMachine => "Remove…",
+            Item::DeleteMachine => "Delete…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -264,6 +278,7 @@ impl Item {
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
             Item::Grant(level) => level.label(),
+            Item::Start(..) => "Start with",
         }
     }
 }
@@ -290,6 +305,8 @@ pub enum MenuOf {
     Model(crate::talk::Subject),
     /// A task conversation's effort, beside its model: open only while that conversation shows.
     Effort(crate::talk::Subject),
+    /// A task not started: its agent, repository or worktree, at its conversation's foot, while it shows.
+    Start(crate::tasks::TaskId, StartPick),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -314,6 +331,10 @@ pub enum MenuOf {
     DesktopApp(String),
     /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
     Front(crate::model::PaneId, crate::front::Field),
+    /// A paired machine's row in Machines: its ⋯, or a right click.
+    Machine(crate::workers::WorkerId),
+    /// A provider's machine's row there.
+    Host(crate::hosts::HostId),
 }
 
 impl From<ListRow> for MenuOf {
@@ -404,6 +425,12 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            // None over a question its row asks: its ⋯ is not drawn then.
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
+                &[Item::DeleteMachine]
+            }
+            MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
@@ -451,6 +478,12 @@ impl Model {
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
                 let count = if levels == 0 { 0 } else { levels + 1 };
                 return (0..count as u8).map(Item::Effort).collect();
+            }
+            MenuOf::Start(id, pick) => {
+                let of = crate::talk::Subject::Task(*id);
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of);
+                let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
+                return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -628,6 +661,14 @@ impl Model {
                 };
                 format!("{}P{level}{note}", if on { "✓ " } else { "" })
             }
+            // Its name, the task's own checked: `✓ codex`.
+            Item::Start(at, _) => {
+                let MenuOf::Start(id, pick) = &menu.row else { return String::new() };
+                let Some(row) = self.start_rows(*id, *pick).into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
+                format!("{}{}", if row.on { "✓ " } else { "" }, row.name)
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -642,13 +683,21 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
+            MenuOf::Model(_)
+            | MenuOf::Effort(_)
+            | MenuOf::Start(..)
+            | MenuOf::Snooze(_)
+            | MenuOf::Back
+            | MenuOf::Awake => true,
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => {
+                self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
+            }
             MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
@@ -798,6 +847,8 @@ impl Model {
             }
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
@@ -852,7 +903,9 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) | (MenuOf::Start(..), Item::Start(..)) => {
+                return Some(Action::RowMenuClose);
+            }
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -899,6 +952,12 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::Start(id, pick), selected, .. }) = &menu {
+            if let Some(at) = index.or(*selected) {
+                self.start_pick(*id, *pick, at, effects);
+            }
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
@@ -965,6 +1024,7 @@ impl Model {
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => self.task_move(task, to, effects),
+            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }
     }

@@ -204,7 +204,7 @@ Design note: `docs/ai/attention/plan.md`.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create` or `delete`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete` or `remove`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
@@ -321,7 +321,7 @@ Design note: `docs/ai/attention/plan.md`.
     client's way to type.
   - State field `clip_lights`: what a copy or paste lights while its notice shows (the pulse is its first
     600 ms): the copied `cells` (row, first column, last column) or the pane's border (`ring`). `counts.clip_frames` counts the frames its pulse asked for. Null outside a test run.
-  - State field `status_bar.limits`: the usage limits drawn (`text`, `bars`: their bars too, `stale`: dimmed, `rect`).
+  - State field `status_bar.limits`: the usage limits drawn (`text`, `machine`: the worker's name drawn first, `bars`: their bars too, `stale`: dimmed, `rect`).
     Null outside a test run: how much of the user's plan is used is theirs.
   - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
     fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
@@ -431,9 +431,9 @@ Design note: `docs/ai/attention/plan.md`.
     `counts.city_glides`: the glides of a new task's city pane in from where its city stood across
     the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
-    or under Reduce Motion); `counts.city_pulse_frames` those a busy agent's pulse asked for (none
-    once its calls end, none under Reduce Motion); `counts.city_radar_frames` those a needs-you
-    agent's radar asked for (a ping, then a rest with none; none under Reduce Motion); `counts.city_station_frames` those a running call's beam or antenna, or an agent's mood, asked for (none once they end, none under Reduce Motion); `counts.city_glimmer_frames` those the reads' and
+    or under Reduce Motion); `counts.city_motions`: the marks Core Animation moves over the cities on show (a busy
+    agent's ring, a call's beam or waves, a mood, a radar: no frame of the app's; none at rest, none under
+    Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
     city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.

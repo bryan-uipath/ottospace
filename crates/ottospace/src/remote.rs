@@ -325,6 +325,7 @@ fn refused(why: Refused) -> Reply {
         Refused::Empty => said(400, "no text"),
         Refused::Terminal => said(409, "its conversation runs in a terminal: type there"),
         Refused::NoAgent => said(409, "its agent cannot start here: its session is at work elsewhere"),
+        Refused::NoWorktree => said(409, "its new worktree cannot be made: change where it starts on the Mac"),
         Refused::Stopping => said(409, "its agent is stopping: ask again once it has"),
         Refused::Full => said(409, "its queue is full"),
         Refused::Done => said(409, "the task is done: open it on the Mac to go on"),

@@ -242,6 +242,7 @@ mod tests {
     fn live() -> (Model, Subject, TaskId) {
         let mut m = two_live();
         let worker = Worker {
+            limits: false,
             id: ATLAS,
             name: "atlas".into(),
             os: Os::Linux,

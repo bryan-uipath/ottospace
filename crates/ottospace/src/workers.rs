@@ -124,8 +124,6 @@ pub(crate) struct Link {
     drawn: Option<Instant>,
     /// The pairing dialog's disclosure open: every line the worker allows.
     pub(crate) details: bool,
-    /// The worker whose ⋯ asked to remove it: its row asks to confirm.
-    pub(crate) removing: Option<WorkerId>,
     /// A test run's made-up pairing (`OTTOSPACE_PAIRING`) played, once a field opened.
     played: bool,
     /// The interfaces as last read for the pane, and when.
@@ -161,7 +159,6 @@ impl Default for Link {
             confirmed: None,
             drawn: None,
             details: false,
-            removing: None,
             played: false,
             nics: None,
             jobs: job::Jobs::default(),
@@ -514,11 +511,7 @@ impl Workspace {
         if self.model.pairing.is_none() {
             self.workers.details = false;
         }
-        // Remove's confirm lasts while Machines shows and its worker is listed: never armed later.
         let shown = self.model.sidebar() == Some(ottospace_core::Section::Machines);
-        if self.workers.removing.is_some_and(|id| !shown || !self.model.workers.iter().any(|w| w.id == id)) {
-            self.workers.removing = None;
-        }
         self.play_pairing(window, cx);
         // A worker not up ages in the pane (`offline · 12m`): redrawn once a second while it shows.
         let clocks = self.model.workers.iter().any(|w| w.link != WorkerLink::Up);
@@ -694,6 +687,7 @@ impl Workspace {
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
+                            limits: hello.version >= ottospace_link::msg::LIMITS,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -1322,6 +1316,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
+                Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
@@ -1351,6 +1346,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         vitals: None,
         offline_limit: 0,
         moves: false,
+        limits: false,
         host: p.host.clone(),
     }
 }

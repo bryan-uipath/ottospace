@@ -21,6 +21,13 @@ pub enum Row {
     Line { sign: Sign, old: Option<u32>, new: Option<u32>, text: String },
 }
 
+impl Row {
+    /// A line added or removed.
+    pub fn changed(&self) -> bool {
+        matches!(self, Row::Line { sign: Sign::Added | Sign::Removed, .. })
+    }
+}
+
 /// One file's patch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Patch {
@@ -38,10 +45,20 @@ pub struct Patch {
 }
 
 impl Patch {
-    /// The row of each hunk's start, in order: what `]c` and `[c` step between.
+    /// The first row of each change (lines added or removed in a row), in order: what `]c` and `[c`
+    /// step between.
     pub fn hunks(&self) -> Vec<u32> {
-        let at = |(n, row): (usize, &Row)| matches!(row, Row::Hunk { .. }).then_some(n as u32);
-        self.rows.iter().enumerate().filter_map(at).collect()
+        let starts = |n: &usize| self.rows[*n].changed() && !n.checked_sub(1).is_some_and(|n| self.rows[n].changed());
+        (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
+    }
+
+    /// Read with every line of the file, one hunk from its first: no row says where it starts.
+    pub fn whole(mut self) -> Self {
+        let starts = self.rows.iter().filter(|row| matches!(row, Row::Hunk { .. })).count();
+        if starts == 1 && matches!(self.rows[0], Row::Hunk { skipped: 0, .. }) {
+            self.rows.remove(0);
+        }
+        self
     }
 }
 
@@ -241,6 +258,10 @@ pub struct File {
     /// Non-merge commits touching this path in the comparison range. Zero when unavailable.
     #[serde(default)]
     pub commits: u32,
+    /// Git's raw record of it (modes, both sides' blob ids, status) and its old path: another once the
+    /// change is. What the user's tick is of (`changes::Done`).
+    #[serde(default)]
+    pub seen: String,
 }
 
 impl File {
@@ -279,7 +300,17 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 _ => Status::Modified,
             };
             let from = from.filter(|_| status == Status::Renamed).map(str::to_string);
-            files.push(File { path: path.to_string(), from, status, added: 0, removed: 0, commits: 0, binary: false });
+            let seen = format!("{raw} {}", from.as_deref().unwrap_or_default());
+            files.push(File {
+                path: path.to_string(),
+                from,
+                status,
+                added: 0,
+                removed: 0,
+                commits: 0,
+                seen,
+                binary: false,
+            });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
             let path = if path.is_empty() { parts.nth(1).unwrap_or_default() } else { path };
@@ -517,8 +548,6 @@ impl Change {
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
-    /// The files whose diff was opened from the list: ticked.
-    pub read: std::collections::BTreeSet<String>,
     /// The generated files shown.
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
@@ -527,7 +556,7 @@ pub struct Review {
 
 impl Default for Review {
     fn default() -> Self {
-        Review { change: Default::default(), selected: None, read: Default::default(), open: false, bracket: None }
+        Review { change: Default::default(), selected: None, open: false, bracket: None }
     }
 }
 
@@ -580,9 +609,13 @@ impl Review {
     /// The next row (`forward`) or the previous one from the selected one (none selected: the
     /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
     pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
+        self.step_from(self.selected.as_ref(), forward, files)
+    }
+
+    pub(crate) fn step_from(&self, from: Option<&Pick>, forward: bool, files: bool) -> Option<Pick> {
         let rows = self.rows();
         let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
-        let at = self.selected.as_ref().and_then(|s| picks.iter().position(|p| p == s));
+        let at = from.and_then(|s| picks.iter().position(|p| p == s));
         let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
         let found = match (at, forward) {
             (Some(at), true) => picks[at + 1..].iter().find(wanted),
@@ -633,7 +666,10 @@ index 1111111..2222222 100644
         assert_eq!(line(&patch.rows[5]), Some((Sign::Context, Some(5), Some(6), "d")));
         // Lines 7 to 20 of the new side are unchanged: folded.
         assert_eq!(patch.rows[6], Row::Hunk { skipped: 14, old: 20, new: 21 });
-        assert_eq!(patch.hunks(), [0, 6]);
+        assert_eq!(patch.hunks(), [2, 8], "the first row of each change");
+        assert_eq!(patch.clone().whole(), patch, "two hunks: not the whole file");
+        let whole = parse("@@ -1,2 +1,2 @@\n a\n-b\n+B\n").whole();
+        assert_eq!((whole.rows.len(), whole.hunks()), (3, vec![1]));
     }
 
     /// `]c` goes to the next hunk below the top, `[c` to the last one above; none past the ends.
@@ -698,6 +734,7 @@ index 1111111..2222222 100644
             added: size,
             removed: 0,
             commits: 0,
+            seen: String::new(),
             binary: false,
         }
     }

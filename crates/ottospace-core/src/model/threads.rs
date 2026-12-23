@@ -278,7 +278,7 @@ impl Model {
     /// folded, or open again and in focus. `zM`, `zR`: every thread of the view.
     pub(super) fn threads_fold(&mut self, pane: PaneId, all: Option<bool>) {
         let Some(view) = self.viewers.get(&pane) else { return };
-        let at = self.viewer_on(pane).unwrap_or(view.insets.row(view.top));
+        let at = self.viewer_on(pane).unwrap_or(view.here());
         let here = |c: &&&DiffComment| overlaps(c.rows, [at, at]);
         let comments = self.drawn_comments(pane);
         let one = self.focused_thread(pane).or_else(|| comments.iter().find(here).copied());
