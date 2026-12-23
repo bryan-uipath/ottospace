@@ -36,6 +36,8 @@ pub enum ThreadAct {
     Fold,
     /// Gone, with an Undo.
     Close,
+    /// A pull request's settled on GitHub, or reopened there: others see it at once.
+    Resolve,
     /// Who sees it, or the comment being typed in it.
     To(Audience),
     /// The field being typed in bigger, or back.
@@ -113,9 +115,11 @@ impl Model {
         self.focused_thread(pane).filter(|_| free)
     }
 
-    /// `r`, `x`, ⇥ and Esc are viewer `pane`'s thread's in focus.
+    /// `r`, `x`, ⇥ and Esc, and `R` where it resolves, are viewer `pane`'s thread's in focus.
     pub fn thread_takes(&self, pane: PaneId, key: &str) -> bool {
-        matches!(key, "r" | "x" | "tab" | "escape") && self.thread_keys(pane).is_some()
+        let on = self.thread_keys(pane);
+        matches!(key, "r" | "x" | "tab" | "escape") && on.is_some()
+            || key == "R" && on.is_some_and(|c| self.resolves(c) || self.resolving(c))
     }
 
     /// `key` writes, answers, closes or shows to another a comment of the focused viewer: the user's
@@ -136,6 +140,7 @@ impl Model {
         match key {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
+            "R" => self.thread_act(pane, id, ThreadAct::Resolve, effects),
             "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
@@ -216,6 +221,7 @@ impl Model {
                 self.mark_input = Some(MarkInput::Comment { pane, comment: Some(id), reply, to, tall: false, text });
             }
             ThreadAct::Tall => {}
+            ThreadAct::Resolve => self.thread_resolve(at, effects),
             ThreadAct::Fold => self.diff_comments[at].folded ^= true,
             ThreadAct::Close => {
                 let gone = self.diff_comments.remove(at);

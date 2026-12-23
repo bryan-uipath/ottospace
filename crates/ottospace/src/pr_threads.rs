@@ -21,11 +21,13 @@ const EVERY: Duration = Duration::from_secs(60);
 enum Job {
     Read(Of),
     Post(Box<Submission>, Option<Left>),
+    /// A thread resolved, or reopened.
+    Resolve(Of, String, bool),
 }
 
 /// What a job came to: the threads read; none: that read failed, and what was drawn stays.
 struct Done {
-    posted: Option<Outcome>,
+    ended: Option<Action>,
     of: Of,
     threads: Option<(Vec<Thread>, bool)>,
 }
@@ -45,19 +47,26 @@ impl Reader {
             let mut gh: Option<PathBuf> = None;
             for job in inbox {
                 let found = gh.take().map_or_else(crate::prs::gh, Ok);
-                let (posted, of) = match job {
+                let (ended, of) = match job {
                     Job::Read(of) => (None, of),
                     Job::Post(submission, left) => {
                         let outcome = match &found {
                             Ok(gh) => crate::review_post::post(gh, &submission, left.as_ref()),
                             Err(why) => Outcome::Failed { why: why.to_string(), left: left.map(|left| left.review) },
                         };
-                        (Some(outcome), submission.of)
+                        (Some(Action::ReviewPosted { outcome }), submission.of)
+                    }
+                    Job::Resolve(of, thread, resolved) => {
+                        let why = match &found {
+                            Ok(gh) => crate::review_post::resolve(gh, &thread, resolved),
+                            Err(why) => Some(why.to_string()),
+                        };
+                        (Some(Action::ThreadResolved { of: of.clone(), thread, resolved, why }), of)
                     }
                 };
                 gh = found.ok();
                 let threads = gh.as_ref().and_then(|gh| read(gh, &of));
-                if done.send(Done { posted, of, threads }).is_err() {
+                if done.send(Done { ended, of, threads }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
@@ -69,9 +78,9 @@ impl Reader {
     /// What was posted and read since the last look.
     pub fn take(&mut self) -> Vec<Action> {
         let mut all = Vec::new();
-        for Done { posted, of, threads } in self.reads.try_iter() {
+        for Done { ended, of, threads } in self.reads.try_iter() {
             self.asked.iter_mut().filter(|(asked, _)| *asked == of).for_each(|(_, at)| *at = Some(Instant::now()));
-            all.extend(posted.map(|outcome| Action::ReviewPosted { outcome }));
+            all.extend(ended);
             all.extend(threads.map(|(threads, mine)| Action::SetPrThreads { of, threads, mine }));
         }
         all
@@ -80,6 +89,11 @@ impl Reader {
     /// `Effect::ReviewPost`.
     pub fn post(&self, submission: Submission, left: Option<Left>) {
         let _ = self.jobs.send(Job::Post(Box::new(submission), left));
+    }
+
+    /// `Effect::ThreadResolve`.
+    pub fn resolve(&self, of: Of, thread: String, resolved: bool) {
+        let _ = self.jobs.send(Job::Resolve(of, thread, resolved));
     }
 
     /// Asks for each of `viewed` at once when new there, then `EVERY` after its last read.

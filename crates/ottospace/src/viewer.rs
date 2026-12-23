@@ -1905,8 +1905,12 @@ impl Workspace {
         let folded = self.model.drawn_comments(id).into_iter().filter(|c| c.folded);
         let mut folded: Vec<_> = folded.collect();
         folded.sort_by_key(|c| c.rows[1]);
-        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c), colour(c.to))).collect();
+        let chips = folded.into_iter().map(|c| (c.id, c.rows[1], c.said.len(), self.label(c), colour(c.to))).collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
+    }
+
+    fn label(&self, c: &DiffComment) -> Label {
+        Label::of(c, self.model.resolving(c))
     }
 
     /// The foot of thread `thread` in viewer `id`: the field of what is typed and who will see it, else
@@ -1971,6 +1975,8 @@ impl Workspace {
                 Some(c) if c.github.is_some() => None,
                 _ => Some("Close"),
             };
+            let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
+            let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             return div()
                 .flex()
                 .items_center()
@@ -1979,6 +1985,7 @@ impl Workspace {
                 .child(button(0, reply).on_click(act(ThreadAct::Reply)))
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
+                .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
         };
         let words = if typed.adds && self.model.viewer_comments(id).iter().any(|c| c.id == thread) {
@@ -2326,7 +2333,7 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "agent": foot(3), "only_me": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "agent": foot(3), "only_me": foot(4), "pr": foot(5), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
@@ -2767,7 +2774,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c), colour(to), c.github.as_ref())
+        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c)), colour(to), c.github.as_ref())
     });
     threads.chain(new).collect()
 }
@@ -2798,8 +2805,15 @@ struct Label {
 }
 
 impl Label {
-    fn of(c: &DiffComment) -> Self {
+    fn of(c: &DiffComment, resolving: bool) -> Self {
         let state = match c.to {
+            _ if resolving => {
+                if c.github.as_ref().is_some_and(|on| on.resolved) {
+                    "reopening…"
+                } else {
+                    "resolving…"
+                }
+            }
             _ if c.outdated => "outdated",
             Audience::Me => "",
             Audience::Pr if c.for_pr() || c.answered() => "draft",

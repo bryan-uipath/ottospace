@@ -22,6 +22,8 @@ read and posted, with back-and-forth navigation.
   through it (`comments-mockup.html`). Code lenses use the same inset later.
   A bracket in the gutter runs beside the lines a comment is for and turns into it. No header row:
   who sees it and its state sit at the right of its first line, its actions on the reply's row.
+- **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
+  back, and pressed twice would change what others see.
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
   `zR` collapse one, all, open all; on a thread `r` replies, `x` closes. Only the user closes one.
 - **The owner, 2026-12-22:** a new comment on your own change goes to the agent; on another's pull

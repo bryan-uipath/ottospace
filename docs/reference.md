@@ -1449,6 +1449,8 @@ says so.
   unfinished review on GitHub, or if GitHub refuses any part: then all is kept here. Only you submit.
   A push does not lose a draft: it is found again by its text, `outdated` where that is gone or there twice. One with
   no place on the pull request now stays a draft, and the question says so.
+  `R` (or its button) resolves a thread on GitHub at once, and `R` again reopens it, where GitHub lets you; a draft
+  answer in it stays a draft.
 - **Review changes** on a Repos row's right click (or **Review Changes**
   in the palette, for the checkout on show): the checkout's change from its base in a list beside.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else

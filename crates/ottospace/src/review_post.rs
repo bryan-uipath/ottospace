@@ -146,6 +146,19 @@ pub fn post(gh: &Path, submission: &Submission, left: Option<&Left>) -> Outcome 
     }
 }
 
+/// `Effect::ThreadResolve`: thread `id` resolved, or reopened. Why not, if it was not.
+pub fn resolve(gh: &Path, id: &str, resolved: bool) -> Option<String> {
+    let name = if resolved { "resolveReviewThread" } else { "unresolveReviewThread" };
+    let (first, rest) = name.split_at(1);
+    let input = format!("{}{rest}Input", first.to_uppercase());
+    let query = format!("mutation($input:{input}!){{{name}(input:$input){{thread{{isResolved}}}}}}");
+    match ask(gh, &query, json!({ "input": { "threadId": id } })) {
+        Ok(data) if data[name]["thread"]["isResolved"] == resolved => None,
+        Ok(_) => Some("GitHub did not take it".into()),
+        Err(why) => Some(why),
+    }
+}
+
 /// A comment GitHub has of `path` with `words`.
 fn is(node: &Value, path: &str, words: &str) -> bool {
     node["path"] == path && node["body"].as_str().is_some_and(|body| body.trim() == words.trim())
@@ -229,7 +242,7 @@ fn ask(gh: &Path, query: &str, variables: Value) -> Result<Value, String> {
     if let Some(error) = answer["errors"].get(0) {
         return Err(match error["type"].as_str() {
             Some("NOT_FOUND") => NOT_FOUND,
-            Some("FORBIDDEN") => "GitHub does not let you comment there",
+            Some("FORBIDDEN") => "GitHub does not let you do that",
             Some("UNPROCESSABLE") => "GitHub refused it: a comment may be on a line its diff does not have",
             Some("RATE_LIMITED") => "GitHub asks to wait: too many requests",
             _ => "GitHub refused it",
@@ -366,6 +379,23 @@ mod tests {
         // Another's words: theirs, left alone.
         let (_, asked) = posted("other", false, &[&had.replace("why", "how")]);
         assert_eq!(asked.len(), 1);
+    }
+
+    #[test]
+    fn a_thread_is_resolved_only_if_github_says_it_is() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-resolve-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let gh = dir.0.join("gh");
+        let answers = |answer: &str| {
+            std::fs::write(&gh, format!("#!/bin/sh\ncat > /dev/null\nprintf '%s' '{answer}'\n")).unwrap();
+            std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        };
+        answers(r#"{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}"#);
+        assert_eq!(resolve(&gh, "T", true), None);
+        answers(r#"{"data":{"unresolveReviewThread":{"thread":null}}}"#);
+        assert!(resolve(&gh, "T", false).is_some());
+        answers(r#"{"errors":[{"type":"FORBIDDEN","message":"No."}]}"#);
+        assert_eq!(resolve(&gh, "T", true).as_deref(), Some("GitHub does not let you do that"));
     }
 
     #[test]

@@ -221,6 +221,54 @@ impl Model {
         (c.github.is_none() || self.posts()) && !self.being_posted(c)
     }
 
+    /// Its thread on GitHub is on its way to resolved, or reopened.
+    pub fn resolving(&self, c: &DiffComment) -> bool {
+        c.github.as_ref().is_some_and(|on| self.resolving.contains(&on.thread))
+    }
+
+    /// The user may resolve or reopen `c`'s thread now.
+    pub fn resolves(&self, c: &DiffComment) -> bool {
+        self.posts() && c.github.as_ref().is_some_and(|on| on.turns && !on.pending) && !self.resolving(c)
+    }
+
+    /// `R`: the thread of comment `at` resolved on GitHub, or reopened. Nothing changes here until it says so.
+    pub(super) fn thread_resolve(&mut self, at: usize, effects: &mut Vec<Effect>) {
+        let c = &self.diff_comments[at];
+        let Some(on) = c.github.as_ref().filter(|_| self.resolves(c)) else { return };
+        let (of, thread, resolved) = (on.of.clone(), on.thread.clone(), !on.resolved);
+        self.resolving.push(thread.clone());
+        effects.push(Effect::ThreadResolve { of, thread, resolved });
+    }
+
+    /// What came of it.
+    pub(super) fn thread_resolved(
+        &mut self,
+        of: Of,
+        thread: String,
+        resolved: bool,
+        why: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let asked = self.resolving.len();
+        self.resolving.retain(|on| *on != thread);
+        if self.resolving.len() == asked {
+            return;
+        }
+        if let Some(why) = why {
+            let what = if resolved { "resolved" } else { "reopened" };
+            let text = format!("PR #{}'s thread was not {what}: {why}", of.number);
+            return effects.push(Effect::Notice { text });
+        }
+        // As the next read will say, which may fail.
+        let read = self.pr_threads.iter_mut().flat_map(|(_, threads, _)| threads).filter(|t| t.id == thread);
+        read.for_each(|t| t.resolved = resolved);
+        for c in &mut self.diff_comments {
+            if let Some(on) = c.github.as_mut().filter(|on| on.thread == thread) {
+                (on.resolved, c.folded) = (resolved, resolved);
+            }
+        }
+    }
+
     /// What the user wrote for a pull request in the workspace on show: the focused viewer's, else
     /// the first there is.
     pub fn review_drafts(&self) -> Option<Drafts<'_>> {
@@ -641,6 +689,55 @@ mod tests {
         assert_eq!(m.space_discarded().map(|gone| gone.count), Some(1));
         m.update(Action::DiffCommentsUndo);
         assert_eq!(m.pr_replies.iter().map(|on| on.words.as_str()).collect::<Vec<_>>(), ["second"]);
+    }
+
+    #[test]
+    fn a_thread_is_resolved_once_github_says_so_and_reopened() {
+        let (mut m, pane) = posts(true);
+        keys(&mut m, "] n");
+        let on = |m: &Model| {
+            let c = m.drawn_comments(pane)[0];
+            (c.github.as_ref().unwrap().resolved, c.folded, m.resolving(c))
+        };
+        let asked = |resolved| {
+            let of = m_of();
+            vec![Effect::ThreadResolve { of, thread: "A".into(), resolved }]
+        };
+        let ended = |m: &mut Model, resolved, why: Option<&str>| {
+            let why = why.map(String::from);
+            m.update(Action::ThreadResolved { of: m_of(), thread: "A".into(), resolved, why }.sent_by(Origin::System))
+        };
+        // The user's alone.
+        let key = || Action::ViewerKey { key: "R".into() };
+        assert!(m.update(key().sent_by(Origin::Socket)).is_empty() && !on(&m).2);
+        assert_eq!((m.update(key()), on(&m)), (asked(true), (false, false, true)));
+        assert!(m.update(key()).is_empty(), "once");
+        let said = ended(&mut m, true, Some("GitHub refused it"));
+        assert!(matches!(&said[..], [Effect::Notice { text }] if text.contains("was not resolved")));
+        assert_eq!(on(&m), (false, false, false));
+        m.update(key());
+        ended(&mut m, true, None);
+        assert_eq!(on(&m), (true, true, false));
+        // Unasked, it changes nothing.
+        ended(&mut m, false, None);
+        assert_eq!(on(&m), (true, true, false));
+        keys(&mut m, "escape ] n");
+        assert_eq!(m.update(key()), asked(false));
+        ended(&mut m, false, None);
+        assert_eq!(on(&m), (false, false, false));
+    }
+
+    #[test]
+    fn a_thread_github_does_not_let_the_user_resolve_has_no_key() {
+        let (mut m, pane) = posts(true);
+        read(&mut m, pane, vec![crate::pr_threads::Thread { turns: false, ..thread("A", false, &["why?"]) }]);
+        placed(&mut m, pane, &[("A", [2, 4])]);
+        keys(&mut m, "] n");
+        assert!(m.thread_takes(pane, "r") && !m.thread_takes(pane, "R"));
+    }
+
+    fn m_of() -> Of {
+        Of { root: "/r".into(), number: 7, slug: "o/r".into(), head: HEAD.into() }
     }
 
     #[test]
