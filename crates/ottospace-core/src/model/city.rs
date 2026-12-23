@@ -751,10 +751,13 @@ impl Model {
         // From the few tasks that wait, not every session found: each would search every task, on
         // each frame a city draws.
         let tasks = (self.tasks.list.iter())
-            .filter(|t| t.group() == Some(crate::tasks::Group::NeedsYou) && self.task_waits(t.id))
-            .filter_map(|t| Some((t.id, self.task_session(t)?)))
-            .filter(|(id, s)| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| t.id == *id))
-            .map(|(_, s)| (s.runner.clone(), s.id.clone()));
+            .filter(|t| t.group() == Some(crate::tasks::Group::NeedsYou) && !self.snoozed(t.id))
+            .filter_map(|t| {
+                let s = self.task_session(t)?;
+                // Two tasks may name one session: it is the first's.
+                let owner = self.tasks.adopter(&s.runner, &s.id)?;
+                (owner.id == t.id).then(|| (s.runner.clone(), s.id.clone()))
+            });
         cards.map(|card| (card.row.runner, card.row.id)).chain(tasks).collect()
     }
 
