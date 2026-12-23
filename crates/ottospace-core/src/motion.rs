@@ -42,6 +42,8 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// A building's source growing out of its roof.
+    RoofReader,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

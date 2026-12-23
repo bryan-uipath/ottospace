@@ -28,8 +28,10 @@
 {"click":{"rect":"city.bounds"},"at":[0.43,0.72]}
 {"settle":300}
 {"shot":"selected"}
+{"record":"start"}
 {"click":{"rect":"city.bounds"},"at":[0.59,0.036]}
 {"settle":600}
+{"record":"stop"}
 {"shot":"read"}
 {"click":{"rect":"city.bounds"},"at":[0.415,0.086]}
 {"settle":500}

@@ -21,7 +21,8 @@ pub(super) struct Roof {
     lines: usize,
     pub(super) selected: Option<Lines>,
     source: Rc<Source>,
-    pub(super) reading: Option<(gpui::UniformListScrollHandle, Instant)>,
+    /// Its source open to read: where it is scrolled, and the clock it grows on.
+    pub(super) reading: Option<(gpui::UniformListScrollHandle, Clock)>,
 }
 #[derive(Default)]
 struct Source {
@@ -515,7 +516,10 @@ pub(super) fn paint(
 
 impl Workspace {
     pub(super) fn roof_controls(&self, floor: Floor, at: At, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let drawn = self.city_drawn.borrow();
+        let mut drawn = self.city_drawn.borrow_mut();
+        let reader = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut()?.reading.as_mut());
+        // How far the reader has grown; none at rest. Not `Clock::frame`: no window here.
+        let grows = reader.and_then(|(_, clock)| clock.step(Instant::now(), crate::dial::calm()));
         let place = drawn.places.get(&floor)?;
         let roof = place.roof.as_ref()?;
         let made = drawn.picture(place)?;
@@ -612,14 +616,16 @@ impl Workspace {
                         if let Some(lines) = r.selected {
                             scroll.scroll_to_item(lines.first.saturating_sub(2) as usize, gpui::ScrollStrategy::Top);
                         }
-                        r.reading = Some((scroll, Instant::now()));
+                        let mut clock = Clock::new(Anim::RoofReader, None, Duration::from_millis(240));
+                        clock.begin(Instant::now());
+                        r.reading = Some((scroll, clock));
                         cx.notify();
                     }
                 }),
             ));
         }
         let bar = div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(bar);
-        let Some((scroll, start)) = &roof.reading else { return Some(bar.into_any_element()) };
+        let Some((scroll, _)) = &roof.reading else { return Some(bar.into_any_element()) };
         let source = roof.source.clone();
         let list = gpui::uniform_list(
             SharedString::from(format!("roof-{floor:?}")),
@@ -655,7 +661,7 @@ impl Workspace {
         .size_full()
         .font_family(crate::terminal::font_family())
         .text_sm();
-        let t = if crate::dial::calm() { 1. } else { (start.elapsed().as_secs_f32() / 0.24).min(1.) };
+        let t = grows.unwrap_or(1.);
         let t = t * t * (3. - 2. * t);
         let mut panel = div()
             .absolute()
@@ -665,7 +671,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
-        if t < 1. {
+        if grows.is_some() {
             panel = panel.child(canvas(|_, _, _| {}, |_, _, window, _| window.request_animation_frame()).absolute());
         }
         let width = place.bounds.size.width;
