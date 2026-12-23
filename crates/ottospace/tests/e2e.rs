@@ -17596,13 +17596,12 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle: a page on show opens its file picker, in a narrow pane too (Chromium refuses one
+/// A page on show opens its file picker, in a narrow pane too (Chromium refuses one
 /// under 400x300). Off show none opens over the user: hidden with a click's picker still to come, or
 /// recorded by a task's agent.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_web_page_opens_a_file_picker_only_on_show_in_chromium() {
-    let Some(bin) = web_bin() else { return };
     // The user's click asks for a picker 1.5 s later, within Chromium's 5 s of a click; the button at once.
     let (port, seen) = page_server_seen(
         "<h1>made-up page</h1><button onclick=\"event.stopPropagation(); pick.click()\">Made-up file</button>\
@@ -17614,7 +17613,7 @@ fn a_web_page_opens_a_file_picker_only_on_show_in_chromium() {
     let (root, record, mut env) = native_setup("web-picker", &[], &[("FAKE_SAY_PASS", "1")]);
     env.push(("OTTOSPACE_E2E_WEB".into(), "1".into()));
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = launch_web(&bin, "web-picker", &pairs);
+    let otto = Otto::launch_with("web-picker", &pairs);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "first >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
