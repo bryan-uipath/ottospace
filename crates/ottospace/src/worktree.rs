@@ -36,6 +36,7 @@ pub struct Made {
 /// comes on `done`.
 /// `fresh`: a new task's, on a branch no local or remote ref has (else nothing is made).
 /// `restore`: a done task's, added back where it was (`add`).
+/// `from`: a new branch starts from this checkout as it is (`tip`), not from the repository's HEAD.
 /// `root` `None`: not `worktrees_dir`, nothing is made.
 /// `warm`: its `target/` cloned from the checkout at `repo` (`warm_target`).
 #[allow(clippy::too_many_arguments)] // reason: one effect's fields, and where its end goes
@@ -46,6 +47,7 @@ pub fn start(
     root: Option<String>,
     fresh: bool,
     restore: bool,
+    from: Option<String>,
     warm: bool,
     done: mpsc::Sender<Made>,
 ) {
@@ -53,7 +55,9 @@ pub fn start(
         // Cloned before the checkout, whose files are then newer.
         let warm = root.as_ref().filter(|_| warm).and_then(|root| Warm::stage(Path::new(&repo), Path::new(root)));
         let made = match &root {
-            Some(root) => add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh, restore),
+            Some(root) => {
+                add(Path::new(&repo), &branch, Path::new(&path), Path::new(root), fresh, restore, from.as_deref())
+            }
             None => Err(format!("{path} is not inside worktrees_dir")),
         };
         if let (Some(warm), Ok(target)) = (warm, &made) {
@@ -162,16 +166,30 @@ fn taken_said(branch: &str) -> String {
 }
 
 /// Makes the worktree: a local branch is checked out; one only a remote has (`origin/feat`, of one
-/// remote) is made to track it; any other name is a new branch from the repository's HEAD.
+/// remote) is made to track it; any other name is a new branch from the repository's HEAD, or `from`.
 /// `fresh`: only the last; a name any ref has is refused, so no one's code is checked out.
 /// `restore`: a plain folder at `path` (files a tool wrote after Done removed it, e.g. `.vite/`)
 /// is set aside for git, then moved into the checkout.
-fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool, restore: bool) -> Result<PathBuf, String> {
+/// `from`: a new branch alone, from that checkout's `tip`; nothing is made at `path` if it has none.
+fn add(
+    repo: &Path,
+    branch: &str,
+    path: &Path,
+    root: &Path,
+    fresh: bool,
+    restore: bool,
+    from: Option<&str>,
+) -> Result<PathBuf, String> {
+    let fresh = fresh || from.is_some();
     let local = format!("refs/heads/{branch}");
     let exists = git(repo, &["rev-parse", "--verify", "--quiet", &local])?.0;
     if fresh && (exists || !remote_refs(repo, branch)?.is_empty()) {
         return Err(taken_said(branch));
     }
+    let start = match from {
+        Some(from) => tip(repo, Path::new(from))?,
+        None => "HEAD".into(),
+    };
     let (target, made, left) = target(path, root, restore)?;
     // Fresh: never a remote's, even one fetched since the check; `-b` refuses a local one made since.
     let remote = if exists || fresh { None } else { remote_branch(repo, branch) };
@@ -188,7 +206,7 @@ fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool, restore
         (false, None) => ["worktree", "add", "-b", branch, "--"]
             .map(OsStr::new)
             .into_iter()
-            .chain([target, OsStr::new("HEAD")])
+            .chain([target, OsStr::new(&start)])
             .collect(),
     };
     let target = PathBuf::from(target);
@@ -213,6 +231,29 @@ fn add(repo: &Path, branch: &str, path: &Path, root: &Path, fresh: bool, restore
         let _ = fs::remove_dir(folder);
     }
     Err(said)
+}
+
+/// The commit a worktree from the checkout at `from` starts at: its HEAD, or one commit over it with
+/// its uncommitted tracked changes, staged or not. That checkout, its index and the stash list stay
+/// as they are (`git stash create` stores a commit no ref names). Untracked files are left out.
+fn tip(repo: &Path, from: &Path) -> Result<String, String> {
+    let said = |dir: &Path, args: &[&str]| {
+        let mut command = crate::child::git(dir);
+        command.args(args);
+        let said = crate::child::run(command, TIMEOUT, MAX_OUTPUT)?;
+        if said.ok { Ok(said.out.trim().to_string()) } else { Err(git_said(&said.err)) }
+    };
+    let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    if said(repo, &common)? != said(from, &common)? {
+        return Err(format!("{} is no checkout of {}", from.display(), repo.display()));
+    }
+    let head = said(from, &["rev-parse", "--verify", "HEAD"])?;
+    let work = said(from, &["stash", "create"])?;
+    if work.is_empty() {
+        return Ok(head);
+    }
+    // The stash's own commit is a merge of the index: its tree alone, as one plain commit.
+    said(from, &["commit-tree", &format!("{work}^{{tree}}"), "-p", &head, "-m", "Uncommitted work"])
 }
 
 /// The remotes' branches of that name (`origin/feat/map`, from `refs/remotes/*/<branch>`).
@@ -388,30 +429,30 @@ mod tests {
         git_in(&repo, &["branch", "feat/map"]);
         let root = scratch.join("worktrees");
         let head = |dir: &Path| fs::read_to_string(dir.join(".git")).is_ok();
-        add(&repo, "fix/zoom", &root.join("app/fix-zoom"), &root, false, false).unwrap();
-        add(&repo, "feat/map", &root.join("app/feat-map"), &root, false, false).unwrap();
+        add(&repo, "fix/zoom", &root.join("app/fix-zoom"), &root, false, false, None).unwrap();
+        add(&repo, "feat/map", &root.join("app/feat-map"), &root, false, false, None).unwrap();
         assert!(head(&root.join("app/fix-zoom")) && head(&root.join("app/feat-map")));
         // Checked out already: git's own words, and nothing is left behind.
-        let err = add(&repo, "feat/map", &root.join("app/again"), &root, false, false).unwrap_err();
+        let err = add(&repo, "feat/map", &root.join("app/again"), &root, false, false, None).unwrap_err();
         assert!(err.starts_with("git: ") && err.contains("feat/map"), "{err}");
         assert!(!root.join("app/again").exists());
         // A branch only the remote has: tracked, not made anew from HEAD.
         let clone = scratch.join("clone");
         git_in(&scratch, &["clone", "-q", repo.to_str().unwrap(), clone.to_str().unwrap()]);
-        add(&clone, "feat/map", &root.join("clone/feat-map"), &root, false, false).unwrap();
+        add(&clone, "feat/map", &root.join("clone/feat-map"), &root, false, false, None).unwrap();
         let mut tracks = Command::new("git");
         tracks.arg("-C").arg(root.join("clone/feat-map")).args(["rev-parse", "--abbrev-ref", "@{u}"]);
         assert_eq!(String::from_utf8_lossy(&tracks.output().unwrap().stdout).trim(), "origin/feat/map");
         // A worktrees folder that is a checkout itself is not put into.
-        let err = add(&repo, "x", &scratch.join("app/x"), &scratch, false, false).unwrap_err();
+        let err = add(&repo, "x", &scratch.join("app/x"), &scratch, false, false, None).unwrap_err();
         assert!(err.ends_with("set worktrees_dir to a folder of its own"), "{err}");
         // Nor is a folder of it set aside, added back or not.
         fs::create_dir_all(repo.join("src")).unwrap();
-        let err = add(&repo, "src", &scratch.join("app/src"), &scratch, false, true).unwrap_err();
+        let err = add(&repo, "src", &scratch.join("app/src"), &scratch, false, true, None).unwrap_err();
         assert!(err.ends_with("set worktrees_dir to a folder of its own"), "{err}");
         assert!(repo.join("src").is_dir() && !repo.join("src.left").exists());
         // Not a repository: said, and the empty folder made for it goes.
-        let err = add(&scratch.join("none"), "x", &root.join("none/x"), &root, false, false).unwrap_err();
+        let err = add(&scratch.join("none"), "x", &root.join("none/x"), &root, false, false, None).unwrap_err();
         assert!(err.starts_with("git"), "{err}");
         assert!(!root.join("none").exists());
     }
@@ -428,14 +469,14 @@ mod tests {
         git_in(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
         let root = scratch.join("worktrees");
         let path = root.join("app/quiet-oak");
-        let made = add(&repo, "quiet-oak", &path, &root, true, false).unwrap();
+        let made = add(&repo, "quiet-oak", &path, &root, true, false, None).unwrap();
         remove(&repo, &made, Some(&root), None).unwrap();
         fs::create_dir_all(made.join("web/.vite")).unwrap();
         fs::write(made.join("web/.vite/deps.json"), "{}").unwrap();
         fs::write(made.join("README"), "mine").unwrap();
-        assert!(add(&repo, "x", &path, &root, true, false).unwrap_err().ends_with("is there already"));
-        assert!(add(&repo, "quiet-oak", &path, &root, false, false).unwrap_err().ends_with("is there already"));
-        assert_eq!(add(&repo, "quiet-oak", &path, &root, false, true).unwrap(), made);
+        assert!(add(&repo, "x", &path, &root, true, false, None).unwrap_err().ends_with("is there already"));
+        assert!(add(&repo, "quiet-oak", &path, &root, false, false, None).unwrap_err().ends_with("is there already"));
+        assert_eq!(add(&repo, "quiet-oak", &path, &root, false, true, None).unwrap(), made);
         assert!(made.join(".git").is_file());
         assert!(made.join("web/.vite/deps.json").is_file(), "moved back in");
         assert_eq!(fs::read_to_string(made.join("README")).unwrap(), "r", "the checkout's file wins");
@@ -446,7 +487,7 @@ mod tests {
         let elsewhere = root.join("app/again");
         fs::create_dir_all(&elsewhere).unwrap();
         fs::write(elsewhere.join("a"), "a").unwrap();
-        assert!(add(&repo, "quiet-oak", &elsewhere, &root, false, true).is_err());
+        assert!(add(&repo, "quiet-oak", &elsewhere, &root, false, true, None).is_err());
         assert!(elsewhere.join("a").is_file());
     }
 
@@ -462,11 +503,11 @@ mod tests {
         git_in(&repo, &["update-ref", "refs/remotes/fork/theirs", "HEAD"]);
         let root = scratch.join("worktrees");
         for branch in ["mine", "theirs"] {
-            let err = add(&repo, branch, &root.join(format!("app/{branch}")), &root, true, false).unwrap_err();
+            let err = add(&repo, branch, &root.join(format!("app/{branch}")), &root, true, false, None).unwrap_err();
             assert_eq!(err, format!("A branch {branch} is there already: no worktree made"));
             assert!(!root.join("app").exists(), "nothing made for {branch}");
         }
-        let made = add(&repo, "new-task", &root.join("app/new-task"), &root, true, false).unwrap();
+        let made = add(&repo, "new-task", &root.join("app/new-task"), &root, true, false, None).unwrap();
         let mut branch = Command::new("git");
         branch.arg("-C").arg(&made).args(["rev-parse", "--abbrev-ref", "HEAD"]);
         assert_eq!(String::from_utf8_lossy(&branch.output().unwrap().stdout).trim(), "new-task");
@@ -480,13 +521,13 @@ mod tests {
         let repo = scratch.join("app");
         repository(&repo);
         let root = scratch.join("worktrees");
-        let clean = add(&repo, "fix-login", &root.join("app/fix-login"), &root, true, false).unwrap();
+        let clean = add(&repo, "fix-login", &root.join("app/fix-login"), &root, true, false, None).unwrap();
         remove(&repo, &clean, Some(&root), None).unwrap();
         assert!(!clean.exists());
         let mut branch = Command::new("git");
         branch.arg("-C").arg(&repo).args(["rev-parse", "--verify", "--quiet", "refs/heads/fix-login"]);
         assert!(branch.status().unwrap().success(), "the branch stays");
-        let dirty = add(&repo, "docs", &root.join("app/docs"), &root, true, false).unwrap();
+        let dirty = add(&repo, "docs", &root.join("app/docs"), &root, true, false, None).unwrap();
         fs::write(dirty.join("a.md"), "a").unwrap();
         fs::write(dirty.join("b.md"), "b").unwrap();
         assert_eq!(
@@ -550,5 +591,80 @@ mod tests {
         git_remove(&repo, &dirty, Some("dirty")).unwrap();
         assert!(!dirty.exists());
         assert!(git_remove(&repo, &repo, Some("main")).is_err() && repo.join(".git").is_dir());
+    }
+
+    /// What git says there, trimmed.
+    fn git_out(dir: &Path, args: &[&str]) -> String {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+        String::from_utf8(git.stdin(Stdio::null()).output().unwrap().stdout).unwrap().trim().into()
+    }
+
+    #[test]
+    fn a_worktree_from_a_checkout_has_its_uncommitted_work_in_one_commit_and_leaves_it_alone() {
+        let scratch = Scratch::dir(&format!("ottospace-worktree-from-{}", std::process::id()));
+        let (repo, root) = (scratch.join("app"), scratch.join("w"));
+        repository(&repo);
+        git_in(&repo, &["config", "user.name", "t"]);
+        git_in(&repo, &["config", "user.email", "t@t"]);
+        for file in ["staged", "unstaged", "both", "gone"] {
+            fs::write(repo.join(file), "one\n").unwrap();
+        }
+        git_in(&repo, &["add", "."]);
+        git_in(&repo, &["commit", "-q", "-m", "two"]);
+        // One already stashed: the list is the user's, and shared by every worktree.
+        fs::write(repo.join("both"), "stashed\n").unwrap();
+        git_in(&repo, &["stash", "push", "-q"]);
+        // From a linked worktree, a commit ahead of the repository's HEAD.
+        let from = add(&repo, "task", &root.join("app/task"), &root, true, false, None).unwrap();
+        git_in(&from, &["commit", "-q", "--allow-empty", "-m", "three"]);
+        let tip = |dir: &Path| git_out(dir, &["rev-parse", "HEAD"]);
+        let make = |branch: &str| {
+            let path = root.join(format!("app/{branch}"));
+            add(&repo, branch, &path, &root, true, false, Some(from.to_str().unwrap()))
+        };
+        // Clean: its HEAD, no commit of ours.
+        assert_eq!(tip(&make("clean").unwrap()), tip(&from));
+
+        fs::write(from.join("staged"), "two\n").unwrap();
+        fs::write(from.join("both"), "two\n").unwrap();
+        fs::write(from.join("new"), "two\n").unwrap();
+        git_in(&from, &["add", "staged", "both", "new"]);
+        fs::write(from.join("both"), "three\n").unwrap();
+        fs::write(from.join("unstaged"), "two\n").unwrap();
+        fs::remove_file(from.join("gone")).unwrap();
+        fs::write(from.join("untracked"), "x").unwrap();
+        let state = |dir: &Path| {
+            let asked: [&[&str]; 4] =
+                [&["status", "--porcelain"], &["diff"], &["diff", "--cached"], &["stash", "list"]];
+            asked.map(|args| git_out(dir, args))
+        };
+        let before = state(&from);
+        let made = make("dirty").unwrap();
+        assert_eq!(state(&from), before, "the checkout, its index and the stash list are as they were");
+        let read = |file: &str| fs::read_to_string(made.join(file)).ok();
+        let two = Some("two\n".to_string());
+        assert_eq!([read("staged"), read("unstaged"), read("new")], [two.clone(), two.clone(), two]);
+        assert_eq!(read("both"), Some("three\n".into()), "as it is on disk, not as staged");
+        assert_eq!([read("gone"), read("untracked")], [None, None]);
+        assert_eq!(git_out(&made, &["status", "--porcelain"]), "", "committed, nothing left over");
+        assert_eq!(git_out(&made, &["log", "-1", "--format=%P %s"]), format!("{} Uncommitted work", tip(&from)));
+
+        // A branch there already, and another repository's checkout: nothing made.
+        assert_eq!(make("dirty").unwrap_err(), taken_said("dirty"));
+        let other = scratch.join("other");
+        repository(&other);
+        let path = root.join("app/x");
+        let err = add(&repo, "x", &path, &root, true, false, Some(other.to_str().unwrap())).unwrap_err();
+        assert!(err.contains("is no checkout of") && !path.exists(), "{err}");
+        // A merge it is in the middle of: git's why, nothing made.
+        git_in(&from, &["add", "."]);
+        git_in(&from, &["commit", "-q", "-m", "four"]);
+        git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "side"]);
+        fs::write(repo.join("both"), "side\n").unwrap();
+        git_in(&repo, &["commit", "-qam", "side"]);
+        git_out(&from, &["merge", "main"]);
+        let err = make("mid-merge").unwrap_err();
+        assert!(!err.is_empty() && !root.join("app/mid-merge").exists(), "{err}");
     }
 }

@@ -5659,6 +5659,8 @@ pub enum Effect {
         root: String,
         fresh: bool,
         restore: bool,
+        /// A new branch starts from this checkout, its uncommitted tracked work included: not the repository's HEAD.
+        from: Option<String>,
     },
     /// Pane `pane` was just opened (`Opened`) for the user's editor on `settings.json`: its
     /// terminal runs that, not a shell. Carried out with the pane's `Opened`.
@@ -16335,7 +16337,7 @@ impl Model {
             return effects.push(Effect::Notice { text: repos::BEING_MADE.into() });
         }
         self.mark_input = None;
-        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false });
+        effects.push(Effect::AddWorktree { repo, branch, path, root, fresh: false, restore: false, from: None });
     }
 
     /// "Remove" on a repository's name or a group's: its entry comes off the settings, or a
@@ -22325,6 +22327,7 @@ mod tests {
             root: root.into(),
             fresh: true,
             restore: false,
+            from: None,
         };
         let effects = m.update(Action::ComposeEnter);
         assert!(effects.contains(&asked("swift-robin", &path)), "{effects:?}");
@@ -27955,6 +27958,7 @@ mod tests {
             root: "/home/.ottospace/worktrees".into(),
             fresh: false,
             restore: false,
+            from: None,
         };
         assert_eq!((m.update(Action::MarkSubmit), &m.mark_input), (vec![asked], &None));
         // Made: the list as read again, and an empty workspace named for it, the worktree its default.
