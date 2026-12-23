@@ -204,7 +204,7 @@ Design note: `docs/ai/attention/plan.md`.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create` or `delete`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete` or `remove`; `connecting`, `cloning`, `deleting`, `failed`) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
@@ -330,8 +330,6 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `viewers[n].styled`: each coloured run of a viewer's lines on show (`row`, bytes
     `from` and `to` in it, never its text; `token`: `keyword`, `string`, `function` and the rest).
     Null outside a test run.
-  - State field `counts.native_chats`: frames that drew a conversation natively: none while Chromium
-    runs (its page's cover instead). Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
@@ -369,7 +367,7 @@ Design note: `docs/ai/attention/plan.md`.
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:%` (once a worker is paired), `picker:@`, `picker:!`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) dropdowns are `picker:<mark>` and `pick:worktree`). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker:!`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) are `picker:<mark>` (`%` machine, `&` its "+N", `…` those with no room), `compose-comment` and `attached-off:<n>` (an attachments' list row's ×)). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
@@ -412,7 +410,7 @@ Design note: `docs/ai/attention/plan.md`.
     other file is named); `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
-    task has), `rect`, `cone` (it is over a building: its beam and glowing roof in the picture), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its glyph drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
+    task has), `rect`, `cone` (it is over a building: its beam and glowing roof in the picture), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line, the sidebar's, was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
     tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `goto` (⌘P's
     matches lit: how many boxes, `lit` (a closed folder stands for its files), each lit building's
@@ -432,7 +430,7 @@ Design note: `docs/ai/attention/plan.md`.
     the workspace (`Effect::CityGlide`; none under Reduce Motion), their frames in `city_frames`;
     `counts.city_agent_frames`: the frames an icon gliding to another file asked for (none at rest
     or under Reduce Motion); `counts.city_motions`: the marks Core Animation moves over the cities on show (a busy
-    agent's ring, a call's beam or waves, a mood, a radar: no frame of the app's; none at rest, none under
+    agent's ring, a call's beam or waves, a mood, a radar, a read's rows: no frame of the app's; none at rest, none under
     Reduce Motion); `counts.city_glimmer_frames` those the reads' and
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
     city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing

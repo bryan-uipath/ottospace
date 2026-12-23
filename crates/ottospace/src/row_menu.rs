@@ -2,12 +2,13 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb, svg};
+use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::row_menu::{Item, MenuOf, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, rect, status_bar};
 
 thread_local! {
@@ -63,6 +64,18 @@ fn dots_control(row: &MenuOf) -> Option<String> {
 impl Workspace {
     /// The control that opens `row`'s menu: a routine's ⋯ by its row's place (`routines.drawn`), no name in an id.
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
+        // A machine's likewise by its place: its name is the user's data.
+        match row {
+            MenuOf::Machine(id) => {
+                let at = self.model.workers.iter().position(|w| w.id == *id)?;
+                return Some(format!("machine-more:{at}"));
+            }
+            MenuOf::Host(id) => {
+                let at = self.model.hosts.all().position(|h| h.id == *id)?;
+                return Some(format!("host-more:{at}"));
+            }
+            _ => {}
+        }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
         let at = self.routines.drawn.borrow().iter().position(|drawn| drawn.as_deref() == Some(name.as_str()))?;
         Some(format!("routine-menu:{at}"))
@@ -361,8 +374,8 @@ impl Workspace {
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
-                .when_some(why, |d, why| {
-                    d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.into()))))
+                .when_some(why.map(gpui::SharedString::from), |d, why| {
+                    d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.clone()))))
                 })
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
@@ -429,6 +442,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
+                | ottospace_core::row_menu::Item::MoveTo(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),

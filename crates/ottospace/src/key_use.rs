@@ -6,11 +6,12 @@ use std::time::{Duration, Instant};
 
 use std::collections::HashMap;
 
-use gpui::{App, Context, Div, Keymap, Keystroke, ParentElement, Styled, Window, div, px, rgb, rgba};
+use gpui::{App, Context, Div, Keymap, Keystroke, ParentElement, Styled, Window, div, px, rgba};
 use ottospace_core::commands::{ALL, Command};
 use ottospace_core::key_use::{self, Binding, KeyUse, Line, Reference, Unread};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{CopySelection, PasteText, Workspace, collect, commands, config, now_ms, return_keys, say_keys};
 
 /// A burst of keys makes one write.
@@ -88,7 +89,8 @@ pub fn bar(fill: f32) -> Div {
         return bar;
     }
     // The primary colour at 60%.
-    let filled = div().h_full().rounded_full().w(px(24. * fill.min(1.))).bg(rgba(theme::PRIMARY << 8 | 0x99));
+    let filled =
+        div().h_full().rounded_full().w(px(24. * fill.min(1.))).bg(rgba(crate::look::hex(theme::PRIMARY) << 8 | 0x99));
     bar.bg(rgb(theme::BORDER)).child(filled)
 }
 

@@ -2,10 +2,11 @@
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
 
 /// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:
@@ -2099,12 +2100,11 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
-        /// Why Chromium does not run, and whether starting the app again may help. None while it runs,
-        /// and in a test run that starts none, whose conversations are still drawn natively.
+        /// Why Chromium does not run, and whether starting the app again may help. None while it runs.
         pub(crate) fn off(&self) -> Option<(&'static str, bool)> {
             match self {
-                Pages::Off(why) if *why != TEST_RUN => Some((why, *why != NO_FRAMEWORK)),
-                _ => None,
+                Pages::Off(why) => Some((why, ![TEST_RUN, NO_FRAMEWORK].contains(why))),
+                Pages::Idle | Pages::Running(_) => None,
             }
         }
 

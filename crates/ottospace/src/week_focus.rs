@@ -49,7 +49,10 @@ impl Workspace {
             })
             .collect();
         let empty = rows.is_empty().then(|| {
-            div().text_xs().text_color(gpui::rgb(ottospace_core::theme::MUTED)).child("No projects: set projects_dir")
+            div()
+                .text_xs()
+                .text_color(crate::look::rgb(ottospace_core::theme::MUTED))
+                .child("No projects: set projects_dir")
         });
         // A long list scrolls; the buttons stay in view.
         let list = div().id("week-focus-rows").max_h(gpui::px(320.)).overflow_y_scroll().flex().flex_col().gap_0p5();

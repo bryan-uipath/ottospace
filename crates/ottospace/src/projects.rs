@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use ottospace_core::projects::{self, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::{Action, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
 
+use crate::look::rgb;
 use crate::reorder::DraggedItem;
 use crate::{Mark, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
 
