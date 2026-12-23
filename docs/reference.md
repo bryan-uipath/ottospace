@@ -1367,7 +1367,7 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **Vim's keys** (`editor`, setting `editor.vim`; off by default): a file opens in Normal mode,
   the caret a block. `h j k l`, `w b e`, `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
   `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following. `gm`
-  comments on the line, or the lines selected (on a comment, writes it again); `]n` / `[n` go to the next and previous comment. `i a I A o O` type (Insert,
+  comments on the line, or the lines selected (on a comment, goes to it: there `r` answers, and `gm` again writes it again if not sent); `]n` / `[n` go to the next and previous comment (`2]n`: two on), where `r`, `x` and ⇥ are its thread's (below); `za` folds it, `zM` every one, `zR` opens them. `i a I A o O` type (Insert,
   a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
   `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
   search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `visual`, `visual_line`)
@@ -1424,13 +1424,16 @@ says so.
   shows the file again. The state has the rows and hunks, never a line.
 - **Diff comments** in a diff or a file's viewer (not markdown drawn):
   **V** selects the top line, moves (`j`, `5k`, `G`, ⌃D) extend it, Esc ends it. **c** writes a
-  comment on it in a field over the viewer's foot (↵ keeps it, no words deletes it; on a comment,
-  it writes that one again); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
-  and previous comment, `dc` deletes the selected one, `o` moves its other end. Each is its workspace's, in memory. The
+  comment on it in a field under its rows (↵ keeps it, no words deletes it; on a comment,
+  it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
+  and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, in memory.
+  One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** a bigger box and back), **⇥** says who sees it
+  (**Agent**, or **Only me**: never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
+  line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
-  box) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
-  again by its quoted lines, else marks it outdated (drawn on none, sent saying so). Unsent ones are
+  box, sent once its task is added) and **×** (discards them; **Undo** brings them back for a few seconds). A reload finds each
+  again by its quoted lines, else marks it `outdated`, where it was (sent saying so). Unsent ones are
   a draft at quit. The state has their rows, never their words; once Send puts them in the new-task
   box they are its draft, and in `compose` as any box text is.
 - **Review changes** on a Repos row's right click (or **Review Changes**

@@ -365,6 +365,9 @@ Design note: `docs/ai/attention/plan.md`.
   - State fields `viewers[n].plus_rect` (`editor` and `diff_comments`: the gutter's + on the caret's
     line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
     (drawn). Null outside a test run.
+  - State field `viewers[n].threads`: where the controls of the comment thread in focus were drawn in
+    the focused viewer (`reply`, `collapse`, `close`; `agent`, `only_me` while it is typed in), and each
+    folded one's chip by its id (`chips`); never its words. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"` or `{"pane": id}`), `pictures` (kept, one per folder, lit files and
     size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,

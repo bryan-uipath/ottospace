@@ -962,6 +962,11 @@ enum Mark {
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
+    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Only me; and all of that foot.
+    ThreadFoot(u8),
+    ThreadTyped,
+    /// A folded thread's chip.
+    ThreadChip(u32),
     /// An offer chip's words, by pane, their tooltip, and a listed offer's picture by window: a
     /// test run's `offer_rects`.
     OfferWords(PaneId),
@@ -11412,7 +11417,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · esc cancels"),
+                Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
         };
@@ -12598,6 +12603,9 @@ impl Render for Workspace {
                     | Mark::StatusDictation
                     | Mark::DictateCard
                     | Mark::CommentTray(_)
+                    | Mark::ThreadFoot(_)
+                    | Mark::ThreadTyped
+                    | Mark::ThreadChip(_)
                     | Mark::Conflict(..)
                     | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)

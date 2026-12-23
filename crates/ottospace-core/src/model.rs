@@ -410,6 +410,8 @@ struct KeptDraft {
     routine: bool,
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
+    /// The diff comments it was opened with (`compose_comments`).
+    comments: Vec<(u32, usize)>,
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -2358,6 +2360,12 @@ pub enum Action {
     ViewerComment {
         pane: PaneId,
         line: u32,
+    },
+    /// The user's act on comment thread `thread` of viewer `pane` (`threads`).
+    Thread {
+        pane: PaneId,
+        thread: u32,
+        act: threads::ThreadAct,
     },
     /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
@@ -4567,6 +4575,7 @@ impl Action {
             | Action::DiffCommentsAnchored { .. }
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::ViewerEdit { .. }
             | Action::BugPress { .. }
             | Action::BugDrag { .. }
@@ -4731,6 +4740,7 @@ impl Action {
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
+            | Action::Thread { .. }
             | Action::EvidenceChecked { .. }
             | Action::PaneRecordStart { .. }
             | Action::PaneRecordStop { .. }
@@ -6307,6 +6317,7 @@ pub mod reorder;
 pub mod repo_dots;
 mod review;
 pub mod slots;
+pub mod threads;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -6515,6 +6526,10 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
+    /// The diff comments the box was opened with, each with how many of its words: sent once it is
+    /// submitted, not when it opens (Esc sends nothing).
+    #[serde(skip)]
+    pub(crate) compose_comments: Vec<(u32, usize)>,
     /// The picker whose list is open (`#`, `>`, `@`), and the row ↑ ↓ went to, by name.
     #[serde(skip)]
     compose_picker: Option<(char, Option<String>)>,
@@ -7179,6 +7194,7 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
+            compose_comments: Vec::new(),
             compose_picker: None,
             compose_picked: Picked::default(),
             compose_pen: false,
@@ -7655,6 +7671,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
@@ -8033,11 +8050,25 @@ impl Model {
             {
                 Some(web::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)
             }
-            Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo
+            Action::DiffCommentsSend
+            | Action::DiffCommentsDiscard
+            | Action::DiffCommentsUndo
+            | Action::Thread { .. }
                 if origin != Origin::User =>
             {
                 Some(diff_comments::USERS_ALONE)
@@ -8181,6 +8212,12 @@ impl Model {
                         || self.closes_talk_pane(action)) =>
             {
                 Some(spaces::CHAT_TYPING)
+            }
+            // Nor sends the user's comments by the box they are in.
+            Action::ComposeSubmit { .. } | Action::ComposeEnter
+                if self.compose.is_some() && !self.compose_comments.is_empty() =>
+            {
+                Some(diff_comments::USERS_ALONE)
             }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
             Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
@@ -8704,6 +8741,7 @@ impl Model {
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_diff_comments();
+        self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
@@ -8829,6 +8867,10 @@ impl Model {
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // And who sees the comment being typed.
+        let own_mark = own_mark
+            || (renaming
+                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
         }
@@ -9082,6 +9124,12 @@ impl Model {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
             _ if desktop::acts_on(&action) => self.desktop_act(action, origin, &mut effects),
+            _ if matches!(action, Action::ComposeSubmit { .. }) => {
+                let boxed = std::mem::take(&mut self.compose_comments);
+                let line = self.compose.as_ref().map(|line| line.text().to_string()).unwrap_or_default();
+                self.act(action, &mut effects);
+                self.comments_boxed(boxed, &line);
+            }
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -9827,6 +9875,7 @@ impl Model {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
+                    self.comment_typed(effects);
                 }
                 Some("cookie") => {
                     if let Some(dialog) = &mut self.cookie_import {
@@ -11130,6 +11179,7 @@ impl Model {
             Action::DiffCommentsSend => self.comments_send(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
+            Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
@@ -12720,7 +12770,9 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            self.compose_kept = Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent });
+            let comments = std::mem::take(&mut self.compose_comments);
+            self.compose_kept =
+                Some(KeptDraft { line, refs, folder, theirs, quick, images, picked, routine, agent, comments });
         }
         self.compose_reset();
     }
@@ -12844,6 +12896,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
+            self.compose_comments = kept.comments;
         }
         // The user's box floats centred over the panes; with nothing open it stays the drawer's.
         self.compose_centred = self.by_user && !self.welcome();
@@ -12876,6 +12929,7 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.compose_routine = false;
         self.compose_agent = None;
+        self.compose_comments.clear();
     }
 
     /// The folder the user took from the dropdown, as the line has it (`~/notes/`), while a word
@@ -17274,6 +17328,7 @@ mod tests {
         Action::DiffCommentsSend,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
+        Action::Thread { .. },
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
@@ -17948,6 +18003,7 @@ mod tests {
             Action::DiffCommentsSend,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
+            Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
@@ -19136,9 +19192,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }
@@ -29698,9 +29755,10 @@ mod tests {
                     {
                         Some(diff_comments::SHELLS_ALONE)
                     }
-                    Action::DiffCommentsSend | Action::DiffCommentsDiscard | Action::DiffCommentsUndo => {
-                        Some(diff_comments::USERS_ALONE)
-                    }
+                    Action::DiffCommentsSend
+                    | Action::DiffCommentsDiscard
+                    | Action::DiffCommentsUndo
+                    | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
                     Action::TaskDone { .. }
                     | Action::TaskDoneAsked { .. }
                     | Action::TaskAwait { .. }

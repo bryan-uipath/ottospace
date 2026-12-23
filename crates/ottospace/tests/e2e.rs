@@ -26477,8 +26477,12 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     assert_eq!(reply["state"]["mark_input"]["type"], "comment", "{}", reply["state"]["mark_input"]);
     let reply = otto.user_key("r e n a m e - S E C R E T enter");
     assert_eq!(reply["state"]["mark_input"], Value::Null);
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
-    assert_eq!(view(&reply, 2)["select"], Value::Null, "kept, the selection ends");
+    let kept = json!([{
+        "id": 1, "diff": false, "rows": [2, 5], "said": 1, "sent": 0, "to": "agent", "folded": false, "outdated": false,
+    }]);
+    assert_eq!(reply["state"]["diff_comments"], kept);
+    assert_eq!(view(&reply, 2)["select"], json!([2, 5]), "kept, it is in focus");
+    assert_eq!(view(&otto.user_key("j"), 2)["select"], Value::Null, "a move leaves it");
     // A second, further down; `[n` and `]n` select each.
     let at = |keys: &str| view(&otto.user_key(keys), 2)["select"].clone();
     let second = at("4 0 j shift-v");
@@ -26486,9 +26490,9 @@ fn v_selects_a_viewers_lines_c_comments_on_them_and_bracket_n_goes_between() {
     otto.user_key("c o k enter");
     assert_eq!(at("[ n"), json!([2, 5]));
     assert_eq!(at("] n"), second);
-    // `dc` deletes the one selected.
+    // `dc` closes the one selected.
     let reply = otto.user_key("d c");
-    assert_eq!(reply["state"]["diff_comments"], json!([{"id": 1, "diff": false, "rows": [2, 5], "outdated": false}]));
+    assert_eq!(reply["state"]["diff_comments"], kept);
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
 }
 
@@ -26800,7 +26804,7 @@ fn editor_viewer_with(name: &str, file: &Path, lines: u64, more: &[(&str, &str)]
 }
 
 /// A comment opens an inset under its line (`Viewer::insets`): the lines under it show lower, a
-/// click there takes the line drawn there, one in the inset moves nothing; deleted, it closes.
+/// click there takes the line drawn there, one in the inset its thread; deleted, it closes.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
@@ -26818,11 +26822,18 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     assert_eq!(line(&otto.drawn()), Some(1));
     otto.user_click(plus(&otto));
     otto.user_key("w h y - S E C R E T enter");
-    let reply = otto.wait_for("the inset", |o| {
-        let drawn = o.drawn();
-        view(&drawn, 2)["insets"].is_array().then_some(drawn)
-    });
-    assert_eq!(view(&reply, 2)["insets"], json!([{"id": 1, "after": 1, "rows": 2}]));
+    let small = json!([{"id": 1, "after": 1, "rows": 2}]);
+    let inset = |what: &str, small_now: bool| {
+        otto.wait_for(what, |o| {
+            let drawn = o.drawn();
+            let insets = &view(&drawn, 2)["insets"];
+            (insets.is_array() && (*insets == small) == small_now).then_some(drawn)
+        })
+    };
+    // Kept, it is in focus, with a box to answer in; a move leaves it.
+    inset("the thread kept, in focus", false);
+    otto.user_key("down up");
+    let reply = inset("the inset", true);
     assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
     // Rows 2 and 3 are the inset; row 5 is line 3.
     otto.user_click(row(5.));
@@ -26830,12 +26841,17 @@ fn a_viewers_comment_opens_an_inset_and_clicks_land_on_the_lines_drawn() {
     assert_eq!(line(&reply), Some(3));
     let caret = rect(&reply["viewers"]["2"]["caret_rect"]);
     assert!((caret[1] - (y + 5. * 18.)).abs() < 1., "the caret at {caret:?}, its row from {}", y + 90.);
+    // A click in it: its thread in focus, with a box to answer in; the caret on its line.
     otto.user_click(row(2.));
-    assert_eq!(line(&otto.drawn()), Some(3), "a click in the inset");
-    // Over it by a key: line 1 is row 1.
-    let reply = otto.user_key("up up");
-    assert_eq!(line(&reply), Some(1));
-    // Its words taken out, it closes.
+    let reply = inset("the thread in focus", false);
+    assert_eq!(line(&reply), Some(1), "a click in the inset");
+    assert!(reply["viewers"]["2"]["threads"]["reply"].is_array(), "{}", reply["viewers"]["2"]["threads"]);
+    // Out of it and over it by keys: line 1 is row 1.
+    otto.user_key("down down");
+    inset("the thread out of focus", true);
+    assert_eq!(line(&otto.user_key("up up")), Some(1));
+    // Its words taken out, it closes: one click on its bubble goes to it, another writes it again.
+    otto.user_click(plus(&otto));
     otto.user_click(plus(&otto));
     otto.user_key("cmd-a backspace enter");
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
@@ -26857,7 +26873,7 @@ fn a_viewers_comment_past_the_end_leaves_the_view_at_rest() {
         plus.is_array().then_some(plus)
     });
     otto.user_click(centre(&plus));
-    otto.user_key("e n d enter");
+    otto.user_key("e n d enter up down");
     let inset = |o: &Otto| view(&o.drawn(), 2)["insets"].is_array();
     otto.wait_for("the inset", |o| inset(o).then_some(()));
     editor_rest(&otto);
@@ -26886,10 +26902,10 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     let plus = |o: &Otto| centre(&o.drawn()["viewers"]["2"]["plus_rect"]);
     let caret = |o: &Otto| rect(&caret_shows(o, "the caret")["viewers"]["2"]["caret_rect"])[1];
     otto.user_click([x + w / 2., y + 1.5 * 18.]);
-    otto.user_click(plus(&otto));
-    otto.user_key("w h y");
     let start = editor_rest(&otto);
-    otto.user_key("enter");
+    // Opened to be typed in, then only its words' size.
+    otto.user_click(plus(&otto));
+    otto.user_key("w h y enter");
     otto.wait_for("the inset", |o| view(&o.drawn(), 2)["insets"].is_array().then_some(()));
     let opened = editor_rest(&otto);
     assert!(opened - start >= 5, "opened in {} frames", opened - start);
@@ -26899,6 +26915,7 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     assert!((under - (y + 4. * 18.)).abs() < 1., "under the inset at {under}");
     otto.user_key("up");
     otto.user_click(plus(&otto));
+    otto.user_click(plus(&otto));
     let start = editor_rest(&otto);
     otto.user_key("cmd-a backspace enter");
     otto.wait_for("the inset closed", |o| view(&o.drawn(), 2)["insets"].is_null().then_some(()));
@@ -26907,6 +26924,89 @@ fn a_viewers_inset_eases_open_and_shut_then_rests() {
     otto.user_key("down");
     let back = caret(&otto);
     assert!((back - (y + 2. * 18.)).abs() < 1., "back at {back}");
+}
+
+/// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
+/// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_viewers_comment_thread_is_answered_folded_and_closed() {
+    let dir = support::temp(&format!("ottospace-e2e-threads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("lib.rs");
+    std::fs::write(&file, (0..60).map(|n| format!("line {n:02}\n")).collect::<String>()).unwrap();
+    let settings = json!({"restore_layout": false, "editor": {"vim": true}});
+    std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    let env = [("OTTOSPACE_HOME", dir.to_str().unwrap()), ("OTTOSPACE_REDUCE_MOTION", "1")];
+    let (otto, _) = editor_viewer_with("threads", &file, 60, &env);
+    // As `drawn`, by the user: a client's pointer is refused while a comment is typed.
+    let look = |o: &Otto| o.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
+    let thread = |reply: &Value, what: &str| reply["state"]["diff_comments"][0][what].clone();
+    let control = |name: &str| {
+        centre(&otto.wait_for(name, |o| {
+            let at = look(o)["viewers"]["2"]["threads"].pointer(&format!("/{name}")).cloned()?;
+            at.is_array().then_some(at)
+        }))
+    };
+    otto.user_key("3 j g m w h y - S E C R E T enter");
+    // Kept, `r` answers it at once; then `]n` and its box clicked; then `r`.
+    assert_eq!(thread(&otto.user_key("r n o w enter r"), "said"), 2);
+    otto.user_key("a g a i n escape g g ] n");
+    otto.user_click(control("reply"));
+    assert_eq!(thread(&otto.user_key("o n e - S E C R E T enter"), "said"), 3);
+    assert_eq!(thread(&otto.user_key("g g ] n r t w o enter"), "said"), 4);
+    // Who sees it: a click while it is typed in, ⇥ in focus.
+    otto.user_key("g g ] n r");
+    otto.user_click(control("only_me"));
+    otto.user_key("m i n e enter");
+    let reply = look(&otto);
+    assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));
+    assert_eq!(thread(&otto.user_key("g g ] n tab"), "to"), "agent");
+    // `gm` on its line goes to it, where `r` answers; ⌃G makes the field bigger, and back.
+    let rows = |reply: &Value| view(reply, 2)["insets"][0]["rows"].as_u64();
+    assert_eq!(otto.user_key("escape g m")["state"]["mark_input"], Value::Null, "in focus, not written again");
+    let small = rows(&otto.user_key("r"));
+    otto.user_key("ctrl-g");
+    let tall = otto.wait_for("a bigger field", |o| rows(&look(o)).filter(|n| Some(*n) > small.map(|n| n + 5)));
+    otto.user_key("ctrl-g");
+    otto.wait_for("the field as it was", |o| (rows(&look(o)).is_some_and(|n| n + 5 < tall)).then_some(()));
+    otto.user_key("escape");
+    // Scrolled off the view while typed in, its field still takes the keys, and comes back.
+    otto.user_key("g g ] n r");
+    let at = rect(&look(&otto)["viewers"]["2"]["lines_rect"]);
+    let (x, y) = (at[0] + at[2] / 2., at[1] + at[3] / 2.);
+    otto.call(
+        json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 0, "dy": -600, "precise": true, "as": "user"}),
+    );
+    otto.wait_for("the view off it", |o| (view(&look(o), 2)["top"].as_u64() > Some(12)).then_some(()));
+    otto.user_key("f a r");
+    otto.wait_for("the field again", |o| (view(&look(o), 2)["top"].as_u64() < Some(6)).then_some(()));
+    assert_eq!(thread(&otto.user_key("enter"), "said"), 6);
+    otto.user_key("g g ] n");
+    // Folded to its chip by a click, open again by one on it; `za` does both.
+    otto.user_click(control("collapse"));
+    let reply = otto.wait_for("no inset", |o| {
+        let drawn = look(o);
+        view(&drawn, 2)["insets"].is_null().then_some(drawn)
+    });
+    assert_eq!(thread(&reply, "folded"), true);
+    otto.user_click(control("chips/1"));
+    otto.wait_for("the inset again", |o| view(&look(o), 2)["insets"].is_array().then_some(()));
+    assert_eq!(thread(&otto.user_key("z a"), "folded"), true);
+    assert_eq!(thread(&otto.user_key("z a"), "folded"), false);
+    assert!(!look(&otto).to_string().contains("SECRET"), "a comment's words in the state");
+    // A client's `x` closes nothing; the user's does, and Undo brings it back whole.
+    otto.raw(&json!({"cmd": "key", "keys": "x"}).to_string());
+    assert_eq!(thread(&otto.call(json!({"cmd": "state"})), "said"), 6);
+    assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
+    otto.user_click(centre(&look(&otto)["viewers"]["2"]["tray"]["undo"]));
+    assert_eq!(thread(&look(&otto), "said"), 6);
+    // The terminal beside has the keys: a click on the thread takes them.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    let inset = view(&look(&otto), 2)["insets"][0]["after"].as_f64().unwrap();
+    otto.user_click([x, at[1] + (inset + 1.5) * 18.]);
+    assert_eq!(look(&otto)["state"]["focused"], 2);
+    assert_eq!(otto.user_key("x")["state"]["diff_comments"], json!([]));
 }
 
 fn editor_frames(o: &Otto) -> u64 {
@@ -27361,7 +27461,7 @@ fn two_viewers_on_one_file_share_its_text_and_save() {
 }
 
 /// Diff comments' tray: × discards them all and Undo brings them back; ⌘↵ with no agent puts them
-/// in the new-task box, as one message, and the tray empties.
+/// in the new-task box, as one message: sent once its task is added, not when the box closes.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
@@ -27388,11 +27488,16 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
     let reply = otto.drawn();
     assert_eq!((comments(&reply), &reply["state"]["comments_discarded"]), (2, &json!([])));
     assert!(!reply.to_string().contains("SECRET"), "a comment's words in the state");
-    // ⌘↵, no agent: one message in the new-task box, the tray empty.
+    // ⌘↵, no agent: one message in the new-task box; Esc sends nothing.
+    let sent = |reply: &Value| [0, 1].map(|n| reply["state"]["diff_comments"][n]["sent"].clone());
+    otto.user_key("cmd-enter");
+    let reply = otto.user_key("escape");
+    assert_eq!((&reply["state"]["compose"], sent(&reply)), (&Value::Null, [json!(0), json!(0)]));
     let reply = otto.user_key("cmd-enter");
     let text = reply["state"]["compose"].as_str().unwrap_or_default().to_string();
     assert!(text.starts_with("Review comments (2):") && text.contains("first-SECRET"), "{text}");
-    assert_eq!(comments(&reply), 0);
+    // Its task added, both are sent, and stay.
+    assert_eq!(sent(&otto.user_key("cmd-enter")), [json!(1), json!(1)]);
 }
 
 #[test]

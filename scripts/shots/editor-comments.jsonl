@@ -1,21 +1,29 @@
-# Comments in an editable file (`editor` flag, on in its settings), each in an inset under its lines:
-# one by the gutter's + on a line, one on lines selected, wrapped; the caret below them. Made-up code.
+# Comment threads in an editable file (`editor`, `editor.vim`), each in an inset: one by the bubble, one typed, who sees it under its field;
+# one of the user's alone; one sent and answered, in focus; then one folded to its chip. Made-up code.
 {"cmd":"split"}
 {"cmd":"open_file","path":"{ROOT}/code/tides.rs"}
 {"until":"state.viewers.2.most","exists":true}
 {"settle":300}
-{"cmd":"key","keys":"down down","as":"user"}
+{"cmd":"key","keys":"3 G","as":"user"}
 {"settle":400}
 {"click":{"rect":"viewers.2.plus_rect"}}
 {"keys_typed":"Would chrono say this better?"}
 {"cmd":"key","keys":"enter","as":"user"}
-{"cmd":"key","keys":"down down down down shift-down shift-down cmd-shift-right","as":"user"}
-{"settle":400}
-{"click":{"rect":"viewers.2.plus_rect"}}
+{"cmd":"key","keys":"4 j shift-v 2 j g m","as":"user"}
 {"keys_typed":"Two equal heights in a row read as a fall here: skip level hours first, or say in the doc comment that callers must, since the made-up gauge repeats a reading when it stalls."}
-{"settle":300}
-{"shot":"writing"}
+{"settle":500}
+{"shot":"typed"}
 {"cmd":"key","keys":"enter","as":"user"}
-{"cmd":"key","keys":"down down","as":"user"}
+{"cmd":"key","keys":"6 j g m","as":"user"}
+{"cmd":"key","keys":"tab","as":"user"}
+{"keys_typed":"Check the harbour's own table before I merge."}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"g g ] n r","as":"user"}
+{"keys_typed":"Or keep the string, and parse it once in new()."}
+{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"g g ] n","as":"user"}
 {"settle":600}
-{"shot":"kept"}
+{"shot":"focus"}
+{"cmd":"key","keys":"] n z a","as":"user"}
+{"settle":600}
+{"shot":"folded"}

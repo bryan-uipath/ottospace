@@ -299,9 +299,19 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// The thread in focus (`model::threads`), and the caret's place then: moved, it is no more.
+    #[serde(serialize_with = "thread", skip_serializing_if = "Option::is_none")]
+    pub(crate) thread: Option<(u32, usize)>,
+    /// `z` typed where vim's keys are not: `a`, `M` or `R` folds.
+    #[serde(skip)]
+    pub(crate) fold: bool,
     /// The comment just kept here: once its inset is laid out, the view moves to show its words.
     #[serde(skip)]
     pub(crate) reveal: Option<u32>,
+}
+
+fn thread<S: serde::Serializer>(thread: &Option<(u32, usize)>, s: S) -> Result<S::Ok, S::Error> {
+    thread.map(|(id, _)| id).serialize(s)
 }
 
 /// A routine's viewer's two tabs: its file, or the notes its runs keep (`$OTTO_MEMORY`).
@@ -432,6 +442,12 @@ impl Viewer {
     /// Rows on show clear of the foot.
     pub(crate) fn clear(&self) -> u32 {
         self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// Drops what is typed of a command.
+    pub(crate) fn drop_typed(&mut self) {
+        (self.pending, self.bracket, self.delete, self.fold) = (Default::default(), None, false, false);
+        self.vim.as_mut().map(crate::vim_edit::Vim::clear);
     }
 
     /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
