@@ -4762,6 +4762,40 @@ pub(in crate::model) mod tests {
         assert_eq!((m.limits_shown(1), m.limits_wanted(u64::MAX)), (None, false), "the flag off");
     }
 
+    /// A worker's conversation says its machine; it is asked only with its link up, by one new enough.
+    #[test]
+    fn a_workers_conversation_says_its_machine_and_is_asked_while_its_link_is_up() {
+        use crate::workers::{Link, Worker, WorkerId};
+        let mut m = two_live();
+        let one = m.talk.as_ref().map(|talk| talk.task.clone()).expect("one shown");
+        m.tasks.set_machine(one.task().expect("a task"), Some(WorkerId(9)));
+        let atlas = Worker { id: WorkerId(9), name: "atlas".into(), ..crate::model::tests::sample_worker() };
+        for (link, limits, asks, older) in
+            [(Link::Lost { since: 1 }, true, 0, false), (Link::Up, false, 0, true), (Link::Up, true, 1, false)]
+        {
+            m.workers = vec![Worker { link, limits, ..atlas.clone() }];
+            assert_eq!(m.update(Action::LimitsAsk { now: 1 }.sent_by(Origin::System)).len(), asks, "{link:?} {limits}");
+            let shown = m.limits_shown(1).expect("its place is held");
+            assert_eq!((shown.machine.as_deref(), shown.older), (Some("atlas"), older));
+        }
+        // It cannot say but by its turns: not asked again, until a new link, which needs one ask.
+        events(&mut m, &one, vec![Event::Windows { windows: Vec::new(), whole: true }]);
+        let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
+        assert_eq!(ask(&mut m), 0);
+        let hello = crate::workers::Said::Hello {
+            os: atlas.os,
+            arch: atlas.arch,
+            runners: atlas.runners,
+            aliases: atlas.aliases,
+            policy_rev: 1,
+            offline_limit: 0,
+            limits: true,
+        };
+        let worker = WorkerId(9);
+        m.update(Action::WorkerSaid { worker, said: hello }.sent_by(Origin::Worker(worker)));
+        assert_eq!((ask(&mut m), ask(&mut m)), (1, 0));
+    }
+
     /// A turn its limit refused, the reset known: Resume, the user's alone, sends `continue` a minute
     /// after the reset, once, as the system. Cancel, a message of the user's or another account
     /// drops it; with no reading, none is offered.
