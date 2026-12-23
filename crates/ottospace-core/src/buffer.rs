@@ -50,34 +50,58 @@ pub struct Splice {
     /// Text was left on that line before the change, and after it on the last line it reached.
     head: bool,
     tail: bool,
+    /// The first and last line some text or ending of was in what was taken out.
+    out: [u32; 2],
     /// What went in ended with a line ending.
     ended: bool,
 }
 
 impl Splice {
-    /// Where lines `[first, last]` are after this change (`moved_rows`): lines above it stay, those
-    /// below move, a line cut in two grows. `None`: every one was taken out.
+    /// Where lines `[first, last]` are after this change: lines above it stay, those below move, a
+    /// line cut in two grows. `None`: every one was taken out, or gave way with lines not theirs.
     fn rows(&self, [first, last]: [u32; 2]) -> Option<[u32; 2]> {
         let (line, end, now) = (self.line, self.line + self.cut, self.line + self.added);
+        let below = |r: u32| r + self.added - self.cut;
+        let has = |r: u32| first <= r && r <= last;
+        // Some of their text is left; or they are all that gave way, and what came is theirs.
+        let left = first < line || last > end || (has(line) && self.head) || (has(end) && self.tail);
+        // (Joined to the line above, it is that one's.)
+        let came = self.cut == 0 || self.added > 0 || (self.inserted > 0 && self.out[0] == line);
+        let theirs = has(self.out[0]) && has(self.out[1]) && came;
+        if !left && !theirs {
+            return None;
+        }
+        // Nothing of the last line it reached is left: the next one starts after `now`.
+        let next = if self.tail || self.added > 0 { now } else { now + 1 };
         let start = match first {
             r if r < line => r,
-            r if r > end => r + self.added - self.cut,
+            r if r > end => below(r),
             // A line put in above it pushes it down.
             r if r == line && (self.cut > 0 || self.head || !self.tail) => r,
-            r if r == end => now,
-            _ => (line + u32::from(self.head)).min(now),
+            r if r == end => next,
+            _ => (line + u32::from(self.head)).min(next),
         };
-        // The last line of what took their place; one before `line` when nothing did.
         let whole = !self.head && (self.ended || self.inserted == 0);
         let stop = match last {
-            r if r < line => i64::from(r),
-            r if r > end => i64::from(r + self.added - self.cut),
+            r if r < line => r,
+            r if r > end => below(r),
             // A line put in below it is not its own.
-            r if r == line && self.cut == 0 && !self.tail => i64::from(r),
-            r if r == end => i64::from(now),
-            _ => i64::from(now) - i64::from(whole),
+            r if r == line && self.cut == 0 && !self.tail => r,
+            r if r == end && self.tail => now,
+            // The last of what took their place.
+            _ => now.saturating_sub(u32::from(whole)),
         };
-        (stop >= i64::from(start)).then_some([start, stop as u32])
+        Some([start, stop.max(start)])
+    }
+
+    /// The lines it put in, or changed.
+    pub(crate) fn lines(&self) -> [u32; 2] {
+        [self.line, self.line + self.added]
+    }
+
+    /// As many lines as before.
+    pub(crate) fn level(&self) -> bool {
+        self.cut == self.added
     }
 
     /// It changed some of lines `[first, last]`.
@@ -86,9 +110,9 @@ impl Splice {
     }
 }
 
-/// Where lines `rows` are after `splices`, and whether any of them changed; `None`: all taken out,
+/// Where lines `rows` are after `splices`, and whether any of them changed; `Err`: all taken out,
 /// with the line they were last at.
-pub fn moved_rows(splices: &[Splice], mut rows: [u32; 2]) -> (Result<[u32; 2], u32>, bool) {
+pub(crate) fn moved_rows(splices: &[Splice], mut rows: [u32; 2]) -> (Result<[u32; 2], u32>, bool) {
     let mut touched = false;
     for splice in splices {
         touched |= splice.touches(rows);
@@ -195,7 +219,7 @@ impl Buffer {
         start..if len == 0 { start } else { self.snap_up(at + len) }
     }
 
-    fn top(&self) -> u64 {
+    pub(crate) fn top(&self) -> u64 {
         self.undo.last().map_or(self.floor, |step| step.id)
     }
 
@@ -307,6 +331,14 @@ impl Buffer {
             added: text.matches('\n').count() as u32,
             head: start > self.starts[first],
             tail: end < self.starts[last] + self.line(last).len(),
+            out: match last - first {
+                0 => [first as u32; 2],
+                // From a line's end, its break alone goes; to a line's start, nothing of that one.
+                _ => {
+                    let bare = start > self.starts[first] && start >= self.starts[first] + self.line(first).len();
+                    [(first + usize::from(bare)) as u32, (last - usize::from(end == self.starts[last])) as u32]
+                }
+            },
             ended: text.ends_with('\n'),
         });
         self.text.replace_range(start..end, text);
@@ -454,7 +486,15 @@ mod tests {
         // Other lines in their place are theirs; two joined are one.
         assert_eq!(moved(text, 2..8, "x\ny\nz\n", [1, 2]), Some([1, 3]));
         assert_eq!(moved(text, 2..7, "x", [1, 2]), Some([1, 1]));
+        assert_eq!(moved(text, 1..7, "\nx\ny", [1, 2]), Some([1, 2]));
+        assert_eq!(moved(text, 1..7, "x", [1, 2]), None, "joined to the line above");
         assert_eq!(moved(text, 4..5, " ", [1, 2]), Some([1, 1]));
+        // Taken out with the break before them, from inside a line above, or among others.
+        assert_eq!(moved(text, 1..4, "", [1, 1]), None);
+        assert_eq!(moved(text, 1..4, "", [1, 2]), Some([1, 1]));
+        assert_eq!(moved("aa\nb\ncc", 1..6, "", [1, 1]), None);
+        assert_eq!(moved(text, 0..10, "x\ny\n", [1, 1]), None);
+        assert_eq!(moved(text, 0..10, "x\ny\n", [0, 3]), Some([0, 1]));
         assert_eq!(moved("a\n\nb", 2..2, "\nx", [1, 1]), Some([1, 1]), "`o` on an empty line");
     }
 
