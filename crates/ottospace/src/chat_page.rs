@@ -16,6 +16,7 @@ use gpui::{
 use ottospace_core::chat_page::{self, Ask, CardAct, CopyOf, DispatchAct, Reach, Row, View};
 use ottospace_core::edit::Edit;
 use ottospace_core::links::Target;
+use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
@@ -967,6 +968,7 @@ impl Workspace {
             model: fact("Model").map(|on| self.model.model_chip(subject, &on)),
             switch: talk && self.model.talk_switch(subject),
             effort: self.model.effort_chip(subject).filter(|_| talk),
+            picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
             mode,
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
@@ -984,6 +986,18 @@ impl Workspace {
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
+    }
+
+    /// The chips of a task not started (`Model::start_picks`).
+    fn start_chips(&self, subject: &Subject) -> Vec<chat_page::StartChip> {
+        let picks = subject.task().map(|id| self.model.start_picks(id)).unwrap_or_default();
+        let chip = |(pick, label): (StartPick, String)| chat_page::StartChip {
+            id: pick.control(),
+            label,
+            title: pick.title(),
+            tip: pick.tip(),
+        };
+        picks.into_iter().map(chip).collect()
     }
 
     /// `field` as the page draws it; `keyed`: it may have the keyboard (the `talk` field has it).
@@ -1904,6 +1918,11 @@ impl Workspace {
             Ask::Comment => self.error = self.comment_start(Origin::User, true, window, cx).err(),
             Ask::Model => self.open_row_menu(MenuOf::Model(subject.clone()), false, window, cx),
             Ask::Effort => self.open_row_menu(MenuOf::Effort(subject.clone()), false, window, cx),
+            Ask::StartPick(pick) => {
+                if let Some(id) = task {
+                    self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
+                }
+            }
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
