@@ -107,7 +107,13 @@ Recommended: Tenants, with the route of the one agent you point at.
 
 Second round, over the synthwave city ([mockup](agents/tenants.html)): Tenants; Beacons, the first code city's pull
 request markers (an author's disc on a cone of light over the files of a change), for agents too; and both,
-agents in their files and pull requests as beacons. Not picked yet.
+agents in their files and pull requests as beacons.
+
+Picked by the owner (2026-12-23): Beacons, sub-agents as small agents of their own, each over its own call's file
+(#1492). The rows of code on a roof being worked on, from the same mockup (#1504).
+
+Tool icons ([mockup](agents/icons.html)): drawn as things of the city. Picked: C, an open book reads, a pencil edits,
+a lens with a building searches (#1511). One set for the city, the dial and the conversation.
 
 ## A diff in the city
 
@@ -149,8 +155,11 @@ Open:
 
 1. An index (#1467, done).
 2. Controls as icons; the tour as an offer; follow's faults (#1472, done).
-3. Agents' motion on Core Animation (#1480).
-4. Layers, the commit mountains among them.
-5. The diff: its commits lit behind it, then read ticks and comments.
-6. Every worktree's agents on the repository's checkout, then pull requests.
-7. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
+3. Agents' motion on Core Animation (#1480, done).
+4. Beacons (#1492, done), rows of code on roofs (#1504, done), tool icons (#1511).
+5. Zooming in, a roof's rows become the file's own functions and types, one view; with In a file's faults.
+6. A thread from each agent to the files it touched, so it stays over its work.
+7. Layers, the commit mountains among them.
+8. The diff: its commits lit behind it, then read ticks and comments.
+9. Every worktree's agents on the repository's checkout, then pull requests.
+10. Rain, as the sky over the commit ranges. Later (the owner, 2026-12-23).
