@@ -144,9 +144,12 @@ impl Model {
     /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
     /// took it up again, so it is under Running, not Later.
     pub(super) fn end_snooze(&mut self, subject: &Subject) {
-        let Some(id) = subject.task() else { return };
+        // A member's is the snooze of the task it shows as.
+        let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
         if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
             self.bring_back(id);
+            // One held too is back as its agent is: at work, not needing them.
+            self.chat_state(&Subject::Task(id));
         }
     }
 
@@ -956,6 +959,21 @@ mod tests {
             assert_eq!(heading(&m), Some(Heading::Running), "header {header}, working {working}");
             assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
         }
+        // Held, then snoozed, mid-turn: at work once written to, not needing the user.
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskHold { id: 1 });
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TaskTalk { id: 1 });
+        let edit = crate::edit::Edit::Replace { range: None, text: "carry on".into() };
+        m.update(Action::FieldEdit { edit });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Running), "held");
+        // Snoozed again, its message still queued: an empty ↵ sends nothing, so it stays snoozed.
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Later), "nothing sent");
         // Its agent's own turn (a background task's news) leaves it snoozed.
         let mut m = idle();
         m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));

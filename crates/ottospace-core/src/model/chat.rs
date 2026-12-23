@@ -1846,8 +1846,8 @@ impl Model {
                     }
                 } else if let Some(chat) = self.chat_mut(&subject) {
                     (chat.queued, chat.draft) = (Some(text), Field::lines(MAX_DRAFT));
+                    self.end_snooze(&subject);
                 }
-                self.end_snooze(&subject);
                 self.talk_to(subject, true, effects);
             }
             Action::TalkSend => {
@@ -1857,8 +1857,8 @@ impl Model {
                 let subject = chat.subject.clone();
                 // An empty composer: the queue the user's stop held goes on.
                 if text.trim().is_empty() {
-                    chat.held = false;
-                    if !self.queue_of(&subject).is_empty() {
+                    let released = std::mem::take(&mut chat.held);
+                    if released && !self.queue_of(&subject).is_empty() {
                         self.end_snooze(&subject);
                     }
                     return self.send_queued(&subject, effects);
