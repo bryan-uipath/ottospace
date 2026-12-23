@@ -1,7 +1,7 @@
 # Theming: colour themes, from VS Code's
 
-Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Six decisions wait for
-Bryan (last section).
+Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Dark comes first,
+decided; five decisions wait for Bryan (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
 supported later. This note is colour themes alone: no extension code runs, no icon themes, no fonts.
@@ -376,9 +376,7 @@ part of its work.
 1. **May a theme change what colours mean?** Needs you, running, done, errors, task identity,
    modes. *Recommended: no.* A theme sets grounds, text, lines, accent, code and terminal. Amber stays
    "needs you" in every theme.
-2. **Dark first, or light with it?** *Recommended: dark first* (slices 1 to 7). Light is a design job of
-   its own, with the most risk in terminals and the city. If light is why you want theming, slice 8 can
-   go before 7.
+2. **Dark first, or light with it?** Decided by Bryan, 2026-12-23: *dark first* (slices 1 to 7), light after.
 3. **Which themes to bundle?** *Recommended: few.* Ours as the default, Dark Modern and Dracula; GitHub
    Light Default with slice 9. The rest come from installed VS Code.
 4. **Contrast or the author's colours?** *Recommended: contrast*, for UI words, at 4.5:1; code and the 16
