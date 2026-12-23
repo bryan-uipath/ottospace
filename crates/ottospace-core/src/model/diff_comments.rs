@@ -61,6 +61,7 @@ pub struct DiffComment {
     /// How many of them were sent, or are the agent's.
     pub sent: usize,
     /// Which of them the agent wrote (`comment_reply`), by place: each within `sent`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<usize>,
     /// The task whose agent it was last sent to: it alone answers.
     #[serde(skip)]
