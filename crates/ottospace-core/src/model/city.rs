@@ -34,6 +34,8 @@ pub struct Agent<'a> {
     pub who: Who<'a>,
     pub colour: Option<u8>,
     pub at: Option<&'a str>,
+    /// What its call does to that file (`Transcript::work`): the rows on its roof.
+    pub work: Option<crate::transcript::Work>,
     /// At no file: the checkout's paths its running shell line names (`city_shell::paths`), files
     /// or folders, relative to it; the shell takes the first that is in the city.
     pub near: Vec<String>,
@@ -70,6 +72,7 @@ impl<'a> Agent<'a> {
             who,
             colour,
             at,
+            work: None,
             near: Vec::new(),
             busy: false,
             subagents: 0,
@@ -334,7 +337,12 @@ fn below(cwd: &str, dir: &str) -> String {
 /// A session's sub-agents as read (`Found::sub_files`): one at each file they are at.
 fn sub_files(s: &crate::sessions::Found) -> Vec<crate::transcript::SubAgent<'_>> {
     (s.sub_files.iter())
-        .map(|label| crate::transcript::SubAgent { id: label, station: Some(Station::Files), at: Some(label.as_str()) })
+        .map(|label| crate::transcript::SubAgent {
+            id: label,
+            station: Some(Station::Files),
+            at: Some(label.as_str()),
+            work: None,
+        })
         .collect()
 }
 
@@ -506,7 +514,7 @@ impl Model {
         let working = chats.iter().filter(|(.., transcript)| transcript.pulse() == Pulse::Running);
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
-                let subs = transcript.sub_agents();
+                let subs = transcript.sub_agents(now);
                 let (at, shell, station) = if subs.is_empty() {
                     (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
                 } else {
@@ -520,6 +528,7 @@ impl Model {
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
+                let work = at.and_then(|at| transcript.work(at, now, |by| subs.is_empty() || by.is_none()));
                 let (busy, subagents) = (transcript.calling(), subs.len());
                 let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
@@ -530,6 +539,7 @@ impl Model {
                         who,
                         colour: *colour,
                         at,
+                        work,
                         near,
                         busy,
                         subagents,
@@ -627,6 +637,7 @@ impl Model {
                 who: Who::Pane { pane: p.pane, runner: &p.runner },
                 colour: None,
                 at: None,
+                work: None,
                 near: Vec::new(),
                 busy: false,
                 subagents: 0,
@@ -724,6 +735,7 @@ impl Model {
                 who,
                 colour,
                 at,
+                work: None,
                 near: Vec::new(),
                 busy,
                 subagents,
@@ -757,6 +769,7 @@ impl Model {
             who,
             colour,
             at,
+            work: at.and_then(|at| t.work(at, self.now, |_| true)),
             near,
             busy,
             subagents,
@@ -1546,6 +1559,7 @@ mod tests {
                 who,
                 colour: None,
                 at: Some("src/main.rs"),
+                work: None,
                 near,
                 busy: true,
                 subagents: 0,
