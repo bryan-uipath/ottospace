@@ -158,8 +158,13 @@ impl Model {
         self.at_work.iter().any(|s| paths.contains(&s.repo.as_str()) && !self.tasks.adopted(&s.runner, &s.id))
     }
 
-    /// A task's agent works: its turn runs (the drawer's dial), or the session it follows is active.
+    /// A task's agent works, or a member's.
     fn task_works(&self, task: &Task) -> bool {
+        self.task_turns(task) || self.call(task.id).any(|member| self.task_turns(member))
+    }
+
+    /// A task's own agent works: its turn runs (the drawer's dial), or the session it follows is active.
+    pub(super) fn task_turns(&self, task: &Task) -> bool {
         let turn = self.chat(&Subject::Task(task.id)).is_some_and(|chat| chat.transcript.pulse() == Pulse::Running);
         let link = task.session.as_ref();
         turn || link.is_some_and(|l| self.at_work.iter().any(|s| (&s.runner, &s.id) == (&l.runner, &l.id)))

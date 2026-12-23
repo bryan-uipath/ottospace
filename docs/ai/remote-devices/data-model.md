@@ -118,6 +118,7 @@ named by its task, and its `ticket` says which ask.
 | Field | Type | Meaning |
 |---|---|---|
 | `task` | number | Its task, and the card's id in paths |
+| `host` | number | The task it shows under: `task`, or the one `task` is a member of (`docs/ai/agents-call.md`) |
 | `ticket` | number | Which ask of its agent's run this is |
 | `run` | number | Which run of its agent asked it: a restarted agent counts its tickets again. An answer names both |
 | `title` | string | Its task's title |

@@ -6283,6 +6283,7 @@ mod ax_mode;
 pub mod btw;
 mod bug;
 pub mod call_rows;
+mod calls;
 pub mod canvas;
 mod caret;
 mod changes;
@@ -7136,6 +7137,9 @@ pub struct Model {
     /// When each waiting card was first seen waiting, for the queue's age.
     #[serde(skip)]
     pub(crate) waiting: Vec<needs::Waiting>,
+    /// The tasks whose state their members gave (`settle_calls`): their own agent's again after.
+    #[serde(skip)]
+    called: Vec<TaskId>,
 }
 
 impl Default for Model {
@@ -7422,6 +7426,7 @@ impl Default for Model {
             canvases: std::collections::HashMap::new(),
             placed: std::collections::HashMap::new(),
             waiting: Vec::new(),
+            called: Vec::new(),
         };
         // Home's own tab, on show.
         let home = Tab {
@@ -8683,6 +8688,7 @@ impl Model {
         let ended = self.asks_ended();
         let mut effects = self.step(sent);
         self.close_emptied_task_spaces(&task_spaces_held, &mut effects);
+        self.settle_calls();
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
@@ -8697,6 +8703,8 @@ impl Model {
         self.settle_drafts(&mut effects);
         // Open, the focus editor's rows follow the Projects list.
         self.settle_focus_edit();
+        // Again: a task no longer put away follows its call.
+        self.settle_calls();
         self.settle_asks();
         self.settle_spaces(origin, &home);
         self.settle_one_layout(&mut effects);
@@ -9213,7 +9221,7 @@ impl Model {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
             // "Stop its agent and dismiss?" goes when that agent stopped some other way.
             let asks = match confirm.dismiss {
-                Some(id) => self.agent_runs(&Subject::Task(id)),
+                Some(id) => self.call_runs(id),
                 // "Close <title>?" goes with its pane, or once nothing in it is unsaved.
                 None if let Some(pane) = confirm.edited => self.unsaved(pane),
                 // "Unlist this repository?" goes once it is not listed.
@@ -9474,6 +9482,7 @@ impl Model {
                 self.making.clear();
                 self.city_due.clear();
                 self.settle_links();
+                self.restore_calls();
                 // A tab of a task that is not among them is a tab of no task: `update` unlinks it.
             }
             // Only the user links a tab to a task: a client's task gets none.
@@ -11002,7 +11011,7 @@ impl Model {
             Action::QuitConfirm if let Some(id) = self.confirm.as_ref().and_then(|confirm| confirm.dismiss) => {
                 self.confirm = None;
                 let moved = if self.done_row(id) { Moved::Cleared } else { Moved::Dismissed };
-                self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+                self.stop_call(id, effects);
                 self.row_move(id, moved, |tasks| tasks.dismiss(id));
             }
             // Yes to "Close <title>?": the pane closes, and its window with it.
@@ -14328,7 +14337,7 @@ impl Model {
     /// Dismisses a task. One whose agent runs is asked about first (`Confirm::dismiss`): a
     /// client's dismissal of it is refused. `moved`: the move the notice offers back.
     fn dismiss(&mut self, id: TaskId, moved: Option<Moved>, effects: &mut Vec<Effect>) {
-        if self.agent_runs(&Subject::Task(id)) && self.tasks.live(id).is_some() {
+        if self.call_runs(id) && self.tasks.live(id).is_some() {
             // The question is ottospace's own UI: a live window would cover it.
             self.leave(effects);
             self.confirm = Some(Confirm { dismiss: Some(id), ..Confirm::default() });

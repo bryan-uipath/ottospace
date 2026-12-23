@@ -323,7 +323,7 @@ impl Model {
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its
     /// workspace is in front; the drawer folds into the rail.
     fn put_task_away(&mut self, id: TaskId, state: State, effects: &mut Vec<Effect>) {
-        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.stop_call(id, effects);
         self.tasks.set_state(id, state);
         self.set_aside(id, effects);
     }
@@ -335,7 +335,7 @@ impl Model {
     pub(super) fn verdict_done(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         // As Done's: a Later ends, else its agent stopped would wake it.
         self.finish.snoozed.retain(|snooze| snooze.task != id);
-        self.act(Action::TaskStop { id: Subject::Task(id) }, effects);
+        self.stop_call(id, effects);
         self.tasks.set_state(id, State::Done);
         if !self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == Subject::Task(id)) {
             self.set_aside(id, effects);
@@ -453,9 +453,10 @@ impl Model {
                     .any(|item| matches!(item.entry, Entry::Assistant { .. }))
             });
             snooze.worked |= running || replied;
-            let asks = chat.is_some_and(|t| !t.cards.is_empty()) || self.foot_asks(snooze.task);
+            let asks =
+                chat.is_some_and(|t| !t.cards.is_empty()) || self.foot_asks(snooze.task) || self.call_asks(snooze.task);
             // Opened since (a preview), still snoozed: only its agent's news wakes it.
-            let sleeps = self.agent_runs(&subject) && !asks && (running || !snooze.worked);
+            let sleeps = self.call_runs(snooze.task) && !asks && (running || !snooze.worked);
             if !sleeps {
                 woke.push(snooze.task);
             }

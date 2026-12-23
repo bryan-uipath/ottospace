@@ -41,6 +41,12 @@ place of its own, so it is kept apart: `Tasks::members`, beside `Tasks::list`, i
 - Its space is its task's (`Model::task_space`); it owns none and joins none.
 - What starts from an agent or a conversation, not the list, asks for the task it shows as (`Tasks::host`):
   the quit question, a draft's sender, the phone's agents, the city.
+- Its state follows its call after every step (`model/calls.rs`): it needs the user while an agent of it asks, else
+  runs while one works; a member whose turn is over asks nothing. Then its own agent's again. Done, a hold and a
+  dismissal stay. Done and a dismissal stop the members' agents; a dismissal asks while only one runs.
+- A member's question is queued once, under the member (whose agent the answer is to), ranked and snoozed as its
+  task. A phone's card has both ids: `task` to answer, `host` to show it under. On the Mac the task's
+  conversation draws it (step 3).
 - One file each, as any task. Restored with a `member_of` that names no task, itself or another member, it is a
   task as any: never lost.
 

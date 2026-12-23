@@ -127,11 +127,14 @@ pub struct TaskRow {
 /// A question card, with its questions: what a device answers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
+    /// Whose agent asks: an answer names it.
     pub task: TaskId,
+    /// The task it shows under: its own, or the one it is a member of.
+    pub host: TaskId,
     /// Which ask of its agent's run this is; `run` says which run (`Chat::run`). An answer names both.
     pub ticket: u64,
     pub run: u64,
-    /// Its task's title.
+    /// Its host's title.
     pub title: String,
     pub since: u64,
     pub questions: Vec<Question>,
@@ -374,6 +377,7 @@ impl Model {
     /// The question cards waiting on the user, in ⌘J's order, with their questions.
     pub fn remote_cards(&self) -> Vec<Card> {
         let card = |waiting: super::needs::Waiting| {
+            let host = self.tasks.host(waiting.task);
             let form = self.chat(&Subject::Task(waiting.task))?.form().filter(|f| f.panes.is_empty())?;
             let questions = form.questions.iter().map(|q| Question {
                 header: q.header.text().to_string(),
@@ -388,9 +392,10 @@ impl Model {
             });
             Some(Card {
                 task: waiting.task,
+                host,
                 ticket: waiting.ticket,
                 run: self.chat(&Subject::Task(waiting.task))?.run,
-                title: self.named(&Subject::Task(waiting.task)),
+                title: self.named(&Subject::Task(host)),
                 since: waiting.since,
                 questions: questions.collect(),
             })
@@ -575,7 +580,7 @@ impl Model {
         run: u64,
         answers: &[Vec<usize>],
     ) -> Result<(), Refused> {
-        self.tasks.live(task).ok_or(Refused::NotFound)?;
+        self.tasks.there(task).ok_or(Refused::NotFound)?;
         let chat = self.chat(&Subject::Task(task)).ok_or(Refused::Stale)?;
         let waits = chat.transcript.live && chat.run == run && chat.front_is(ticket) && !chat.deny;
         let form = chat.form().filter(|_| waits).ok_or(Refused::Stale)?;

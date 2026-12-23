@@ -7,6 +7,7 @@ use crate::tasks::{Group, State, Task, TaskId};
 /// A question card waiting, and when it was first seen waiting (`Model::now` then).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Waiting {
+    /// Whose agent asks: a member's own, though it shows on its task (`Tasks::host`).
     pub task: TaskId,
     pub ticket: u64,
     pub since: u64,
@@ -19,18 +20,19 @@ impl Model {
     }
 
     /// The questions waiting on the person: each task whose native agent runs and shows a question
-    /// card first, unless the task is done, put away, dismissed or snoozed.
+    /// card first, unless the task (or the one it is a member of) is done, put away, dismissed or snoozed.
     fn asking(&self) -> Vec<(TaskId, u64)> {
         let now = self.now;
         let free = |id: TaskId| {
-            let task = self.tasks.live(id).filter(|task| task.state != State::Done);
+            let task = self.tasks.there(id).filter(|task| task.state != State::Done);
             let snoozed = task.and_then(|task| self.back_at(task)).is_some_and(|until| until > now);
             task.is_some() && !snoozed && !self.put_away(id)
         };
         let card = |chat: &chat::Chat| {
             let id = chat.subject.task()?;
             let front = chat.transcript.cards.front()?;
-            (chat.transcript.live && chat.form().is_some() && free(id)).then_some((id, front.ticket))
+            let free = free(id) && free(self.tasks.host(id));
+            (chat.transcript.live && chat.form().is_some() && free).then_some((id, front.ticket))
         };
         self.chats.iter().filter_map(card).collect()
     }
@@ -45,7 +47,7 @@ impl Model {
         let mut queue: Vec<Waiting> =
             asking.map(|(task, ticket)| Waiting { task, ticket, since: since(task, ticket) }).collect();
         queue.sort_by_key(|w| {
-            let task = self.tasks.get(w.task);
+            let task = self.tasks.get(self.tasks.host(w.task));
             let priority = task.map_or(u8::MAX, |task| task.priority);
             (task.is_some_and(|task| self.out_of_focus(task)), priority, w.since, w.task)
         });
@@ -99,9 +101,10 @@ impl Model {
         tasks.get(at).or_else(|| tasks.first()).map(|task| task.id)
     }
 
-    /// Task `id` has a question, a message or a setting for the user to answer.
+    /// Task `id`, or a member of it, has a question, a message or a setting for the user to answer.
     pub(crate) fn asks_user(&self, id: TaskId) -> bool {
-        self.waiting.iter().any(|w| w.task == id) || self.tasks.get(id).is_some_and(|task| task.asks)
+        self.waiting.iter().any(|w| self.tasks.host(w.task) == id)
+            || self.tasks.get(id).into_iter().chain(self.call(id)).any(|task| task.asks)
     }
 
     /// After every step: the age of each waiting card is kept, and which tasks have a message or a
@@ -117,7 +120,7 @@ impl Model {
         let mut asks: Vec<TaskId> = self.drafts_pending().iter().map(|d| d.from).collect();
         asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
         asks.retain(|task| self.foot_asks(*task));
-        for task in &mut self.tasks.list {
+        for task in self.tasks.all_mut() {
             task.asks = asks.contains(&task.id);
         }
     }
@@ -172,6 +175,88 @@ mod tests {
 
     fn tick(m: &mut Model, at: u64) {
         m.update(Action::Tick { now: at }.sent_by(Origin::System));
+    }
+
+    /// A task and a member of it, both with an agent.
+    fn call() -> (Model, TaskId, TaskId) {
+        let mut m = Model::in_workspace();
+        let host = live(&mut m, "login", 1);
+        let member = live(&mut m, "bob", 3);
+        let mut tasks: Vec<Task> = m.tasks.all().cloned().collect();
+        tasks[1].member_of = Some(host);
+        m.tasks.restore(tasks, 0);
+        (m, host, member)
+    }
+
+    fn state(m: &Model, id: TaskId) -> Option<State> {
+        m.tasks.get(id).map(|task| task.state)
+    }
+
+    #[test]
+    fn a_task_shows_what_its_members_ask_and_do() {
+        let (mut m, host, member) = call();
+        let over = || vec![Event::TurnFinished { outcome: Outcome::Completed }];
+        events(&mut m, member, vec![Event::TurnStarted]);
+        assert_eq!((state(&m, host), m.tasks.needs_you()), (Some(State::Running), 0), "its member works");
+        // Its own turn over changes nothing meanwhile.
+        events(&mut m, host, vec![Event::TurnStarted]);
+        events(&mut m, host, over());
+        assert_eq!(state(&m, host), Some(State::Running));
+        asks(&mut m, member, 1, 2);
+        assert_eq!((state(&m, host), m.next_task()), (Some(State::NeedsYou), Some(host)));
+        // Withdrawn, it works on; its turn over with no other at work, the task is the user's.
+        events(&mut m, member, vec![Event::PermissionClosed { ticket: 1 }]);
+        assert_eq!(state(&m, host), Some(State::Running));
+        events(&mut m, member, over());
+        assert_eq!(state(&m, host), Some(State::NeedsYou));
+        // Done stops their agents too, and a member's news moves it nowhere.
+        let effects = m.update(Action::TaskDone { id: host });
+        for id in [host, member] {
+            assert!(effects.contains(&Effect::StopAgent { task: Subject::Task(id) }), "{id}: {effects:?}");
+        }
+        events(&mut m, member, vec![Event::TurnStarted]);
+        assert_eq!(state(&m, host), Some(State::Done));
+    }
+
+    #[test]
+    fn dismissing_a_task_asks_while_only_a_member_runs_and_stops_it() {
+        let (mut m, host, member) = call();
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        m.update(Action::TaskDismiss { id: host });
+        assert_eq!(m.confirm.as_ref().and_then(|c| c.dismiss), Some(host));
+        let effects = m.update(Action::QuitConfirm);
+        assert_eq!(effects, [Effect::StopAgent { task: Subject::Task(member) }]);
+        assert!(m.tasks.live(host).is_none() && m.tasks.there(member).is_none());
+    }
+
+    /// "Until it needs me" wakes for a member's question too.
+    #[test]
+    fn a_snoozed_task_wakes_for_its_members_question() {
+        let (mut m, host, member) = call();
+        events(&mut m, member, vec![Event::TurnStarted]);
+        m.update(Action::TaskAwait { id: host, until: None });
+        assert!(m.snoozed(host));
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        assert!(m.snoozed(host), "its member works still");
+        asks(&mut m, member, 1, 2);
+        assert_eq!((m.snoozed(host), m.next_task()), (false, Some(host)));
+    }
+
+    #[test]
+    fn a_members_question_is_answered_to_it_and_shows_and_ranks_as_its_task() {
+        let (mut m, host, member) = call();
+        let other = live(&mut m, "cache", 2);
+        asks(&mut m, other, 1, 2);
+        asks(&mut m, member, 1, 2);
+        let cards = m.remote_cards();
+        let rows: Vec<_> = cards.iter().map(|c| (c.task, c.host, c.title.as_str())).collect();
+        assert_eq!(rows, [(member, host, "login"), (other, other, "cache")], "the task's P1, not the member's P3");
+        assert_eq!(m.remote_answer_check(member, 1, cards[0].run, &[vec![0]]), Ok(()));
+        assert!(m.asks_user(host));
+        // The user's snooze on the task puts it off, its state as it was.
+        m.now = 1;
+        m.update(Action::TaskSnooze { id: host, until: 9_000 });
+        assert_eq!((state(&m, host), m.remote_cards().len()), (Some(State::NeedsYou), 1));
     }
 
     /// Two tasks waiting on a question, the second of higher priority; the user on a terminal.
