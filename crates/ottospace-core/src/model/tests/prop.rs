@@ -4848,9 +4848,15 @@ fn check(m: &Model) -> Result<(), String> {
         m.glance,
         m.space()
     );
-    // One selection: the drawer is only ever on the selected space's conversation.
+    // One selection: the drawer is only ever on the selected space's conversation, or on a put-away
+    // task's of it while the user is in its pane (`follow_space`, #1402).
+    let away = |s: &Subject| {
+        s.task().is_some_and(|id| m.put_away(id) && m.task_space(id) == *m.space())
+            && m.focused.is_some()
+            && m.focused == m.talk_pane(s)
+    };
     ensure!(
-        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.space()).as_ref()),
+        m.talk.as_ref().is_none_or(|t| Some(&t.task) == m.space_subject(m.space()).as_ref() || away(&t.task)),
         "the drawer is on {:?}, the selected space is {:?}",
         m.talk,
         m.space()
@@ -15943,6 +15949,28 @@ fn seed_38_a_task_started_here_with_the_flag_off_is_this_macs() {
             .sent_by(Origin::System),
         set_features(&["whisper"]).sent_by(Origin::User),
         Action::AgentStarted { task: Subject::Task(1), session: Some("".into()), at: 61 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// The user in the pane of a snoozed task's conversation: it stays the one shown (`follow_space`), in
+/// front of nothing (seed 1035, with the profile rules' makers).
+#[test]
+fn seed_1035_a_snoozed_tasks_chat_pane_focused_is_the_one_shown() {
+    let task = |id: u32| Action::TaskAdd {
+        title: format!("{id}"),
+        priority: 1,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    replay(&[
+        task(1).sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::FocusCycle { delta: -1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }
