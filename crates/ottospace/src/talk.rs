@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Bounds, Context, CursorStyle, Div, EmptyView, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
+    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::call_rows::Go;
@@ -22,6 +22,7 @@ use ottospace_core::talk::{self, Subject};
 use ottospace_core::tasks::{Glyph, Group, Task, TaskId, TaskRow};
 use ottospace_core::{Action, Axis, Kind, Mode, Origin, theme};
 
+use crate::look::rgb;
 use crate::overlays::Kept;
 use crate::terminal::{self, Terminal};
 use crate::{Tooltip, Workspace, collect, home, ui};
@@ -491,8 +492,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`.
-        if matches!(kind, "chat-draft" | "chat-setting") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -500,8 +501,8 @@ impl Workspace {
             }
             return true;
         }
-        // A group of calls' too: `chat-group:<key>:<its first row's id>`.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group") {
+        // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -510,6 +511,7 @@ impl Workspace {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-file" => self.open_call_file(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
                         if let Some(row) = self.proof_row(subject, id) {
@@ -847,12 +849,12 @@ impl Workspace {
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
 /// its corner. A task's look in the drawer; the top row, its row and Repos draw where it works (`where_icon`).
-pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
+pub(crate) fn badge(mono: &str, colour: theme::Token, state: Option<theme::Token>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }
 
 /// `badge`, its border any colour: a working one's breathes.
-fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_in(mono: &str, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
     badge_with(text.into_any_element(), border, state, size)
 }
@@ -874,7 +876,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()

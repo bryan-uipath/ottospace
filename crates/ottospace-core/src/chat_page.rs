@@ -321,6 +321,9 @@ pub struct CallRow {
     pub sub: bool,
     pub added: usize,
     pub removed: usize,
+    /// `words` is a file a click opens beside (`Gist::file`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub file: bool,
     pub open: bool,
     /// How long it took, or running its clock (`transcript::call_time`); none while it runs and the
     /// glyphs are still: a frozen clock would lie.
@@ -440,6 +443,8 @@ pub struct Look<'a> {
     pub repo: Option<&'a str>,
     /// The repository a memory row names (`Model::memory_place`).
     pub place: Option<&'a str>,
+    /// It runs on a worker (`Model::on_worker`): its calls' files are not this Mac's.
+    pub elsewhere: bool,
     pub now: u64,
     pub calm: bool,
     pub still: bool,
@@ -866,7 +871,7 @@ pub fn model_menu(m: &crate::model::Model, subject: &crate::talk::Subject) -> Op
                 name: to.name.clone(),
                 on: id.is_some_and(|id| m.handover_own(id, &to.key)),
                 next: id.and_then(|id| m.handing(id)).is_some_and(|handing| handing.to.key == to.key),
-                colour: to.colour.map(|colour| format!("#{:06x}", crate::theme::identity(Some(colour)))),
+                colour: to.colour.map(|colour| css(crate::theme::identity(Some(colour)))),
                 handover: true,
             }
         }),
@@ -1130,6 +1135,7 @@ fn call_row(item: &Item, look: &Look) -> Option<CallRow> {
         sub: parent.is_some(),
         added: shape.as_ref().map_or(0, |shape| shape.added),
         removed: shape.as_ref().map_or(0, |shape| shape.removed),
+        file: !look.elsewhere && gist.as_ref().is_some_and(|gist| gist.file(look.repo).is_some()),
         open,
         time: item.entry.took(look.now).filter(|(_, running)| !running || !look.still).map(transcript::call_time),
         input,
@@ -1174,10 +1180,10 @@ pub struct FootRow {
     pub asks: RowAsks,
 }
 
-/// A waiting draft's or setting's question: why, what its button does, and its buttons.
+/// A waiting draft's, setting's or move's question: why, what its button does, and its buttons.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct RowAsks {
-    /// Its controls' kind: `draft`, `setting` (`chat-setting:<key>:<id>:<act>`).
+    /// Its controls' kind: `draft`, `setting`, `move` (`chat-setting:<key>:<id>:<act>`).
     pub of: &'static str,
     /// The draft, or the proposal's revision.
     pub id: u64,
@@ -1204,6 +1210,8 @@ pub enum RowAct {
     Decline,
     Set,
     Keep,
+    Move,
+    Stay,
 }
 
 impl Serialize for RowAct {
@@ -1225,12 +1233,14 @@ impl RowAct {
             RowAct::Decline => "decline",
             RowAct::Set => "set",
             RowAct::Keep => "keep",
+            RowAct::Move => "move",
+            RowAct::Stay => "stay",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1240,6 +1250,8 @@ impl RowAct {
             RowAct::Decline => "Decline",
             RowAct::Set => "Set it",
             RowAct::Keep => "Keep as it is",
+            RowAct::Move => "Move",
+            RowAct::Stay => "Stay here",
         }
     }
 
@@ -1252,17 +1264,24 @@ impl RowAct {
             RowAct::Send | RowAct::Copy | RowAct::Decline => Action::SessionSendDecide { draft: id, act: self },
             RowAct::Set => Action::SettingAccept { revision },
             RowAct::Keep => Action::SettingDecline { revision },
+            RowAct::Move => Action::MoveAnswer { revision, go: true },
+            RowAct::Stay => Action::MoveAnswer { revision, go: false },
         }
     }
+}
+
+/// `token` as the page reads it, `#rrggbb`.
+fn css(token: crate::theme::Token) -> String {
+    format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
 }
 
 /// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
 fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
     let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
-    format!("#{:06x}", crate::theme::identity(colour))
+    css(crate::theme::identity(colour))
 }
 
-/// What `subject`'s agent waits on the user for, each message and setting, docked over the composer
+/// What `subject`'s agent waits on the user for, each message, setting and move, docked over the composer
 /// (under the terminal in Terminal view), so never scrolled away. None in a sub-agent's view
 /// (`Model::foot_drawn`).
 pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec<FootRow> {
@@ -1289,6 +1308,25 @@ pub fn foot_rows(m: &crate::model::Model, subject: &crate::talk::Subject) -> Vec
             act: RowAct::Set,
             ready: true,
             refuse: RowAct::Keep,
+        },
+    }));
+    rows.extend(m.move_ask(task).map(|(ask, to, fits)| FootRow {
+        who: format!("Proposes a move to {to}"),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: "This task goes on there: its commits, uncommitted changes and new files go with it.".into(),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "move",
+            id: ask.revision.into(),
+            why: clean(&ask.why),
+            advice: match &fits {
+                Ok(_) => "Move: the agent here saves a handoff and stops first. Nothing moves until then.".into(),
+                Err(why) => format!("It cannot move now: {why}."),
+            },
+            act: RowAct::Move,
+            ready: fits.is_ok(),
+            refuse: RowAct::Stay,
         },
     }));
     rows
@@ -1327,7 +1365,7 @@ pub fn from_session(name: &str) -> String {
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
 fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
     let who = from_session(name.text());
-    let colour = format!("#{:06x}", crate::theme::identity(None));
+    let colour = css(crate::theme::identity(None));
     let (id, born) = (item.id, item.born);
     MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
 }
@@ -1563,7 +1601,7 @@ pub struct Mentions {
 /// The shown composer's `@` dropdown as the page draws it.
 pub fn mentions(m: &crate::model::Model) -> Option<Mentions> {
     let menu = m.mention_menu()?;
-    let colour = |name: &str| m.mention_colour(name).map(|c| format!("#{:06x}", crate::theme::identity(Some(c))));
+    let colour = |name: &str| m.mention_colour(name).map(|c| css(crate::theme::identity(Some(c))));
     let rows = menu.rows.iter().map(|row| MenuRow {
         name: format!("@{}", row.name),
         on: false,
@@ -2283,7 +2321,13 @@ pub enum Ask {
         n: usize,
         rev: u64,
         cmd: bool,
+        /// The right button's: its menu.
+        menu: bool,
     },
+    /// The file call `id` names, as its path's click: opened beside.
+    CallFile(u64),
+    /// The user's last press was in the transcript (⌘A is its), or elsewhere on the page.
+    Pressed(bool),
     /// Where the page drew its controls, in points from its top-left: sneak labels and tests'
     /// clicks find them. Each id is one the native drawer gives the same control.
     Controls(Vec<(String, [f32; 4])>),
@@ -2343,7 +2387,7 @@ pub enum Ask {
     Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
-    /// A button of a waiting draft's or setting's row, as drawn (`MessageRow::asks`).
+    /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
     RowAsk {
         id: u64,
         act: RowAct,
@@ -2498,6 +2542,7 @@ impl Ask {
             | Ask::Controls(_)
             | Ask::Caret { .. }
             | Ask::Selection(_)
+            | Ask::Pressed(_)
             | Ask::Copied { .. }
             | Ask::Drew(_)
             | Ask::Moving(_)
@@ -2507,6 +2552,7 @@ impl Ask {
             | Ask::Row(_)
             | Ask::Proof(_)
             | Ask::Link { .. }
+            | Ask::CallFile(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
             | Ask::Copy { .. } => Reach::Read,
@@ -2618,8 +2664,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no link")? as usize;
             let rev = value["rev"].as_u64().unwrap_or_default();
-            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd: value["cmd"] == true })
+            let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
+            drawn(says().collect(), id).map(|()| Ask::Link { id, n, rev, cmd, menu })
         }
+        Some("call_file") => {
+            let id = id()?;
+            drawn(calls().collect(), id)?;
+            filed(view, id).then_some(Ask::CallFile(id)).ok_or_else(|| "no file".into())
+        }
+        Some("pressed") => Ok(Ask::Pressed(value["in"] == true)),
         Some("press" | "drag") => {
             let draft = view.foot.as_ref().and_then(|foot| foot.draft.as_ref()).ok_or("no draft")?;
             let len = draft.text.encode_utf16().count();
@@ -2947,8 +3000,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-asks:") {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
-                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`.
-                let asks = ["draft", "setting"].into_iter();
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`.
+                let asks = ["draft", "setting", "move"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -2972,6 +3025,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
+                    "chat-file" => filed(view, n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),
                     "chat-message" => {
                         view.rows.iter().any(|row| matches!(row, Row::Message(m) if m.id == n)).then_some(())
@@ -2997,6 +3051,11 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         }
         _ => Err("not a message the page may send".into()),
     }
+}
+
+/// Call `id`'s row, on show, names a file its click opens.
+fn filed(view: &View, id: u64) -> bool {
+    shown_call(view, id).is_some_and(|call| call.file)
 }
 
 /// `[x, y, w, h]`, finite, never negative in size.
@@ -3168,7 +3227,7 @@ mod tests {
         for told in [Ask::Ready, Ask::Selection(true), Ask::Drew(3), Ask::Frame, Ask::Controls(vec![])] {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
-        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false };
+        let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
         for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
@@ -3203,6 +3262,7 @@ mod tests {
             drilled: None,
             repo: Some("/r"),
             place: Some("r"),
+            elsewhere: false,
             now: 61_000,
             calm: false,
             still: false,
@@ -3420,6 +3480,10 @@ mod tests {
         let edit = &calls[1];
         assert_eq!((edit.icon, edit.state, edit.added, edit.removed), (Icon::Edit, Call::Failed, 2, 1));
         assert_eq!(edit.words, "src/a.rs");
+        assert!(edit.file, "its path opens it");
+        let far = super::view(&t, &Look { elsewhere: true, ..look(&|id| id == first, &|_| false) });
+        let Row::Group { calls: far, .. } = &far.rows[1] else { panic!("{:?}", far.rows[1]) };
+        assert!(far.iter().all(|call| !call.file), "a worker's file is not this Mac's");
         assert!(calls.iter().all(|call| !call.open && call.input.is_none()), "closed rows carry no body");
     }
 
@@ -3657,7 +3721,7 @@ mod tests {
         assert_eq!(asked(json!({"t": "row", "id": lone})), Ok(Ask::Row(lone)));
         assert_eq!(
             asked(json!({"t": "link", "id": say, "n": 0, "cmd": true})),
-            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true })
+            Ok(Ask::Link { id: say, n: 0, rev: view.revision, cmd: true, menu: false })
         );
         // A row inside a closed group is in the view, not on show; a group's id is not a row's; a
         // call has no links.
@@ -3709,6 +3773,11 @@ mod tests {
         let open = view(&t, &look(&|_| false, &|_| true));
         assert_eq!(asked(&open, input), Ok(Ask::Copy { id: lone, of: CopyOf::Input, rev: open.revision }));
         assert!(asked(&open, json!({"t": "copy", "id": lone, "of": "out"})).is_err(), "no output yet");
+        // A command names no file to open.
+        assert!(asked(&open, json!({"t": "call_file", "id": lone})).is_err());
+        let menu = asked(&open, json!({"t": "link", "id": say, "n": 0, "menu": true}));
+        assert_eq!(menu, Ok(Ask::Link { id: say, n: 0, rev: open.revision, cmd: false, menu: true }));
+        assert_eq!(asked(&open, json!({"t": "pressed", "in": true})), Ok(Ask::Pressed(true)));
         // Each is a control the page may report, by the native ids.
         let rects = |view: &View, name: String| asked(view, json!({"t": "controls", "rects": [[name, 0, 0, 10, 10]]}));
         for name in [
@@ -4030,7 +4099,7 @@ mod tests {
         assert!(click(json!({"t": "link", "id": say, "n": 0}), drawn.revision, &replaced).is_err());
         assert!(click(json!({"t": "group", "id": group}), drawn.revision, &replaced).is_err());
         let link = click(json!({"t": "link", "id": say, "n": 0}), replaced.revision, &replaced);
-        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false }));
+        assert_eq!(link, Ok(Ask::Link { id: say, n: 0, rev: replaced.revision, cmd: false, menu: false }));
     }
 
     #[test]
@@ -4142,7 +4211,8 @@ mod tests {
         }
         let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
         assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
-        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep] {
+        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep, RowAct::Move, RowAct::Stay]
+        {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
     }

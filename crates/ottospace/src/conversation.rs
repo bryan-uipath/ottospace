@@ -16,7 +16,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
     KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, SharedString, StrikethroughStyle, StyledText,
-    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
+    UnderlineStyle, Window, div, img, prelude::*, px,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
@@ -34,6 +34,7 @@ use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
+use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
 use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
@@ -141,7 +142,7 @@ fn message_card(
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -1172,6 +1173,10 @@ impl Workspace {
         if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
             return cx.stop_propagation();
         }
+        // Text selected in the transcript: Esc clears it, before it stops a turn.
+        if self.chat_page_key(key, mods) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
@@ -1208,6 +1213,26 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
+    /// sneak label, the user's alone (`CallGo`). HTML as its source: a page the agent only read (a download)
+    /// runs nothing.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // A worker's file is not this Mac's.
+        if self.model.on_worker(subject) {
+            return;
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        if let Some(path) = path {
+            self.go_to(Go::Pane(Opened::File { path, page: false }), window, cx);
+        }
     }
 
     /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
@@ -2251,7 +2276,7 @@ impl Workspace {
         use ottospace_core::evidence::Kind;
         let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
         // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>, gone: bool| {
+        let face = |n: u32, caption: &str, glyph: Option<(String, theme::Token)>, gone: bool| {
             let picture = match glyph {
                 Some((glyph, color)) => div()
                     .h(px(56.))
@@ -2515,22 +2540,29 @@ impl Workspace {
             self.seek_session(go);
             return true;
         }
-        // No pane left on it: the file is read again.
-        if let Go::Pane(opened) = &mut go
-            && self.model.opened_pane(opened).is_none()
-            && let Opened::File { path, page } = opened
-        {
+        if let Go::Pane(Opened::File { path, page }) = &mut go {
             *page = self.draws_as_page(path);
+        }
+        self.go_to(go, window, cx);
+        true
+    }
+
+    /// `go`, as the user's click: its pane focused, else opened beside.
+    fn go_to(&mut self, go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // No pane left on it: the file is read again.
+        if let Go::Pane(opened) = &go
+            && self.model.opened_pane(opened).is_none()
+            && let Opened::File { path, .. } = opened
+        {
             // Gone since: said, not an empty viewer.
             if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
-                cx.notify();
-                return true;
+                return cx.notify();
             }
         }
         self.dispatch(Action::CallGo { go }, self.input, window, cx);
         cx.notify();
-        true
     }
 
     /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it

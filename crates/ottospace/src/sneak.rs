@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
-    Window, black, canvas, div, point, prelude::*, px, rgb,
+    Window, black, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
@@ -23,6 +23,7 @@ use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
 
 /// The mode's own shortcuts: ⌘; on the home row, and ⌘⌃G. Not ⌃G alone: that is BEL in a
@@ -378,6 +379,11 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
+            ("city", read) if read.starts_with("read:") => {
+                let pane = read.trim_start_matches("read:").parse().ok();
+                return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
@@ -739,6 +745,15 @@ impl Workspace {
                 None
             }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
+            // A breadcrumb's list (`crumb:3:1`), the keys in it.
+            ("crumb", _) => {
+                if let Some((pane, at)) =
+                    name.split_once(':').and_then(|(p, at)| Some((p.parse().ok()?, at.parse().ok()?)))
+                {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Crumb(pane, at), true, window, cx);
+                }
+                None
+            }
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

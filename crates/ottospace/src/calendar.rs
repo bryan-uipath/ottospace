@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, AnyView, Context, Div, Window, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, AnyView, Context, Div, Window, div, prelude::*, px, relative};
 use ottospace_core::calendar::fetch::{self, Failure};
 use ottospace_core::calendar::{self, Event, Stage, Workday};
 use ottospace_core::ics::{self, Table, Zones};
@@ -22,6 +22,7 @@ use ottospace_mac::meeting;
 
 use serde_json::json;
 
+use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, event_log, mark, now_ms, progress, words};
 
 /// The band's height above the status bar, its 1-point top line included; hover takes all of it.

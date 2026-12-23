@@ -2,16 +2,17 @@
 //! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
 //! dispatched as whoever made it.
 
-use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
+use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace};
 
 /// Done's green: never mistaken for Snooze.
-pub(crate) const DONE: u32 = 0x34c38f;
+pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
