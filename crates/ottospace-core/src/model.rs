@@ -5584,6 +5584,11 @@ pub enum Effect {
         pane: PaneId,
         task: TaskId,
     },
+    /// A task's use of web pane `pane` began, went on or ended: its page is live or hidden as
+    /// `Model::web_paints` says, now, not at the next frame (none comes while no one sees the window).
+    WebPaints {
+        pane: PaneId,
+    },
     /// `pane`'s recording stopped: finish its mp4.
     PaneRecordEnd {
         pane: PaneId,
@@ -8775,6 +8780,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_page_uses(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -14199,6 +14205,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.page_use_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14226,6 +14233,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let page_use = self.page_use_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -14247,6 +14255,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            page_use,
             self.resume_next(),
         ]
         .into_iter()

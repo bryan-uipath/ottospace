@@ -297,7 +297,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   one still loading) without its query or fragment (a
   sign-in link's token): to the asking task, never in the state. Another profile (other logins) sets
   the pane Off. `app_look` is DevTools' `Page.captureScreenshot`, scaled to 1600 px, kept as an app's look;
-  refused while the page is not on show (a hidden page paints nothing). A restored page, from
+  a page not on show is made live first ("Live behind", below). A restored page, from
   `layout.json`, a tab mark or a workbook, is at the default. Unanswered DevTools
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
@@ -312,6 +312,16 @@ default ("keep default the permissions to see + act like we added to agent mode"
   300 ms); the shell checks the grant again before each DevTools step. Every act is an
   `AppUsed` row. MCP: the five are served but kept out of the runner's unasked list
   (`MCP_ACTS`), so the CLI asks the user per its own mode; each tool's definition is at most 800 bytes.
+- **Live behind.** Chromium's hidden page takes no input, paints nothing and slows its timers, so
+  a task's agent stopped when the user went to another task. Each use served (`AppUsed`, See or
+  more) makes the page live (`AgentMode::using`, `Effect::WebPaints`, before the use reaches the
+  page) and keeps it so off show: a use in a turn, until that turn ends or 5 minutes pass with no
+  other; a use outside one (an agent whose turns are not seen), 1 minute, the longest `web_wait`.
+  Off ends it at once. A page no task uses is hidden as before, and one never on show is not
+  opened. Its paints draw no frame of the window (`Frame::behind`). Cost, a page animating all of
+  1200x900: 6% of a core in Chromium's GPU process and 3% in its renderer (a dev build), so no cap
+  and no lower frame rate. The keyboard and what is on show never move; the status bar says
+  `1 page behind`.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

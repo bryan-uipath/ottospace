@@ -1209,10 +1209,6 @@ impl Workspace {
         reply: Sender<String>,
         cx: &mut Context<Self>,
     ) {
-        // A page not on show paints nothing: its picture would never come.
-        if self.web.hidden(pane) {
-            return drop(reply.send(control::error("the page is not on show: no picture until its tab is")));
-        }
         let params = serde_json::json!({ "format": "png" });
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
