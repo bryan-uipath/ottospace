@@ -117,6 +117,16 @@ pub fn level(level: Level) -> u32 {
     }
 }
 
+/// A core's dot: grey while idle, green at work, amber busy, red pegged.
+pub fn heat(heat: crate::load::Heat) -> u32 {
+    match heat {
+        crate::load::Heat::Idle => BORDER_STRONG,
+        crate::load::Heat::Working => PICK,
+        crate::load::Heat::Busy => SNEAK,
+        crate::load::Heat::Pegged => ERROR,
+    }
+}
+
 /// A dial's stations, each its own hue from the tokens above; the ones that are not tools grey.
 pub fn station(station: Station) -> u32 {
     match station {

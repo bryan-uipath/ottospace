@@ -1218,6 +1218,8 @@ struct Workspace {
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Each web pane's page (`web`), Chromium started on the first.
     web: web::Pages,
+    /// `quit_work` ran.
+    quit_done: bool,
     /// "File…" choices that would have shown the open panel: a test run shows none.
     file_prompts: u32,
     /// Frames a picture's animation moved on to: none at rest, off show, paused or under Reduce Motion.
@@ -1551,6 +1553,8 @@ struct Workspace {
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
+    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
+    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -1860,49 +1864,7 @@ impl Workspace {
                 }
             }),
             cx.on_app_quit(|this, _| {
-                // A draft does not outlive the run: what was kept of it goes.
-                if let Some(draft) = this.model.capture.as_ref().map(|bar| bar.draft.clone()) {
-                    this.drop_capture(&draft, None);
-                }
-                // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
-                this.typing_log.borrow_mut().tick(Instant::now(), None, true);
-                event_log::event("quit", serde_json::json!({ "hosted": this.hosted.len() }));
-                // The layout first, while its panes and terminals are all there.
-                this.store_layout(true);
-                this.unsaved_quit();
-                this.store_key_use(true);
-                // A transcript's file gets its end now: lines were written as they came.
-                this.listen_quit();
-                this.curtain_quit();
-                remote::quit();
-                // Its agents end with it: none is left on a session, to hold it from the next run.
-                this.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
-                this.drawer.native.clear();
-                this.drawer.stopping.clear();
-                // After them: none can write the armed routines after this.
-                this.routines.quit(&this.model.routines.kept());
-                // Accessibility modes off before the windows move back: Chrome's animate with it on.
-                this.ax_mode_quit();
-                this.hosted.drain().for_each(|(_, hosted)| {
-                    hosted.give_back();
-                });
-                if this.control.is_some() {
-                    // The socket and the lock file `control::serve` made beside it.
-                    let _ = std::fs::remove_file(control::path());
-                    let _ = std::fs::remove_file(control::path().with_extension("lock"));
-                    // Its agents' pass files: they end with it.
-                    pass::sweep(&pass::folder());
-                }
-                running::remove();
-                caps_return::quit();
-                dock::quit();
-                whisper::quit();
-                if !chat_trace::drain(Duration::from_millis(100)) {
-                    eprintln!("chat trace did not drain on quit");
-                }
-                if !event_log::drain() {
-                    eprintln!("event log did not drain on quit");
-                }
+                this.quit_work();
                 async {}
             }),
         ];
@@ -1970,6 +1932,10 @@ impl Workspace {
                     }
                     cadence::Wait::For(ms) => woken_or(cx.background_executor().timer(Duration::from_millis(ms))).await,
                     cadence::Wait::Woken => ottospace_mac::wake::woken().await,
+                }
+                // Its quit done, nothing more is read or written while Chromium shuts down.
+                if this.read_with(cx, |this, _| this.quit_done).unwrap_or(true) {
+                    return;
                 }
                 let ticks = clock.step(loop_ms(), ottospace_mac::wake::take());
                 let load = this.update_in(cx, |this, window, cx| {
@@ -2308,6 +2274,7 @@ impl Workspace {
             viewers: HashMap::new(),
             saves: Vec::new(),
             web: web::Pages::default(),
+            quit_done: false,
             file_prompts: 0,
             picture_frames: 0,
             editor_frames: Rc::default(),
@@ -2468,6 +2435,7 @@ impl Workspace {
             city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
+            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -2572,6 +2540,10 @@ impl Workspace {
         // With `web_session_cookies`, session cookies outlive a quit (an imported sign-in's often are).
         this.web.start(config::get().settings.web_session_cookies.unwrap_or(false));
         if this.web.running() {
+            let (this, mut app) = (cx.weak_entity(), cx.to_async());
+            web::before_shutdown(move || {
+                let _ = this.update(&mut app, |this, _| this.quit_work());
+            });
             cx.spawn_in(window, async move |this, cx| {
                 let mut chat_seen = 0;
                 loop {
@@ -2687,7 +2659,63 @@ impl Workspace {
         self.dispatch(Action::SpaceHistory { steps }, self.input, window, cx);
     }
 
+    /// What a quit does for ottospace itself, once: before Chromium's shutdown, which may end the app
+    /// (`web::before_shutdown`), else as GPUI quits.
+    fn quit_work(&mut self) {
+        if std::mem::replace(&mut self.quit_done, true) {
+            return;
+        }
+        // A draft does not outlive the run: what was kept of it goes.
+        if let Some(draft) = self.model.capture.as_ref().map(|bar| bar.draft.clone()) {
+            self.drop_capture(&draft, None);
+        }
+        // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
+        self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len() }));
+        // The layout first, while its panes and terminals are all there.
+        self.store_layout(true);
+        self.unsaved_quit();
+        self.store_key_use(true);
+        // A transcript's file gets its end now: lines were written as they came.
+        self.listen_quit();
+        self.curtain_quit();
+        remote::quit();
+        // Its agents end with it: none is left on a session, to hold it from the next run.
+        self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
+        self.drawer.native.clear();
+        self.drawer.stopping.clear();
+        // After them: none can write the armed routines after this.
+        self.routines.quit(&self.model.routines.kept());
+        // Accessibility modes off before the windows move back: Chrome's animate with it on.
+        self.ax_mode_quit();
+        self.hosted.drain().for_each(|(_, hosted)| {
+            hosted.give_back();
+        });
+        if self.control.is_some() {
+            // The socket and the lock file `control::serve` made beside it.
+            let _ = std::fs::remove_file(control::path());
+            let _ = std::fs::remove_file(control::path().with_extension("lock"));
+            // Its agents' pass files: they end with it.
+            pass::sweep(&pass::folder());
+        }
+        running::remove();
+        caps_return::quit();
+        dock::quit();
+        whisper::quit();
+        if !chat_trace::drain(Duration::from_millis(100)) {
+            eprintln!("chat trace did not drain on quit");
+        }
+        if !event_log::drain() {
+            eprintln!("event log did not drain on quit");
+        }
+    }
+
     fn dispatch(&mut self, action: Action, origin: Origin, window: &Window, cx: &mut Context<Self>) -> Vec<Effect> {
+        // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
+        // is not one that stopped.
+        if self.quit_done {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
@@ -3148,7 +3176,7 @@ impl Workspace {
                 Effect::CheckEvidence { task, check } => self.check_evidence(*task, *check, window, cx),
                 Effect::PaneRecord { pane, task } => self.record_begin(*pane, *task, window, cx),
                 Effect::WebPaints { pane } => {
-                    self.web.paints(*pane, self.model.web_paints(*pane), self.model.web_drawn(*pane));
+                    self.web.paints(*pane, self.web_seen(*pane));
                 }
                 Effect::PaneRecordEnd { pane, task, why } => self.record_end(*pane, *task, *why, cx),
                 Effect::OpenEvidence { task, n } => self.open_evidence(*task, *n, window, cx),
@@ -6254,6 +6282,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
                 // "New window" asks by recipe: `open` with arguments, `tell` an Apple Event, its
@@ -6284,6 +6313,7 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
+                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
@@ -12618,8 +12648,7 @@ impl Render for Workspace {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
                 // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
-                let drawn = (self.model.web_drawn(p.id), self.model.web_paints(p.id));
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, drawn, keyboard == Some(p.id)))
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
             }
             _ => None,
         });
@@ -12657,11 +12686,16 @@ impl Render for Workspace {
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
+        // Not while it slides closed, its cover still drawn.
+        if !chat_shown && self.slides.ghost != Some(overlays::Kept::Talk) {
+            self.drawer.page.borrow_mut().uncovered();
+        }
         // The warm page's size until laid out: its host's, the drawer's body (`docs/ai/web-conversation.md`).
         let body = self.drawer.body.get().size;
         let body = (f32::from(body.width) as i32, f32::from(body.height) as i32);
         let size = Some(body).filter(|(w, h)| *w > 0 && *h > 0);
-        self.web.chat_sync(web::ChatHost::Talk, self.chat_page_on(), chat_shown, size);
+        let open = self.chat_page_on() && !chat_page::page_held();
+        self.web.chat_sync(web::ChatHost::Talk, open, chat_shown, size);
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();

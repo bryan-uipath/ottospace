@@ -1,7 +1,7 @@
 name: Scripts
 
 # install.sh and osi against fixture builds in a temp directory, for a pull request that changes
-# them. build.yml runs the same test on main and on a pull request with the label pr-build. Also
+# them. build-web.yml runs the same test on main. Also
 # e2e-for's selection, for one that changes it.
 on:
   pull_request:

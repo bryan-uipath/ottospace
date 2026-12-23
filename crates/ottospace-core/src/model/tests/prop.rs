@@ -586,7 +586,10 @@ impl Gen<'_> {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
             let disk = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
-            WorkerSays::Vitals(Vitals { cpu, memory, disk, on_battery, jobs: self.rng.pick(&[0, 1, u32::MAX]), at })
+            let ram = self.rng.pick(&[None, Some((0, 0)), Some((5, 10)), Some((u64::MAX, 1))]);
+            let cores = vec![cpu; self.rng.pick(&[0, 1, 300])];
+            let jobs = self.rng.pick(&[0, 1, u32::MAX]);
+            WorkerSays::Vitals(Vitals { cpu, cores, memory, ram, disk, on_battery, jobs, at })
         }
     }
 
@@ -1778,6 +1781,7 @@ const MAKERS: &[Make] = &[
             RendererEnd::Exited(1),
             RendererEnd::Killed(9),
             RendererEnd::Crashed(11),
+            RendererEnd::Silent,
         ];
         let pane = if g.rng.coin() { None } else { Some(g.pane()) };
         Action::PageReload { pane, stop: PageStop { end: g.rng.pick(&ends) } }
@@ -4353,8 +4357,16 @@ fn check_workers(m: &Model) -> Result<(), String> {
         ensure!(!twin, "worker {:?} ({}) is paired twice", w.id, w.name);
         ensure!(crate::compose::taggable('%', &w.name), "worker {:?}'s name {:?} is no `%` tag", w.id, w.name);
         // A disk said has a size and no more free than it.
-        let disk = w.vitals.and_then(|v| v.disk);
+        let disk = w.vitals.as_ref().and_then(|v| v.disk);
         ensure!(disk.is_none_or(|(free, total)| total > 0 && free <= total), "worker {:?}'s disk {disk:?}", w.id);
+        let ram = w.vitals.as_ref().and_then(|v| v.ram);
+        ensure!(ram.is_none_or(|(used, total)| total > 0 && used <= total), "worker {:?}'s memory {ram:?}", w.id);
+        let cores = w.vitals.as_ref().map_or(&[][..], |v| &v.cores);
+        ensure!(
+            cores.len() <= crate::load::MAX_CORES && cores.iter().all(|c| *c <= 100),
+            "worker {:?}'s cores {cores:?}",
+            w.id
+        );
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {

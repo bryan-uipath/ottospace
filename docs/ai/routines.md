@@ -731,7 +731,7 @@ every PTY. A menu-bar item is pointless if it dies with the window. What must ch
   returns. Otherwise Slack stays parked off-screen behind a window nobody can see. Taking them
   again is the re-attach of `session-restore.md`, layer 2 (open question 12).
 - "Open ottospace" from the status item shows the window again.
-- Notifications need the app bundle (`scripts/bundle.sh`); a binary started from a terminal cannot
+- Notifications need the app bundle (`scripts/web-bundle`); a binary started from a terminal cannot
   post as ottospace. ottobot's tray has the same limit.
 - Claim `Notified` only when this process can post: bundled, and allowed in System Settings. The
   claim clears the pending flag for every alert of that routine, so a claim that cannot post loses
