@@ -3056,87 +3056,86 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     };
     let focus = model.focused_thread(id).map(|c| c.id);
     let writes = |id: u32| model.diff_comments.iter().find(|c| c.id == id).is_none_or(|c| model.writes(c));
-    let open =
-        |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: theme::Token, on: Option<&DiffComment>| {
-            let by = on.and_then(|c| c.github.as_ref());
-            let agents = on.map_or(&[][..], |c| &c.agents);
-            // Who wrote each: the user, their agent, or a pull request's by their logins.
-            let who = |n: usize| -> SharedString {
-                if agents.contains(&n) {
-                    return AGENT.into();
-                }
-                let Some(by) = by else { return "You".into() };
-                match by.by.get(n) {
-                    Some(by) => by.clone().unwrap_or("ghost".into()).into(),
-                    // The user's answer, not posted.
-                    None => "You".into(),
-                }
-            };
-            let widest = (0..said.len())
-                .filter(|n| by.is_some() || agents.contains(n))
-                .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
-            let names = widest.fold(WHO, f32::max).min(NAMES);
-            // After who wrote them; in a narrow pane, from the bracket on.
-            let wide = SIDE + gutter.text + names;
-            let named = width - SIDE - wide >= NARROW;
-            let left = if named { wide } else { SIDE + gutter.edge + BRACKET + 4. };
-            let room = (width - SIDE - left).max(LINE);
-            let typed = typed.filter(|typed| typed.id == id);
-            // The last words written again are in the field.
-            let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
-            let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
-            let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
-                let tall = rows(words, room) as f32 * LINE;
-                *y += tall;
-                Part { y: *y - tall, who, words: words.to_string().into() }
-            };
-            for (n, words) in said.iter().enumerate() {
-                // With no room for names, another's are before their words.
-                let words = &if (by.is_some() || !agents.is_empty()) && !named {
-                    format!("{}: {words}", who(n))
-                } else {
-                    words.clone()
-                };
-                let said_by = named.then(|| who(n));
-                // The first words' first line leaves who sees it its room; the lines under it are whole.
-                let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
-                let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
-                let first = shaped(words, Some(short.max(LINE)));
-                let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
-                    Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
-                    None => line.len(),
-                });
-                let (head, rest) = words.split_at(at);
-                if n > 0 || rest.trim().is_empty() {
-                    parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
-                } else {
-                    parts.push(part(&mut y, said_by, head.trim_end(), short));
-                    parts.push(part(&mut y, None, rest.trim_start(), room));
-                }
-                y += if n + 1 < said.len() { BETWEEN } else { 0. };
+    let open = |id: u32, rows_on: [u32; 2], said: &[String], label: Label, colour: _, on: Option<&DiffComment>| {
+        let by = on.and_then(|c| c.github.as_ref());
+        let agents = on.map_or(&[][..], |c| &c.agents);
+        // Who wrote each: the user, their agent, or a pull request's by their logins.
+        let who = |n: usize| -> SharedString {
+            if agents.contains(&n) {
+                return AGENT.into();
             }
-            let foot = (typed.is_some() || focus == Some(id)).then(|| {
-                let at = y + if parts.is_empty() { 0. } else { BETWEEN };
-                let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
-                    let [least, most] = comment_rows(model);
-                    rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
-                });
-                // The box, and under a field who sees it.
-                // Not the user's to write in: no box.
-                let least = if writes(id) { REPLY_ROWS } else { 1 };
-                y = at + field.unwrap_or(least) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
-                Foot { y: at, typed }
-            });
-            // Whole rows, what is left over half above and half below.
-            let tall = ((y + LINE * 0.9) / LINE).ceil().max(2.);
-            let pad = (tall * LINE - y) / 2.;
-            for part in &mut parts {
-                part.y += pad;
+            let Some(by) = by else { return "You".into() };
+            match by.by.get(n) {
+                Some(by) => by.clone().unwrap_or("ghost".into()).into(),
+                // The user's answer, not posted.
+                None => "You".into(),
             }
-            let foot = foot.map(|foot| Foot { y: foot.y + pad, ..foot });
-            let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
-            Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
         };
+        let widest = (0..said.len())
+            .filter(|n| by.is_some() || agents.contains(n))
+            .map(|n| shaped(&who(n), None).iter().map(|line| f32::from(line.width())).sum::<f32>() * 1.1 + 10.);
+        let names = widest.fold(WHO, f32::max).min(NAMES);
+        // After who wrote them; in a narrow pane, from the bracket on.
+        let wide = SIDE + gutter.text + names;
+        let named = width - SIDE - wide >= NARROW;
+        let left = if named { wide } else { SIDE + gutter.edge + BRACKET + 4. };
+        let room = (width - SIDE - left).max(LINE);
+        let typed = typed.filter(|typed| typed.id == id);
+        // The last words written again are in the field.
+        let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
+        let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
+        let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
+            let tall = rows(words, room) as f32 * LINE;
+            *y += tall;
+            Part { y: *y - tall, who, words: words.to_string().into() }
+        };
+        for (n, words) in said.iter().enumerate() {
+            // With no room for names, another's are before their words.
+            let words = &if (by.is_some() || !agents.is_empty()) && !named {
+                format!("{}: {words}", who(n))
+            } else {
+                words.clone()
+            };
+            let said_by = named.then(|| who(n));
+            // The first words' first line leaves who sees it its room; the lines under it are whole.
+            let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
+            let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
+            let first = shaped(words, Some(short.max(LINE)));
+            let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
+                Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
+                None => line.len(),
+            });
+            let (head, rest) = words.split_at(at);
+            if n > 0 || rest.trim().is_empty() {
+                parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
+            } else {
+                parts.push(part(&mut y, said_by, head.trim_end(), short));
+                parts.push(part(&mut y, None, rest.trim_start(), room));
+            }
+            y += if n + 1 < said.len() { BETWEEN } else { 0. };
+        }
+        let foot = (typed.is_some() || focus == Some(id)).then(|| {
+            let at = y + if parts.is_empty() { 0. } else { BETWEEN };
+            let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
+                let [least, most] = comment_rows(model);
+                rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
+            });
+            // The box, and under a field who sees it.
+            // Not the user's to write in: no box.
+            let least = if writes(id) { REPLY_ROWS } else { 1 };
+            y = at + field.unwrap_or(least) as f32 * LINE + 4. + if typed.is_some() { LINE + 4. } else { 0. };
+            Foot { y: at, typed }
+        });
+        // Whole rows, what is left over half above and half below.
+        let tall = ((y + LINE * 0.9) / LINE).ceil().max(2.);
+        let pad = (tall * LINE - y) / 2.;
+        for part in &mut parts {
+            part.y += pad;
+        }
+        let foot = foot.map(|foot| Foot { y: foot.y + pad, ..foot });
+        let inset = Inset { id, after: rows_on[1], rows: tall as u32 };
+        Said { inset, at: [left, room], lines: numbers(rows_on), colour, label, parts, foot, pad }
+    };
     let new = new.map(|t| open(t.id, t.rows, &[], Label::default(), colour(t.to), None));
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
