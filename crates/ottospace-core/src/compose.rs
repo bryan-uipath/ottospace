@@ -869,8 +869,8 @@ mod tests {
         let skills = draft.skills.iter().map(|skill| format!("${skill}"));
         let priority = draft.priority.map(|n| format!("p{n}"));
         let title = Some(draft.title.clone()).filter(|title| !title.is_empty());
-        let one = [tag('#', &draft.project), tag('>', &draft.repo), tag('@', &draft.agent), tag('%', &draft.machine)];
-        let one = one.into_iter().flatten();
+        let one = [tag('#', &draft.project), tag('>', &draft.repo), tag('%', &draft.machine)];
+        let one = one.into_iter().flatten().chain(draft.agents.iter().map(|(name, _)| format!("@{name}")));
         let line = one.chain(skills).chain(priority).chain(title).collect::<Vec<_>>().join("\t");
         // The body on the lines after.
         draft.body.as_ref().map_or(line.clone(), |body| format!("{line}\n{body}"))

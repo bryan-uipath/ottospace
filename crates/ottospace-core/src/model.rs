@@ -24164,6 +24164,8 @@ mod tests {
     #[test]
     fn the_agent_dropdown_offers_each_runner_and_its_models() {
         let mut m = composing();
+        // Two tags in the line are no call: the last counts.
+        m.features = m.features.with(Feature::Calls, false);
         let agents = crate::agents::names(&Default::default(), vec!["ana".into()]);
         let names = compose::Names { agents, skills: Vec::new() };
         m.update(Action::SetKnown {
