@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "city_focus",
-      "description": "Frame a city after Allow local tour.",
+      "description": "Frame a city, once the user agrees.",
       "inputSchema": {
         "type": "object",
         "properties": {

@@ -8479,6 +8479,11 @@ impl Model {
             {
                 None
             }
+            Action::CityCamera { at, step: city::CameraStep::Ask { caller, .. } }
+                if origin == Origin::Socket && self.may_guide(*at, *caller) =>
+            {
+                None
+            }
             Action::CityCamera { step: city::CameraStep::Tracked { .. }, .. } if origin == Origin::System => None,
             Action::CityCamera { .. } => Some(city::USERS_ALONE),
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),

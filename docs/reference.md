@@ -2262,8 +2262,8 @@ rect, the base's `picked`, `gone`, `choices` and `button` rect, the stack's `pla
 
 ### Code city
 
-Choose **Allow local tour** on a dedicated city to let a local client frame a file or folder.
-A task agent can only guide a city in its workspace. **End tour** restores the prior view.
+An agent that asks to frame a file or folder puts an offer on a dedicated city. **Show** lets it
+guide the city and plays what it asked; × makes no new offer there for 10 minutes. A task agent can only guide a city in its workspace. **End tour** restores the prior view.
 Manual navigation ends access. Only one pane can be enabled at a time.
 
 The MCP tool and control command `city_focus` take a pane ID, a checkout-relative path
@@ -2388,7 +2388,8 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   it back as an empty pane. A new task's workspace opens one right of its conversation pane
   (tabs in panes; `city_beside_task: false`: none). With the task focused and the city alone on its right,
   a new pane (⌘D's terminal, ⌘B's page, the picker's) opens above the city and keeps the task’s width.
-  **Follow terminal** frames the focused terminal’s shell directory within that checkout.
+  **Follow** (the crosshair at its corner) frames the focused terminal’s shell directory within that checkout,
+  or the last terminal's while another kind of pane has the keyboard. A folder the city has not frames the nearest above it.
   Return to the root to zoom out. Moving the camera or clicking the button again stops following.
   One dedicated city follows at a time.
 - While Go to lists a checkout's files, its city on show lights the best matches, the

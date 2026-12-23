@@ -1264,8 +1264,9 @@ line, oldest first. Each has `ms` (since the app started) and `ev`: `action` (`n
 
 ### City tours
 
-When asked for a tour, use `city_focus` on a visible city pane from `workspace` after the
-user enables Allow local tour there. Send a checkout-relative `path`, empty for an overview.
+When asked for a tour, use `city_focus` on a visible city pane from `workspace`. The first
+is refused and offered on the city; it plays when the user chooses Show. Tell them so and wait: do
+not repeat it. Send a checkout-relative `path`, empty for an overview.
 For a call stack, supply up to 8 relative file paths in `trail`, separated by newlines.
 Each request replaces the prior trail and returns only success or an error. Stop on refusal.
 

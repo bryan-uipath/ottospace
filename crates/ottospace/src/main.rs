@@ -653,6 +653,8 @@ impl AssetSource for Assets {
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
             "icons/repos.svg" => Some(include_bytes!("../assets/icons/repos.svg")),
             "icons/pull-request.svg" => Some(include_bytes!("../assets/icons/pull-request.svg")),
+            "icons/city-follow.svg" => Some(include_bytes!("../assets/icons/city-follow.svg")),
+            "icons/city-reset.svg" => Some(include_bytes!("../assets/icons/city-reset.svg")),
             "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),

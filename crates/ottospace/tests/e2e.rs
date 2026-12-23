@@ -29889,13 +29889,21 @@ fn a_city_pane_draws_the_city_and_none_behind_its_tab() {
     otto.call(json!({"cmd": "type", "pane": 1, "text": "cd ..\r"}));
     otto.wait_for("back at the root", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
     let visit = r#"{"cmd":"city_focus","pane":2,"path":"src","trail":"src/f1.rs\nsrc/f2.rs"}"#;
+    // Nothing asks for a tour until an agent does: then an offer, which its Show plays.
+    assert_eq!((otto.control_opt("city:tour:2"), otto.control_opt("city:tour-show:2")), (None, None));
     assert_eq!(otto.raw(visit)["ok"], false);
-    otto.user_click(at(otto.control("city:tour:2"), 0.5, 0.5));
-    assert_eq!(otto.raw(visit)["ok"], true);
+    otto.wait_for("the offer", |o| o.control_opt("city:tour-show:2"));
+    otto.user_click(at(otto.control("city:tour-show:2"), 0.5, 0.5));
     otto.wait_for("tour frames src", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z < 0.95));
+    assert_eq!(otto.raw(visit)["ok"], true);
     otto.user_click(at(otto.control("city:tour:2"), 0.5, 0.5));
-    assert_eq!(otto.raw(visit)["ok"], false);
     otto.wait_for("the tour restores the view", |o| city(o)["view"]["zoom"].as_f64().filter(|z| *z == 1.0));
+    // Not now: the offer goes, and no other comes.
+    assert_eq!(otto.raw(visit)["ok"], false);
+    otto.wait_for("the offer again", |o| o.control_opt("city:tour-no:2"));
+    otto.user_click(at(otto.control("city:tour-no:2"), 0.5, 0.5));
+    assert_eq!(otto.raw(visit)["ok"], false);
+    otto.wait_for("no offer", |o| Some(()).filter(|_| o.control_opt("city:tour-no:2").is_none()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);

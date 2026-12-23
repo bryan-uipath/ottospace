@@ -4,6 +4,7 @@
 //! empty place of that folder and size paints it. Where each file stands and the camera are the
 //! core's (`ottospace_core::atlas`, `ottospace_core::scene`). Design: `docs/ai/code-city/plan.md`.
 
+mod controls;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -2413,73 +2414,9 @@ impl Workspace {
             Floor::Pane(id) => id.to_string(),
         };
         let moved = self.model.city_view(at) != View::default();
-        let follow = self.model.dedicated_city(at).then(|| {
-            let label = if self.model.following_city() == Some(at) { "Following terminal" } else { "Follow terminal" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-follow-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).left(px(8.)).child(
-                button.child(self.controls.mark(format!("city:follow:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Follow, window, cx);
-                    }),
-                ),
-            )
-        });
-        let tour = follow.as_ref().map(|_| {
-            let label = if trail.is_some() { "End tour" } else { "Allow local tour" };
-            let button = crate::ui::button(
-                SharedString::from(format!("city-tour-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            );
-            div()
-                .absolute()
-                .top(px(8.))
-                .left(px(8.))
-                .flex()
-                .flex_col()
-                .items_start()
-                .child(button.child(self.controls.mark(format!("city:tour:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.city_step(at, CameraStep::Tour, window, cx);
-                    }),
-                ))
-                .children(trail.unwrap_or_default().iter().enumerate().map(|(n, (path, _))| {
-                    let first = trail.unwrap_or_default().iter().position(|(id, _)| id == path).unwrap_or(n);
-                    let name = path.rsplit('/').next().unwrap_or_default();
-                    div()
-                        .bg(rgb(0x111115))
-                        .px_1()
-                        .text_xs()
-                        .text_color(rgb(theme::identity(Some(first as u8))))
-                        .child(format!("{}  {}", n + 1, name))
-                }))
-        });
-        let reset = moved.then(|| {
-            let button = crate::ui::button(
-                SharedString::from(format!("city-reset-{floor:?}")),
-                crate::ui::Button::Ghost(crate::ui::Face::Label("Reset view".into())),
-                crate::ui::State::Rest,
-            );
-            div().absolute().bottom(px(8.)).right(px(8.)).child(
-                button.child(self.controls.mark(format!("city:reset:{id}"))).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                        cx.stop_propagation();
-                        let from = this.eased_view(at, this.model.city_view(at));
-                        this.city_ease_from(at, from);
-                        this.city_step(at, CameraStep::Reset, window, cx);
-                    }),
-                ),
-            )
-        });
+        let own = self.model.dedicated_city(at);
+        let tools = (own || moved).then(|| self.city_tools(at, &id, own, moved, cx));
+        let tour = if own { self.city_tour(at, &id, trail, cx) } else { None };
         div()
             .id(SharedString::from(format!("city-{floor:?}")))
             .size_full()
@@ -2496,8 +2433,7 @@ impl Workspace {
             )
             .child(backdrop)
             .children(tour)
-            .children(follow)
-            .children(reset)
+            .children(tools)
             .children(self.roof_controls(floor, at, cx))
             .into_any_element()
     }
@@ -2653,8 +2589,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let at = At::Pane(pane);
-        if !self.model.can_visit(at, caller) {
-            return Err("a visible city with Allow local tour is required");
+        if !self.model.may_guide(at, caller) {
+            return Err("a visible city pane is required");
         }
         let drawn = self.city_drawn.borrow();
         let made = drawn
@@ -2690,6 +2626,16 @@ impl Workspace {
         }
         drop(drawn);
         let from = self.eased_view(at, was);
+        // Not the agents' to guide yet: an offer on the city, which plays this once the user says Show.
+        if !self.model.can_visit(at, caller) {
+            if self.model.tour_declined(at) {
+                return Err("the user said not now: stop");
+            }
+            let step = CameraStep::Ask { caller, path: path.into(), trail: trail.into() };
+            self.dispatch(Action::CityCamera { at, step }, Origin::Socket, window, cx);
+            cx.notify();
+            return Err("offered on the city: it plays when the user chooses Show. Do not ask again until they have");
+        }
         let action = Action::CityCamera { at, step: CameraStep::Visit { caller, view, trail: frames } };
         if let Some(reason) = self.model.refusal(&action, Origin::Socket) {
             return Err(reason);
@@ -2721,7 +2667,9 @@ impl Workspace {
             return;
         }
         let was = self.model.city_view(at);
-        let view = made.scene.folder_view(&made.plan, folder, was);
+        // A folder the plan has not (ignored, or empty) frames the nearest one above that it has.
+        let above = Path::new(folder).ancestors().filter_map(Path::to_str);
+        let view = above.into_iter().find_map(|folder| made.scene.folder_view(&made.plan, folder, was));
         drop(drawn);
         let from = self.eased_view(at, was);
         self.dispatch(Action::CityCamera { at, step: CameraStep::Tracked { stamp, view } }, Origin::System, window, cx);
@@ -2731,7 +2679,7 @@ impl Workspace {
         }
     }
 
-    fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn city_step(&mut self, at: At, step: CameraStep, window: &Window, cx: &mut Context<Self>) {
         if matches!(
             step,
             CameraStep::Grab | CameraStep::Pan { .. } | CameraStep::Zoom { .. } | CameraStep::Orbit { .. }
