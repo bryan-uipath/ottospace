@@ -362,11 +362,19 @@
     asksBox.textContent = "";
     if (list.length) ctl(asksBox, "chat-asks:" + key); else delete asksBox.dataset.control;
     for (const r of list) {
-      const d = asksBox.appendChild(message(r)), t = d.querySelector(".amsg-t");
-      // Words out of view are said, so none is sent half read.
-      if (t.scrollHeight > t.clientHeight + 1) d.querySelector(".amsg-a").appendChild(el("span", null, "↑ Scroll its words for the rest"));
+      const d = asksBox.appendChild(message(r));
+      d.querySelector(".amsg-a").appendChild(el("span", "amsg-more", "↑ Scroll its words for the rest"));
     }
+    cutAsks();
     asksBox.scrollTop = at;
+  }
+
+  // Words out of view are said, so none is sent half read: asked again at each new size.
+  function cutAsks() {
+    for (const d of asksBox.children) {
+      const t = d.querySelector(".amsg-t");
+      d.querySelector(".amsg-more").hidden = t.scrollHeight <= t.clientHeight + 1;
+    }
   }
 
   function row(r) {
@@ -1864,7 +1872,8 @@
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
   asksBox.addEventListener("scroll", () => report(), { passive: true });
-  addEventListener("resize", () => { latest(); report(); });
+  addEventListener("resize", () => { cutAsks(); latest(); report(); });
+  new ResizeObserver(() => { cutAsks(); latest(); }).observe(asksBox);
 
   // ---- The user's hand ----
 

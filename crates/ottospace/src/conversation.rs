@@ -2940,7 +2940,8 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
         let panel = div()
             .id("brief-panel")
-            .flex_none()
+            // Gives way before the composer does.
+            .min_h(px(FOOT_ROW))
             .max_h(gpui::relative(0.5))
             .overflow_y_scroll()
             .p_3()
@@ -3216,7 +3217,8 @@ impl Workspace {
         let dock = div()
             .id(ElementId::Name(format!("chat-asks:{key}").into()))
             .relative()
-            .flex_none()
+            // With the brief open too, it gives way before the composer does.
+            .min_h(px(72.))
             .max_h(gpui::relative(0.5))
             .overflow_y_scroll()
             .px_3()

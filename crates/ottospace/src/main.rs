@@ -3050,13 +3050,15 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
-                // The user's ↵ on an agent's proposal: the file watcher applies it, as a hand edit.
+                // The user's Set it on an agent's proposal: read again at once, so the others waiting
+                // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
                     let written = serde_json::from_str(value)
                         .map_err(|err| err.to_string())
                         .and_then(|value| config::save_value(key, &value));
-                    if let Err(why) = written {
-                        self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                    match written {
+                        Ok(()) => self.read_settings_now(true, window, cx),
+                        Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
                     }
                 }
                 Effect::SaveWorkersInterfaces { interfaces } => {

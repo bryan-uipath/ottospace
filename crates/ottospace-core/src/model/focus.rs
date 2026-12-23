@@ -48,7 +48,6 @@ impl Model {
             // Only while its row is on show, at the revision named.
             Action::SettingAccept { revision } if self.setting_row_on_show(revision) => {
                 if let Some(p) = self.setting_asks.take(revision) {
-                    self.setting_asks.wrote(&p.key, &p.value);
                     effects.push(Effect::WriteSetting { key: p.key, value: p.value });
                 }
             }

@@ -45,7 +45,8 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .amsg-s { margin-left: auto; flex: none; }
 .amsg-q { margin-top: 8px; font-size: 12px; color: var(--fg-2); }
 /* What waits for the user, docked over the composer: part of the drawer at most; long words scroll in a box of their own. */
-#asks { flex: none; max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
+/* It gives way before the composer does: a brief open under it, a tall draft. */
+#asks { flex: 0 1 auto; min-height: 72px; max-height: 50%; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
 #asks:empty { display: none; }
 #asks .amsg { flex: none; background: var(--raised); }
 #asks .amsg-t { max-height: clamp(60px, 22vh, 160px); overflow-y: auto; }

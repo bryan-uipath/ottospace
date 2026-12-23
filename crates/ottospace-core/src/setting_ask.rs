@@ -129,18 +129,13 @@ impl SettingAsks {
 
     /// The file is `text` now: each proposal's `was` follows it, under a new revision (an old click
     /// takes nothing); one the file says already leaves.
+    /// A file that is no JSON object, half edited, says nothing: the values as last read stand.
     pub fn refresh(&mut self, text: &str) {
-        self.follow(|p| crate::settings::value_of(text, &p.key));
-    }
-
-    /// `key` is `value` now: written by the user's Set it, ahead of the file's next read.
-    pub fn wrote(&mut self, key: &str, value: &str) {
-        self.follow(|p| if p.key == key { Some(value.into()) } else { p.was.clone() });
-    }
-
-    fn follow(&mut self, now: impl Fn(&Proposal) -> Option<String>) {
+        if !crate::settings::is_object(text) {
+            return;
+        }
         for p in &mut self.pending {
-            let now = now(p).as_deref().map(canonical);
+            let now = crate::settings::value_of(text, &p.key).as_deref().map(canonical);
             if now != p.was {
                 self.revisions = self.revisions.saturating_add(1);
                 (p.was, p.revision) = (now, self.revisions);
@@ -203,9 +198,10 @@ mod tests {
         asks.refresh(r#"{ "opacity": 0.9 }"#);
         assert_eq!(asks.of(1).and_then(|p| p.was.as_deref()), Some("0.9"));
         assert!(asks.take(1).is_none() && asks.take(2).is_none(), "a click on the row before takes nothing");
-        asks.wrote("tasks_view", "0.5");
-        assert_eq!(asks.of(2).map(|p| p.revision), Some(4), "another key's write");
-        asks.wrote("opacity", "0.5");
+        asks.refresh(r#"{ "opacity": 0.9, }"#);
+        let kept = asks.of(2).map(|p| (p.was.as_deref(), p.revision));
+        assert_eq!(kept, Some((Some("0.9"), 4)), "a half-edited file says nothing");
+        asks.refresh(r#"{ "opacity": 0.5 }"#);
         assert_eq!(asks.of(1).map(|p| (p.was.as_deref(), p.revision)), Some((Some("0.5"), 5)));
         assert!(asks.of(2).is_none(), "set already: nothing to ask");
     }
