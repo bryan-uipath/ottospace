@@ -139,7 +139,7 @@ pub(crate) struct Sent {
     /// The user's last press was in the transcript, and nothing typed since: ⌘A is its.
     pressed: bool,
     /// Where the user's right press was: a link's menu opens there.
-    menu_at: Option<gpui::Point<Pixels>>,
+    menu_at: Option<gpui::Point<gpui::Pixels>>,
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
