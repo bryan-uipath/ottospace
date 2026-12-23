@@ -1,0 +1,13 @@
+# The new-task box with two made-up paired workers (`workers` flag), neither dialing in: the machine
+# picker's list, then a line for one that cannot take it: kept, with why, and never run here instead.
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "key", "keys": "cmd-n", "as": "user"}
+{"cmd": "key", "keys": "t i d y space t h e space r e a d m e space %", "as": "user"}
+{"settle": 300}
+{"shot": "list"}
+{"cmd": "key", "keys": "a t l a s space", "as": "user"}
+{"settle": 200}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 300}
+{"shot": "said"}

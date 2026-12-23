@@ -1989,8 +1989,9 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '!', '~']);
-        let names = ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
+        let names =
+            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },

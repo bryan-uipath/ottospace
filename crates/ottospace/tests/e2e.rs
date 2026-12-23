@@ -34289,6 +34289,43 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     );
 }
 
+/// The box's machine: `%at` completes to the paired worker, which takes the only folder it shares; its picker
+/// lists it after this Mac; a line it cannot take stays in the box and says why, and never runs here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_task_box_picks_a_machine_and_says_when_it_cannot_take_the_line() {
+    let rig =
+        Rig::new("machines-pick", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
+    let otto = rig.otto();
+    let box_state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    assert_eq!(box_state(otto)["compose_choices"]["machine"], "this Mac");
+    otto.user_key("s a y space h i space @ c o d e x space % a t");
+    let menu = box_state(otto)["compose_menu"].clone();
+    assert!(menu["mark"] == "%" && menu["rows"][0]["name"] == "atlas", "{menu}");
+    otto.user_key("tab");
+    let choices = box_state(otto)["compose_choices"].clone();
+    assert_eq!((&choices["machine"], &choices["place"]), (&json!("atlas"), &json!("app")), "{choices}");
+    otto.user_key("enter");
+    let state = box_state(otto);
+    let note = state["compose_note"].as_str().unwrap_or_default();
+    assert!(note.starts_with("atlas ") && note.ends_with("pick another agent or machine"), "{note:?}");
+    assert!(rig.tasks().is_empty(), "kept, not run here");
+    // Its picker: this Mac, then the worker. Picked, the tag stays out of the line.
+    otto.user_key("escape");
+    otto.user_key("cmd-n");
+    otto.user_key("cmd-a backspace s a y space h i");
+    otto.user_click(at(rect(&otto.drawn()["compose_rects"]["picker:%"]), 0.5, 0.5));
+    let rows = box_state(otto)["compose_picker"].clone();
+    let names: Vec<_> = rows["rows"].as_array().unwrap().iter().map(|r| r["name"].clone()).collect();
+    assert_eq!(names, ["this Mac", "atlas"], "{rows}");
+    otto.user_key("down enter enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().last().cloned());
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["title"] == "say hi", "{task}");
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+}
+
 /// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:
 /// its runner's arguments there. One with more files does not, and the conversation says so.
 #[test]
