@@ -527,6 +527,8 @@ impl Gen<'_> {
             alias: "app".into(),
             prompt: "hi".into(),
             policy_rev: 1,
+            effort: self.rng.coin().then(|| "high".into()),
+            told: self.rng.coin().then(|| "Be brief.".into()),
             stage,
             stopped: self.rng.coin(),
         }

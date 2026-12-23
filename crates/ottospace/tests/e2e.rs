@@ -33035,7 +33035,22 @@ impl Rig {
         let app = app.canonicalize().unwrap();
         let settings = json!({"features": {"workers": true}, "workers": {"port": port}, "conversation_view": "terminal", "repos": [&app]});
         let home = user_folder(name, &settings.to_string());
-        let otto = Otto::launch_with(name, &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+        // A saved agent, and two skills: a page, and one with more files.
+        let skills = home.join("made-up/.claude/skills");
+        for (file, text) in [
+            (home.join("agents/ana.md"), "---\nmodel: claude/opus@high\n---\nBe brief.\n"),
+            (skills.join("tidy/SKILL.md"), "---\nname: tidy\n---\nTidy up after.\n"),
+            (skills.join("vast/SKILL.md"), "---\nname: vast\n---\nSee more.md\n"),
+            (skills.join("vast/more.md"), "more"),
+        ] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let made_up = home.join("made-up");
+        let otto = Otto::launch_with(
+            name,
+            &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SKILLS_HOME", made_up.to_str().unwrap())],
+        );
         // The worker's own folder: its home, the granted `app`, the fake's record and fixtures.
         // Short: its control socket's path has room for about 100 bytes.
         let wdir = support::temp(&format!("ottospace-e2e-wt-{}", std::process::id()));
@@ -33210,6 +33225,34 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         .wait_for("its disk", |o| Some(o.drawn()["machines"]["workers"][0]["disk"].clone()).filter(|d| !d.is_null()));
     let (free, total) = (disk["free"].as_u64().unwrap_or(0), disk["total"].as_u64().unwrap_or(0));
     assert!(total > 0 && free <= total, "{disk}");
+}
+
+/// A saved agent's instructions and effort go to the worker with the task, and a `$skill` that is one page:
+/// its runner's arguments there. One with more files does not, and the conversation says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_workers_agent_is_told_its_persona_and_a_skill_of_one_page() {
+    let rig = Rig::new("machines-told", &[("turn1.jsonl", vec![rig_init(), rig_text("Done."), rig_result()])]);
+    let task =
+        rig.file("s a y space h i space @ a n a space $ t i d y space $ v a s t space % a t l a s space > a p p");
+    assert!(task["machine"].is_u64(), "{task}");
+    let otto = rig.otto();
+    let stdin = otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    assert!(!stdin.contains("skill"), "the prompt names none: {stdin}");
+    let argv = std::fs::read_to_string(rig.fake.join("argv")).unwrap();
+    assert!(argv.contains("\n--effort\nhigh\n"), "{argv}");
+    let told = argv.split("--append-system-prompt=").nth(1).expect("told");
+    assert!(
+        told.starts_with("Be brief.\n\nUse the skill `tidy` for this task.") && told.contains("Tidy up after."),
+        "{argv}"
+    );
+    // Its words are not in the state: their length is.
+    let stays = "Not sent to the worker: the skill vast (it has more files than SKILL.md).";
+    otto.wait_for("what stays, said", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let notes: Vec<_> = entries.iter().filter(|e| e["kind"] == "note").map(|e| e["bytes"].clone()).collect();
+        (notes == [json!(stays.len())]).then_some(())
+    });
 }
 
 /// An agent's `machine` on `task_new` is only a suggestion (plan rule 7): the task stays here, a

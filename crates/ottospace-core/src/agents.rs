@@ -885,20 +885,29 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
 pub fn run_args(runner: RunnerId, mcp: Option<&McpServer>, instructions: Option<&str>) -> Vec<String> {
     let mut args = guidance_args(runner, has_tools(runner, mcp.is_some()));
     if let Some(text) = instructions.filter(|text| !text.is_empty()) {
-        match runner.spec().instructions {
-            Instructions::SystemPrompt { flag } => match args.iter().position(|arg| arg == flag) {
-                Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
-                // `--flag=text`: text that starts with `-` is never read as an option.
-                None => args.push(format!("{flag}={text}")),
-            },
-            // A TOML basic string is a JSON string: quoted, escaped.
-            Instructions::Config { flag, key } => {
-                args.extend([flag.to_string(), format!("{key}={}", serde_json::Value::from(text))])
-            }
+        let at = match runner.spec().instructions {
+            Instructions::SystemPrompt { flag } => args.iter().position(|arg| arg == flag),
+            Instructions::Config { .. } => None,
+        };
+        match at {
+            Some(at) => args[at + 1] = format!("{}\n\n{text}", args[at + 1]),
+            None => args.extend(told_args(runner, text)),
         }
     }
     args.extend(mcp.map(|server| mcp_args(runner, server)).unwrap_or_default());
     args
+}
+
+/// The arguments that add `text` to what `runner` is told, nothing else there.
+pub fn told_args(runner: RunnerId, text: &str) -> Vec<String> {
+    match runner.spec().instructions {
+        // `--flag=text`: text that starts with `-` is never read as an option.
+        Instructions::SystemPrompt { flag } => vec![format!("{flag}={text}")],
+        // A TOML basic string is a JSON string: quoted, escaped.
+        Instructions::Config { flag, key } => {
+            vec![flag.to_string(), format!("{key}={}", serde_json::Value::from(text))]
+        }
+    }
 }
 
 /// Whether a task's agent of `runner` has ottospace's MCP server: `served`, the shell gave it (a
@@ -984,15 +993,23 @@ pub fn filed_by(by: crate::tasks::TaskId, body: Option<&str>) -> String {
     }
 }
 
+/// `text` on one line, nothing in it ending a code span: controls and backticks become spaces.
+pub(crate) fn plain(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect()
+}
+
+/// `text` with its lines and tabs, and no other control character.
+pub(crate) fn lines(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect()
+}
+
 /// The agent's first prompt: `Task: `, the task's title and, if it has a brief, the path of the
 /// brief's file and `READ_BRIEF`, and the skills its `$skill` tags asked for (the line read them
 /// out of the title: unasked here, they would be lost). Nothing else: what ottospace tells it goes
 /// elsewhere (`guidance`). `brief`: a path the shell made. Control characters become spaces. The
 /// fixed start keeps a title such as `/logout fails` from being read as a command of the runner's own.
 pub fn prompt(title: &str, body: Option<&str>, brief: Option<&str>, skills: &[String]) -> String {
-    let plain = |text: &str| text.chars().map(|c| if c.is_control() || c == '`' { ' ' } else { c }).collect::<String>();
     // After the fixed start the body keeps its lines, tabs and backticks: only other controls go.
-    let lines = |text: &str| text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect::<String>();
     let mut asked = format!("Task: {}", plain(title));
     if let Some(body) = body {
         asked += &format!("\n\n{}", lines(body));
