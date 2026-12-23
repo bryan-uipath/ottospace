@@ -26,6 +26,7 @@ use crate::model::city::CameraStep;
 use crate::model::desktop::{Region, Window};
 use crate::model::diff_comments::Anchored;
 use crate::model::displays::Display;
+use crate::model::local_access::{LocalAnswer, LocalTarget};
 use crate::model::rail::RailItem;
 use crate::model::remote_say::Decision as Routed;
 use crate::model::reorder::{Reorder, ReorderItem};
@@ -1805,6 +1806,24 @@ const MAKERS: &[Make] = &[
         let url = if g.rng.coin() { g.rng.pick(&urls).to_string() } else { g.text() };
         Action::WebAt { pane: g.pane(), url }
     },
+    |g| {
+        let target = g.rng.pick(&[LocalTarget::ThisMac, LocalTarget::Network]);
+        let (pane, id) = (g.pane(), g.rng.below(4) as u64);
+        Action::LocalAsk { pane, id, site: g.text(), target, users: g.rng.coin(), now: g.m.now }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        let answer = g.rng.pick(&[LocalAnswer::Allow, LocalAnswer::Block, LocalAnswer::NotNow]);
+        Action::LocalAnswer { pane, id, answer }
+    },
+    |g| {
+        let asks: Vec<_> = g.m.local_asks.iter().map(|a| (a.pane, a.id)).collect();
+        let (pane, id) = g.one_of(&asks, |g| (g.stray(), 9));
+        Action::LocalGone { pane, id }
+    },
+    |g| Action::LocalKept { pane: g.pane(), kept: g.rng.coin() },
+    |g| Action::LocalForget { pane: g.pane() },
     |g| {
         let urls =
             ["https://example.com/a", "http://example.com", "file:///etc/passwd", "javascript:x", "mailto:a@b.c"];
@@ -4450,6 +4469,8 @@ fn check(m: &Model) -> Result<(), String> {
     );
     check_run_folds(m)?;
     check_recordings(m)?;
+    let web = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. }));
+    ensure!(m.local_asks.iter().all(|a| web(&a.pane)) && m.local_kept.iter().all(web), "a local ask of no web pane");
     check_history(m)?;
     check_ax_mode(m)?;
     check_comment(m)?;
@@ -4841,9 +4862,13 @@ fn check(m: &Model) -> Result<(), String> {
         m.glance,
         m.space()
     );
-    // One selection: the drawer is only ever on the selected space's conversation.
+    // One selection: the drawer is only ever on the selected space's conversation, or on a put-away
+    // task's in its pane, whose composer the user's click gives the keys (`talk_pane_focused`).
+    let in_pane = |of: &Subject| matches!(of, Subject::Task(id) if m.put_away(*id)) && m.talk_pane(of).is_some();
     ensure!(
-        m.talk.as_ref().is_none_or(|talk| Some(&talk.task) == m.space_subject(m.space()).as_ref()),
+        m.talk
+            .as_ref()
+            .is_none_or(|talk| { Some(&talk.task) == m.space_subject(m.space()).as_ref() || in_pane(&talk.task) }),
         "the drawer is on {:?}, the selected space is {:?}",
         m.talk,
         m.space()
@@ -8920,6 +8945,12 @@ impl Run {
                     let held = held == Some(*task) || (held.is_none() && m.now == u64::MAX);
                     ensure!(origin != Origin::System && held, "{origin:?}'s {action:?} recorded {pane}");
                 }
+                // A site is let onto this Mac, blocked or forgotten by the user alone.
+                Effect::LocalAnswer { answer, .. } => {
+                    let theirs = user && matches!(action, Action::LocalAnswer { .. });
+                    ensure!(theirs || *answer == LocalAnswer::NotNow, "{origin:?}'s {action:?} answered {answer:?}");
+                }
+                Effect::LocalForget { .. } => ensure!(user, "{origin:?}'s {action:?} forgot a site's answer"),
                 Effect::PaneRecordEnd { pane, task, why } => {
                     ensure!(!m.recordings.contains_key(pane), "{action:?} ended {pane}'s recording, still held");
                     // An agent ends its own task's alone.
@@ -10766,6 +10797,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A put-away task's conversation pane takes the keys when focused, though the task is never its
+/// space's front: `check` refused that (seed 226, with the local access makers).
+#[test]
+fn a_put_away_tasks_pane_focused_has_the_drawer() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom".into() }.into(),
+        Action::ComposeEnter.into(),
+        Action::TaskAwait { id: 1, until: None }.into(),
+        Action::FocusCycle { delta: 1 }.into(),
+    ])
+    .unwrap();
+}
 
 /// Tasks read back from disk replace a draft's sender, and its drafts with it (seed 864, with the
 /// machine suggestion's makers).

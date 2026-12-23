@@ -329,6 +329,9 @@ Design note: `docs/ai/attention/plan.md`.
     `source`, `sites`, `shown` (those its filter shows), `ticked`, `said`. Null outside a test run: a site or a Chrome profile's name is
     the user's data, never in a reply. Its controls (`cookie:source:<n>`, `cookie:site:<n>`,
     `cookie:tick-shown`, `cookie:import`, `cookie:cancel`) are by place, never by name.
+  - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
+    `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
+    test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
@@ -529,6 +532,8 @@ Design note: `docs/ai/attention/plan.md`.
   (`scripts/web-bundle`) starts Chromium for web panes, its profile in the folder
   `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
   says so.
+- `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
+  are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `e2e-web.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.

@@ -39,6 +39,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               state) as `{REF}` (a number: "ref":"{REF}" is one), the request sent each second until there
   {"serve":"page.html","as":"URL"}   a file of the instance's folder on 127.0.0.1, for every path, as `{URL}`
                               (a page an agent acts on: never a local file), until the scenario ends
+                              "port":38931: at that port (one the env names)
   {"write":"home/settings.json","text":"{}"}   a file in the instance's own folder (its folders made), as an editor saves it
                               "repeat":30000: its text that many times (a big file), `{N}` in it each time's number;
                               "tail": text after them
@@ -820,8 +821,8 @@ def encode(frames_dir, stop_ms, out_base, presses=()):
     return f"{len(rows)} frames over {secs:.1f} s, up to {peak} fps while it moves{keyed}; {mp4}, {gif} ({os.path.getsize(gif) // 1024} KB)"
 
 
-def serve(body):
-    """`body` (bytes) for every GET on 127.0.0.1, a port of its own, on a thread until shut down."""
+def serve(body, port=0):
+    """`body` (bytes) for every GET on 127.0.0.1, at `port` (0: a free one), on a thread until shut down."""
     import http.server
     import threading
 
@@ -836,7 +837,7 @@ def serve(body):
         def log_message(self, *args):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
@@ -896,7 +897,7 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
                 kept[step["as"]] = got["value"]
             elif "serve" in step:
                 with open(os.path.join(inst.root, step["serve"]), "rb") as f:
-                    servers.append(serve(f.read()))
+                    servers.append(serve(f.read(), step.get("port", 0)))
                 kept[step["as"]] = f"http://127.0.0.1:{servers[-1].server_address[1]}/"
             elif "ask" in step:
                 inst.ask(step["ask"])

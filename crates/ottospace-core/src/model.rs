@@ -1362,6 +1362,36 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
+    /// Web pane `pane`'s page asks to load from this Mac or the local network (`local_access`), as
+    /// Chromium's prompt `id`, at `now`. `users`: the user took the page where it is.
+    LocalAsk {
+        pane: PaneId,
+        id: u64,
+        site: String,
+        target: local_access::LocalTarget,
+        users: bool,
+        now: u64,
+    },
+    /// The user's answer on its card.
+    LocalAnswer {
+        pane: PaneId,
+        id: u64,
+        answer: local_access::LocalAnswer,
+    },
+    /// Chromium withdrew ask `id`: its page went elsewhere.
+    LocalGone {
+        pane: PaneId,
+        id: u64,
+    },
+    /// Whether the profile of `pane` keeps an answer for its page's site (the shell's read).
+    LocalKept {
+        pane: PaneId,
+        kept: bool,
+    },
+    /// The user's Ask Again About Local Access in `pane`'s ⋯: the site's kept answers go.
+    LocalForget {
+        pane: PaneId,
+    },
     /// The shell: web pane `pane`'s page went to `url` (a link, its history). Never in the state.
     WebAt {
         pane: PaneId,
@@ -4216,6 +4246,11 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::WebAt { .. }
+            | Action::LocalAsk { .. }
+            | Action::LocalAnswer { .. }
+            | Action::LocalGone { .. }
+            | Action::LocalKept { .. }
+            | Action::LocalForget { .. }
             | Action::RestoreTasks { .. }
             | Action::TaskAdd { .. }
             | Action::SetKnown { .. }
@@ -4940,6 +4975,11 @@ impl Action {
             | Action::WebStep { .. }
             | Action::PageReload { .. }
             | Action::WebAt { .. }
+            | Action::LocalAsk { .. }
+            | Action::LocalAnswer { .. }
+            | Action::LocalGone { .. }
+            | Action::LocalKept { .. }
+            | Action::LocalForget { .. }
             | Action::ZoomOut
             | Action::ZoomMove { .. }
             | Action::ZoomEnter { .. }
@@ -5686,6 +5726,16 @@ pub enum Effect {
     },
     /// The import ended: drop Chrome's copy and every value kept.
     CookieImportEnd,
+    /// Answer Chromium's prompt `id` of `pane`'s page (`local_access`).
+    LocalAnswer {
+        pane: PaneId,
+        id: u64,
+        answer: local_access::LocalAnswer,
+    },
+    /// Drop what `pane`'s profile keeps for its page's site: it asks again.
+    LocalForget {
+        pane: PaneId,
+    },
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -6365,6 +6415,7 @@ mod explorer;
 pub mod finish;
 pub mod goto;
 mod later_start;
+pub mod local_access;
 mod memory;
 pub mod mention;
 mod names;
@@ -7064,6 +7115,13 @@ pub struct Model {
     pub evidence: crate::evidence::Evidence,
     /// Terminals a task's agent records now (`pane_record_start`), by pane: whose, until when.
     pub recordings: std::collections::BTreeMap<PaneId, pane_record::Recording>,
+    /// Pages asking to load from this Mac or the local network, oldest first. Not in the state:
+    /// their sites are the user's.
+    #[serde(skip)]
+    pub local_asks: Vec<local_access::LocalAsk>,
+    /// Web panes whose site has an answer kept (`LocalKept`).
+    #[serde(skip)]
+    pub local_kept: std::collections::BTreeSet<PaneId>,
     /// The week's focus (`decision_sources`). Not in the state: its names are the user's (the
     /// shell's `focus` gives counts; the `focus` request the names).
     #[serde(skip)]
@@ -7430,6 +7488,8 @@ impl Default for Model {
             filed: crate::filed::Filed::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
+            local_asks: Vec::new(),
+            local_kept: Default::default(),
             focus: crate::focus::Focus::default(),
             focus_edit: None,
             setting_asks: Default::default(),
@@ -8068,6 +8128,13 @@ impl Model {
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+            // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
+            Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+            Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                if origin == Origin::Socket =>
+            {
+                Some(local_access::SHELLS_ALONE)
+            }
             // An import reads the user's Chrome and writes a profile's logins: the user's alone.
             Action::CookieImportOpen { .. }
             | Action::CookieImportSource { .. }
@@ -8803,6 +8870,7 @@ impl Model {
         self.settle_acts();
         // After the agent's levels: a page lowered below See stops this step.
         self.settle_recordings(&mut effects);
+        self.settle_local(&mut effects);
         self.settle_preview();
         // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
@@ -9444,6 +9512,14 @@ impl Model {
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
+            Action::LocalAsk { pane, id, site, target, users, now } => {
+                let until = now.saturating_add(local_access::ASK_MS);
+                self.local_ask(local_access::LocalAsk { pane, id, site, target, until }, users, effects)
+            }
+            Action::LocalAnswer { pane, id, answer } => self.local_answer(pane, id, answer, effects),
+            Action::LocalGone { pane, id } => self.local_gone(pane, id),
+            Action::LocalKept { pane, kept } => self.local_kept(pane, kept),
+            Action::LocalForget { pane } => self.local_forget(pane, effects),
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::CallGo { go } => self.call_go(go, effects),
             Action::WorktreeAdded { repo, path, asked, fresh, repos } => {
@@ -14232,6 +14308,7 @@ impl Model {
             || self.ask_bar_due().is_some_and(|at| at <= now)
             || self.resume_next().is_some_and(|at| at <= now)
             || self.record_ends().is_some_and(|at| at <= now)
+            || self.local_ends().is_some_and(|at| at <= now)
     }
 
     /// When the city's file holds end (`HOLD_MS`) and its agents' sent messages stop showing
@@ -14259,6 +14336,7 @@ impl Model {
         let curtain = self.curtain_ends();
         let ask = self.ask_bar_due();
         let recorded = self.record_ends();
+        let local = self.local_ends();
         // A name wanted: due now.
         let names = (self.names_wanted().next().is_some() || self.needs_wanted().next().is_some()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -14280,6 +14358,7 @@ impl Model {
             curtain,
             ask,
             recorded,
+            local,
             self.resume_next(),
         ]
         .into_iter()
@@ -17165,6 +17244,11 @@ mod tests {
         Action::WebStep { .. },
         Action::PageReload { .. },
         Action::WebAt { .. },
+        Action::LocalAsk { .. },
+        Action::LocalAnswer { .. },
+        Action::LocalGone { .. },
+        Action::LocalKept { .. },
+        Action::LocalForget { .. },
         Action::LinkOpen { .. },
         Action::CallGo { .. },
         Action::RestoreTasks { .. },
@@ -17817,6 +17901,18 @@ mod tests {
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
             Action::WebAt { pane: 1, url: text() },
+            Action::LocalAsk {
+                pane: 1,
+                id: 1,
+                site: text(),
+                target: local_access::LocalTarget::ThisMac,
+                users: true,
+                now: 0,
+            },
+            Action::LocalAnswer { pane: 1, id: 1, answer: local_access::LocalAnswer::Allow },
+            Action::LocalGone { pane: 1, id: 1 },
+            Action::LocalKept { pane: 1, kept: true },
+            Action::LocalForget { pane: 1 },
             Action::LinkOpen { url: text(), pane: None, browser: false },
             Action::CallGo { go: call_rows::Go::Pane(call_rows::Opened::File { path: "/w/a.md".into(), page: false }) },
             Action::RestoreTasks { tasks: Vec::new(), floor: 0 },
@@ -19184,6 +19280,12 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+                    Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(local_access::SHELLS_ALONE)
+                    }
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }
@@ -29753,6 +29855,12 @@ mod tests {
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
+                    Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
+                    Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
+                        if origin == Origin::Socket =>
+                    {
+                        Some(local_access::SHELLS_ALONE)
+                    }
                     Action::CookieImportOpen { .. }
                     | Action::CookieImportSource { .. }
                     | Action::CookieImportTick { .. }

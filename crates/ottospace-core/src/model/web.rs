@@ -452,6 +452,9 @@ impl Model {
                 grant.level = crate::agent_mode::Level::Off;
             }
             self.agent.chosen.insert(pane, crate::agent_mode::Level::Off);
+            // The page closes with its asks; the new profile's answers are read once it opens.
+            self.local_asks.retain(|a| a.pane != pane);
+            self.local_kept.remove(&pane);
         }
     }
 

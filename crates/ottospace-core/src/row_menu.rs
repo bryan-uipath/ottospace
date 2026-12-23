@@ -94,6 +94,8 @@ pub enum Item {
     Devtools(Axis),
     /// A web pane's ⋯: the sites of a Chrome profile imported into its profile (`cookie_import`).
     CookieImport,
+    /// A web pane's ⋯, while its site has an answer kept (`local_access`): it asks again.
+    LocalForget,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
@@ -187,6 +189,7 @@ impl Item {
             Item::Devtools(Axis::Right) => "devtools_right",
             Item::Devtools(Axis::Down) => "devtools_below",
             Item::CookieImport => "cookie_import",
+            Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
@@ -243,6 +246,7 @@ impl Item {
             Item::Devtools(Axis::Right) => "Open DevTools right",
             Item::Devtools(Axis::Down) => "Open DevTools below",
             Item::CookieImport => "Import Sign-in from Chrome…",
+            Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
@@ -445,6 +449,9 @@ impl Model {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
                 // A page with no address yet has no DevTools (`web_tools_of`).
                 Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport],
+                Some(Kind::Web { .. }) if self.local_kept.contains(id) => {
+                    &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport, Item::LocalForget]
+                }
                 Some(Kind::Web { .. }) => {
                     &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport]
                 }
@@ -788,6 +795,7 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotResort) => return Some(Action::SlotResort { pane: *pane }),
             (MenuOf::Pane(_), Item::Devtools(axis)) => return Some(Action::WebTools { axis: *axis }),
             (MenuOf::Pane(pane), Item::CookieImport) => return Some(Action::CookieImportOpen { pane: *pane }),
+            (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
             // The shell closes it as its × does: asking first while a program runs there.
@@ -911,6 +919,7 @@ impl Model {
                 }
             }
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
+            Action::LocalForget { pane } => self.local_forget(pane, effects),
             action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
