@@ -180,12 +180,14 @@ impl World {
         let path = format!("{}:/usr/bin:/bin", fakes.display());
         #[cfg(unix)]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
-        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
+        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role; git's folder, for a move.
         #[cfg(windows)]
         {
             let _ = fakes;
             let root = std::env::var("SystemRoot").unwrap();
-            let path = format!(r"{};{root}\System32", self.dir.0.join("bin").display());
+            let paths = std::env::var_os("PATH").unwrap_or_default();
+            let git = std::env::split_paths(&paths).find(|d| d.join("git.exe").is_file()).expect("git on PATH");
+            let path = format!(r"{};{};{root}\System32", self.dir.0.join("bin").display(), git.display());
             c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
             c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
         }
