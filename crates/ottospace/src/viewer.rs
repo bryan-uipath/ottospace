@@ -60,6 +60,8 @@ pub const MAX_DRAWN: usize = 2000;
 /// How often a viewer's file is looked at, and how long a change must hold before it is read.
 const LOOK: Duration = Duration::from_millis(500);
 const SETTLE: Duration = Duration::from_millis(200);
+/// How long a view is still before what it shows was seen (`ViewerRested`).
+const REST: Duration = Duration::from_millis(450);
 /// A read shows nothing this long, then its spinner fades in over `SPIN_FADE`.
 const SPIN_DELAY: Duration = Duration::from_millis(300);
 const SPIN_FADE: Duration = Duration::from_millis(200);
@@ -152,6 +154,8 @@ pub struct FileView {
     place: bool,
     /// What was last told the core: `[top, most, page]`.
     told: Option<[u32; 3]>,
+    /// When that was, until the view has been still for `REST` since: then the core is told that too.
+    still: Option<Instant>,
     /// A picture: where it was last laid out, when its frames began to play, the frame on show,
     /// and where a drag that pans it was last.
     area: Rc<Cell<Bounds<Pixels>>>,
@@ -441,6 +445,7 @@ impl FileView {
             lines: UniformListScrollHandle::new(),
             place: true,
             told: None,
+            still: None,
             area: Rc::default(),
             began: Instant::now(),
             frame: Cell::new(0),
@@ -818,6 +823,7 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
     let read = Read::Diff {
         rows: patch.rows.len() as u32,
         hunks: patch.hunks(),
+        ends: patch.ends(),
         added: patch.added,
         removed: patch.removed,
         cut: patch.cut,
@@ -1260,6 +1266,8 @@ impl Workspace {
             self.diff_again(id);
             cx.notify();
         }
+        // SAFETY: GPUI's own view, on the main thread.
+        let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let drawn = self.model.shown_panes();
         for id in drawn {
@@ -1311,14 +1319,15 @@ impl Workspace {
             let top = if offset >= max - 1. && max > 0. { most } else { view.motion.top_row(&handle) };
             let now = [top.min(most), most, page];
             if view.told != Some(now) {
-                view.told = Some(now);
+                (view.told, view.still) = (Some(now), Some(Instant::now()));
                 actions.push(Action::ViewerScrolled { pane: id, top: now[0], most, page });
+            } else if seen && core.diff && view.still.is_some_and(|since| since.elapsed() >= REST) {
+                view.still = None;
+                actions.push(Action::ViewerRested { pane: id });
             }
         }
         // An animation on show moves to its next frame when its time comes; none at rest, none
         // off show, none paused (or under Reduce Motion, until played).
-        // SAFETY: GPUI's own view, on the main thread.
-        let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         for id in self.animated_panes() {
             let (Some(view), Some(core)) = (self.viewers.get(&id), self.model.viewer(id)) else { continue };
             let Body::Picture(picture) = &view.body else { continue };
@@ -1646,8 +1655,9 @@ impl Workspace {
         let Some(key) = key_name(event) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
-        // Held, it would resolve a thread and reopen it, over and over, for all to see.
-        if event.is_held && key == "R" && takes {
+        // Held, it would resolve a thread and reopen it, over and over, for all to see; Space, read a
+        // review's every file.
+        if event.is_held && takes && (key == "R" || self.model.viewer_reads(&key)) {
             return true;
         }
         if !takes && self.model.viewer_pending().is_none() {
@@ -2776,6 +2786,10 @@ impl Workspace {
                 "body": "diff",
                 "rows": patch.rows.len(),
                 "hunks": patch.hunks().len(),
+                "review": self.model.review_page(id).map(|(_, page, _)| serde_json::json!({
+                    "done": page.done,
+                    "seen": page.seen.len() - page.unseen(),
+                })),
                 "added": patch.added,
                 "removed": patch.removed,
                 "space_hidden": match self.viewers.get(&id).and_then(|view| view.space.as_ref()) {

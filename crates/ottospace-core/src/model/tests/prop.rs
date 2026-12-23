@@ -2531,6 +2531,8 @@ const MAKERS: &[Make] = &[
         }
         Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
+    |g| Action::ViewerRested { pane: g.file_pane() },
+    |g| Action::DiffChange { pane: g.file_pane(), n: g.rng.below(5) as usize },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
@@ -2545,7 +2547,16 @@ const MAKERS: &[Make] = &[
             6 => Read::Broken,
             7 | 8 => {
                 let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
-                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
+                Read::Diff {
+                    rows: 80,
+                    hunks: vec![18, 38, 58],
+                    ends: vec![],
+                    added: 3,
+                    removed: 1,
+                    cut: false,
+                    gone: false,
+                    folds,
+                }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };

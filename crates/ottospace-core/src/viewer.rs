@@ -224,12 +224,14 @@ pub enum Read {
     /// The file is there but could not be read (its permissions).
     Unreadable,
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
-    /// line), the row each hunk starts at, the lines added and removed, and whether it was cut
+    /// line), the row each hunk starts at and (`ends`) ends at, the lines added and removed, and whether it was cut
     /// (`review::MAX_ROWS`); `gone`, the file is removed; `folds`, its unchanged stretches
     /// (`review::Patch::stretches`).
     Diff {
         rows: u32,
         hunks: Vec<u32>,
+        #[serde(default, skip_serializing)]
+        ends: Vec<u32>,
         added: u32,
         removed: u32,
         cut: bool,
@@ -436,6 +438,12 @@ impl Viewer {
     /// Every unchanged stretch of its diff is folded.
     pub fn only_changes(&self) -> bool {
         !self.stretches().is_empty() && self.folded.len() == self.stretches().len()
+    }
+
+    /// A diff's changes, first and last row.
+    pub fn changes(&self) -> Vec<[u32; 2]> {
+        let Read::Diff { hunks, ends, .. } = &self.read else { return Vec::new() };
+        hunks.iter().enumerate().map(|(n, at)| [*at, ends.get(n).copied().unwrap_or(*at)]).collect()
     }
 
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.

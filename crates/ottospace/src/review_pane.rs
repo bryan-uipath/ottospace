@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
-use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Status, commit_id, parse_change, ref_name};
+use ottospace_core::review::{
+    self, Entry, File, LAST_COMMIT, Listing, Page, Status, commit_id, parse_change, ref_name,
+};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -27,6 +29,15 @@ pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<
         .cursor_pointer()
         .id(id)
         .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+}
+
+/// The most files the progress bar draws a piece each for, and changes the meter a mark each.
+const PIECES: usize = 80;
+const MARKS: usize = 10;
+
+/// A bar filled to `share` of it.
+fn filled(share: f32, colour: theme::Token) -> gpui::Div {
+    div().h_full().w(gpui::relative(share.clamp(0., 1.))).rounded_full().bg(rgb(colour))
 }
 
 pub struct Job {
@@ -211,6 +222,124 @@ impl Workspace {
         true
     }
 
+    /// How far review `id` is: each file a piece as wide as its change is long, full once read, else
+    /// as far as its changes were seen; a click opens it. Many files: one bar.
+    fn review_progress(&self, id: PaneId, pages: &[Page], shown: Option<usize>, cx: &Context<Self>) -> gpui::Div {
+        let bar =
+            div().flex_none().h(px(if pages.is_empty() { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
+        let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
+        if pages.len() > PIECES {
+            let share = pages.iter().filter(|page| page.done).count() as f32 / pages.len() as f32;
+            let whole = div().w_full().h(px(3.)).rounded_full().bg(rgb(theme::SELECTED));
+            return bar.child(whole.child(filled(share, theme::PRIMARY)));
+        }
+        bar.children(pages.iter().map(|page| {
+            let row = page.row;
+            let control = format!("review-piece:{id}:{row}");
+            let (share, colour) = match page.done {
+                true => (1., theme::PRIMARY),
+                false => (1. - page.unseen() as f32 / page.seen.len().max(1) as f32, theme::MUTED),
+            };
+            let share = if page.done || !page.seen.is_empty() { share } else { 0. };
+            let mut piece = div()
+                .id(ElementId::Name(control.clone().into()))
+                .relative()
+                .h_full()
+                .min_w(px(3.))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .tooltip({
+                    let name = gpui::SharedString::from(page.path.clone());
+                    move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(name.clone())))
+                })
+                .child(self.controls.mark(control))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::ReviewClick { pane: id, row }, this.input, window, cx);
+                }));
+            // As wide as it is long, by the square root: one long file leaves the rest to be seen.
+            piece.style().flex_grow = Some((page.size as f32).sqrt());
+            piece.style().flex_basis = Some(px(0.).into());
+            let at = shown == Some(row);
+            piece.child(
+                div()
+                    .w_full()
+                    .h(px(if at { 5. } else { 3. }))
+                    .rounded_full()
+                    .bg(rgb(if at { theme::BORDER_STRONG } else { theme::SELECTED }))
+                    .child(filled(share, colour)),
+            )
+        }))
+    }
+
+    /// In the header of a diff a review list opened: its file's box, and its changes, a mark each,
+    /// lit once seen (`Model::viewer_rested`); a click goes to one.
+    pub(crate) fn review_meter(&self, id: PaneId, cx: &Context<Self>) -> Option<gpui::Div> {
+        let (list, page, _) = self.model.review_page(id)?;
+        let changes = self.model.viewer(id)?.changes().len();
+        let row = page.row;
+        let tick = done_box(("review-read", id as usize), page.done)
+            .relative()
+            .child(self.controls.mark(format!("review-read:{id}")))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ReviewDone { pane: list, row }, this.input, window, cx);
+            }));
+        let meter = div().flex().flex_none().items_center().gap(px(6.)).child(tick);
+        if changes == 0 {
+            return Some(meter);
+        }
+        let seen = page.seen.len() - page.unseen();
+        let lit = |n: usize| page.seen.get(n).copied().unwrap_or_default();
+        let marks = match changes <= MARKS && !self.header_narrow(id) {
+            true => div().flex().flex_none().children((0..changes).map(|n| {
+                let control = format!("diff-change:{id}:{n}");
+                div()
+                    .id(ElementId::Name(control.clone().into()))
+                    .relative()
+                    .py(px(5.))
+                    .pr(px(2.))
+                    .cursor_pointer()
+                    .child(div().w(px(9.)).h(px(4.)).rounded_full().bg(rgb(match lit(n) {
+                        true => theme::MUTED,
+                        false => theme::BORDER_STRONG,
+                    })))
+                    .child(self.controls.mark(control))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::DiffChange { pane: id, n }, this.input, window, cx);
+                    }))
+            })),
+            false => div(),
+        };
+        let tip = gpui::SharedString::from(format!("{seen} of {changes} changes seen"));
+        let count = div()
+            .id(("review-seen", id as usize))
+            .text_color(rgb(theme::MUTED))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
+            .child(format!("{seen}/{changes}"));
+        Some(meter.child(marks).child(count))
+    }
+
+    /// What Space does in the focused diff of a review, for the status bar.
+    pub(crate) fn review_hint(&self) -> Option<String> {
+        let (list, page, next) = self.model.review_page(self.model.keyboard_viewer()?)?;
+        let to = next.map(|next| file_name(&next.path).to_string());
+        Some(match (page.done, to) {
+            (true, None) => format!("all {} files read", self.model.review_pages(list).len()),
+            (true, Some(to)) => format!("space goes on to {to}"),
+            (false, to) => {
+                let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
+                let unseen = match page.unseen() {
+                    0 => String::new(),
+                    1 => " · 1 change not seen yet".into(),
+                    n => format!(" · {n} changes not seen yet"),
+                };
+                format!("space marks it read{to}{unseen}")
+            }
+        })
+    }
+
     /// A review list's body: a header with the checkout, its base and its counts; the rows.
     pub(crate) fn review_body(&self, id: PaneId, root: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(review) = self.model.review(id) else { return div().into_any_element() };
@@ -255,10 +384,10 @@ impl Workspace {
             .items_center()
             .text_xs()
             .text_color(rgb(theme::MUTED))
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
             .child(div().flex_1().min_w_0().truncate().child(head));
         let focused = self.model.focused == Some(id);
+        let pages = self.model.review_pages(id);
+        let progress = self.review_progress(id, &pages, selected, cx);
         let list = uniform_list(
             ElementId::Name(format!("review:{id}").into()),
             rows.len(),
@@ -363,6 +492,7 @@ impl Workspace {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .child(header)
+            .child(progress)
             .child(body)
             .into_any_element()
     }

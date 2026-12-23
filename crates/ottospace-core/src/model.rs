@@ -2408,6 +2408,16 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// The view was still for a moment, its window on show: what it shows was seen (a review's
+    /// meter). The shell's alone.
+    ViewerRested {
+        pane: PaneId,
+    },
+    /// A diff at its change `n`, from 0.
+    DiffChange {
+        pane: PaneId,
+        n: usize,
+    },
     /// A diff's unchanged lines at row `at` folded into one, or open again; none: every stretch of them.
     DiffFold {
         pane: PaneId,
@@ -4730,9 +4740,11 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
@@ -5442,9 +5454,11 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
@@ -7999,6 +8013,7 @@ impl Model {
             // A tick is what the user has read.
             Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
             Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
+            Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
@@ -8043,6 +8058,7 @@ impl Model {
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
@@ -11618,6 +11634,8 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerRested { pane } => self.viewer_rested(pane),
+            Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
@@ -17988,6 +18006,8 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerRested { .. },
+        Action::DiffChange { .. },
         Action::ViewerInsets { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
@@ -18690,6 +18710,8 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerRested { pane: 1 },
+            Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
@@ -19862,6 +19884,7 @@ mod tests {
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
@@ -30678,6 +30701,7 @@ mod tests {
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }

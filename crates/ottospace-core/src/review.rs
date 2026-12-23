@@ -59,6 +59,12 @@ impl Patch {
         (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
     }
 
+    /// The last row of each change of `hunks`.
+    pub fn ends(&self) -> Vec<u32> {
+        let ends = |n: &usize| self.rows[*n].changed() && !self.rows.get(n + 1).is_some_and(Row::changed);
+        (0..self.rows.len()).filter(ends).map(|n| n as u32).collect()
+    }
+
     /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
     /// `CONTEXT` rows beside a change.
     pub fn stretches(&self) -> Vec<[u32; 2]> {
@@ -566,6 +572,41 @@ impl Change {
     }
 }
 
+/// What was on show of a file's changes in a diff from the list, while it is as `of` (`File::seen`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub of: String,
+    pub changes: Vec<[u32; 2]>,
+    pub rows: std::collections::BTreeSet<u32>,
+}
+
+impl Seen {
+    /// Which changes were on show, every row of each, in one view or over several.
+    pub fn whole(&self) -> Vec<bool> {
+        let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
+        self.changes.iter().map(all).collect()
+    }
+}
+
+/// A file of a review list as a page to read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    /// Its row in the list.
+    pub row: usize,
+    pub path: String,
+    /// The lines it changes.
+    pub size: u32,
+    pub done: bool,
+    /// Each of its changes, whether it was on show; none: its diff was not open yet.
+    pub seen: Vec<bool>,
+}
+
+impl Page {
+    pub fn unseen(&self) -> usize {
+        self.seen.iter().filter(|seen| !**seen).count()
+    }
+}
+
 /// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
 /// cursor and ticks.
 #[derive(Clone, Debug, PartialEq)]
@@ -576,11 +617,13 @@ pub struct Review {
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
+    /// By path, what was on show of each file's changes.
+    pub seen: std::collections::BTreeMap<String, Seen>,
 }
 
 impl Default for Review {
     fn default() -> Self {
-        Review { change: Default::default(), selected: None, open: false, bracket: None }
+        Review { change: Default::default(), selected: None, open: false, bracket: None, seen: Default::default() }
     }
 }
 

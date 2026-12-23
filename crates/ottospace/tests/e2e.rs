@@ -2398,6 +2398,24 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     assert_eq!((done(&otto), at_rest(&otto)), (json!(true), before));
     otto.user_click(on);
     assert_eq!(done(&otto), false);
+    // In a diff: its change seen once it was on show at rest; a client's Space reads nothing, the
+    // user's marks the file done and turns to the next; the header's box clears it.
+    otto.user_click([row[0] + row[2] / 2., on[1]]);
+    let seen = |o: &Otto| o.call(json!({"cmd": "state"}))["viewers"][viewer.to_string()]["review"].clone();
+    otto.wait_for("store.rs's diff again", |o| diff_of(o, "src/store.rs"));
+    otto.wait_for("its change seen", |o| (seen(o) == json!({"done": false, "seen": 1})).then_some(()));
+    otto.call(json!({"cmd": "key", "keys": "space"}));
+    assert_eq!(done(&otto), false, "a client's");
+    otto.user_key("space");
+    let (next, ..) = otto.wait_for("the next file's diff", |o| diff_of(o, "src/store_test.rs"));
+    assert_eq!((next, done(&otto)), (viewer, json!(true)));
+    let piece = otto.control(&format!("review-piece:{id}:3"));
+    otto.user_click(at(piece, 0.5, 0.5));
+    otto.wait_for("the bar's piece opens its file", |o| diff_of(o, "src/store.rs"));
+    let tick =
+        otto.wait_for("its box", |o| (seen(o)["done"] == true).then(|| o.control(&format!("review-read:{viewer}"))));
+    otto.user_click(at(tick, 0.5, 0.5));
+    assert_eq!(done(&otto), false);
 }
 
 /// Repos' `N done` (Delete Done Worktrees…): the worktrees whose own pull request merged at their
