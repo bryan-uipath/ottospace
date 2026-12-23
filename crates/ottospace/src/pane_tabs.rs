@@ -3,12 +3,13 @@
 
 use gpui::{
     AnyElement, AnyView, AppContext, Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use ottospace_core::model::{Action, PaneId};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::theme;
 
+use crate::look::rgb;
 use crate::{DraggedPane, Tooltip, Workspace, cut_text, pane_drag};
 
 /// A tab never narrower: its title cut, its × still there.

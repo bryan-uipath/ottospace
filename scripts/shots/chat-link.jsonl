@@ -1,0 +1,16 @@
+# A link in a reply, right-clicked: its menu at the pointer (Open link, Copy link); before, no menu.
+# The stand-in `claude` replays chat-link/fixtures.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"draft the reply >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.transcript.turn","is":null}
+{"settle":1500}
+{"shot":"transcript"}
+# On the reply's first words, the link: by place, for a build without the menu too.
+{"cmd":"mouse","action":"down","button":"right","x":110,"y":301,"as":"user"}
+{"cmd":"mouse","action":"up","button":"right","x":110,"y":301,"as":"user"}
+{"settle":500}
+{"shot":"menu"}

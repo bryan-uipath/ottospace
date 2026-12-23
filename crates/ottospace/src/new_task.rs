@@ -7,13 +7,14 @@ use std::path::PathBuf;
 
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions,
-    Pixels, Point, Window, div, prelude::*, px, rgb,
+    Pixels, Point, Window, div, prelude::*, px,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
 use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
 use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, new_task_key, ui};
 
 /// The dropdown's width, and a row's height: the shell knows its room from them.
@@ -23,7 +24,7 @@ const ROW: f32 = 26.;
 pub(crate) const PICKER_WIDTH: f32 = 280.;
 
 /// A tag's colour, by its mark: in the line, and on the dropdown's kind marks.
-pub fn tag_color(mark: char) -> u32 {
+pub fn tag_color(mark: char) -> theme::Token {
     match mark {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,

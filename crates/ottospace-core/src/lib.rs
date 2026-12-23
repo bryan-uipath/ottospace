@@ -86,6 +86,7 @@ pub mod model;
 pub mod motion;
 pub mod new_window;
 pub mod notice;
+pub mod outline;
 pub mod palette;
 pub mod paths;
 pub mod pr_threads;

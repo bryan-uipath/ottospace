@@ -2,11 +2,13 @@
 //! the controls a dialog holds. Each draws its look only: the caller adds the mark and the click.
 
 use gpui::{
-    AnyElement, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, black, div, prelude::*, px, rgb, svg,
+    AnyElement, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, black, div, prelude::*, px, svg,
 };
 use ottospace_core::theme;
 
 use super::{Button, State, states};
+
+use crate::look::rgb;
 
 /// Widths: a question, a form.
 pub(crate) const QUESTION: f32 = 360.;

@@ -2,10 +2,11 @@
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
 
 /// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:
@@ -2394,6 +2395,15 @@ mod cef_pages {
                     begin(page);
                 }
             });
+        }
+
+        /// The user's right press at `at` over the conversation page at `host`: the page says what link is there
+        /// (`Ask::Link`). Never Chromium's own menu.
+        pub(crate) fn chat_menu(&self, host: ChatHost, at: Point<Pixels>) {
+            let from = CHAT.with_borrow(|chat| chat.get(&host).map(|page| at - page.frame.borrow().origin));
+            if let Some(from) = from {
+                self.chat_run(host, &format!("window.chatMenu({}, {})", f32::from(from.x), f32::from(from.y)));
+            }
         }
 
         /// The pointer's shape over the conversation page at `host`, as it asks.

@@ -11,12 +11,13 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, BoxShadow, CursorStyle, Div, ElementId, FontWeight, HighlightStyle, Hsla, Refineable, Rgba,
-    SharedString, Stateful, StyleRefinement, StyledText, Svg, black, canvas, div, point, prelude::*, px, rgb, svg,
+    SharedString, Stateful, StyleRefinement, StyledText, Svg, black, canvas, div, point, prelude::*, px, svg,
     transparent_black,
 };
 use ottospace_core::features::Stage;
 use ottospace_core::{Axis, notice, theme};
 
+use crate::look::rgb;
 use crate::{PANE_HEADER, RAIL_CELL, ROW, cut_text};
 
 /// A control's state. `Rest` is live: hover and press show as the pointer makes them. `Hover`
@@ -145,7 +146,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
 /// bar's mode in the mode's accent.
 pub(crate) enum Pill {
     Key { lit: bool, small: bool },
-    Mode(u32),
+    Mode(theme::Token),
 }
 
 pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
@@ -223,7 +224,7 @@ pub(crate) fn well(d: Div) -> Div {
 pub(crate) fn picker(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
-    accent: u32,
+    accent: theme::Token,
     open: bool,
 ) -> Stateful<Div> {
     let d = div()
@@ -250,7 +251,7 @@ pub(crate) fn picker(
 
 /// An attachment in the new-task box (a meeting, the workspace in front, a folder): its label in a
 /// quiet fill, `accent` its text's colour (none: the text's). The caller adds its × and click.
-pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<u32>) -> Div {
+pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<theme::Token>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -428,7 +429,12 @@ pub(crate) enum Side {
 /// A rail cell, as wide as its rail. `open`: it shows in the panel beside it, raised in the
 /// panel's background with an accent bar (this colour) at the window's edge and no line toward
 /// the panel: one piece with it. Not open: the line toward the panel, and hover fills it.
-pub(crate) fn rail_cell(id: impl Into<ElementId>, side: Side, open: Option<u32>, state: State) -> Stateful<Div> {
+pub(crate) fn rail_cell(
+    id: impl Into<ElementId>,
+    side: Side,
+    open: Option<theme::Token>,
+    state: State,
+) -> Stateful<Div> {
     let d = div().id(id).relative().flex_none().w_full().h(px(RAIL_CELL)).flex().items_center().justify_center();
     let d = d.cursor_pointer();
     let d = match open {
@@ -446,7 +452,7 @@ pub(crate) fn rail_cell(id: impl Into<ElementId>, side: Side, open: Option<u32>,
 
 /// An open rail cell, raised: the panel's background, a soft shadow below it, and an accent bar
 /// at the window's edge. No line or shadow above: every cell reads as the first one does.
-fn raised(cell: Stateful<Div>, accent: u32, side: Side) -> Stateful<Div> {
+fn raised(cell: Stateful<Div>, accent: theme::Token, side: Side) -> Stateful<Div> {
     let shadow = BoxShadow {
         color: black().opacity(0.85),
         offset: point(px(0.), px(7.)),
@@ -486,27 +492,36 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
         .child(text)
 }
 
-/// A notice's line in its level's colours (a toast card's): the level's glyph, then `text`; the
-/// caller adds what it offers and ×. An error's `!` sits in a filled circle: no cross
-/// beside the text that could read as the ×.
+/// A notice's line (a toast card's): a neutral card, its left edge and glyph in the level's colour,
+/// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
+/// cross beside the text that could read as the ×.
 pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl IntoElement) -> Div {
-    let (background, ink) = theme::notice(level);
-    let mark = div().flex_none().child(glyph);
+    let ink = rgb(theme::notice(level));
+    let mark = div().flex_none().text_color(ink).child(glyph);
     let mark = match level {
         notice::Level::Error => {
             let round = mark.size(px(13.)).rounded_full().flex().items_center().justify_center();
-            round.bg(rgb(ink)).text_color(rgb(background)).font_weight(FontWeight::BOLD)
+            round.bg(ink).text_color(rgb(theme::RAISED)).font_weight(FontWeight::BOLD)
         }
         _ => mark,
     };
+    // An element has one border colour, so the edge is another over it, as round, its left border alone.
+    let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(ink);
     div()
+        .relative()
+        .rounded(px(theme::RADIUS_MD))
+        .border_1()
+        .border_l_0()
+        .border_color(rgb(theme::BORDER_STRONG))
         .px(px(theme::SPACE_3))
         .flex()
         .items_center()
         .gap(px(theme::SPACE_2))
-        .bg(rgb(background))
+        .bg(rgb(theme::RAISED))
         .text_size(px(theme::TEXT_XS))
-        .text_color(rgb(ink))
+        .text_color(rgb(theme::TEXT))
+        .child(edge)
         .child(mark)
         .child(text)
 }

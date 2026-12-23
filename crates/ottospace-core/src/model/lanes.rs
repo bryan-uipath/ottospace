@@ -146,7 +146,7 @@ impl Model {
 
     /// As drawn; one with none, muted.
     fn agent_hex(&self, name: &str) -> String {
-        format!("#{:06x}", crate::theme::identity(self.colour_named(name)))
+        crate::chat_page::css(crate::theme::identity(self.colour_named(name)))
     }
 
     fn mediator(&self, host: TaskId) -> String {
@@ -313,7 +313,7 @@ impl Model {
     }
 
     fn muted(&self) -> String {
-        format!("#{:06x}", crate::theme::identity(None))
+        crate::chat_page::css(crate::theme::identity(None))
     }
 
     fn call_note(&self, call: &Call, mediator: &str, answered: bool) -> Option<String> {

@@ -115,7 +115,8 @@
         case "code": {
           const pre = el("pre");
           if (b.label) pre.appendChild(el("span", "label", b.label));
-          pre.appendChild(el("code", null, b.text));
+          const code = pre.appendChild(el("code"));
+          for (const [text, colour] of b.runs) code.appendChild(el("span", null, text)).style.color = colour || "";
           if (b.more) pre.appendChild(el("span", "cut", "\n… " + b.more + " more lines"));
           const c = pics.codes++;
           const w = el("div", "codebox"); w.appendChild(pre); parent.appendChild(w);
@@ -236,7 +237,11 @@
     r.appendChild(dm(c.state));
     const ic = icon(c.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = c.tool; r.appendChild(ic);
     const desc = el("span", "desc");
-    desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.words));
+    const words = desc.appendChild(el("span", "words" + (c.mono ? " mono" : ""), c.file ? null : c.words));
+    // The file it names: a click opens it beside; elsewhere on the row, the row.
+    if (c.file) {
+      words.appendChild(ctl(el("span", "file", c.words), "chat-file:" + key + ":" + c.id)).title = "Open it beside";
+    }
     if (c.added || c.removed) {
       const w = desc.firstChild;
       w.appendChild(document.createTextNode(" "));
@@ -2077,7 +2082,7 @@
 
   // ---- The user's hand ----
 
-  // The transcript's clicks: a group's head, a call's row, a link, a picture, a diff's path. The app
+  // The transcript's clicks: a group's head, a call's row or file, a link, a picture, a diff's path. The app
   // opens and closes; the page keeps what was clicked where it was.
   stream.addEventListener("click", e => {
     trace("p_click", {});
@@ -2118,6 +2123,7 @@
     }
     const r = e.target.closest(".call[data-row]");
     if (r && !getSelection().toString()) {
+      if (e.target.closest(".file")) { post({ t: "call_file", id: +r.dataset.row }); return; }
       const top = r.closest("[data-group]") || r.parentElement.closest(".stream > *") || r;
       anchor = { id: (top.dataset.group || top.dataset.row || r.dataset.row) };
       post({ t: "row", id: +r.dataset.row });
@@ -2180,6 +2186,17 @@
     const has = !s.isCollapsed && stream.contains(s.anchorNode) && s.toString().length > 0;
     if (has !== selected) { selected = has; post({ t: "selection", has }); }
   });
+  // Where the last press was: ⌘A is the transcript's after one in it (the app's `chatSelectAll`).
+  document.addEventListener("mousedown", e => {
+    if (e.button === 0 && key !== "box" && key !== "ask") post({ t: "pressed", in: scroll.contains(e.target) });
+  }, true);
+  window.chatSelectAll = () => getSelection().selectAllChildren(stream);
+  window.chatDeselect = () => getSelection().removeAllRanges();
+  // A right press at a place on the page: a link there has a menu, the app's.
+  window.chatMenu = (x, y) => {
+    const at = document.elementFromPoint(x, y), link = at && at.closest("a[data-link]"), say = link && link.closest("[data-say]");
+    if (say) post({ t: "link", id: +say.dataset.say, n: +link.dataset.link, menu: true });
+  };
   // In parts of 32,768 UTF-16 units, each under the app's message limit, a pair never split; the
   // app asks for each after the one before (`chatCopyPart`). MOST is the core's `MAX_COPY_PARTS`.
   let copying = null;

@@ -6,7 +6,7 @@
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, actions, black, canvas, div, prelude::*, px,
-    rgb, surface,
+    surface,
 };
 use ottospace_core::model::canvas::{Camera, CanvasStep, KEY_STEP, in_view};
 use ottospace_core::model::zoom::{ZOOM_MS, between};
@@ -17,6 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::look::rgb;
 use crate::motion::Slide;
 use crate::overlays::Inert;
 use crate::{PANE_HEADER, Workspace, cut_text, terminal};
