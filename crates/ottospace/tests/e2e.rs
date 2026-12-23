@@ -27456,9 +27456,10 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
     });
     otto.user_click(resolve);
     otto.wait_for("it resolved", |_| root.join("posted.resolved").exists().then_some(()));
-    // A client's `R` is refused; the user's, once GitHub has answered, takes it back.
-    let refused = otto.raw(&json!({"cmd": "key", "keys": "R"}).to_string());
-    assert_eq!(refused["ok"], false, "{refused}");
+    // A client's `R` does nothing; the user's, once GitHub has answered, takes it back.
+    otto.raw(&json!({"cmd": "key", "keys": "R"}).to_string());
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(root.join("posted.resolved").exists());
     otto.wait_for("it reopened", |o| {
         o.user_key("R");
         (!root.join("posted.resolved").exists()).then_some(())
