@@ -61,8 +61,10 @@ impl Workspace {
     /// `✓ all clear`, over the agents' count and no wider a segment: nothing on the bar moves for it.
     pub(crate) fn all_clear_words(&self) -> Option<Div> {
         let alpha = self.all_clear.words()?;
-        let over = div().absolute().right_0().whitespace_nowrap().pl(px(6.)).bg(rgb(theme::BACKGROUND));
-        Some(over.text_color(rgb(INK)).opacity(alpha).child("✓ all clear"))
+        // At least as wide as the count, so none of it shows beside the words.
+        let over = div().absolute().right_0().min_w_full().flex().justify_end().whitespace_nowrap().pl(px(6.));
+        let over = over.bg(rgb(theme::BACKGROUND)).text_color(rgb(INK)).opacity(alpha);
+        Some(over.child("✓ all clear"))
     }
 
     /// The sweep over the bar, left to right, its top edge the brightest.
