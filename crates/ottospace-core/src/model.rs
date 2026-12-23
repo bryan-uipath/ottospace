@@ -8114,6 +8114,17 @@ impl Model {
             {
                 Some(web::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
+            {
+                Some(diff_comments::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::DiffCommentQuote { .. } | Action::DiffCommentsAnchored { .. } if origin == Origin::Socket => {
                 Some(diff_comments::SHELLS_ALONE)

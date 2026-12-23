@@ -97,11 +97,13 @@ impl Model {
         matches!(key, "r" | "x" | "tab" | "escape") && self.thread_keys(pane).is_some()
     }
 
-    /// `key` answers, closes or shows to another a thread of the focused viewer: the user's alone.
+    /// `key` writes, answers, closes or shows to another a comment of the focused viewer: the user's
+    /// alone, as each goes to the agent under their name.
     pub(super) fn thread_keyed(&self, key: &str) -> bool {
         self.keyboard_viewer().is_some_and(|id| {
-            let deletes = key == "c" && self.viewers.get(&id).is_some_and(|view| view.delete);
-            deletes || (key != "escape" && self.thread_takes(id, key))
+            let on = |view: &Viewer| view.delete || (view.select.is_some() && view.bracket.is_none());
+            let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
+            comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
 
@@ -371,9 +373,20 @@ mod tests {
             let key = Action::ViewerKey { key: key.into() };
             assert_eq!(m.refusal(&key, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         }
+        // `c` writes one, `dc` closes it; `]c` only moves.
+        let c = Action::ViewerKey { key: "c".into() };
+        assert_eq!(m.refusal(&c, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
         keys(&mut m, "d");
-        let delete = Action::ViewerKey { key: "c".into() };
-        assert_eq!(m.refusal(&delete, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        assert_eq!(m.refusal(&c, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        keys(&mut m, "escape ]");
+        assert_eq!(m.refusal(&c, Origin::Socket), None);
+        // Nor into the field the user has open.
+        keys(&mut m, "escape ] n r");
+        for typed in [Action::FieldEdit { edit: Edit::Insert("theirs".into()) }, Action::MarkSubmit, Action::MarkCancel]
+        {
+            assert_eq!(m.refusal(&typed, Origin::Socket), Some(super::super::diff_comments::USERS_ALONE));
+        }
+        m.update(Action::MarkCancel);
         keys(&mut m, "escape ] n x");
         assert!(m.diff_comments.is_empty() && m.space_discarded().is_some_and(|gone| gone.count == 1));
         m.update(Action::DiffCommentsUndo);
