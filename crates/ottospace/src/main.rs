@@ -11718,7 +11718,6 @@ Open the conversation (⌘⇧R)"
             .text_color(rgb(theme::MUTED))
             .relative()
             .child(mark(&self.marks, Mark::Status))
-            .children(self.all_clear_sweep())
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
                 div().flex_none().w(px(slot)).flex().child(match mode.is_empty() {
@@ -11774,6 +11773,8 @@ Open the conversation (⌘⇧R)"
             .child(segments.agents)
             .child(segments.awake)
             .child(segments.apps)
+            // Over the words too.
+            .children(self.all_clear_sweep())
     }
 }
 

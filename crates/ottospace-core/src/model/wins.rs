@@ -2,7 +2,7 @@
 //! the run it is, and once nothing needs them, that all is clear. Kept while the app runs; never
 //! in a file.
 
-use super::{Model, Subject};
+use super::{Model, Subject, chat};
 
 /// The last answer: its row in its conversation, and what its mark says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct Win {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wins {
+    /// Answered in this step: whose card, its row, and how many needed the user before it.
+    answered: Option<(Subject, u64, usize)>,
     nth: usize,
     cleared: usize,
     pub last: Option<Win>,
@@ -27,32 +29,40 @@ pub struct Wins {
 }
 
 impl Model {
-    /// The user answered `subject`'s card, folded to its last row; `before` it, so many needed them.
+    /// As `needs_you`, and the conversations of sessions no task has with a card: no list counts those.
+    pub fn waiting_on_user(&self) -> usize {
+        let asks = |chat: &&chat::Chat| chat.subject.task().is_none() && !chat.transcript.cards.is_empty();
+        self.needs_you() + self.chats.iter().filter(asks).count()
+    }
+
+    /// The user answered `subject`'s card, folded to its last row; `before` it, so many waited.
     pub(super) fn answered(&mut self, subject: &Subject, before: usize) {
-        if !self.by_user {
-            return;
-        }
-        let left = self.needs_you();
-        let Some(item) = self.chat(subject).and_then(|chat| chat.transcript.items().last()).map(|item| item.id) else {
-            return;
-        };
-        let wins = &mut self.wins;
-        wins.nth += 1;
-        let clears = left < before;
-        wins.cleared += usize::from(clears);
-        let (of, at) = (wins.cleared + left, self.now);
-        let count = (clears && of > 1).then_some((wins.cleared, of));
-        wins.last = Some(Win { subject: subject.clone(), item, nth: wins.nth, count, at });
-        if clears && left == 0 {
-            wins.clears += 1;
-            (wins.nth, wins.cleared) = (0, 0);
+        let row = self.chat(subject).and_then(|chat| chat.transcript.items().last()).map(|item| item.id);
+        if let Some(item) = row.filter(|_| self.by_user) {
+            self.wins.answered = Some((subject.clone(), item, before));
         }
     }
 
-    /// Nothing needs the user, however that came: the next answer starts a run.
+    /// After every step, once each task's call is settled: what the answer cleared. Nothing waits on
+    /// the user, however that came: the next answer starts a run.
     pub(super) fn settle_wins(&mut self) {
-        if self.wins.nth > 0 && self.needs_you() == 0 {
-            (self.wins.nth, self.wins.cleared) = (0, 0);
+        let answered = self.wins.answered.take();
+        if answered.is_none() && self.wins.nth == 0 {
+            return;
+        }
+        let (left, at) = (self.waiting_on_user(), self.now);
+        let wins = &mut self.wins;
+        if let Some((subject, item, before)) = answered {
+            let clears = left < before;
+            wins.nth += 1;
+            wins.cleared += usize::from(clears);
+            wins.clears += u64::from(clears && left == 0);
+            let of = wins.cleared + left;
+            let count = (clears && of > 1).then_some((wins.cleared, of));
+            wins.last = Some(Win { subject, item, nth: wins.nth, count, at });
+        }
+        if left == 0 {
+            (wins.nth, wins.cleared) = (0, 0);
         }
     }
 }

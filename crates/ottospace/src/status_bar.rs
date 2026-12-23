@@ -17,7 +17,6 @@ use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, LimitsForm, M
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
-use crate::all_clear;
 use crate::{Mark, Tooltip, Workspace, cut_text, mark, now_ms};
 
 /// How long `git status` may take.
@@ -322,7 +321,6 @@ impl Workspace {
                 machine + bars.iter().map(each).sum::<f32>() + bars.len() as f32 * GAP
             })
         };
-        let clear = if self.all_clear.words().is_some() { " · ✓ all clear" } else { "" };
         let widths = Widths {
             awake_left,
             usage: usage_width,
@@ -331,7 +329,7 @@ impl Workspace {
             folder_name: place_width(true),
             meeting: meeting_width(false),
             meeting_short: meeting_width(true),
-            agents: width(window, &(agents.text(false) + clear)),
+            agents: width(window, &agents.text(false)),
             agents_short: width(window, &agents.text(true)),
             limits: limits_width(LimitsForm::Bars),
             limits_figures: limits_width(LimitsForm::Figures),
@@ -518,15 +516,8 @@ impl Workspace {
                 _ => div.into_any_element(),
             }
         });
-        // The last answer given: `● 2 working · ✓ all clear`, or alone, for a moment.
-        let clear = self.all_clear.words();
-        let parts = parts.filter(|_| clear.is_none() || agents != Agents::default());
-        let clear = clear.map(|alpha| {
-            let words = if short { "✓".to_string() } else { format!("✓ {}", all_clear::WORDS) };
-            div().flex_none().text_color(rgb(all_clear::INK)).opacity(alpha).child(words).into_any_element()
-        });
         // `● 2 working · ● 1 needs you`: a dot between the two, as `Agents::text`.
-        let parts = parts.chain(clear).enumerate().flat_map(|(n, part)| {
+        let parts = parts.enumerate().flat_map(|(n, part)| {
             let dot = (n > 0 && !short)
                 .then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("·").into_any_element());
             dot.into_iter().chain([part])
@@ -540,7 +531,8 @@ impl Workspace {
             .items_center()
             .gap(px(6.))
             .children(parts)
-            .child(mark(&self.marks, Mark::StatusAgents));
+            .child(mark(&self.marks, Mark::StatusAgents))
+            .children(self.all_clear_words());
         match agents == Agents::default() {
             true => segment,
             false => segment

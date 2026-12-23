@@ -2130,7 +2130,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
             "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
             "answered": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Answered, .. })),
-            "declined": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Declined, .. })),
+            "declined": count(|row| matches!(row, Row::Answer { verdict: ottospace_core::chat_page::Verdict::Declined, .. })),
             "quoted": count(|row| matches!(row, Row::Answer { message: Some(_), .. })),
             // The user's last answer, if here: how bright its mark is (`level`) and its `count`.
             "win": view.rows.iter().find_map(|row| match row {

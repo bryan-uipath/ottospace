@@ -793,7 +793,7 @@
     return d;
   }
 
-  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], declined: ["no", "Declined"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
     const d = el("div", "call answer");
@@ -803,7 +803,7 @@
     if (won) {
       // Your last answer: its mark glows, brighter along a run, and plays once as it lands.
       const id = "w" + key + ":" + r.id;
-      const fresh = won.fresh && !sealed.has(id) && !reduced();
+      const fresh = won.fresh && !sealed.has(id) && !headStill();
       sealed.add(id);
       mark.appendChild(el("span", "win l" + won.level + (fresh ? " in" : ""), cls === "no" ? "×" : "✓"));
     }
@@ -819,7 +819,7 @@
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
     d.appendChild(desc);
     // Where a call's time is: how far into the run.
-    d.appendChild(el("span", "dur", won && won.count ? won.count[0] + " of " + won.count[1] : null));
+    d.appendChild(el("span", "dur", won && won.count && won.count.join(" of ")));
     return d;
   }
 

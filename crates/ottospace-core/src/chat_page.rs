@@ -303,6 +303,8 @@ pub enum Verdict {
     Allowed,
     Denied,
     Answered,
+    /// A question the user would not answer.
+    Declined,
     Withdrawn,
 }
 
@@ -550,10 +552,8 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         if let Row::Answer { id, verdict: Verdict::Withdrawn, stale, .. } = row {
             *stale = t.turn.as_ref().is_some_and(|turn| *id >= turn.from);
         }
-        if let (Row::Answer { id, win, .. }, Some((of, mark))) = (row, &look.win)
-            && *id == *of
-        {
-            *win = Some(*mark);
+        if let Row::Answer { id, win, .. } = row {
+            *win = look.win.filter(|(of, _)| of == id).map(|(_, mark)| mark);
         }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
@@ -640,6 +640,18 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             what: String::new(),
             tool: String::new(),
             words: said.request.clone(),
+            message: None,
+            after: None,
+            stale: false,
+            win: None,
+        },
+        Entry::Notice(Notice::Declined) => Row::Answer {
+            id,
+            verdict: Verdict::Declined,
+            icon: Icon::Ask,
+            what: String::new(),
+            tool: String::new(),
+            words: "to answer".into(),
             message: None,
             after: None,
             stale: false,
@@ -3151,6 +3163,29 @@ mod tests {
                 Row::Answer { .. } => "answer",
             })
             .collect()
+    }
+
+    /// A question declined is an answered card: it takes the last answer's mark, as the others do.
+    #[test]
+    fn a_declined_question_is_an_answer_with_its_mark() {
+        let shut = |_: u64| false;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        let mut card = permission(1, "{}");
+        if let Event::Permission { questions, .. } = &mut card {
+            questions.push(crate::ask::tests::question(2, false));
+        }
+        t.fold(card, 1);
+        t.answer(false, 2);
+        let id = t.items().last().unwrap().id;
+        let mark = WinMark { level: 2, count: Some((2, 3)), fresh: true };
+        let shown = view(&t, &Look { win: Some((id, mark)), ..look(&shut, &shut) });
+        let marked = shown.rows.iter().filter_map(|row| match row {
+            Row::Answer { id, verdict, win: Some(win), .. } => Some((*id, *verdict, *win)),
+            _ => None,
+        });
+        assert_eq!(marked.collect::<Vec<_>>(), [(id, Verdict::Declined, mark)]);
     }
 
     /// The last push's rows, around the transcript as of now, are its view made again: a key's

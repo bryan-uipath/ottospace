@@ -6,11 +6,11 @@ use std::time::Duration;
 use gpui::{Div, Window, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb};
 use ottospace_core::model::overlay::slide;
 use ottospace_core::motion::Anim;
+use ottospace_core::theme;
 
 use crate::motion::Clock;
 use crate::{Workspace, dial};
 
-pub(crate) const WORDS: &str = "all clear";
 /// The whole, then its sweep and its words' way in and out, in milliseconds.
 const LASTS: f32 = 2400.;
 const SWEEP: f32 = 650.;
@@ -19,7 +19,7 @@ const OUT: f32 = 400.;
 /// The sweep's tail, a share of the bar, and its colours from the tail to the head.
 const TAIL: f32 = 0.4;
 const NEON: [u32; 3] = [0xa45cff, 0xff2e97, 0xffb03a];
-pub(crate) const INK: u32 = 0x22e6ff;
+const INK: u32 = 0x22e6ff;
 
 #[derive(Default)]
 pub(crate) struct AllClear {
@@ -32,7 +32,7 @@ pub(crate) struct AllClear {
 
 impl AllClear {
     /// How far the words show, 0 to 1. `None`: not said.
-    pub(crate) fn words(&self) -> Option<f32> {
+    fn words(&self) -> Option<f32> {
         let at = self.at?;
         Some(((at - IN.0) / (IN.1 - IN.0)).min((LASTS - at) / OUT).clamp(0., 1.))
     }
@@ -49,7 +49,7 @@ impl Workspace {
             self.all_clear.clock = Some(clock);
         }
         // Something needs the user again: it is not.
-        if self.all_clear.clock.is_some() && self.model.needs_you() > 0 {
+        if self.all_clear.clock.is_some() && self.model.waiting_on_user() > 0 {
             self.all_clear.clock = None;
         }
         self.all_clear.at = self.all_clear.clock.as_mut().and_then(|clock| clock.frame(window)).map(|s| s * LASTS);
@@ -58,18 +58,24 @@ impl Workspace {
         }
     }
 
+    /// `✓ all clear`, over the agents' count and no wider a segment: nothing on the bar moves for it.
+    pub(crate) fn all_clear_words(&self) -> Option<Div> {
+        let alpha = self.all_clear.words()?;
+        let over = div().absolute().right_0().whitespace_nowrap().pl(px(6.)).bg(rgb(theme::BACKGROUND));
+        Some(over.text_color(rgb(INK)).opacity(alpha).child("✓ all clear"))
+    }
+
     /// The sweep over the bar, left to right, its top edge the brightest.
     pub(crate) fn all_clear_sweep(&self) -> Option<Div> {
         let share = self.all_clear.at.filter(|_| !dial::calm()).map(|at| at / SWEEP).filter(|share| *share < 1.)?;
         let head = slide(share, 1.) * (1. + TAIL);
         let fade = ((1. - share) / 0.2).min(1.);
-        let [tail, middle, front] = NEON.map(|hue| gpui::Hsla::from(rgb(hue)));
         let part = |from: f32, wide: f32, a: gpui::Hsla, b: gpui::Hsla| {
             let bg = linear_gradient(90., linear_color_stop(a, 0.), linear_color_stop(b, 1.));
             div().absolute().top_0().h_full().left(relative(head - TAIL + from * TAIL)).w(relative(wide * TAIL)).bg(bg)
         };
         let band = |alpha: f32| {
-            let (tail, middle, front) = (tail.opacity(alpha), middle.opacity(alpha), front.opacity(alpha));
+            let [tail, middle, front] = NEON.map(|hue| gpui::Hsla::from(rgb(hue)).opacity(alpha));
             div()
                 .absolute()
                 .left_0()

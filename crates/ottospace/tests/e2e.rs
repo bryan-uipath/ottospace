@@ -7155,10 +7155,8 @@ fn answers_in_a_row_glow_and_the_last_says_all_clear_once() {
     // Allowed, the agent goes on working: its task needs no one.
     let fixtures =
         [("turn1.jsonl", turn.join("\n")), ("turn1-allowed.jsonl", said(json!({"type": "text", "text": "Pushed."})))];
-    let (_root, _record, mut env) = native_setup("streak", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
-    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = Otto::launch_with("streak", &env);
+    let (_root, _record, env) = native_setup("streak", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    let otto = launch_env("streak", &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     for title in ["fix login", "write docs"] {
         otto.call(json!({"cmd": "task_new", "line": format!("{title} >app")}));

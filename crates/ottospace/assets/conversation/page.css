@@ -378,7 +378,7 @@ body.still .seal.in { animation: none; }
 .win.in { animation: win .42s cubic-bezier(.2,1.3,.4,1); }
 @keyframes win { 0% { transform: scale(.5); outline: 2px solid var(--w); outline-offset: 0; }
   100% { transform: none; outline: 2px solid transparent; outline-offset: 12px; } }
-body.still .win.in { animation: none; }
+body.calm .win.in { animation: none; }
 /* One that only arranged: a line under the conversation. */
 #dnote { padding: 8px 12px 0; }
 #dnote .rule.said b { font-weight: 400; color: var(--brand-hi); }
