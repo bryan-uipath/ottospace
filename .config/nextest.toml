@@ -10,16 +10,6 @@ fail-fast = false
 # A wait gives up after 40 s; a test still running after 5 minutes is stuck.
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# The web bundle's tests (`e2e-web.yml`). Ends itself inside the job's 90 minutes, its junit.xml
-# written: a job past its limit is cancelled, and reports nothing.
-[profile.e2e-web]
-inherits = "e2e"
-fail-fast = { max-fail = 10 }
-global-timeout = "60m"
-
 [profile.e2e.junit]
 # target/nextest/e2e/junit.xml: `scripts/e2e-report` reads which tests were flaky from it.
-path = "junit.xml"
-
-[profile.e2e-web.junit]
 path = "junit.xml"

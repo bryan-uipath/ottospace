@@ -62,6 +62,7 @@ jobs:
           defaults read -g AppleLocale || true
           defaults read -g AppleLanguages || true
           cargo run --locked -p ottospace-mac --example speech_status -- --install || true
+      - uses: ./.github/actions/web-bundle
       # Finder is hosted only here: the runner's Finder has no windows of anyone's.
       - name: App-window tests
         if: ${{ inputs.repeat == '0' }}
