@@ -245,6 +245,11 @@ pub fn key(name: &str) -> Option<Key> {
     })
 }
 
+/// Why `name` is no key a task presses.
+pub fn no_key(name: &str) -> String {
+    format!("no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown")
+}
+
 /// Whether a node a task types into is a text field, by `DOM.describeNode`'s `nodeName` and
 /// attributes: an `INPUT` of text (no `type`, `text`, `search`, `email`, `url`, `tel`, `number`),
 /// a `TEXTAREA`, or an element made editable; never a credential field (`secret`), a label, a

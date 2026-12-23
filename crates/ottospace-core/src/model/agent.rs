@@ -92,8 +92,7 @@ impl Model {
         if self.by_user || !self.usable_page(pane) {
             return;
         }
-        let chat = self.chat(&crate::talk::Subject::Task(task)).filter(|chat| chat.transcript.live);
-        let turn = chat.and_then(|chat| chat.transcript.turn.as_ref()).map(|turn| turn.from);
+        let turn = self.turn_of(task);
         self.agent.using.insert((pane, task), agent_mode::PageUse { at, turn });
         effects.push(Effect::WebPaints { pane });
     }
@@ -299,6 +298,38 @@ impl Model {
     /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
     /// and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
+        let task = self.app_may(pane, caller, what)?;
+        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
+        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
+            let when = if what.acts() { "a moment" } else { "less than a second" };
+            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
+        }
+        Ok(task)
+    }
+
+    /// As `app_access`, for a list of steps (`web_steps`), which paces itself: each step as its
+    /// single tool is allowed, all of them before the first runs.
+    pub fn steps_access(
+        &self,
+        pane: PaneId,
+        caller: Caller,
+        steps: &[crate::web_steps::Step],
+    ) -> Result<TaskId, String> {
+        // A page's, behind the flag: as a wait.
+        let task = self.app_may(pane, caller, AppUse::Wait)?;
+        crate::web_steps::check(steps)?;
+        steps.iter().try_for_each(|step| self.app_may(pane, caller, step.used()).map(drop))?;
+        Ok(task)
+    }
+
+    /// The turn `task`'s agent is in (`Turn::from`): another, or none, once the user stops it.
+    pub fn turn_of(&self, task: TaskId) -> Option<u64> {
+        let chat = self.chat(&crate::talk::Subject::Task(task)).filter(|chat| chat.transcript.live)?;
+        chat.transcript.turn.as_ref().map(|turn| turn.from)
+    }
+
+    /// `app_access`'s rules but the time between two uses.
+    pub fn app_may(&self, pane: PaneId, caller: Caller, what: AppUse) -> Result<TaskId, String> {
         let task = match caller {
             Caller::Anyone => return Err(agent_mode::NO_PASS.into()),
             Caller::Unknown => return Err(STALE_PASS.into()),
@@ -342,11 +373,6 @@ impl Model {
         // Develop: the profile's `devtools` for the page's address (the shell asks again at the page's own).
         if what == AppUse::Eval {
             self.develops_now(pane)?;
-        }
-        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
-        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
-            let when = if what.acts() { "a moment" } else { "less than a second" };
-            return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
         Ok(task)
     }
@@ -617,6 +643,40 @@ mod tests {
             chat.transcript.turn =
                 from.map(|from| crate::transcript::Turn { since: 0, from, tool: None, tokens: None });
         }
+    }
+
+    #[test]
+    fn a_list_of_steps_is_allowed_as_each_of_its_steps_is() {
+        use crate::web_steps::Step;
+        let (mut m, task, page) = page_behind();
+        let steps = |json: &str| serde_json::from_str::<Vec<Step>>(json).unwrap();
+        let read = steps(r#"[{"do":"wait","target":{"role":"dialog"}},{"do":"read"}]"#);
+        let click = steps(r#"[{"do":"read"},{"do":"click","target":{"name":"Cancel"}}]"#);
+        let caller = Caller::Task(task);
+        assert_eq!(m.steps_access(page, caller, &click), Ok(task));
+        // No wait after a use: the list paces itself.
+        for what in [AppUse::Wait, AppUse::Read, AppUse::Click] {
+            m.update(Action::AppUsed { task, pane: page, what, refused: None, at: 5 }.sent_by(Origin::System));
+            assert!(m.app_access(page, caller, what, 5).is_err());
+        }
+        assert_eq!(m.steps_access(page, caller, &click), Ok(task));
+        assert!(m.steps_access(page, caller, &[]).is_err());
+        assert!(m.steps_access(page, Caller::Anyone, &click).is_err());
+        assert!(m.steps_access(page, Caller::Unknown, &click).is_err());
+        // At See: a list that only reads.
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::See });
+        assert_eq!(m.steps_access(page, caller, &read), Ok(task));
+        assert!(m.steps_access(page, caller, &click).is_err_and(|why| why.contains("is at See")));
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Off });
+        assert!(m.steps_access(page, caller, &read).is_err());
+        m.update(Action::AgentLevel { pane: Some(page), level: Level::Act });
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::WebDevtools, false) });
+        assert_eq!(m.steps_access(page, caller, &click), Err(Feature::WebDevtools.off().into()));
+        // The turn a list began in, over once stopped.
+        turn(&mut m, task, Some(3));
+        assert_eq!(m.turn_of(task), Some(3));
+        turn(&mut m, task, None);
+        assert_eq!(m.turn_of(task), None);
     }
 
     #[test]

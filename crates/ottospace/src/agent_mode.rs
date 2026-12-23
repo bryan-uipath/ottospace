@@ -2,6 +2,8 @@
 //! header and its menu, ⌘⌃V, the palette's commands, and `app_read`, `app_look`, `ax_tree`,
 //! `app_press` and `app_set` served to any task whose pass asks. What a level grants is the core's.
 
+mod steps;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,8 +32,8 @@ const LOOK_MOST: usize = 1600;
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
     Click(u64),
-    /// Text typed into a field, by its `ref`.
-    Type(u64, String),
+    /// Text typed into a field, by its `ref`; `true`: in place of what it holds.
+    Type(u64, String, bool),
     /// A named key (`ax_web::key`).
     Key(String),
     /// Scrolled, in points, down positive.
@@ -69,12 +71,12 @@ impl WebAct {
     /// that is not a web page's, too far a scroll.
     fn check(&self, reach: WebReach) -> Result<(), String> {
         match self {
-            WebAct::Type(_, text) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
+            WebAct::Type(_, text, _) if text.chars().count() > ottospace_core::ax_web::MAX_TYPED => {
                 Err(format!("at most {} characters at once", ottospace_core::ax_web::MAX_TYPED))
             }
-            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => Err(format!(
-                "no key {name:?}: enter, tab, escape, backspace, delete, space, an arrow, home, end, pageup or pagedown"
-            )),
+            WebAct::Key(name) if ottospace_core::ax_web::key(name).is_none() => {
+                Err(ottospace_core::ax_web::no_key(name))
+            }
             WebAct::Scroll(dy) if !(-SCROLL_MOST..=SCROLL_MOST).contains(dy) => {
                 Err(format!("at most {SCROLL_MOST} points at once"))
             }
@@ -96,9 +98,29 @@ impl Workspace {
     }
 }
 
+/// Why an act was not done. `early`: nothing had reached the page, and it may pass by itself (the
+/// node gone, covered, not drawn yet): a list of steps tries again.
+struct Undone {
+    why: String,
+    early: bool,
+}
+
+impl Undone {
+    fn early(why: String) -> Self {
+        Self { why, early: true }
+    }
+}
+
+impl<T: Into<String>> From<T> for Undone {
+    fn from(why: T) -> Self {
+        Self { why: why.into(), early: false }
+    }
+}
+
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
+const NO_PAGE: &str = "no page open in this pane: it opens once on show";
 const GONE: &str = "agent mode is no longer See and act on this pane";
 /// How long a web page's DevTools answer is waited for.
 const WEB_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -119,6 +141,8 @@ thread_local! {
     static WAITING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
     /// The panes a `web_eval` runs in now: one at a time each.
     static RUNNING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
+    /// The panes a `web_steps` runs in now: one at a time each.
+    static STEPPING: std::cell::RefCell<std::collections::HashSet<PaneId>> = Default::default();
 }
 /// The pictures a pane's folder keeps: the oldest goes when another comes.
 const LOOKS_KEPT: u32 = 10;
@@ -520,19 +544,11 @@ impl Workspace {
             let (ok, ended) = (acted.is_ok(), now_ms());
             let answer = match acted {
                 Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
-                Err(why) => control::error(&why),
+                Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
-            // Its ghost cursor (`ghost_cursor`), after the reply: a box asked for it delays no act.
-            let Some(sent) = sent.filter(|_| ghost_on(&this, cx)) else { return };
-            let target = aimed(&this, cx, pane, (task, pass.as_ref(), Level::Act), sent.aim).await;
-            // A slow act or lookup glides from now, not from a send long past (`act::late`).
-            let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
-            let _ = this.update_in(cx, |this, window, cx| {
-                let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
-                this.dispatch(started, Origin::System, window, cx);
-                this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
-            });
+            // After the reply: a box asked for its ghost cursor delays no act.
+            ghost(&this, cx, pane, (task, pass.as_ref()), what, sent, (ok, ended)).await;
         })
         .detach();
     }
@@ -710,14 +726,10 @@ impl Workspace {
         if let Ok(task) = access {
             self.page_used(pane, task, window, cx);
         }
-        let answer = match access.map(|task| (task, self.web.requests(pane))) {
+        let answer = match access.map(|task| (task, self.listed_requests(pane, pattern.as_deref(), limit))) {
             Err(why) => control::error(&why),
-            Ok((_, None)) => control::error("no page open in this pane: it opens once on show"),
-            Ok((task, Some(mut net))) => {
-                // Bodies only while the page on show is itself under Develop, by the rule as it is now
-                // (`records` hears of a change at the next frame).
-                net.develop(self.model.develops_now(pane).ok().and(self.model.web_bodies(pane)));
-                let (requests, total) = net.list(pattern.as_deref(), limit);
+            Ok((_, None)) => control::error(NO_PAGE),
+            Ok((task, Some((requests, total)))) => {
                 let captured = serde_json::json!({
                     "untrusted": true, "warning": ottospace_core::capture::WARNING,
                     "total": total, "requests": requests,
@@ -726,6 +738,20 @@ impl Workspace {
             }
         };
         let _ = reply.send(answer);
+    }
+
+    /// `pane`'s page's requests as `web_network` lists them, and how many match; none: no page open.
+    fn listed_requests(
+        &self,
+        pane: PaneId,
+        pattern: Option<&str>,
+        limit: Option<usize>,
+    ) -> Option<(Vec<ottospace_core::ax_web::NetRow>, usize)> {
+        let mut net = self.web.requests(pane)?;
+        // Bodies only while the page on show is itself under Develop, by the rule as it is now
+        // (`records` hears of a change at the next frame).
+        net.develop(self.model.develops_now(pane).ok().and(self.model.web_bodies(pane)));
+        Some(net.list(pattern, limit))
     }
 
     /// `web_eval`, under Develop: `expression` run once in the page's main world (`Runtime.evaluate`,
@@ -1552,6 +1578,27 @@ fn mark_sent<T>(asked: &Result<T, String>, at: Option<(u64, u64)>, aim: Aim) -> 
     reached(asked).then_some(Sent { act, at, aim })
 }
 
+/// The ghost cursor of an act that reached the page (`ghost_cursor`): `ok`, and when it ended.
+async fn ghost(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    pane: PaneId,
+    (task, pass): (TaskId, Option<&Pass>),
+    what: AppUse,
+    sent: Option<Sent>,
+    (ok, ended): (bool, u64),
+) {
+    let Some(sent) = sent.filter(|_| ghost_on(this, cx)) else { return };
+    let target = aimed(this, cx, pane, (task, pass, Level::Act), sent.aim).await;
+    // A slow act or lookup glides from now, not from a send long past (`act::late`).
+    let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
+    let _ = this.update_in(cx, |this, window, cx| {
+        let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
+        this.dispatch(started, Origin::System, window, cx);
+        this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
+    });
+}
+
 /// Where `aim` is now, in the pane's points: none for the header.
 async fn aimed(
     this: &gpui::WeakEntity<Workspace>,
@@ -1599,14 +1646,14 @@ async fn web_act(
     (task, pass): (TaskId, Option<&Pass>),
     act: WebAct,
     sent: &mut Option<Sent>,
-) -> Result<(), String> {
+) -> Result<(), Undone> {
     use serde_json::json;
     let who = (task, pass, Level::Act);
     // The page could not do it for this node: it is gone. Any other refusal stands as it is.
     let gone = |node: u64| {
         move |why: String| match why.starts_with(PAGE_FAILED) {
-            true => format!("no node {node} on the page now: app_read it again"),
-            false => why,
+            true => Undone::early(format!("no node {node} on the page now: app_read it again")),
+            false => Undone::from(why),
         }
     };
     match act {
@@ -1616,7 +1663,7 @@ async fn web_act(
                 .map_err(gone(node))?;
             let quad = node_quad(this, cx, pane, who, node).await.map_err(gone(node))?;
             if quad.len() != 8 {
-                return Err(format!("node {node} is not drawn: nothing to click"));
+                return Err(Undone::early(format!("node {node} is not drawn: nothing to click")));
             }
             let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.;
             let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.;
@@ -1630,9 +1677,10 @@ async fn web_act(
                 "arguments": [{ "value": x }, { "value": y }],
                 "returnByValue": true,
             });
-            let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await?;
+            let hit = ask(this, cx, pane, who, "Runtime.callFunctionOn", hit).await.map_err(gone(node))?;
             if hit["result"]["value"] != json!(true) {
-                return Err(format!("something else is drawn over node {node} (a dialog?): nothing clicked"));
+                let why = format!("something else is drawn over node {node} (a dialog?): nothing clicked");
+                return Err(Undone::early(why));
             }
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
@@ -1654,21 +1702,33 @@ async fn web_act(
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
         }
-        WebAct::Type(node, text) => {
+        WebAct::Type(node, text, replace) => {
             let (_, name, attributes) =
                 describe(this, cx, pane, who, json!({ "backendNodeId": node })).await.map_err(gone(node))?;
             if !ottospace_core::ax_web::typable(&name, &attributes) {
-                return Err(format!("node {node} is not a text field a task types into (never a password)"));
+                return Err(format!("node {node} is not a text field a task types into (never a password)").into());
             }
             ask(this, cx, pane, who, "DOM.focus", json!({ "backendNodeId": node })).await.map_err(gone(node))?;
             // What has the keys now, just before the text: that field still (a page may move focus,
             // or change the field, on focus).
-            let (id, name, attributes) = focused(this, cx, pane, who).await?;
-            if id != Some(node) || !ottospace_core::ax_web::typable(&name, &attributes) {
-                return Err(format!("node {node} did not take the keys as itself: nothing typed"));
+            let takes = |(id, name, attributes): (Option<u64>, String, Vec<String>)| {
+                id == Some(node) && ottospace_core::ax_web::typable(&name, &attributes)
+            };
+            let astray = || format!("node {node} did not take the keys as itself: nothing typed");
+            if !takes(focused(this, cx, pane, who).await?) {
+                return Err(Undone::early(astray()));
             }
             let at = stamp(this, cx);
-            let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
+            if replace {
+                select_all(this, cx, pane, who, node, &name).await?;
+                if !takes(focused(this, cx, pane, who).await?) {
+                    return Err(astray().into());
+                }
+            }
+            let typed = match replace && text.is_empty() {
+                true => press(this, cx, pane, who, &DELETE).await,
+                false => ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await.map(drop),
+            };
             *sent = mark_sent(&typed, at, Aim::After(node, None));
             typed?;
         }
@@ -1754,6 +1814,55 @@ async fn web_act(
             *sent = mark_sent(&went, at, Aim::Nothing);
             went?;
         }
+    }
+    Ok(())
+}
+
+const DELETE: ottospace_core::ax_web::Key =
+    ottospace_core::ax_web::Key { key: "Delete", code: "Delete", windows: 46, text: None };
+
+/// A key with no text of its own, down and up.
+async fn press(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    key: &ottospace_core::ax_web::Key,
+) -> Result<(), String> {
+    for kind in ["rawKeyDown", "keyUp"] {
+        let event = serde_json::json!({
+            "type": kind, "key": key.key, "code": key.code, "windowsVirtualKeyCode": key.windows,
+        });
+        ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
+    }
+    Ok(())
+}
+
+/// All that focused field `node` holds selected, for text in its place: an input's own `select`; an
+/// editable element's by ⌘A, which an editor that draws only some of its lines answers itself.
+async fn select_all(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    who: (TaskId, Option<&Pass>, Level),
+    node: u64,
+    name: &str,
+) -> Result<(), String> {
+    use serde_json::json;
+    if matches!(name.to_ascii_uppercase().as_str(), "INPUT" | "TEXTAREA") {
+        let object = ask(this, cx, pane, who, "DOM.resolveNode", json!({ "backendNodeId": node })).await?;
+        let select = json!({
+            "objectId": object["object"]["objectId"],
+            "functionDeclaration": "function () { this.select(); }",
+        });
+        return ask(this, cx, pane, who, "Runtime.callFunctionOn", select).await.map(drop);
+    }
+    for (kind, commands) in [("rawKeyDown", json!(["selectAll"])), ("keyUp", json!([]))] {
+        // 4: ⌘ held.
+        let event = json!({
+            "type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": 4, "commands": commands,
+        });
+        ask(this, cx, pane, who, "Input.dispatchKeyEvent", event).await?;
     }
     Ok(())
 }
