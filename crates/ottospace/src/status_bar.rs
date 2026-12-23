@@ -182,6 +182,7 @@ pub struct Segments {
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
+    pub pages: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
     pub awake: Stateful<Div>,
     pub apps: Stateful<Div>,
@@ -314,6 +315,9 @@ impl Workspace {
         };
         // The bar's padding, the gaps between what it holds and the line before the agents.
         let shown = 4 + usize::from(place.is_some()) + usize::from(meeting.is_some()) + 1;
+        // The pages agents use behind: never left out, so its room is taken first.
+        let pages = self.pages_text();
+        let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
         // The load's gap is in its width: it may be left out. So is the time left; the cup and the
         // robot are not.
         let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 24.;
@@ -322,6 +326,7 @@ impl Workspace {
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment()),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
+            pages: pages.map(|text| self.pages_segment(text, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
             awake: self.awake_segment(left.filter(|_| !fit.awake_left_hidden), cx),
             apps: self.apps_segment(cx),
@@ -473,6 +478,44 @@ impl Workspace {
         }
     }
 
+    /// How many pages agents use off show: `1 page behind`.
+    fn pages_text(&self) -> Option<String> {
+        match self.model.pages_behind().len() {
+            0 => None,
+            1 => Some("1 page behind".into()),
+            n => Some(format!("{n} pages behind")),
+        }
+    }
+
+    /// The robot in See and act's amber: agents use pages off show. A click goes to the last used
+    /// one, where its robot turns them off.
+    fn pages_segment(&self, text: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut tasks: Vec<String> = (self.model.pages_behind().into_iter())
+            .flat_map(|(_, tasks)| tasks)
+            .map(|task| self.model.space_title(&self.model.task_space(task)))
+            .collect();
+        tasks.sort();
+        tasks.dedup();
+        let tip = format!(
+            "An agent is using a web page not on show: {}\nClick to go there; its robot turns agents off",
+            tasks.join(", ")
+        );
+        div()
+            .id("status-pages")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .text_color(rgb(theme::AGENT_ACT))
+            .child(svg().path("icons/robot.svg").size(px(12.)).flex_none().text_color(rgb(theme::AGENT_ACT)))
+            .child(text)
+            .child(self.controls.mark("status:pages"))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .on_click(cx.listener(|this, _, window, cx| this.click_status("pages", window, cx)))
+    }
+
     /// A timed On's time left, as the bar says it: `3h 12m`.
     pub(crate) fn awake_left(&self) -> Option<String> {
         self.model.awake.left(now_ms()).map(ottospace_core::calendar::span)
@@ -534,6 +577,11 @@ impl Workspace {
                 }
             }
             "agents" => self.next_task(window, cx),
+            "pages" => {
+                if let Some((pane, _)) = self.model.pages_behind().into_iter().next() {
+                    self.dispatch(Action::Focus { pane }, self.input, window, cx);
+                }
+            }
             "terminal" => drop(self.dispatch(Action::TerminalAgentGo, self.input, window, cx)),
             "awake" => {
                 // The core's clock as of now: its rows' time left, and an On's end, count from it.
@@ -575,6 +623,11 @@ impl Workspace {
                 "needs_you": agents.needs_you,
                 "terminal": self.controls.bounds("status:terminal").map(crate::rect),
             },
+            // The pages agents use off show: their panes, the last used first.
+            "pages": Some(self.model.pages_behind()).filter(|pages| !pages.is_empty()).map(|pages| serde_json::json!({
+                "panes": pages.iter().map(|(pane, _)| pane).collect::<Vec<_>>(),
+                "rect": self.controls.bounds("status:pages").map(crate::rect),
+            })),
             "usage": drawn(Mark::StatusUsage).map(|rect| serde_json::json!({
                 "text": self.status_usage.text(),
                 "rect": rect,

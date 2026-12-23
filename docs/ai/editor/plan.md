@@ -29,6 +29,8 @@ read and posted, with back-and-forth navigation.
   sends the agent's alone; a PR's are posted only by Submit review, which asks first.
 - **The owner, 2026-12-22:** to design once insets land: moving through a diff in the editor (next and
   previous change, before / after), its deleted lines perhaps drawn in insets.
+- **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
+  limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
 - **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
@@ -109,7 +111,7 @@ read and posted, with back-and-forth navigation.
 | 3 | `feat(editor)`: type, IME, paste, undo, ⌘S, dirty dot, close/quit question, conflict foot, safe write; gutter `+` so file comments (`diff_comments`) keep working | file edited and read back; dirty + external write writes nothing; save through a symlink; shot |
 | 4 | `feat(editor)`: syntax on edit; a test-only `viewers[n].styled` and a `scripts/bench` editor-typing mode (today's are terminal only) | `styled` after edits; bench typing in 2 MB |
 | 5 | `feat(editor)`: glide, smooth scroll, sideways follow (flashes move to 7, with the operators that make them) | recording; `editor_frames` at rest and Reduce Motion |
-| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts; the caret's shape by mode (owner): Normal a block, Insert a bar, operator-pending an underline, the change of shape animated | keys `as: user`; mode in state; shot |
+| 6 | `feat(editor)`: vim Normal/Visual, motions, search, counts; the caret's shape by mode (owner): Normal a block, Insert a bar, operator-pending an underline, the change of shape animated | keys `as: user`; mode in state; shot. Done; the underline comes with 7's operators |
 | 7 | `feat(editor)`: vim operators, text objects, `.` | table tests vs vim; recording |
 | 7b | `feat(editor)`: comments drawn in insets (`insets.rs`: rows on show and the file's), a bracket in the gutter | core tests; e2e click under an inset; shot |
 | 8 | `feat(review)`: comments shifted by edits; comment and next chords; one stop list | e2e edit above a comment; shot |

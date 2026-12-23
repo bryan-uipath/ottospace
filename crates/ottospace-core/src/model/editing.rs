@@ -131,9 +131,11 @@ impl Model {
         self.keyboard_viewer().filter(|id| self.viewers.get(id).is_some_and(|view| view.caret.is_some()))
     }
 
-    /// True if `key` changes the focused viewer's text or saves it: the user's alone.
+    /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
+    /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
-        self.keyboard_editor().is_some() && caret::edit_key(key).is_some()
+        let Some(id) = self.keyboard_editor() else { return false };
+        caret::edit_key(key).is_some() || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
     }
 
     /// True if closing viewer `pane` loses text: its file's, unsaved or a displaced write
@@ -215,7 +217,11 @@ impl Model {
             return;
         };
         let len = doc.buffer.text().len();
+        let typing = self.viewer_mode(id).is_none_or(|mode| mode == crate::vim_edit::Mode::Insert);
+        let selection = self.viewer_selection(id).unwrap_or_else(|| caret.selection());
         match input {
+            // Normal and Visual modes type nothing: their letters are commands.
+            Input::Type { .. } if !typing => {}
             Input::Type { text, over, mark } => {
                 let over = match over {
                     Some([a, b]) => a.min(len)..b.min(len),
@@ -232,16 +238,21 @@ impl Model {
             }
             Input::Paste { text } => {
                 let text = caret::pasted(&doc.buffer, &text);
-                self.change(id, caret.selection(), &text, Run::Alone, false, effects);
+                self.change(id, selection, &text, Run::Alone, false, effects);
             }
         }
     }
 
     /// An editing key in viewer `id`: deletes, ↵, Tab, cut, undo, redo, ⌘S.
     pub(super) fn viewer_edit_key(&mut self, id: PaneId, key: EditKey, effects: &mut Vec<Effect>) {
+        let selection = self.viewer_selection(id).unwrap_or_default();
         let Some((view, doc)) = self.view_doc(id) else { return };
         let Some(caret) = view.caret.clone() else { return };
         match key {
+            // Visual's selection whole (⌘⌫ there), else the key's.
+            EditKey::Delete { .. } if view.vim.as_ref().is_some_and(|vim| vim.mode.visual()) => {
+                self.change(id, selection, "", Run::Deleting, false, effects);
+            }
             EditKey::Delete { back, by } => {
                 let gone = caret.deletion(&doc.buffer, back, by);
                 self.change(id, gone, "", Run::Deleting, false, effects);
@@ -255,8 +266,8 @@ impl Model {
                 self.change(id, caret.selection(), text, Run::Alone, false, effects);
             }
             // The shell put the selection on the clipboard first.
-            EditKey::Cut if !caret.selection().is_empty() => {
-                self.change(id, caret.selection(), "", Run::Alone, false, effects);
+            EditKey::Cut if !selection.is_empty() => {
+                self.change(id, selection, "", Run::Alone, false, effects);
             }
             EditKey::Cut => {}
             // The file's history: the last step, whichever pane made it.
@@ -303,6 +314,7 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
+        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
         let Some(doc) = self.buffers.get_mut(&file) else { return };
         let splices = doc.buffer.take_splices();
@@ -316,7 +328,11 @@ impl Model {
             }
             let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
-            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1) {
+            // An edit ends Visual mode (a cut, a paste over its selection).
+            if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
+                vim.mode = crate::vim_edit::Mode::Normal;
+            }
+            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }
@@ -486,11 +502,19 @@ impl Model {
     /// The gutter's + on viewer `pane`'s `line` (`editor`): a comment on the
     /// caret's selected lines, if `line` is one of them, else on that line.
     pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
+        let selection = self.viewer_selection(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let Some(caret) = view.caret.as_ref().filter(|_| view.selectable() && line < view.rows()) else { return };
-        let [first, last] = caret.lines(&doc.buffer);
+        // Visual's selection, both ends' characters in it.
+        let shown = selection.map(|sel| crate::caret::Caret::span(sel.start, sel.end, None));
+        let [first, last] = shown.as_ref().unwrap_or(caret).lines(&doc.buffer);
         let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
         view.select = Some(picked);
+        // Vim's Visual ends as a command takes its lines, the caret where it was.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
+            vim.mode = crate::vim_edit::Mode::Normal;
+            view.caret = Some(Caret::at(caret.head));
+        }
         effects.extend(self.comment_open(pane));
     }
 }

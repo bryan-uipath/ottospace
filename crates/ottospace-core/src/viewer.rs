@@ -281,6 +281,9 @@ pub struct Viewer {
     /// diff): in the state `cursor` and `selection`, bytes.
     #[serde(flatten)]
     pub caret: Option<crate::caret::Caret>,
+    /// Vim's keys in it (`editor.vim`, with a caret): its mode, in the state `vim.mode`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vim: Option<crate::vim_edit::Vim>,
     /// Its file's real path, as the shell found it, links followed (`editor`): every pane on one
     /// file shares its text (`Model::buffers`).
     #[serde(skip)]
@@ -413,9 +416,10 @@ impl Viewer {
     }
 
     /// `follow`, and on the text's `last` line the view's end: the room under it shows, so the
-    /// last line rests clear of the bottom edge (`editor`).
-    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32) -> Option<u32> {
-        let moved = self.follow(row);
+    /// last line rests clear of the bottom edge (`editor`). `clear`: as `follow`'s (a key's
+    /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
+    pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow(row, clear);
         match self.most {
             Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
                 self.top = most;
@@ -430,13 +434,15 @@ impl Viewer {
         self.page.saturating_sub(FOOT_ROWS).max(1)
     }
 
-    /// The file's `row` put on show, the view moving as little as it can. `Some`: its new top.
-    pub(crate) fn follow(&mut self, row: u32) -> Option<u32> {
+    /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
+    /// top and its bottom edge. `Some`: its new top.
+    pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
         let (row, page) = (self.insets.shown(row), self.page.max(1));
-        let top = if row < self.top {
-            row
-        } else if row >= self.top.saturating_add(page) {
-            row.saturating_add(1) - page
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = if row < self.top.saturating_add(above) {
+            row.saturating_sub(above)
+        } else if row.saturating_add(below) >= self.top.saturating_add(page) {
+            row.saturating_add(1 + below) - page
         } else {
             self.top
         };

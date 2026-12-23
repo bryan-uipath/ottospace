@@ -131,6 +131,8 @@ pub(crate) struct Sent {
     copy: Option<u64>,
     /// The pasted images on show whose thumbnails were looked for, by id: true, sent.
     thumbs: HashMap<String, bool>,
+    /// The looks whose pictures the page has, by their entry's id.
+    looks: std::collections::HashSet<u64>,
     /// The shelf's pictures looked for, by task and piece. Kept: a piece never changes.
     proof_thumbs: std::collections::HashSet<(ottospace_core::tasks::TaskId, u32)>,
     /// The parts of that copy heard so far (`Ask::Copied`), in order.
@@ -347,13 +349,10 @@ fn row_id(row: &Row) -> u64 {
 }
 
 impl Workspace {
-    /// The images of `subject`'s message `id`, if it is the user's and carried some.
+    /// The images of `subject`'s message `id` (or its look's picture), if it has some.
     fn message_images_of(&self, subject: &Subject, id: u64) -> Option<Vec<ottospace_core::tasks::Pasted>> {
         let item = self.page_transcript(subject)?.0.items().find(|item| item.id == id)?;
-        match &item.entry {
-            ottospace_core::transcript::Entry::User { images, .. } if !images.is_empty() => Some(images.clone()),
-            _ => None,
-        }
+        Some(item.entry.images().to_vec()).filter(|images| !images.is_empty())
     }
 }
 
@@ -1118,7 +1117,9 @@ impl Workspace {
             sent.asks.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
+            sent.looks.clear();
         }
+        let mut looks = None;
         let mut changed = serde_json::Map::new();
         let order: Vec<u64> = view.rows.iter().map(row_id).collect();
         // A key changes the composer alone: the rows (their pictures too) are not made again.
@@ -1133,6 +1134,7 @@ impl Workspace {
                 }
             }
             sent.rows.retain(|id, _| order.contains(id));
+            looks = self.new_looks(&mut sent.looks, &view.rows);
             // The last few revisions': a click on the page is a frame or two behind. A clock's push
             // keeps its revision's.
             if sent.links.back().is_none_or(|(at, _)| *at != view.revision) {
@@ -1164,6 +1166,9 @@ impl Workspace {
             // A kept pane's: its header's Done acts on the press, which also focuses its pane.
             "kept": host != ChatHost::Talk,
         });
+        if let Some(looks) = looks {
+            patch["looks"] = looks;
+        }
         // The pasted images' thumbnails, each looked for once, as the native chips' (`image_chips`);
         // a removed image's forgotten, as the page forgets it.
         // No composer (a kept pane's page): the page forgets them all, so they are sent again with one.
@@ -1237,6 +1242,36 @@ impl Workspace {
         self.web.chat_frame(host);
     }
 
+    /// A look's picture made small, once it is read.
+    fn look_thumb(&self, look: &ottospace_core::transcript::LookPicture) -> Option<&gpui::Image> {
+        let path = crate::conversation::message_image(&crate::config::images_dir()?, &look.image);
+        match self.drawer.page_thumbs.get(&path)? {
+            crate::conversation::Thumb::Ready(read) => Some(read),
+            _ => None,
+        }
+    }
+
+    /// The looks' pictures the page has not (`new`, by id) and all it keeps (`ids`). Each is sent
+    /// once: a run's row is sent again at every use. None: nothing changed.
+    fn new_looks(&self, sent: &mut std::collections::HashSet<u64>, rows: &[Row]) -> Option<Value> {
+        let looks = rows.iter().flat_map(|row| match row {
+            Row::Uses { looks, .. } => looks.as_slice(),
+            _ => &[],
+        });
+        let read: HashMap<u64, &gpui::Image> =
+            looks.filter_map(|look| Some((look.id, self.look_thumb(look)?))).collect();
+        let had = sent.len();
+        sent.retain(|id| read.contains_key(id));
+        let gone = sent.len() < had;
+        let mut new = serde_json::Map::new();
+        for (id, image) in read {
+            if sent.insert(id) {
+                new.insert(id.to_string(), thumb_json(image).unwrap_or(Value::Null));
+            }
+        }
+        (gone || !new.is_empty()).then(|| json!({ "new": new, "ids": sent }))
+    }
+
     /// `row` as the page draws it, by its id: a reply's markdown parsed as the native drawer's, a
     /// notice's fixed words.
     fn row_json(
@@ -1282,6 +1317,12 @@ impl Workspace {
                     })
                     .collect();
                 value["pics"] = json!(pics);
+            }
+            // Whether each look's picture is read: the row is drawn again as it comes (`new_looks`).
+            Row::Uses { looks, .. } => {
+                for (n, look) in looks.iter().enumerate() {
+                    value["looks"][n]["read"] = json!(self.look_thumb(look).is_some());
+                }
             }
             // A divider says one word on a rule; another notice, its sentence.
             Row::Notice { notice, .. } => {

@@ -143,7 +143,7 @@ pub struct Caret {
     pub anchor: usize,
     pub head: usize,
     /// The column (graphemes) ↑ and ↓ keep across a shorter line.
-    goal: Option<usize>,
+    pub(crate) goal: Option<usize>,
     /// What the last press selected and its clicks: a drag extends from it by that unit.
     pressed: Option<(Range<usize>, u8)>,
     /// The input method's text being composed, in the buffer already: drawn underlined.
@@ -197,6 +197,11 @@ pub fn key_move(key: &str) -> Option<(Move, bool)> {
 impl Caret {
     pub fn at(byte: usize) -> Self {
         Caret { anchor: byte, head: byte, ..Caret::default() }
+    }
+
+    /// From `anchor` to `head`, the column ↑↓ keep (`goal`).
+    pub(crate) fn span(anchor: usize, head: usize, goal: Option<usize>) -> Self {
+        Caret { anchor, head, goal, ..Caret::default() }
     }
 
     /// From its first byte to its last.

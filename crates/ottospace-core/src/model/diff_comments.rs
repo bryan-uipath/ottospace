@@ -225,7 +225,7 @@ impl Model {
                     let cursor = vim::moved(motion, count, cursor, last, view.page);
                     view.select = Some([anchor, cursor]);
                     // The cursor stays on show.
-                    if let Some(top) = view.follow(cursor) {
+                    if let Some(top) = view.follow(cursor, [0, 0]) {
                         effects.push(Effect::ViewerScroll { pane: id, top });
                     }
                 }
@@ -329,27 +329,42 @@ impl Model {
     }
 
     /// `]n` or `[n`: the next comment after the selection (or from the top), or the one before,
-    /// selected and on show.
-    pub(super) fn comment_step(&mut self, id: PaneId, forward: bool) -> Vec<Effect> {
+    /// selected and on show; `count` of them on, or the last there is. With a caret (vim's), from its line, and it goes there instead.
+    pub(super) fn comment_step(&mut self, id: PaneId, forward: bool, count: u32) -> Vec<Effect> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
-        let from = view.selected().map(|[first, _]| (first, true)).unwrap_or((view.insets.row(view.top), false));
+        let caret = view.caret.as_ref().zip(self.viewer_buffer(id)).map(|(c, b)| b.line_of(c.head) as u32);
+        let picked = caret.or(view.selected().map(|[first, _]| first));
+        let from = picked.map_or((view.insets.row(view.top), false), |first| (first, true));
         let rows = view.rows();
         // One past the file's end since a read: not stepped to (part 2 anchors it again).
-        let comments: Vec<_> =
+        let mut comments: Vec<_> =
             self.viewer_comments(id).into_iter().filter(|c| !c.outdated && c.rows[1] < rows).collect();
-        let to = match forward {
-            true => comments.iter().find(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
-            false => comments.iter().rev().find(|c| c.rows[0] < from.0),
-        };
+        match forward {
+            true => comments.retain(|c| c.rows[0] > from.0 || (!from.1 && c.rows[0] == from.0)),
+            false => {
+                comments.retain(|c| c.rows[0] < from.0);
+                comments.reverse();
+            }
+        }
+        let to = comments.get((count.max(1) as usize).min(comments.len()).saturating_sub(1));
         let Some((comment, rows)) = to.map(|c| (c.id, c.rows)) else { return Vec::new() };
+        let to = (caret.and(self.viewer_buffer(id)))
+            .map(|b| crate::caret::Caret::at(crate::vim_edit::first_non_blank(b, rows[0] as usize)));
+        let [lead, _] = self.viewer_clear(id);
         let Some(view) = self.viewers.get_mut(&id) else { return Vec::new() };
-        view.select = Some(rows);
-        // Its words too, clear of the foot; with no room for its lines and them, from its last line.
+        match to {
+            Some(to) => view.caret = Some(to),
+            None => view.select = Some(rows),
+        }
+        // Its words too, clear of the foot; with no room for its lines and them, from its last line. A
+        // caret is on its first: that shows, clear of the edge.
         let [first, line] = rows.map(|row| view.insets.shown(row));
         let last = view.insets.span(comment).map_or(line, |[_, last]| last);
         let clear = view.clear();
-        if first < view.top || last >= view.top.saturating_add(clear) {
-            let to = if line - first + 1 < clear { first } else { line };
+        let caret = view.caret.is_some();
+        let start = first.saturating_sub(if caret { lead } else { 0 });
+        if start < view.top || last >= view.top.saturating_add(clear) {
+            let to = if caret || line - first + 1 < clear { start } else { line };
             view.top = view.most.map_or(to, |most| to.min(most));
             return vec![Effect::ViewerScroll { pane: id, top: view.top }];
         }

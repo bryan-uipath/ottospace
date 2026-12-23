@@ -475,7 +475,9 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
    `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
-   task is done), then removed; copies from session files go at the next start too. Stop sits in the header, in
+   task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`)
+   shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
+   the pane is Off. Stop sits in the header, in
    Done's place: it, or Esc, ends the turn and the session goes on. No turn, no Stop. Once the agent
    ended (or was stopped: nothing starts on its session until its process is gone), Resume
    session (or Start agent) is at the composer's right. A stop and the resume after it are one thin
@@ -1344,7 +1346,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
-  it; lines are not wrapped). The caret glides to where a move or a click puts it and a key's scroll
+  it; lines are not wrapped). Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  the top or bottom edge says which way, and the next move or edit brings it back, a row clear of the edge (or of a foot). The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
   are at once, the wheel and trackpad as you move them, everything at once under Reduce Motion. The
@@ -1361,6 +1364,15 @@ else the first pane there showing a file or page. An agent's several summaries s
   ⌘S, ⌘Z and the foot are the file's. Closing its last pane, quitting, Done or a workspace's ×
   asks first (closing one of two asks nothing); closing its tab keeps it and shows it. ⌃G with unsaved changes says to save first. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
+- **Vim's keys** (`editor`, setting `editor.vim`; off by default): a file opens in Normal mode,
+  the caret a block. `h j k l`, `w b e`, `0 ^ $`, ↵, `gg`/`G` (with a count, that line: `12gg`,
+  `5G`), `%` (the other bracket; `50%`, that far down), a count before any (`3j`); each glides, the view following. `gm`
+  comments on the line, or the lines selected (on a comment, writes it again); `]n` / `[n` go to the next and previous comment. `i a I A o O` type (Insert,
+  a bar), Esc back. `v` selects by characters, `V` by lines, both ends in it; Esc ends it. `/` or
+  `?` and ↵ search on or back, wrapping; `n`/`N` again. The mode at the pane's bottom right, the
+  search as typed beside it; in the state `vim.mode` (`normal`, `insert`, `visual`, `visual_line`)
+  and `vim.searching`, never its words. ⌘ shortcuts (⌘S, ⌘Z, ⌘C, ⌘V, ⌘X) work in every mode;
+  ⇧, a drag or ⌘A selects into Visual. Operators (`d c y p`), text objects and `.`: not yet.
 - ⌃G or **Edit** in its header: your editor (`$VISUAL`, else `$EDITOR`, else `vi`) on the file in a
   terminal beside it. Not on a picture. With `editor` on, no Edit where you type in place; a diff's
   opens its after beside it, to type into.
@@ -1705,6 +1717,8 @@ Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, gr
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off and See. See shows agents its windows' titles in `windows`; Off hides them. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
+`1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns ottospace does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
+
 ## Settings
 
 ottospace keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
@@ -1755,6 +1769,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `terminal.font` | The terminal's font, by family name. Use a monospaced one | `Menlo` |
 | `terminal.font_size` | In points, 6 to 72 | `13` |
 | `terminal.cell_width` | Each column is whole pixels wide, so every character is drawn alike. `round_up`: the font's width rounded up (airier; about 10% fewer columns at 12 points on a 1x display). `round_down`: rounded down (as many columns as before; letters closer, some touch) | `round_up` |
+| `editor.vim` | The file editor's keys are vim's (`editor` flag): a file opens in Normal mode, `i` to type, Esc back | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |
@@ -2145,6 +2160,11 @@ Claude is signed in once a machine, not once a task. A machine where it is not s
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
 installed cannot say: Set up again….
+
+Its `gh`, once Claude is signed in: **Sign in to GitHub…**, the same way (`gh auth login`, a code typed on GitHub's
+page). Private repositories then clone there, and tasks there can use it as you; `gh` asks whether `git` may too.
+Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
+still counts as one: `gh auth login` there.
 
 **Clone…** on a machine set up takes `owner/name` or a GitHub link, as From GitHub… does. The machine clones
 it into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,

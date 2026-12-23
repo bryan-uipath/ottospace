@@ -250,6 +250,8 @@ pub enum Row {
         /// Each step's words, and whether it acted (else it only read): `("Clicked ×2", true)`.
         steps: Vec<(String, bool)>,
         refused: Option<String>,
+        /// Its looks' pictures; the shell adds each one's `pics` (never its name).
+        looks: Vec<transcript::LookPicture>,
     },
     /// A call denied without asking.
     Denied {
@@ -464,6 +466,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
                 pane: run.pane,
                 steps: run.steps.iter().map(|step| (step.said(), step.acts)).collect(),
                 refused: run.refused.clone(),
+                looks: run.looks.clone(),
             });
             n = run.items.end;
             continue;
@@ -2299,6 +2302,15 @@ pub fn shown_call(view: &View, id: u64) -> Option<&CallRow> {
     })
 }
 
+/// Each entry that shows images, by its id, its birth and how many: a message, a look.
+fn pictured(view: &View) -> impl Iterator<Item = (u64, u64, usize)> {
+    view.rows.iter().flat_map(|row| match row {
+        Row::You { id, born, images, .. } => vec![(*id, *born, images.len())],
+        Row::Uses { looks, .. } => looks.iter().map(|look| (look.id, look.born, 1)).collect(),
+        _ => Vec::new(),
+    })
+}
+
 /// Call `id`'s input (else its output) drawn: open, and it has it.
 fn part_shown(view: &View, id: u64, input: bool) -> bool {
     shown_call(view, id)
@@ -2661,12 +2673,9 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("picture") => {
             let id = id()?;
             let n = value["n"].as_u64().ok_or("no picture")? as usize;
-            // A reply's picture, or one of a message's images.
-            let yours = view.rows.iter().filter_map(|row| match row {
-                Row::You { id, born, images, .. } if n < images.len() => Some((*id, *born)),
-                _ => None,
-            });
-            drawn(says().chain(yours).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
+            // A reply's picture, one of a message's images, or a look's.
+            let held = pictured(view).filter(|(_, _, len)| n < *len).map(|(id, born, _)| (id, born));
+            drawn(says().chain(held).collect(), id).map(|()| Ask::Picture { id, n, cmd: value["cmd"] == true })
         }
         Some("diff_path") => {
             let id = id()?;
@@ -2761,11 +2770,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-image:") {
                     let (id, n) = rest.strip_prefix(key)?.strip_prefix(':')?.split_once(':')?;
                     let (id, n): (u64, usize) = (id.parse().ok()?, n.parse().ok()?);
-                    let mut yours = view.rows.iter().filter_map(|row| match row {
-                        Row::You { id, images, .. } => Some((*id, images.len())),
-                        _ => None,
-                    });
-                    return yours.any(|(of, len)| of == id && n < len).then_some(());
+                    return pictured(view).any(|(of, _, len)| of == id && n < len).then_some(());
                 }
                 // A code block's Copy, by its reply and place: `chat-code-copy:<key>:<id>:<n>`; a
                 // call's input or output's: `chat-io-copy:<key>:<id>:in|out`.
@@ -3087,7 +3092,14 @@ mod tests {
         use crate::agent_mode::AppUse;
         let mut t = transcript();
         for what in [AppUse::Click, AppUse::Click, AppUse::Read] {
-            let used = Notice::AppUsed { what, app: crate::agent_mode::WEB_PAGE.into(), pane: 3, refused: None };
+            let used = Notice::AppUsed {
+                what,
+                app: crate::agent_mode::WEB_PAGE.into(),
+                pane: 3,
+                refused: None,
+                at: 1,
+                picture: None,
+            };
             t.app_used(used, "used", false, 1);
         }
         let first = t.items().nth_back(2).map(|item| item.id);
@@ -3096,6 +3108,26 @@ mod tests {
         let Some(Row::Uses { id, pane: 3, steps, .. }) = view.rows.last() else { panic!() };
         assert_eq!(*steps, [("Clicked ×2".to_string(), true), ("Read".to_string(), false)]);
         assert_eq!(Some(*id), first);
+    }
+
+    /// A look's picture is clicked by its own entry; the page's JSON never names it.
+    #[test]
+    fn a_looks_picture_is_on_the_uses_row_by_its_own_entry() {
+        use crate::agent_mode::AppUse;
+        let mut t = Transcript::default();
+        for (what, at) in [(AppUse::Read, 1), (AppUse::Look, 2)] {
+            let used = Notice::AppUsed { what, app: "Mail".into(), pane: 3, refused: None, at, picture: None };
+            t.app_used(used, "used", false, at);
+        }
+        let image = crate::tasks::Pasted::new("00000000000000ab", "png").expect("a name");
+        assert!(t.pictured(3, 2, image.clone()));
+        let view = view(&t, &look(&|_| false, &|_| false));
+        assert!(!serde_json::to_string(&view.rows).unwrap_or_default().contains(image.id()));
+        let ids: Vec<u64> = t.items().map(|item| item.id).collect();
+        let click =
+            |id, n| ask(&json!({"t": "picture", "id": id, "n": n, "rev": 9, "key": "1"}).to_string(), &view, "1");
+        assert_eq!(click(ids[1], 0), Ok(Ask::Picture { id: ids[1], n: 0, cmd: false }));
+        assert!(click(ids[0], 0).is_err() && click(ids[1], 1).is_err());
     }
 
     #[test]

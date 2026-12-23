@@ -37,6 +37,8 @@
   let keptPage = false;
   // Each pasted image's thumbnail (a `data:` URL), by id: sent once.
   const thumbs = new Map();
+  // Each look's picture made small (`src`, `w`, `h`), by its entry's id: sent once.
+  const lookPics = new Map();
   // The shelf's pictures (a `data:` URL), by `<task>:<n>`: sent once, never changed.
   const proofThumbs = new Map();
   // The row the user's click opened or closed, and where it was: kept in place after the redraw.
@@ -304,10 +306,12 @@
     d.appendChild(steps);
     d.appendChild(el("span", "pane", "pane " + r.pane));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
+    // Its looks' pictures, each by its own entry's id.
+    if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
     return d;
   }
 
-  // A message's images under its words, by place: a thumbnail once read, else its number.
+  // A message's images under its words (or a look's picture), by place: a thumbnail once read, else its number.
   function shots(r) {
     const s = el("div", "shots"); s.dataset.you = r.id;
     r.pics.forEach((p, n) => {
@@ -1727,6 +1731,13 @@
     calm = !!patch.calm;
     document.body.classList.toggle("calm", calm);
     let made = false;
+    // The looks' pictures before their rows; those let go forgotten (ids are a conversation's own).
+    if (patch.reset) lookPics.clear();
+    if (patch.looks) {
+      for (const [id, pic] of Object.entries(patch.looks.new)) lookPics.set(id, pic);
+      const ids = new Set(patch.looks.ids.map(String));
+      for (const id of lookPics.keys()) if (!ids.has(id)) lookPics.delete(id);
+    }
     for (const [id, r] of Object.entries(patch.rows)) {
       const old = rows.get(id);
       const e = row(r);

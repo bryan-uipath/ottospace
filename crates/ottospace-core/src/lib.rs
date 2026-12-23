@@ -127,6 +127,7 @@ pub mod transcript;
 pub mod typing;
 pub mod viewer;
 pub mod vim;
+pub mod vim_edit;
 pub mod workbook;
 pub mod workers;
 pub mod working;
