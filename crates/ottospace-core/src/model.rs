@@ -2379,7 +2379,7 @@ pub enum Action {
         path: String,
         read: crate::viewer::Read,
     },
-    /// The text of the file viewer `pane` shows, as read (`editor`): its buffer, the caret kept
+    /// The text of the file viewer `pane` shows, as read: its buffer, the caret kept
     /// within it. Never in the state. The shell's alone.
     ViewerText {
         pane: PaneId,
@@ -2390,7 +2390,7 @@ pub enum Action {
         /// The file's stamp before it was read: a save expects it (`caret::Stamp`).
         stamp: crate::caret::Stamp,
     },
-    /// Text into the focused editable viewer (`editor`) at `at` (ms): typed, the input method's,
+    /// Text into the focused editable viewer at `at` (ms): typed, the input method's,
     /// or pasted. The user's alone.
     ViewerInput {
         input: crate::caret::Input,
@@ -2402,6 +2402,13 @@ pub enum Action {
         file: String,
         save: u64,
         saved: crate::caret::Saved,
+    },
+    /// File `file`'s unsaved text as a run that ended without a quit left it, its changes made on
+    /// the file as `stamp` says. Sent after its `ViewerText`. The shell's alone.
+    ViewerRecovered {
+        file: String,
+        text: std::sync::Arc<str>,
+        stamp: crate::caret::Stamp,
     },
     /// The user's answer to viewer `pane`'s conflict foot: Keep mine, Take theirs, Show diff.
     ViewerConflict {
@@ -2420,7 +2427,7 @@ pub enum Action {
         thread: u32,
         act: threads::ThreadAct,
     },
-    /// The pointer over viewer `pane` (`editor`): pressed, dragged or let go at byte `column` of
+    /// The pointer over viewer `pane`: pressed, dragged or let go at byte `column` of
     /// line `line` (from 0), as the shell laid the line out.
     ViewerPoint {
         pane: PaneId,
@@ -2579,8 +2586,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit: the user's editor on the viewer's file (default: the focused pane's), in a
-    /// terminal beside it.
+    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
+    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },
@@ -4641,6 +4648,7 @@ impl Action {
             | Action::ViewerPoint { .. }
             | Action::ViewerInput { .. }
             | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
@@ -4787,12 +4795,6 @@ impl Action {
             | Action::RemoteTask { .. }
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines => Some(Feature::Remote),
-            Action::ViewerText { .. }
-            | Action::ViewerPoint { .. }
-            | Action::ViewerInput { .. }
-            | Action::ViewerSaved { .. }
-            | Action::ViewerConflict { .. }
-            | Action::ViewerComment { .. } => Some(Feature::Editor),
             Action::BtwOpen
             | Action::BtwKeys { .. }
             | Action::BtwAsk
@@ -4890,6 +4892,13 @@ impl Action {
             | Action::ProfileRulesStep { .. }
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
+            | Action::ViewerText { .. }
+            | Action::ViewerPoint { .. }
+            | Action::ViewerInput { .. }
+            | Action::ViewerSaved { .. }
+            | Action::ViewerRecovered { .. }
+            | Action::ViewerConflict { .. }
+            | Action::ViewerComment { .. }
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -5841,7 +5850,7 @@ pub enum Effect {
     ViewFile {
         pane: PaneId,
     },
-    /// Write `text` to file `file` (a real path; `editor`, the user's ⌘S), as save `save` (an id
+    /// Write `text` to file `file` (a real path; the user's ⌘S), as save `save` (an id
     /// of its own): only if the file is as `expect` says, safely (`docs/ai/editor/plan.md`,
     /// "Writing safely"); then `ViewerSaved`.
     SaveFile {
@@ -6461,6 +6470,7 @@ pub mod threads;
 mod transcribe;
 mod viewer;
 mod vim_edit;
+mod vim_repeat;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7175,13 +7185,16 @@ pub struct Model {
     pub(crate) settings_pane: Option<PaneId>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
-    /// Each file's text the shell read and what editing it keeps, by its real path (`editor`,
-    /// `Viewer::file`), shared by every viewer on it: never in the state.
+    /// Each file's text the shell read and what editing it keeps, by its real path
+    /// (`Viewer::file`), shared by every viewer on it: never in the state.
     #[serde(skip)]
     pub(crate) buffers: std::collections::BTreeMap<String, editing::Doc>,
     /// The editor's keys are vim's (`editor.vim`): a file opens in Normal mode.
     #[serde(skip)]
     pub(crate) vim: bool,
+    /// Lines numbered from the caret's (`editor.relative_numbers`).
+    #[serde(skip)]
+    pub(crate) relative_numbers: bool,
     /// The last save's id (`Effect::SaveFile`): a late answer to an older one is told apart.
     #[serde(skip)]
     pub(crate) saves: u64,
@@ -7192,6 +7205,9 @@ pub struct Model {
     /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
     #[serde(skip)]
     pub(crate) register: crate::vim_op::Register,
+    /// Vim's `.`, one for every viewer. Never in the state.
+    #[serde(skip)]
+    pub(crate) repeat: Option<vim_repeat::Repeat>,
     /// The threads of each pull request a viewer shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
@@ -7555,6 +7571,7 @@ impl Default for Model {
             viewers: Default::default(),
             buffers: Default::default(),
             vim: false,
+            relative_numbers: false,
             saves: 0,
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
@@ -7564,6 +7581,7 @@ impl Default for Model {
             review_left: Vec::new(),
             next_comment: 0,
             register: Default::default(),
+            repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),
             explorers: Default::default(),
@@ -7850,7 +7868,9 @@ impl Model {
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
-            Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+            Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                Some(editing::SHELLS_ALONE)
+            }
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
                 if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
@@ -9067,7 +9087,7 @@ impl Model {
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
-            || (renaming
+            || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
             self.mark_input = None;
@@ -11367,6 +11387,7 @@ impl Model {
             }
             Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
+            Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
             Action::ViewerComment { pane, line } => self.viewer_comment(pane, line, effects),
             Action::ViewerPoint { pane, line, column, pointer } => self.viewer_point(pane, line, column, pointer),
@@ -12192,7 +12213,6 @@ impl Model {
     /// The features on from now. What one turned off shows goes: its section, its rail cell,
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
-        let editor = self.features.on(Feature::Editor);
         self.features = features;
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -12204,9 +12224,6 @@ impl Model {
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
             self.hosts.cloning = was.cloning;
             self.clone = self.clone.take().filter(|dialog| dialog.on.is_none());
-        }
-        if !editor && self.features.on(Feature::Editor) {
-            self.editor_on(effects);
         }
         let sections = self.sections();
         if self.sidebar().is_some_and(|section| !sections.contains(&section)) {
@@ -16250,6 +16267,7 @@ impl Model {
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
+            self.relative_numbers = started.editor.relative_numbers;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
@@ -16285,6 +16303,7 @@ impl Model {
         self.curtain_noted = settings.curtain_noted.unwrap_or(false);
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
+        self.relative_numbers = settings.editor.relative_numbers;
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
         self.agent.profiles = crate::agent_mode::profile_rules(&settings.web_profiles.clone().unwrap_or_default());
@@ -17555,6 +17574,7 @@ mod tests {
         Action::ViewerPoint { .. },
         Action::ViewerInput { .. },
         Action::ViewerSaved { .. },
+        Action::ViewerRecovered { .. },
         Action::ViewerConflict { .. },
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
@@ -18250,6 +18270,7 @@ mod tests {
                 save: 0,
                 saved: crate::caret::Saved::Written { stamp: None },
             },
+            Action::ViewerRecovered { file: "/w/a.rs".into(), text: "y".into(), stamp: None },
             Action::ViewerConflict { pane: 1, choice: crate::caret::Choice::Mine },
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
@@ -19396,7 +19417,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {
@@ -29989,7 +30012,9 @@ mod tests {
                         Some(editing::USERS_ALONE)
                     }
                     Action::ViewerKey { key } if m.edit_keyed(key) => Some(editing::USERS_ALONE),
-                    Action::ViewerSaved { .. } if origin == Origin::Socket => Some(editing::SHELLS_ALONE),
+                    Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
+                        Some(editing::SHELLS_ALONE)
+                    }
                     Action::Close { pane }
                         if origin == Origin::Socket && pane.or(m.focused).is_some_and(|id| m.viewer_unsaved(id)) =>
                     {

@@ -28,6 +28,10 @@ read and posted, with back-and-forth navigation.
   agent's late answer cannot reach another comment.
 - **Resolve:** `R` or its button on a GitHub thread, at once, `R` again reopens it. Not `x`: that takes a draft answer
   back, and pressed twice would change what others see.
+- **After a crash** unsaved text is back, not offered: over the file as one change, so ⌘Z is the answer no. Kept in
+  `~/.ottospace/unsaved`, a file each, by the one instance that holds `routines.lock`; let go by a save, a close or
+  a yes to the quit question that named it, never by a client's quit or a signal. Until it is in the editor, what is on
+  disk stays, for good if its file is never opened again.
 - **One register:** `y`, `d`, `c` and `x` fill it, `p` puts it; `y` alone is on the clipboard too, so a `dd` never
   replaces what was copied elsewhere (⌘V pastes that).
 - **The owner, 2026-12-22:** vim's comment keys: `gm` new, `]n` / `[n` next and previous, `za` / `zM` /
@@ -40,8 +44,9 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's
   limit, not ours): out of sight, a glow at the edge says which way it is.
 - **The owner, 2026-12-22:** to design: several cursors, and a gesture for them (was a non-goal).
-- **The owner, 2026-12-22:** relative line numbers, a setting (none today). ⌃G opens this editor in
-  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery.
+- **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
+  place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it
@@ -114,7 +119,7 @@ read and posted, with back-and-forth navigation.
   fixed argv, user-started only.
 - **Needs you**: one item per PR with threads awaiting the user, never one per comment.
 
-## Stack (flag `editor`, each PR shippable, core tests + e2e + pictures)
+## Stack (its flag, `editor`, retired; each PR shippable, core tests + e2e + pictures)
 
 | # | PR | Evidence |
 |---|---|---|

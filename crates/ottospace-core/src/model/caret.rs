@@ -1,11 +1,10 @@
-//! The editor's caret in a file viewer (`editor`): keys, the pointer, ⌘A and ⌘C's text; the
+//! The editor's caret in a file viewer: keys, the pointer, ⌘A and ⌘C's text; the
 //! view follows the caret a key moves. Its text and its changes: `editing.rs`. Design:
 //! `docs/ai/editor/plan.md`.
 
 use super::{Effect, Model, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::{self, Caret, Pointer};
-use crate::features::Feature;
 use crate::viewer::{Read, Shows, Viewer};
 
 /// A view the caret goes in: code or text read as lines, not a diff, not markdown drawn.
@@ -13,10 +12,21 @@ pub(super) fn takes_caret(view: &Viewer) -> bool {
     !view.diff && matches!(view.shows, Shows::Code | Shows::Text) && matches!(view.read, Read::Shown { .. })
 }
 
+/// A view typed into in place: one that takes the caret, or is being read to.
+pub(super) fn typed_in_place(view: &Viewer) -> bool {
+    takes_caret(view) || (!view.diff && matches!(view.shows, Shows::Code | Shows::Text) && view.read == Read::Reading)
+}
+
 impl Model {
-    /// Viewer `pane`'s text, as the editor holds it (`editor`).
+    /// Viewer `pane`'s text, as the editor holds it.
     pub fn viewer_buffer(&self, pane: PaneId) -> Option<&Buffer> {
         self.doc(pane).map(|doc| &doc.buffer)
+    }
+
+    /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.
+    pub fn viewer_counts_from(&self, pane: PaneId) -> Option<usize> {
+        let caret = self.viewer(pane).filter(|_| self.relative_numbers)?.caret.as_ref()?;
+        Some(self.viewer_buffer(pane)?.line_of(caret.head))
     }
 
     /// What ⌘C copies: the focused viewer's selection, while not empty.
@@ -130,25 +140,21 @@ impl Model {
         view.caret = Some(now);
     }
 
-    /// After every step: a caret only for a view that takes one, while `editor` is on; a file's
-    /// text only while a caret is in it, or unsaved while a view of it takes one. Each pane on a
+    /// After every step: a caret only for a view that takes one; a file's
+    /// text only while a caret is in it. Each pane on a
     /// file shows its dirty dot and its conflict.
     pub(super) fn settle_carets(&mut self) {
-        let on = self.features.on(Feature::Editor);
         let buffers = &self.buffers;
         for view in self.viewers.values_mut() {
-            if on && takes_caret(view) && view.file.as_ref().is_some_and(|file| buffers.contains_key(file)) {
+            if takes_caret(view) && view.file.as_ref().is_some_and(|file| buffers.contains_key(file)) {
                 view.caret.get_or_insert_default();
             } else {
                 view.caret = None;
             }
         }
-        // Unsaved text outlives `editor` turned off: back, with a caret, when it is on again.
         let viewers = &self.viewers;
-        self.buffers.retain(|file, doc| {
-            let keeps = |view: &Viewer| view.caret.is_some() || (doc.unsaved() && takes_caret(view));
-            viewers.values().any(|view| view.file.as_ref() == Some(file) && keeps(view))
-        });
+        self.buffers
+            .retain(|file, _| viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some()));
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
             if doc.is_none() {
@@ -158,21 +164,11 @@ impl Model {
             view.conflict = doc.and_then(|doc| doc.conflict);
         }
     }
-
-    /// `editor` turned on: each view that takes a caret is read again, for its text.
-    pub(super) fn editor_on(&mut self, effects: &mut Vec<Effect>) {
-        let read: Vec<PaneId> = (self.viewers.iter())
-            .filter(|(id, view)| takes_caret(view) && self.doc(**id).is_none())
-            .map(|(id, _)| *id)
-            .collect();
-        effects.extend(read.into_iter().map(|pane| Effect::ViewFile { pane }));
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::Features;
     use crate::layout::Axis;
     use crate::model::{Action, Origin};
     use std::sync::Arc;
@@ -493,7 +489,24 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_keeps_the_caret_within_and_the_flag_off_takes_it_away() {
+    fn relative_numbers_count_from_the_carets_line_by_the_setting() {
+        let (mut m, id) = opened(3);
+        text(&mut m, id, TEXT);
+        keys(&mut m, &["down"]);
+        assert_eq!(m.viewer_counts_from(id), None);
+        let set = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
+        };
+        set(&mut m, r#"{"editor": {"relative_numbers": true}}"#);
+        assert_eq!(m.viewer_counts_from(id), Some(1));
+        keys(&mut m, &["down"]);
+        assert_eq!(m.viewer_counts_from(id), Some(2));
+        set(&mut m, "{}");
+        assert_eq!(m.viewer_counts_from(id), None);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_caret_within_and_a_diff_takes_none() {
         let (mut m, id) = opened(3);
         text(&mut m, id, TEXT);
         keys(&mut m, &["cmd-a"]);
@@ -506,14 +519,6 @@ mod tests {
             Action::ViewerRead { pane: id, path: PATH.into(), read: Read::Shown { lines: 3 } }.sent_by(Origin::System),
         );
         text(&mut m, id, TEXT);
-        // Off: no caret, its keys are no viewer's; on again, the file is read again for its text.
-        let off = Features::all().with(Feature::Editor, false);
-        m.update(Action::SetFeatures { features: off.clone() }.sent_by(Origin::System));
-        assert_eq!((at(&m, id), m.viewer_buffer(id).is_some(), m.viewer_takes("shift-left")), (None, false, false));
-        text(&mut m, id, TEXT);
-        assert_eq!(at(&m, id), None, "of a flag that is off");
-        let on = m.update(Action::SetFeatures { features: Features::all() }.sent_by(Origin::System));
-        assert!(on.contains(&Effect::ViewFile { pane: id }), "{on:?}");
         // A diff view takes none.
         m.update(Action::OpenDiff { path: PATH.into(), beside: None });
         let diff = m.focused.unwrap_or_default();

@@ -22,18 +22,27 @@ struct Change {
     inserted: String,
 }
 
+/// Changes made at once, in the text's order, each `at` as it was before any of them (`>G`).
+type Batch = Vec<Change>;
+
 /// What one undo takes back: a typing run, a paste, a vim operator. `id` tells a save's step
 /// from the one that replaced it.
 #[derive(Clone, Debug)]
 struct Step {
     id: u64,
-    changes: Vec<Change>,
+    changes: Vec<Batch>,
 }
 
 impl Step {
     fn bytes(&self) -> usize {
-        self.changes.iter().map(|c| c.removed.len() + c.inserted.len()).sum()
+        self.changes.iter().map(|batch| bytes(batch)).sum()
     }
+}
+
+/// What `batch` keeps for undo: its text, and past one change what holds each.
+fn bytes(batch: &[Change]) -> usize {
+    let text: usize = batch.iter().map(|c| c.removed.len() + c.inserted.len()).sum();
+    text + batch.len().saturating_sub(1) * size_of::<Change>()
 }
 
 /// A span of the text swapped for another: at `at`, `removed` bytes gave way to `inserted`.
@@ -232,9 +241,45 @@ impl Buffer {
         if start == end && text.is_empty() {
             return start..start;
         }
-        let removed = self.text[start..end].to_string();
-        self.put(start, end, text);
-        self.kept += removed.len() + text.len();
+        self.make(vec![Change { at: start, removed: self.text[start..end].to_string(), inserted: text.to_string() }]);
+        self.landed(start, text.len())
+    }
+
+    /// The one change that turns the text into `new`: what it replaces, whole graphemes, and what
+    /// goes there.
+    pub(crate) fn turned_into<'a>(&self, new: &'a str) -> (Range<usize>, &'a str) {
+        let was = self.text.as_str();
+        let start = self.snap(was.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count());
+        let room = was.len().min(new.len()) - start;
+        let behind = was.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(a, b)| a == b).count();
+        let end = self.snap_up(was.len() - behind).max(start);
+        match new.get(start..new.len() - (was.len() - end)) {
+            Some(new) => (start..end, new),
+            None => (0..was.len(), new),
+        }
+    }
+
+    /// Each range's text in its place, as `replace` would from the last up, in one pass: many
+    /// lines indented are quick. In the text's order, none over another.
+    pub fn replace_all(&mut self, edits: Vec<(Range<usize>, String)>) {
+        let (mut batch, mut free) = (Batch::new(), 0);
+        for (range, inserted) in edits {
+            let start = self.snap(range.start).max(free);
+            let end = if range.is_empty() { start } else { self.snap_up(range.end).max(start) };
+            if start < end || !inserted.is_empty() {
+                batch.push(Change { at: start, removed: self.text[start..end].to_string(), inserted });
+            }
+            free = end;
+        }
+        if !batch.is_empty() {
+            self.make(batch);
+        }
+    }
+
+    /// Makes `batch`'s changes, in the open undo step or one it starts.
+    fn make(&mut self, batch: Batch) {
+        self.put_all(batch.iter().map(|c| (c.at..c.at + c.removed.len(), c.inserted.as_str())).collect());
+        self.kept += bytes(&batch);
         if !self.open || self.undo.is_empty() {
             let id = self.next_id;
             self.next_id += 1;
@@ -242,11 +287,15 @@ impl Buffer {
             self.open = true;
         }
         if let Some(step) = self.undo.last_mut() {
-            step.changes.push(Change { at: start, removed, inserted: text.to_string() });
+            step.changes.push(batch);
         }
         self.redo.clear();
         self.trim();
-        self.landed(start, text.len())
+    }
+
+    /// What was undone last is gone for good: no redo brings it back.
+    pub fn forget_redo(&mut self) {
+        self.redo.clear();
     }
 
     /// Ends the open undo step: the next change starts another.
@@ -261,9 +310,15 @@ impl Buffer {
         self.open = false;
         self.kept -= step.bytes();
         let mut at = (0, 0);
-        for c in step.changes.iter().rev() {
-            self.put(c.at, c.at + c.inserted.len(), &c.removed);
-            at = (c.at, c.removed.len());
+        for batch in step.changes.iter().rev() {
+            // Where each is now: moved by those before it.
+            let (mut added, mut gone) = (0, 0);
+            let back = batch.iter().map(|c| {
+                let start = c.at + added - gone;
+                (added, gone) = (added + c.inserted.len(), gone + c.removed.len());
+                (start..start + c.inserted.len(), c.removed.as_str())
+            });
+            at = self.put_all(back.collect());
         }
         self.redo.push(step);
         Some(self.landed(at.0, at.1))
@@ -275,9 +330,8 @@ impl Buffer {
         self.open = false;
         self.kept += step.bytes();
         let mut at = (0, 0);
-        for c in &step.changes {
-            self.put(c.at, c.at + c.removed.len(), &c.inserted);
-            at = (c.at, c.inserted.len());
+        for batch in &step.changes {
+            at = self.put_all(batch.iter().map(|c| (c.at..c.at + c.removed.len(), c.inserted.as_str())).collect());
         }
         self.undo.push(step);
         Some(self.landed(at.0, at.1))
@@ -317,12 +371,44 @@ impl Buffer {
         self.saved != self.top()
     }
 
-    /// Swaps `start..end` for `text` and keeps `starts`: lines that started inside the old span
-    /// go, the new text's are added, those after shift.
-    fn put(&mut self, start: usize, end: usize, text: &str) {
+    /// Swaps each range for its text, in the text's order; returns where they now are, from the
+    /// first's start: that and a length. The splices are the last's first, so each is where it was.
+    fn put_all(&mut self, edits: Vec<(Range<usize>, &str)>) -> (usize, usize) {
+        let (Some((first, one)), Some((last, _))) = (edits.first(), edits.last()) else { return (0, 0) };
+        let (start, end) = (first.start, last.end);
+        if edits.len() == 1 {
+            self.put(start, end, one);
+            return (start, one.len());
+        }
         self.version += 1;
+        let mut below: Option<(usize, bool)> = None;
+        for (over, text) in edits.iter().rev() {
+            let mut splice = self.splice(over.start, over.end, text);
+            // The one below begins where it ends: what is left there is that one's.
+            if let Some((_, tail)) = below.filter(|(at, _)| *at == over.end) {
+                splice.tail = tail;
+            }
+            let begins = if text.is_empty() { splice.tail } else { !text.starts_with(['\r', '\n']) };
+            below = Some((over.start, begins));
+            self.splices.push(splice);
+        }
+        let (mut now, mut at) = (self.text[..start].to_string(), start);
+        for (over, text) in &edits {
+            now.push_str(&self.text[at..over.start]);
+            now.push_str(text);
+            at = over.end;
+        }
+        let len = now.len() - start;
+        now.push_str(&self.text[end..]);
+        self.starts = starts(&now);
+        self.text = now;
+        (start, len)
+    }
+
+    /// `start..end` giving way to `text`, by the lines it is on.
+    fn splice(&self, start: usize, end: usize, text: &str) -> Splice {
         let (first, last) = (self.line_of(start), self.line_of(end));
-        self.splices.push(Splice {
+        Splice {
             at: start,
             removed: end - start,
             inserted: text.len(),
@@ -340,7 +426,15 @@ impl Buffer {
                 }
             },
             ended: text.ends_with('\n'),
-        });
+        }
+    }
+
+    /// Swaps `start..end` for `text` and keeps `starts`: lines that started inside the old span
+    /// go, the new text's are added, those after shift.
+    fn put(&mut self, start: usize, end: usize, text: &str) {
+        self.version += 1;
+        self.splices.push(self.splice(start, end, text));
+        let first = self.line_of(start);
         self.text.replace_range(start..end, text);
         let after = self.starts.partition_point(|s| *s <= end);
         let tail: Vec<usize> = self.starts[after..].iter().map(|s| s + text.len() - (end - start)).collect();
@@ -381,6 +475,33 @@ mod tests {
         // A lone `\r` at the very end is text, not an ending.
         assert_eq!(Buffer::new("x\r").line(0), "x\r");
         assert_eq!(Buffer::new("").lines(), 1);
+    }
+
+    #[test]
+    fn the_change_between_two_texts_is_one_replacement() {
+        let turned = |old: &str, new: &str| {
+            let mut b = Buffer::new(old);
+            let (range, with) = b.turned_into(new);
+            let with = with.to_string();
+            b.replace(range.clone(), &with);
+            assert_eq!(b.text(), new, "{old:?}");
+            (range, with)
+        };
+        assert_eq!(turned("runner: claude\nBé.\n", "runner: codex\nBé.\n"), (9..14, "odex".into()));
+        assert_eq!(turned("é", "é"), (2..2, String::new()));
+        assert_eq!(turned("aé", "aè"), (1..3, "è".into()));
+        // Whole graphemes, whatever is alike inside them; what repeats is counted once.
+        for (old, new) in [
+            ("ae\u{301}b", "aeb"),
+            ("aeb", "ae\u{301}b"),
+            ("a\r\nb", "a\nb"),
+            ("aa", "aaa"),
+            ("aaa", "aa"),
+            ("", "x"),
+            ("x", ""),
+        ] {
+            turned(old, new);
+        }
     }
 
     #[test]
@@ -456,6 +577,36 @@ mod tests {
         assert_eq!(b.undo(), None);
         // "a" was never saved: the step that typed it is gone, but the text still differs.
         assert!(b.dirty());
+    }
+
+    #[test]
+    fn many_changes_at_once_are_those_changes_from_the_last_up() {
+        for seed in 0..2_000 {
+            let rng = &mut Rng::new(seed);
+            let text: String = (0..rng.below(14)).map(|_| rng.pick(&["a", "\n", "\r\n", "e\u{301}", " "])).collect();
+            let (mut all, mut each) = (Buffer::new(&text), Buffer::new(&text));
+            let (mut edits, mut at) = (Vec::new(), 0);
+            while at <= text.len() && edits.len() < 5 {
+                let from = all.snap(at + rng.below(3));
+                let to = all.snap_up((from + rng.below(3)).min(text.len()));
+                edits.push((from..to, rng.pick(&["", "x", "\n", "x\n"]).to_string()));
+                at = to.max(from) + rng.below(2);
+            }
+            all.replace_all(edits.clone());
+            let clean = edits.iter().all(|(r, new)| !r.is_empty() || !new.is_empty());
+            for (over, new) in edits.iter().rev() {
+                each.replace(over.clone(), new);
+            }
+            assert_eq!((all.text(), &all.starts), (each.text(), &starts(each.text())), "{text:?} {edits:?}");
+            if clean {
+                assert_eq!(all.take_splices(), each.take_splices(), "{text:?} {edits:?}");
+            }
+            let now = all.text().to_string();
+            all.undo();
+            assert_eq!((all.text(), &all.starts), (text.as_str(), &starts(&text)));
+            all.redo();
+            assert_eq!((all.text(), all.undo.len() <= 1), (now.as_str(), true));
+        }
     }
 
     /// `rows` of `text` after `over` gives way to `with`.
