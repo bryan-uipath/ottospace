@@ -6461,6 +6461,7 @@ pub mod threads;
 mod transcribe;
 mod viewer;
 mod vim_edit;
+mod vim_repeat;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7192,6 +7193,9 @@ pub struct Model {
     /// What vim's `y`, `d` or `c` took last in the editor. Not in the state: a file's text.
     #[serde(skip)]
     pub(crate) register: crate::vim_op::Register,
+    /// Vim's `.`, one for every viewer. Never in the state.
+    #[serde(skip)]
+    pub(crate) repeat: Option<vim_repeat::Repeat>,
     /// The threads of each pull request a viewer shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
@@ -7564,6 +7568,7 @@ impl Default for Model {
             review_left: Vec::new(),
             next_comment: 0,
             register: Default::default(),
+            repeat: None,
             comment_quote: None,
             comments_discarded: Vec::new(),
             explorers: Default::default(),
