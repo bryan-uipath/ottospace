@@ -2928,6 +2928,12 @@ impl gpui::UniformListDecoration for ThreadsOver {
                         .children(foot),
                 );
             }
+            // Its inset opens a frame after `gm`: until then its field is drawn above the view, or the
+            // first letters typed go nowhere.
+            let opened = drawn.each.iter().any(|(said, _)| said.foot.is_some_and(|foot| foot.typed.is_some()));
+            if !opened && this.model.typed_comment(pane).is_some() {
+                over.push(at(-2. * LINE, LINE).child(this.render_field("comment", cx)));
+            }
             for (thread, row, count, label, colour) in &self.chips {
                 let y = drawn.insets.shown(*row) as f32 * LINE + drawn.shift(*row) + f32::from(scroll.y);
                 if !shows(y, LINE) {
