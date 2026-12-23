@@ -35,7 +35,12 @@ if [ -z "${CEF_PATH:-}" ]; then
 fi
 got="$(cef_version "$CEF_PATH")"
 [ "$got" = "$want" ] || { echo "web-bundle: CEF_PATH $CEF_PATH is CEF ${got:-unknown}, not $want" >&2; exit 1; }
-export CEF_PATH
+# Cargo builds against one path, `target/cef` (.cargo/config.toml), whoever runs it: with another
+# CEF_PATH, a test build after this one would build CEF's wrapper again.
+cef="$(cd "$CEF_PATH" && pwd -P)"
+unset CEF_PATH
+mkdir -p target
+ln -sfn "$cef" target/cef
 
 profile=debug
 [ "${1:-}" = --release ] && profile=release
@@ -91,7 +96,7 @@ if [ $profile = release ]; then
   cp "$target/x86_64-unknown-linux-musl/release/ottospace-worker" "$app/Contents/Resources/ottospace-worker-x86_64-linux"
 fi
 plist ottospace 0 >"$app/Contents/Info.plist"
-cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
+cp -R "$cef/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"
 for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   helper="$app/Contents/Frameworks/ottospace Helper$kind.app"
   mkdir -p "$helper/Contents/MacOS"

@@ -54,7 +54,7 @@ impl Otto {
     /// Launches with `env`, and without `OTTOSPACE_SHELL` unless `env` names it.
     fn launch_shell(name: &str, env: &[(&str, &str)]) -> Self {
         let socket = support::temp(&format!("ottospace-e2e-{name}-{}.sock", std::process::id()));
-        let child = Command::new(env!("CARGO_BIN_EXE_ottospace"))
+        let child = Command::new(support::app())
             .env("OTTOSPACE_E2E", "1")
             .env("OTTOSPACE_SOCKET", &socket)
             .env_remove("OTTOSPACE_SHELL")
@@ -4625,14 +4625,14 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a moved ask's slip is first in
+/// In Chromium a moved ask's slip is first in
 /// the page of the task it went on in: the user's own words sent at once, tagged Send, folding on
 /// its row's click; the dispatcher's words held open with Send, which only the user's click sends.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_moved_asks_slip_is_first_in_the_page_of_the_task_it_went_on_in() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let extra = [("OTTOSPACE_E2E_WEB", "1")];
     let (root, _record, mut env) = native_setup("ask-slip", &fixtures, &extra);
@@ -4696,14 +4696,14 @@ esac
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) Ask's card is the page's slip,
+/// In Chromium Ask's card is the page's slip,
 /// the task pane's: ⌘⌘ listens (the words heard), asking is a one-line pill, the dispatcher's words
 /// are held with Send and Drop, which only the user's click sends, and the outcome has the seal.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn asks_card_is_the_pages_slip_at_each_step() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = [("turn1.jsonl", said("On it."))];
     let (root, _record, mut env) = native_setup("ask-page", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
     let fixture = root.join("heard.jsonl");
@@ -8403,7 +8403,7 @@ fn bad_requests_are_refused_and_quit_exits() {
     // A second app whose socket path names an ordinary file must leave that file alone.
     let file = support::temp(&format!("ottospace-e2e-notasocket-{}", std::process::id()));
     std::fs::write(&file, "keep me").expect("write");
-    let mut other = Command::new(env!("CARGO_BIN_EXE_ottospace"))
+    let mut other = Command::new(support::app())
         .env("OTTOSPACE_E2E", "1")
         .env("OTTOSPACE_SOCKET", &file)
         .env_remove("OTTOSPACE_HOME") // never the user's settings or tasks
@@ -8420,7 +8420,7 @@ fn bad_requests_are_refused_and_quit_exits() {
 
     // `ctl` exits non-zero when the app refuses a request, and zero when it accepts one.
     let ctl = |request: &str| {
-        Command::new(env!("CARGO_BIN_EXE_ottospace"))
+        Command::new(support::app())
             .args(["ctl", request])
             .env("OTTOSPACE_SOCKET", &otto.socket)
             .output()
@@ -12307,7 +12307,7 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     let config = argv.iter().position(|a| a == "--mcp-config").map(|at| argv[at + 1].clone()).expect("an MCP config");
     let config: Value = serde_json::from_str(&config).unwrap();
     let server = &config["mcpServers"]["ottospace_task"];
-    assert_eq!((&server["command"], &server["args"]), (&json!(env!("CARGO_BIN_EXE_ottospace")), &json!(["mcp"])));
+    assert_eq!((&server["command"], &server["args"]), (&json!(support::app()), &json!(["mcp"])));
     assert_eq!(server["env"]["OTTOSPACE_SOCKET"], json!(otto.socket.to_str().unwrap()));
     let allowed = argv.iter().position(|a| a == "--allowedTools").map(|at| argv[at + 1].clone()).unwrap_or_default();
     assert!(allowed.split(',').all(|tool| tool.starts_with("mcp__ottospace_task__")), "{allowed}");
@@ -16360,19 +16360,16 @@ fn tool_rows_show_what_ran_and_the_clis_other_words_are_rows() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `row_fixtures`' turn in a conversation: launched from `bin`, or this
-/// build's. Its state's chat once the turn ended, and its root to remove.
-fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf) {
+/// `row_fixtures`' turn in a conversation, Chromium started with `web`.
+/// Its state's chat once the turn ended, and its root to remove.
+fn page_turn(name: &str, web: bool) -> (Otto, Value, PathBuf) {
     let root = support::temp(&format!("ottospace-e2e-{name}-{}", std::process::id()));
     let repo = root.join("repos/app");
     let extra: &[(&str, &str)] = if web { &[("OTTOSPACE_E2E_WEB", "1")] } else { &[] };
     let (root, _, env) = native_setup(name, &row_fixtures(&repo), extra);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let env = [&[("OTTOSPACE_SHELL", "/bin/sh")], env.as_slice()].concat();
-    let otto = match bin {
-        Some(bin) => launch_web(bin, name, &env),
-        None => Otto::launch_with(name, &env),
-    };
+    let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -16385,7 +16382,7 @@ fn page_turn(name: &str, bin: Option<&Path>, web: bool) -> (Otto, Value, PathBuf
     (otto, chat, root)
 }
 
-/// The web bundle's binary `bin` (`OTTOSPACE_E2E_WEB_BIN`), launched as `Otto::launch_with`
+/// The app `bin` (`support::app`), launched as `Otto::launch_with`
 /// launches this build's: a test run on its own socket, `env` and nothing of the user's.
 fn launch_web(bin: &Path, name: &str, env: &[(&str, &str)]) -> Otto {
     let socket = support::temp(&format!("ottospace-e2e-{name}-{}.sock", std::process::id()));
@@ -16418,12 +16415,12 @@ fn drawn_by_id(o: &Otto, kind: &str) -> Vec<(String, [f64; 4])> {
     ids
 }
 
-/// A build with no Chromium (this one: `cargo e2e`'s is the lite build): the drawer is drawn
+/// Chromium not started (`OTTOSPACE_E2E_WEB` unset): the drawer is drawn
 /// natively. The page is off, and says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn web_conversation_without_chromium_keeps_the_native_drawer() {
-    let (otto, chat, root) = page_turn("page-lite", None, false);
+    let (otto, chat, root) = page_turn("page-off", false);
     let groups = chat["transcript"]["groups"].as_array().map_or(0, Vec::len);
     assert!(groups > 0, "{chat}");
     assert_eq!(drawn_by_id(&otto, "chat-group:1:").len(), groups);
@@ -16433,19 +16430,14 @@ fn web_conversation_without_chromium_keeps_the_native_drawer() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The web bundle (`OTTOSPACE_E2E_WEB_BIN`: `scripts/web-bundle`'s
-/// binary; without it, skipped) draws the transcript as its page: a run of calls one group, each
+/// Chromium draws the transcript as its page: a run of calls one group, each
 /// head a control with the native id, reported by the page. The user's click on one reaches the
 /// page, which asks; the group opens as the native click opens it, its rows drawn. The state has
 /// counts, never a word.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
-    let Some(bin) = std::env::var_os("OTTOSPACE_E2E_WEB_BIN") else {
-        eprintln!("skipped: OTTOSPACE_E2E_WEB_BIN names no web bundle's binary (scripts/web-bundle)");
-        return;
-    };
-    let (otto, chat, root) = page_turn("page", Some(Path::new(&bin)), true);
+    let (otto, chat, root) = page_turn("page", true);
     let groups = chat["transcript"]["groups"].as_array().cloned().unwrap_or_default();
     assert!(!groups.is_empty(), "{chat}");
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
@@ -16607,12 +16599,12 @@ fn a_resumed_sub_agents_calls_are_one_closed_group() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page (`OTTOSPACE_E2E_WEB_BIN`) groups a resumed sub-agent's calls as
+/// The page groups a resumed sub-agent's calls as
 /// the native drawer does: one closed group, no row of them.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_conversation_page_groups_a_resumed_sub_agents_calls() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let (otto, root, _) = web_chat("page-resumed", &bin, &resumed_fixtures(), "", &[]);
     let rows = otto.wait_for("the page's rows", |o| {
         let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
@@ -16665,7 +16657,7 @@ fn streamed_turn(steps: usize, pause: f64) -> String {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const STEPS: u64 = 20;
     let fixtures = [("turn1.jsonl", streamed_turn(STEPS as usize, 1.2))];
     let (otto, root, _) = web_started("page-stick", &bin, true, &fixtures, "", &[]);
@@ -16757,8 +16749,8 @@ fn the_page_sticks_to_the_bottom_while_streaming_and_an_opened_group_stays_put()
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A client's `open_file` of an HTML file: in the web bundle a web pane right of the focused pane,
-/// the keyboard left there; asked again, the one pane. In the lite build (none named): its source in a viewer.
+/// A client's `open_file` of an HTML file: a web pane right of the focused pane,
+/// the keyboard left there; asked again, the one pane.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_clients_html_file_opens_in_a_web_pane_beside_and_leaves_the_keyboard() {
@@ -16768,28 +16760,18 @@ fn a_clients_html_file_opens_in_a_web_pane_beside_and_leaves_the_keyboard() {
     std::fs::write(&file, "<!doctype html><title>Made-up brief</title><h1>Made-up brief</h1>").unwrap();
     let path = file.to_str().unwrap();
     let home = root.join("home");
-    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
-    let otto = match &bin {
-        Some(bin) => {
-            launch_web(bin, "html-page", &[("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())])
-        }
-        None => Otto::launch("html-page"),
-    };
+    let env = [("OTTOSPACE_E2E_WEB", "1"), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("html-page", &env);
     otto.call(json!({"cmd": "split"}));
     let state = otto.call(json!({"cmd": "state"}))["state"].clone();
     let typing = state["focused"].clone();
-    // The lite build's viewer takes the keyboard, so a second open would split from it.
-    for _ in 0..if bin.is_some() { 2 } else { 1 } {
+    for _ in 0..2 {
         otto.call(json!({"cmd": "open_file", "path": path}));
     }
     let state = otto.call(json!({"cmd": "state"}))["state"].clone();
     let panes = state["panes"].as_array().unwrap();
     let opened: Vec<&Value> = panes.iter().filter(|p| p["kind"]["type"] != "terminal").collect();
     assert_eq!(opened.len(), 1, "one pane, asked twice: {panes:?}");
-    if bin.is_none() {
-        assert_eq!(opened[0]["kind"], json!({"type": "file", "path": path}));
-        return;
-    }
     // A plain web pane, its address the file's full path.
     assert_eq!(opened[0]["kind"], json!({"type": "web"}));
     assert_eq!(state["focused"], typing, "the keyboard stays");
@@ -16838,22 +16820,13 @@ fn a_file_panes_title_copies_its_full_path() {
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "closed");
 }
 
-/// The web bundle's binary (`OTTOSPACE_E2E_WEB_BIN`, `scripts/web-bundle`'s); none: the test is skipped.
-fn web_bin() -> Option<PathBuf> {
-    let bin = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from);
-    if bin.is_none() {
-        eprintln!("skipped: OTTOSPACE_E2E_WEB_BIN names no web bundle's binary (scripts/web-bundle)");
-    }
-    bin
-}
-
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a local file's path typed in a
+/// In Chromium a local file's path typed in a
 /// web page's address loads it in Chromium: its script runs and moves the page to a second file,
 /// which Chromium reports, so the title becomes that file's name. No page stopped.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_typed_file_path_loads_in_chromium_and_runs() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let home = user_folder("web-file", "{}");
     std::fs::write(home.join("a.html"), "<script>location.replace('b.html')</script>").unwrap();
     std::fs::write(home.join("b.html"), "<h1>made-up page</h1>").unwrap();
@@ -16907,13 +16880,13 @@ fn dev_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     (port, seen)
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a task's `web_go` loads a dev
+/// In Chromium a task's `web_go` loads a dev
 /// server on this Mac (`127.0.0.1`, `localhost`) by default; the local network never; and with
 /// `web_go_loopback` off, this Mac neither: refused before Chromium asks it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_go_reaches_this_mac_in_chromium_never_the_local_network() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let (port, seen) = dev_server();
     let extra = [("FAKE_SAY_PASS", "1")];
     let (root, record, mut env) = native_setup("web-go-mac", &[], &extra);
@@ -17006,12 +16979,12 @@ fn page_server(body: &'static str) -> u16 {
     port
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped) a task's `app_read` with `query`
+/// In Chromium a task's `app_read` with `query`
 /// gives the subtree of the first node whose name has it, with `root` that of a node's `ref`; not both.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_app_read_gives_one_subtree_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let port = page_server(
         "<button>Made-up outside</button><section aria-label=\"Made-up panel\">\
          <button>Made-up save</button><button>Made-up undo</button></section>",
@@ -17079,13 +17052,13 @@ fn a_tasks_app_read_gives_one_subtree_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), with `web_devtools`, a task's
+/// In Chromium, with `web_devtools`, a task's
 /// `web_console` gives the page's errors and warnings since it loaded: logged, thrown, a failed
 /// load; never a log line, never an address's query.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_console_reads_errors_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let port = page_server(
         "<h1>made-up page</h1><img src=\"/missing.png?key=secret\"><script>\
          console.error('made-up boom', 'https://made.up/x?token=secret'); console.log('made-up chatter');\
@@ -17141,14 +17114,14 @@ fn a_tasks_web_console_reads_errors_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped): a task's `pane_record_start`
+/// In Chromium: a task's `pane_record_start`
 /// films a web pane of its own workspace at See or more from the page's own paint, never the
 /// screen, also once its tab is out of view; its stop gives a whole mp4 with a frame for each change.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_recording_films_its_own_page_in_chromium() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // A made-up counter, a change every 100 ms.
     let port = page_server(
         "<h1 id=n>0</h1><script>let n = 0; setInterval(() => { document.getElementById('n').textContent = ++n }, 100);</script>",
@@ -17198,7 +17171,7 @@ fn a_tasks_recording_films_its_own_page_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // A spinner, replaced after a while by what it waited for.
     let port = page_server(
         "<h1>made-up page</h1><p id=s>made-up spinner</p><script>setTimeout(() => {\
@@ -17258,7 +17231,7 @@ fn a_tasks_web_wait_waits_for_a_node_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // The click's words come by a frame and a timer; the page's own log says when it was hidden.
     let (port, seen) = page_server_seen(
         "<h1>made-up page</h1><input aria-label='Made-up field'><button onclick=\"requestAnimationFrame(() => \
@@ -17384,7 +17357,7 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_open_splits_its_page_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let port = page_server("<h1>made-up opened page</h1>");
     let (root, record, mut env) = native_setup("web-open", &[], &[("FAKE_SAY_PASS", "1")]);
     let home = root.join("home");
@@ -17451,7 +17424,7 @@ fn a_tasks_web_open_splits_its_page_in_chromium() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     use std::io::{BufRead, BufReader, Write};
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // `/`: a page that fetches `/api/made-up?token=..` once loaded; that answers 404.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -17577,7 +17550,7 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let port = page_server("<title>made-up title</title><h1>made-up eval page</h1>");
     let url = format!("http://127.0.0.1:{port}/");
     let (root, record, mut env) = native_setup("web-eval", &[], &[("FAKE_SAY_PASS", "1")]);
@@ -17659,7 +17632,7 @@ fn a_tasks_web_eval_runs_script_in_its_page_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let (port, seen) = page_server_seen("<h1>made-up reload page</h1>");
     let url = format!("http://127.0.0.1:{port}/");
     let (root, record, mut env) = native_setup("web-eval-reach", &[], &[("FAKE_SAY_PASS", "1")]);
@@ -17736,7 +17709,7 @@ fn a_tasks_script_after_the_users_reload_is_still_held_to_its_reach_in_chromium(
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_wait_returns_once_its_pages_requests_go_quiet_in_chromium() {
     use std::io::{BufRead, BufReader, Write};
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // `/busy`: a page fetching `/slow` (answered after 1.5 s) and `/never` (a long poll, unanswered).
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -17825,7 +17798,7 @@ fn a_tasks_web_wait_returns_once_its_pages_requests_go_quiet_in_chromium() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
     use std::io::{BufRead, BufReader, Write};
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     // This Mac's own address on its local network (none sent: a UDP socket's route), and a server
     // there: a page loading from it is what a name rebound to the local network gives.
     let lan = std::net::UdpSocket::bind("0.0.0.0:0")
@@ -17957,7 +17930,7 @@ fn a_tasks_page_is_stopped_where_its_reach_ends_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_self_signed_page_on_this_mac_loads_in_chromium() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let (root, record, mut env) = native_setup("web-cert", &[], &[("FAKE_SAY_PASS", "1")]);
     // A made-up page over TLS on 127.0.0.1 alone, its certificate made here and trusted by no one
     // (macOS's own openssl), served by Python's `ssl`: the page only, its key never served.
@@ -18094,7 +18067,7 @@ fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)
     (port, seen)
 }
 
-/// In the web bundle (`OTTOSPACE_E2E_WEB_BIN`; without it, skipped), the user's Import Sign-in
+/// In Chromium, the user's Import Sign-in
 /// from Chrome (the web pane's ⋯) on a made-up Chrome (`OTTOSPACE_CHROME_HOME`):
 /// the pane's site is ticked, a filter's Tick ticks and unticks the sites it shows, Import writes its live cookies into the pane's profile and skips the
 /// expired one, the pane's stale `sid` at another path goes, and the page reloads sending the
@@ -18103,7 +18076,7 @@ fn cookie_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, String)
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_profile() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let home = user_folder("cookie-import", r#"{"web_session_cookies": true}"#);
     let chrome = home.join("chrome");
     made_up_chrome(&chrome);
@@ -18178,12 +18151,12 @@ fn a_cookie_import_in_chromium_writes_the_ticked_sites_cookies_into_the_panes_pr
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A build with no browser (this one: `cargo e2e`'s lite build) offers the import on a web pane's ⋯
+/// With Chromium not started, ottospace offers the import on a web pane's ⋯
 /// but never reads Chrome: the dialog says why, and there is nothing to import.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn without_a_browser_the_cookie_import_reads_no_chrome() {
-    let home = user_folder("cookie-import-lite", "{}");
+    let home = user_folder("cookie-import-off", "{}");
     let chrome = home.join("chrome");
     made_up_chrome(&chrome);
     let env = [
@@ -18192,7 +18165,7 @@ fn without_a_browser_the_cookie_import_reads_no_chrome() {
         ("OTTOSPACE_CHROME_KEY", "made-up-password"),
     ];
     let env: Vec<(String, String)> = env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-    let otto = launch_env("cookie-import-lite", &env);
+    let otto = launch_env("cookie-import-off", &env);
     let page = click_with(&otto, printed_link(&otto), &["cmd"], true)["state"]["focused"].as_u64().unwrap();
     otto.user_click(at(otto.control(&format!("slot-dots:{page}")), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
@@ -18270,7 +18243,7 @@ fn web_started(
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let long = "x".repeat(6000);
     let ask = |id: &str, command: &str| {
@@ -18409,7 +18382,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let db = json!({"question": "Which database?", "header": "Cache", "multiSelect": false, "options": [
         {"label": "Redis", "description": "In memory"}, {"label": "SQLite (Recommended)", "description": "A file"},
@@ -18553,7 +18526,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_model_menu_switches_from_the_next_turn() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
         "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
     let fixtures = vec![
@@ -18605,7 +18578,7 @@ fn the_page_model_menu_switches_from_the_next_turn() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_model_menu_switches_under_a_proof_row() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let tool = "mcp__ottospace_task__task_evidence";
     let session = "8f14e45f-ceea-467f-a8d3-0242ac130003";
     let input = json!({"kind": "snippet", "text": "made up", "summary": "made-up words"});
@@ -18642,7 +18615,7 @@ fn the_page_model_menu_switches_under_a_proof_row() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let rows = row_fixtures(Path::new("/made/up/repos/app")).remove(0).1;
     let mut lines: Vec<String> = rows.lines().map(str::to_string).collect();
     lines.pop();
@@ -18781,7 +18754,7 @@ fn stopped_lines(root: &Path) -> Vec<Value> {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let extra = [("OTTOSPACE_E2E_WEBRTC_STAYS".to_string(), "1".to_string())];
     let (otto, root, _) = web_chat("page-webrtc-stop", &bin, &fixtures, "side_questions", &extra);
@@ -18813,7 +18786,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = vec![("turn1.jsonl", said("Planned."))];
     let (otto, root, _) = web_chat("page-crash", &bin, &fixtures, "", &[]);
     let ready = |o: &Otto| (o.call(json!({"cmd": "state"}))["drawer"]["page"]["ready"] == true).then_some(());
@@ -18862,7 +18835,7 @@ fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
 }
 
 fn check_task_box(native: bool) {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let name = if native { "task-box-native" } else { "task-box-page" };
     let (root, _record, mut env) = native_setup(name, &[], &[("OTTOSPACE_E2E_WEB", "1")]);
     if native {
@@ -18928,7 +18901,7 @@ fn check_task_box(native: bool) {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_types_queues_and_sends_now() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let init =
         format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
@@ -18994,7 +18967,7 @@ fn the_page_composer_types_queues_and_sends_now() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let working = format!(
         r#"{{"type":"stream_event",{S},"parent_tool_use_id":null,"event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"Working"}}}}}}"#
@@ -19098,7 +19071,7 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = vec![("turn1.jsonl", said("Done for now."))];
     let extra = [("FAKE_SAY_PASS".to_string(), "1".to_string())];
     let (otto, root, record) = web_chat("page-handoff", &bin, &fixtures, "", &extra);
@@ -19132,7 +19105,7 @@ fn the_page_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_taken() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const PR: &str = "https://github.com/made-up/app/pull/12";
     let fixtures = vec![("turn1.jsonl", said(&format!("Fixed in {PR}. Merge, or wait for review?")))];
     let root = support::temp(&format!("ottospace-e2e-page-brief-stand-in-{}", std::process::id()));
@@ -19216,7 +19189,7 @@ fn the_page_brief_comes_open_folds_on_the_users_click_and_its_suggestion_is_take
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let words = support::temp(&format!("ottospace-e2e-page-dictate-fixture-{}", std::process::id()));
     std::fs::write(&words, DICTATE_FIXTURE).unwrap();
     let extra = [("OTTOSPACE_DICTATE_FIXTURE".to_string(), words.to_str().unwrap().to_string())];
@@ -19256,7 +19229,7 @@ fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
     let block = json!({"type": "tool_use", "id": "toolu_a", "name": "Bash", "input": {"command": "ls made-up"}});
     let result =
@@ -19322,7 +19295,7 @@ fn the_pages_copy_controls_copy_a_reply_its_code_and_a_calls_input_and_output() 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_user_selects_across_the_pages_messages_and_copies_them() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let fixtures = vec![("turn1.jsonl", said("Made-up first paragraph.\n\nMade-up second paragraph."))];
     let (otto, root, _) = web_chat("page-select", &bin, &fixtures, "", &[]);
     page_field(&otto);
@@ -19382,7 +19355,7 @@ fn echo_times(bin: &Path, web: bool, turn: String) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let slow = slow_page(&bin, "echo-refresh");
     let native = echo_times(&bin, false, said("Planned."));
     let page = echo_times(&bin, true, said("Planned."));
@@ -19409,7 +19382,7 @@ fn the_page_composer_echoes_a_key_about_as_fast_as_the_native_field() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_keys_echo_in_the_page_is_about_as_fast_in_a_long_transcript() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let slow = slow_page(&bin, "echo-long-refresh");
     let short = echo_times(&bin, true, said("Planned."));
     let long = echo_times(&bin, true, calls_turn(200));
@@ -19498,7 +19471,7 @@ fn scroll_frames(bin: &Path, name: &str, replies: usize) -> Value {
     frames
 }
 
-/// A runner that cannot draw the page at 60 Hz, as it says (`OTTOSPACE_E2E_SLOW_PAGE`: e2e-web.yml's
+/// A runner that cannot draw the page at 60 Hz, as it says (`OTTOSPACE_E2E_SLOW_PAGE`: CI's
 /// 3-core VM draws it at ~15 fps, its app's main thread pegged): the frames of a short transcript
 /// (40 replies) scrolled, its pace; None where the limits are 60 Hz's. Never set elsewhere, so a
 /// slowdown of every page still fails there.
@@ -19519,7 +19492,7 @@ fn slow_page(bin: &Path, name: &str) -> Option<Value> {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_long_transcript_scrolls_smoothly_in_the_page() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let slow = slow_page(&bin, "scroll-refresh");
     let frames = scroll_frames(&bin, "page-scroll", 600);
     eprintln!("scroll frame ms: {frames}");
@@ -19536,7 +19509,7 @@ fn a_long_transcript_scrolls_smoothly_in_the_page() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_selection_over_256_kib_copies_whole_from_the_page() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let words: Vec<String> = (0..14000).map(|n| format!("made-up word {n:05}")).collect();
     let paragraphs: Vec<String> = words.chunks(100).map(|words| words.join(" ")).collect();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","parent_tool_use_id":null"#;
@@ -19592,7 +19565,7 @@ fn a_selection_over_256_kib_copies_whole_from_the_page() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_image_pasted_into_the_page_composer_shows_its_thumbnail() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let picture = support::temp(&format!("ottospace-e2e-page-picture-{}", std::process::id()));
     std::fs::create_dir_all(&picture).unwrap();
     // A real PNG, as the clipboard would hold one.
@@ -19660,7 +19633,7 @@ fn page_head(o: &Otto) -> Value {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let (root, _record, env) = native_setup(
         "page-head",
         &[("turn1.jsonl", header_turn(6.))],
@@ -19738,7 +19711,7 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let line = |parent: Option<&str>, call: Value| {
         let parent = parent.map_or("null".to_string(), |p| format!("{p:?}"));
@@ -19812,7 +19785,7 @@ fn the_page_header_shows_running_sub_agents_as_faces_and_a_face_opens_one() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let root = support::temp(&format!("ottospace-e2e-page-panes-{}", std::process::id()));
     let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
     fake_repo(&repos.join("app"));
@@ -19896,7 +19869,7 @@ fn web_conversation_in_two_panes_on_show_draws_a_page_and_header_each() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn web_conversation_kept_in_a_pane_keeps_its_composer_and_draft() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let init =
         format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
@@ -19962,7 +19935,7 @@ fn kept_page(o: &Otto, pane: u64) -> Option<Value> {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_kept_panes_card_is_allowed_by_the_first_click() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let init =
         format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
@@ -19997,7 +19970,7 @@ fn a_kept_panes_card_is_allowed_by_the_first_click() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_kept_panes_done_acts_on_the_first_click() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
     let init =
         format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
@@ -20031,7 +20004,7 @@ fn a_kept_panes_done_acts_on_the_first_click() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn web_conversation_kept_in_terminal_view_draws_a_page_and_shows_its_terminal_when_focused() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let root = support::temp(&format!("ottospace-e2e-page-terminal-{}", std::process::id()));
     let (repos, sessions, agents) = (root.join("repos"), root.join("sessions"), root.join("bin"));
     fake_agents(&agents, &sessions);
@@ -23038,7 +23011,7 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     let file = root.join("pass-file");
     std::fs::write(&file, format!("{pass}\n")).unwrap();
     let talk = |pass_file: Option<&Path>, calls: &[(&str, Value)]| -> Vec<Value> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ottospace"));
+        let mut command = Command::new(support::app());
         command.arg("mcp").env("OTTOSPACE_SOCKET", &otto.socket).env_remove("OTTOSPACE_TASK_PASS_FILE");
         if let Some(file) = pass_file {
             command.env("OTTOSPACE_TASK_PASS_FILE", file);
@@ -23387,7 +23360,7 @@ fn page_server_seen(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex
     (port, seen)
 }
 
-/// The ghost cursor (`ghost_cursor`; the web bundle, `OTTOSPACE_E2E_WEB_BIN`, else skipped): a
+/// The ghost cursor (`ghost_cursor`; in Chromium): a
 /// task's click on a page glides from the robot to the button's box, as the page drew it, and
 /// rings it; then goes back and is gone, with frames only while it moves. Typing into a field
 /// that removes itself ends at the header with the act's words. Under Reduce Motion the ring is
@@ -23395,7 +23368,7 @@ fn page_server_seen(body: &'static str) -> (u16, std::sync::Arc<std::sync::Mutex
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     const PAGE: &str = "<body style='margin:0'>\
         <button style='position:absolute;left:100px;top:120px;width:200px;height:60px'>Press me</button>\
         <input aria-label='Vanishing' oninput='this.remove()' style='position:absolute;left:100px;top:240px'>\
@@ -24577,7 +24550,7 @@ fn stray_taken_over(exec: bool) {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_page_draws_no_empty_composer_for_a_watched_session() {
-    let Some(bin) = web_bin() else { return };
+    let bin = support::app();
     let root = support::temp(&format!("ottospace-e2e-watch-page-{}", std::process::id()));
     let (repos, claude) = (root.join("repos"), root.join("sessions/claude"));
     fake_repo(&repos.join("app"));
@@ -29660,7 +29633,7 @@ fn drawables(otto: &Otto) -> usize {
 /// The window's frames so far, as `ottospace freeze` saves them (#993): drawables handed to Metal,
 /// shown on the screen and dropped, and whether a display link runs.
 fn frames_so_far(home: &Path) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_ottospace")).arg("freeze").env("OTTOSPACE_HOME", home).output().unwrap();
+    let out = Command::new(support::app()).arg("freeze").env("OTTOSPACE_HOME", home).output().unwrap();
     let saved = String::from_utf8_lossy(&out.stdout).lines().next().map(PathBuf::from).expect("a saved freeze");
     let body: Value = serde_json::from_slice(&std::fs::read(saved).unwrap()).unwrap();
     body["samples"].as_array().and_then(|s| s.last().cloned()).expect("a sample")
@@ -34930,71 +34903,61 @@ fn a_task_evidence_call_is_a_proof_row_and_the_users_click_opens_its_piece() {
 }
 
 /// A call that opened a pane (`open_file`) is a row of its own among other calls: the user's click
-/// opens its pane, goes to it while it is there, and opens it again once closed. In the web bundle
-/// too (`OTTOSPACE_E2E_WEB_BIN`; without it, this build alone), where an HTML file is a page.
+/// opens its pane, goes to it while it is there, and opens it again once closed.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_pane_a_call_opened_opens_again_from_its_row() {
-    let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
-    for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
-        let name = if bin.is_some() { "reopen-web" } else { "reopen" };
-        let dir = support::temp(&format!("ottospace-e2e-{name}-file-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = std::fs::canonicalize(&dir).unwrap().join("made-up.html");
-        std::fs::write(&file, "<p>A made-up report.</p>").unwrap();
-        let session = "8f14e45f-ceea-467f-a8d3-0242ac130008";
-        let line = |kind: &str, content: Value| {
-            json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
-                .to_string()
-        };
-        let call = |id: &str, tool: &str, input: Value| {
-            let end = json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": "made-up"});
-            let start = json!({"type": "tool_use", "id": id, "name": tool, "input": input});
-            [line("assistant", start), line("user", end)].join("\n")
-        };
-        let turn = [
-            call("toolu_a", "Bash", json!({"command": "ls"})),
-            call("toolu_b", "mcp__ottospace_task__open_file", json!({"path": file})),
-            call("toolu_c", "Bash", json!({"command": "pwd"})),
-            json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
-        ]
-        .join("\n");
-        let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
-        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let otto = match &bin {
-            Some(bin) => launch_web(bin, name, &env_refs),
-            None => launch_env(name, &env),
-        };
-        otto.call(json!({"cmd": "split", "kind": "empty"}));
-        otto.call(json!({"cmd": "task_new", "line": "show the report >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-        otto.start_task(1);
-        // Three rows: one group of the three would draw none.
-        let rows =
-            otto.wait_for("the calls' rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 3));
-        let row = rows[1].0.clone();
-        let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-        let shown = |o: &Otto| -> Vec<Value> {
-            let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
-            let kind = if bin.is_some() { "web" } else { "file" };
-            panes.into_iter().filter(|p| p["kind"]["type"] == kind).map(|p| p["id"].clone()).collect()
-        };
-        otto.click(middle(otto.control(&row)), 1);
-        assert!(shown(&otto).is_empty(), "a client's click");
-        otto.user_click(middle(otto.control(&row)));
-        let first = otto.wait_for("its pane", |o| Some(shown(o)).filter(|p| p.len() == 1));
-        // Still there: no second one.
-        otto.user_click(middle(otto.control(&row)));
-        otto.wait_for("its pane focused", |o| {
-            (o.call(json!({"cmd": "state"}))["state"]["focused"] == first[0]).then_some(())
-        });
-        assert_eq!(shown(&otto), first);
-        // Closed, then opened again.
-        otto.call(json!({"cmd": "close", "pane": first[0]}));
-        otto.wait_for("it closed", |o| shown(o).is_empty().then_some(()));
-        otto.user_click(middle(otto.control(&row)));
-        otto.wait_for("its pane again", |o| (shown(o).len() == 1).then_some(()));
-    }
+    let name = "reopen";
+    let dir = support::temp(&format!("ottospace-e2e-{name}-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::fs::canonicalize(&dir).unwrap().join("made-up.html");
+    std::fs::write(&file, "<p>A made-up report.</p>").unwrap();
+    let session = "8f14e45f-ceea-467f-a8d3-0242ac130008";
+    let line = |kind: &str, content: Value| {
+        json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
+            .to_string()
+    };
+    let call = |id: &str, tool: &str, input: Value| {
+        let end = json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": "made-up"});
+        let start = json!({"type": "tool_use", "id": id, "name": tool, "input": input});
+        [line("assistant", start), line("user", end)].join("\n")
+    };
+    let turn = [
+        call("toolu_a", "Bash", json!({"command": "ls"})),
+        call("toolu_b", "mcp__ottospace_task__open_file", json!({"path": file})),
+        call("toolu_c", "Bash", json!({"command": "pwd"})),
+        json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+    ]
+    .join("\n");
+    let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
+    let otto = launch_env(name, &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "show the report >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // Three rows: one group of the three would draw none.
+    let rows = otto.wait_for("the calls' rows", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|rows| rows.len() == 3));
+    let row = rows[1].0.clone();
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    let shown = |o: &Otto| -> Vec<Value> {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+        panes.into_iter().filter(|p| p["kind"]["type"] == "web").map(|p| p["id"].clone()).collect()
+    };
+    otto.click(middle(otto.control(&row)), 1);
+    assert!(shown(&otto).is_empty(), "a client's click");
+    otto.user_click(middle(otto.control(&row)));
+    let first = otto.wait_for("its pane", |o| Some(shown(o)).filter(|p| p.len() == 1));
+    // Still there: no second one.
+    otto.user_click(middle(otto.control(&row)));
+    otto.wait_for("its pane focused", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["focused"] == first[0]).then_some(())
+    });
+    assert_eq!(shown(&otto), first);
+    // Closed, then opened again.
+    otto.call(json!({"cmd": "close", "pane": first[0]}));
+    otto.wait_for("it closed", |o| shown(o).is_empty().then_some(()));
+    otto.user_click(middle(otto.control(&row)));
+    otto.wait_for("its pane again", |o| (shown(o).len() == 1).then_some(()));
 }
 
 /// A task an agent filed (`task_new`) and a setting it proposed (`settings_propose`), settled, are rows
@@ -35002,53 +34965,45 @@ fn a_pane_a_call_opened_opens_again_from_its_row() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_task_a_call_filed_opens_from_its_row_and_a_setting_settled_has_one() {
-    let web = std::env::var_os("OTTOSPACE_E2E_WEB_BIN").map(PathBuf::from).filter(|bin| bin.exists());
-    for bin in [None, web.clone()].into_iter().take(1 + usize::from(web.is_some())) {
-        let name = if bin.is_some() { "filed-web" } else { "filed" };
-        let session = "8f14e45f-ceea-467f-a8d3-0242ac130010";
-        let line = |kind: &str, content: Value| {
-            json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
-                .to_string()
-        };
-        let call = |id: &str, tool: &str, input: Value, reply: Value| {
-            let end =
-                json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": reply.to_string()});
-            let start =
-                json!({"type": "tool_use", "id": id, "name": format!("mcp__ottospace_task__{tool}"), "input": input});
-            [line("assistant", start), line("user", end)].join("\n")
-        };
-        let turn = [
-            call("toolu_a", "task_new", json!({"line": "second >app"}), json!({"ok": true, "task": {"id": 2}})),
-            call(
-                "toolu_b",
-                "settings_propose",
-                json!({"key": "opacity", "value": 0.8, "why": "made-up"}),
-                json!({"ok": true, "status": "pending", "revision": 1}),
-            ),
-            json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
-        ]
-        .join("\n");
-        let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
-        let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let otto = match &bin {
-            Some(bin) => launch_web(bin, name, &env_refs),
-            None => launch_env(name, &env),
-        };
-        otto.call(json!({"cmd": "split", "kind": "empty"}));
-        otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-        otto.call(json!({"cmd": "task_new", "line": "second >app"}));
-        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-        otto.start_task(1);
-        // The settled setting's row leads nowhere: no control of its own.
-        let rows = otto.wait_for("the task's row", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|r| !r.is_empty()));
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        let task = rows[0].0.clone();
-        let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
-        otto.user_click(middle(otto.control(&task)));
-        otto.wait_for("the task's conversation", |o| {
-            (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == 2).then_some(())
-        });
-    }
+    let name = "filed";
+    let session = "8f14e45f-ceea-467f-a8d3-0242ac130010";
+    let line = |kind: &str, content: Value| {
+        json!({"type": kind, "session_id": session, "parent_tool_use_id": null, "message": {"content": [content]}})
+            .to_string()
+    };
+    let call = |id: &str, tool: &str, input: Value, reply: Value| {
+        let end = json!({"type": "tool_result", "tool_use_id": id, "is_error": false, "content": reply.to_string()});
+        let start =
+            json!({"type": "tool_use", "id": id, "name": format!("mcp__ottospace_task__{tool}"), "input": input});
+        [line("assistant", start), line("user", end)].join("\n")
+    };
+    let turn = [
+        call("toolu_a", "task_new", json!({"line": "second >app"}), json!({"ok": true, "task": {"id": 2}})),
+        call(
+            "toolu_b",
+            "settings_propose",
+            json!({"key": "opacity", "value": 0.8, "why": "made-up"}),
+            json!({"ok": true, "status": "pending", "revision": 1}),
+        ),
+        json!({"type": "result", "subtype": "success", "is_error": false}).to_string(),
+    ]
+    .join("\n");
+    let (_root, _, env) = native_setup(name, &[("turn1.jsonl", turn)], &[("OTTOSPACE_E2E_WEB", "1")]);
+    let otto = launch_env(name, &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "task_new", "line": "second >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // The settled setting's row leads nowhere: no control of its own.
+    let rows = otto.wait_for("the task's row", |o| Some(drawn_by_id(o, "chat-row:1:")).filter(|r| !r.is_empty()));
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let task = rows[0].0.clone();
+    let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    otto.user_click(middle(otto.control(&task)));
+    otto.wait_for("the task's conversation", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == 2).then_some(())
+    });
 }
 
 /// An agent's `agent_memory` calls in its transcript: each a quiet row of its own, a save's and a

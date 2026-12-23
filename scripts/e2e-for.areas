@@ -32,14 +32,17 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 # Read by no e2e test.
 ^(docs|site)/|^(README|AGENTS|CLAUDE|DEVELOPMENT|ARCHITECTURE)\.md$|^LICENSE$|^\.gitignore$          -
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
-^\.github/workflows/                                                         -
+^\.github/(workflows|actions)/                                               -
 ^sdk/                                                                        -
 ^install\.sh$|^deny\.toml$|^duped\.json$                                     -
+^scripts/web-bundle$                                                         ALL
 ^scripts/                                                                    -
 ^crates/ottospace/skill/                                                     -
 ^crates/ottospace/src/bin/                                                   -
 ^crates/ottospace/tests/e2e_apps\.rs$                                        -
 ^crates/ottospace-core/src/(.*/)?tests(\.rs|/)|^crates/ottospace-core/src/fixtures/   -
+# Nothing makes a call's member yet (#1435).
+^crates/ottospace-core/src/model/calls\.rs$                                   -
 ^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window|the_user_grants_an_app
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
