@@ -18777,6 +18777,34 @@ fn the_new_task_page_with_a_native_field_types_picks_and_starts() {
     check_task_box(true);
 }
 
+/// A new agent's box as the page: no repository picker, its workspace choice still there (it was
+/// drawn only beside that picker).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_new_agent_box_page_keeps_its_workspace_choice() {
+    let Some(bin) = web_bin() else { return };
+    let (root, _record, mut env) = native_setup("agent-box-page", &[], &[("OTTOSPACE_E2E_WEB", "1")]);
+    env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = launch_web(&bin, "agent-box-page", &env);
+    // A workspace with a pane: an empty one is taken by the task, no choice.
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
+    // Where the + rests: the same twice running.
+    let add = otto.wait_for("the + at rest", |o| {
+        let was = o.control_opt("bar:add")?;
+        std::thread::sleep(Duration::from_millis(100));
+        (o.control_opt("bar:add")? == was).then_some(was)
+    });
+    otto.user_click(at(add, 0.5, 0.5));
+    let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
+    otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
+    otto.wait_for("its workspace choice", |o| o.control_opt("pick:worktree"));
+    assert!(otto.control_opt("picker:>").is_none(), "no repository to pick");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn check_task_box(native: bool) {
     let Some(bin) = web_bin() else { return };
     let name = if native { "task-box-native" } else { "task-box-page" };
