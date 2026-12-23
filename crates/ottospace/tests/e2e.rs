@@ -25759,10 +25759,12 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     // Pointed at, it waits: over a second, no further.
     let card = at(rect(&top_card(&otto.drawn())["rect"]), 0.3, 0.5);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": card[0], "y": card[1], "as": "user"}));
+    // Not `drawn`: it moves the pointer off the card.
+    let state = || otto.call(json!({"cmd": "state"}));
     std::thread::sleep(Duration::from_millis(500));
-    let held = left(&otto.drawn());
+    let held = left(&state());
     std::thread::sleep(Duration::from_millis(1_500));
-    assert_eq!((held.is_some(), left(&otto.drawn())), (true, held));
+    assert_eq!((held.is_some(), left(&state())), (true, held));
     // The pointer gone, it runs on, and goes by itself.
     otto.call(json!({"cmd": "mouse", "action": "move", "x": 5.0, "y": 5.0, "as": "user"}));
     let end = std::time::Instant::now() + Duration::from_secs(40);
