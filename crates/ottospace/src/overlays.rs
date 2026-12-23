@@ -5,7 +5,6 @@
 //! A closed one slides back into its rail, drawn only: it takes no click, and the model has moved on.
 
 use std::cell::Cell;
-use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, CursorStyle, Div, Element, ElementId, GlobalElementId,
@@ -14,10 +13,10 @@ use gpui::{
 };
 use ottospace_core::Action;
 use ottospace_core::model::Left;
-use ottospace_core::model::overlay::{SLIDE_MS, slide};
+use ottospace_core::model::overlay::SLIDE_MS;
 use ottospace_core::motion::{Anim, Why};
 
-use crate::motion::{Clock, Slide};
+use crate::motion::{Ease, Slide};
 use crate::{Mark, Workspace, mark};
 
 /// What the open drawer showed that the model keeps once it folds, so it can slide back drawn.
@@ -41,9 +40,9 @@ pub(crate) struct Slides {
     pub(crate) ghost: Option<Kept>,
     /// The open drawer's width, kept while it slides back: a fold closes the btw column that widened it.
     inner: f32,
-    /// The drawer pulled out or back: its width then and its clock, eased to the new one.
+    /// The drawer pulled out or back: its width, eased to the new one.
     /// `pulled`: as last drawn, so a change starts it.
-    grow: Option<(f32, Clock)>,
+    grow: Ease,
     pulled: bool,
     drawn_width: f32,
     /// The sidebar's width this frame: as dragged, but never over half the window past the rail.
@@ -57,31 +56,12 @@ impl Slides {
     pub(crate) fn drawer_width(&mut self, to: f32, pulled: bool, window: &Window) -> f32 {
         if pulled != self.pulled {
             self.pulled = pulled;
-            let (from, now) = (self.drawn_width, Instant::now());
-            match &mut self.grow {
-                Some((was, clock)) => {
-                    *was = from;
-                    clock.turn(now);
-                }
-                None if from > 0. => {
-                    let mut clock = Clock::new(Anim::DrawerWidth, None, Duration::from_secs_f32(SLIDE_MS / 1000.));
-                    clock.begin(now);
-                    self.grow = Some((from, clock));
-                }
-                None => {}
+            if self.drawn_width > 0. {
+                self.grow.go(Anim::DrawerWidth, self.drawn_width, SLIDE_MS);
             }
         }
-        let share = self.grow.as_mut().and_then(|(from, clock)| Some((*from, clock.frame(window)?)));
-        let width = match share {
-            Some((from, share)) => {
-                self.frames += 1;
-                from + (to - from) * slide(share, 1.)
-            }
-            None => {
-                self.grow = None;
-                to
-            }
-        };
+        let (width, moves) = self.grow.frame(to, window);
+        self.frames += u64::from(moves);
         self.drawn_width = width;
         width
     }

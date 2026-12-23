@@ -42,7 +42,7 @@ impl Model {
     pub(crate) fn task_rename(&mut self, id: TaskId, name: &str) {
         let named = self.briefing.names;
         let name = marks::clean(name);
-        let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id) else { return };
+        let Some(task) = self.tasks.get_mut(id) else { return };
         let title = marks::clean(&task.title);
         if name == marks::clean(task.shown_name(named)) && name != title {
             return;
