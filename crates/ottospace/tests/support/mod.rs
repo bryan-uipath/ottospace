@@ -143,6 +143,23 @@ fn cmd(request: &str) -> String {
     parsed.and_then(|r| r["cmd"].as_str().map(str::to_string)).unwrap_or_else(|| "?".into())
 }
 
+/// The app a test runs: the binary in `scripts/web-bundle`'s app, Chromium beside it. None, or one
+/// older than this build (its helper's too), fails the test: it would drive other code.
+pub fn app() -> PathBuf {
+    // `<target>/debug/ottospace`, whatever the target dir.
+    let built = Path::new(env!("CARGO_BIN_EXE_ottospace"));
+    let target = built.parent().and_then(Path::parent).expect("a target dir");
+    let contents = target.join("web/ottospace.app/Contents");
+    let app = contents.join("MacOS/ottospace");
+    let helper = contents.join("Frameworks/ottospace Helper.app/Contents/MacOS/ottospace Helper");
+    let made = |path: &Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    for (bundled, built) in [(&app, built), (&helper, Path::new(env!("CARGO_BIN_EXE_ottospace-web-helper")))] {
+        let fresh = made(bundled).is_some_and(|at| Some(at) >= made(built));
+        assert!(fresh, "{} is missing or older than this build: run scripts/web-bundle", bundled.display());
+    }
+    app
+}
+
 /// Where the run's results and failure folders go.
 pub fn out() -> PathBuf {
     std::env::var_os("OTTOSPACE_E2E_OUT").map_or_else(|| std::env::temp_dir().join("ottospace-e2e"), PathBuf::from)

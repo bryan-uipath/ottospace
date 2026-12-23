@@ -242,9 +242,8 @@ impl Workspace {
             tab: false,
         };
         let open = match p.kind {
-            Kind::Html if cfg!(feature = "web") => {
-                Action::OpenPage { path, beside: None, owner: Some(task), tab: false }
-            }
+            // Without Chromium its source, in a viewer.
+            Kind::Html if self.web.running() => Action::OpenPage { path, beside: None, owner: Some(task), tab: false },
             _ => viewer(path),
         };
         cx.spawn_in(window, async move |this, cx| {
