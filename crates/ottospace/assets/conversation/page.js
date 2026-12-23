@@ -806,12 +806,20 @@
     return d;
   }
 
-  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], withdrawn: ["skip", "Withdrawn"] };
+  const VERDICT = { allowed: ["ok", "Allowed"], denied: ["no", "Denied"], answered: ["ok", "Answered"], declined: ["no", "Declined"], withdrawn: ["skip", "Withdrawn"] };
   // An answered card, folded into the transcript: its verdict, what it asked, your words if any.
   function answered(r) {
     const d = el("div", "call answer");
     const [cls, word] = VERDICT[r.verdict];
-    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), "⠿");
+    const won = r.win;
+    const mark = el("span", "dm " + (cls === "ok" ? "ok" : cls === "no" ? "fail" : "gone"), won ? "" : "⠿");
+    if (won) {
+      // Your last answer: its mark glows, brighter along a run, and plays once as it lands.
+      const id = "w" + key + ":" + r.id;
+      const fresh = won.fresh && !sealed.has(id) && !headStill();
+      sealed.add(id);
+      mark.appendChild(el("span", "win l" + won.level + (fresh ? " in" : ""), cls === "no" ? "×" : "✓"));
+    }
     d.appendChild(mark);
     const ic = icon(r.icon, "ic"); ic.appendChild(document.createElementNS(SVG, "title")).textContent = r.tool; d.appendChild(ic);
     const desc = el("span", "desc");
@@ -823,7 +831,8 @@
     else if (r.verdict === "allowed" || r.verdict === "answered") desc.appendChild(el("code", null, r.after ? "you · " + r.after + " after it asked" : "you"));
     else if (r.verdict === "withdrawn") desc.appendChild(el("code", null, "the agent stopped waiting"));
     d.appendChild(desc);
-    d.appendChild(el("span", "dur"));
+    // Where a call's time is: how far into the run.
+    d.appendChild(el("span", "dur", won && won.count && won.count.join(" of ")));
     return d;
   }
 

@@ -6619,6 +6619,7 @@ mod transcribe;
 mod viewer;
 mod vim_edit;
 mod vim_repeat;
+pub mod wins;
 mod workers;
 pub mod worktrees;
 pub mod zoom;
@@ -7039,6 +7040,9 @@ pub struct Model {
     /// How much the user uses each key. Never in the snapshot: it describes the user's habits.
     #[serde(skip)]
     pub key_use: KeyUse,
+    /// The user's answers in a row (`wins`).
+    #[serde(skip)]
+    pub wins: wins::Wins,
     /// Notices the user dismissed that stay until fixed: at most one of a kind. The shell
     /// leaves them out of the bar (`notice::shown`).
     #[serde(skip)]
@@ -7626,6 +7630,7 @@ impl Default for Model {
             copy_last: 0,
             keys: false,
             key_use: KeyUse::default(),
+            wins: wins::Wins::default(),
             notice_hidden: Vec::new(),
             keys_known_open: false,
             visual: None,
@@ -9211,6 +9216,7 @@ impl Model {
         self.settle_needs(ticked, &mut effects);
         // Each step: an agent that just started holds at once, not at the next tick.
         self.judge_awake(&mut effects);
+        self.settle_wins();
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
             self.list_kept = zones::KeptRow(listed);

@@ -490,7 +490,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    request as the CLI asked it, a labelled line per field, and the agent's own words apart.
    `a` allows this one request, `d` denies it, `m` writes a message for the Deny (↵ denies with
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
-   nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
+   nothing on a card. Answered, its line's mark glows: brighter for each answer in a row, with
+   `5 of 7` once its task needs you no more. The last one sends one sweep along the status bar,
+   which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
+   Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
    Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
    behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which
