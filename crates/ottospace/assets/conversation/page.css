@@ -274,7 +274,7 @@ body.box .composer { margin: 0; box-shadow: 0 0 0 1px rgba(34,211,238,.08), 0 0 
 .boxchips .art .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 .boxchips .x { cursor: pointer; color: var(--muted); padding: 0 3px; }
 .boxchips .x:hover { color: var(--fg); }
-.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-ref { color: #34d399; }
+.t-proj { color: #fbbf24; } .t-repo { color: var(--brand-hi); } .t-agent { color: #ed6aff; } .t-mach { color: #ff8904; } .t-ref { color: #34d399; }
 .tools { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px; }
 /* The box's lower part (tools, dropdowns, hint) sits a shade darker under a hairline: where you
    type stands apart from what you set. */
@@ -333,6 +333,10 @@ body.box .composer { container-type: inline-size; }
 .shelf .label { font-size: 11px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf .snippet { margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--overlay); font: 11px var(--mono); white-space: pre-wrap; color: var(--fg-2); }
 .shelf .stale { font-size: 11px; color: var(--muted); }
+.shelf .olds { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
+.shelf .old:hover { background: var(--overlay); }
+.shelf .old .at { flex: none; font: 10px var(--mono); color: var(--muted); }
 /* A dispatcher's ask (`View::dispatched`): the `.brief` readout first in the scroll, its lines `.c8-says`' label and fact. */
 #pre:empty, #dnote:empty { display: none; }
 .brief.pre { margin: 12px 12px 0; }

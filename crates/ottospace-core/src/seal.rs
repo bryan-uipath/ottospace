@@ -52,7 +52,7 @@ pub(crate) fn ease_out(x: f32) -> f32 {
 }
 
 /// Through keyframes `(at, value)`, `at` rising from 0 to 1.
-fn keys(x: f32, frames: &[(f32, f32)]) -> f32 {
+pub fn keys(x: f32, frames: &[(f32, f32)]) -> f32 {
     let mut last = frames[0];
     for &(at, value) in frames {
         if x <= at {

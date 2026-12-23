@@ -85,6 +85,7 @@ pub(crate) fn carry(event: Event) -> Carried {
         | Event::SideAnswer { .. }
         | Event::SideFailed { .. }
         | Event::Limit { .. }
+        | Event::Windows { .. }
         | Event::Race(_) => {
             return Carried::Dropped;
         }

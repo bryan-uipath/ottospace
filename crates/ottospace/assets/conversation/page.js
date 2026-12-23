@@ -877,8 +877,8 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "web" };
 
-  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, how many
-  // went stale. A click opens a piece beside, as the native drawer's.
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
+  // each piece of older code. A click opens a piece beside, as the native drawer's.
   // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
   function shelf(s, card) {
     const w = el("div", "shelf");
@@ -914,7 +914,20 @@
     });
     w.appendChild(tiles);
     if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
-    if (s.stale) w.appendChild(el("div", "stale", "◌ " + (s.stale === 1 ? "1 piece of proof is" : s.stale + " pieces of proof are") + " of older code"));
+    if (s.stale.length) {
+      // As the core's `STALE_WORDS`; each chip opens the copy kept then.
+      w.appendChild(el("div", "stale", "Proof from before the latest code changes"));
+      const chips = el("div", "olds");
+      s.stale.forEach(p => {
+        const c = ctl(el("span", "old"), "talk:proof:" + p.n);
+        c.dataset.brief = "proof"; c.dataset.n = p.n;
+        c.appendChild(el("span", "at", p.glyph));
+        c.appendChild(el("span", "label", p.label));
+        if (p.commit) c.appendChild(el("span", "at", p.commit));
+        chips.appendChild(c);
+      });
+      w.appendChild(chips);
+    }
     return w;
   }
 
@@ -1084,8 +1097,8 @@
 
   // The new-task box (`TaskBox`): closed, one line; open, its lines, chips, field, then one row: the
   // tools, the dropdowns (where, worktree, who), Start; the hint. Each control by its native id.
-  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type >", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
+  const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "^": "t-ref" };
+  const PICK_TIP = { ">": "Where · type >", "%": "Machine · type %", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high" };
   const TOOL = { "compose-attach": "plus", "compose-pen": "pen", "compose-editor": "editor" };
   function boxEl(f) {
     const t = f.task;

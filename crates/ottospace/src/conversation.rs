@@ -899,6 +899,7 @@ impl Workspace {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
+            NativeInput::ReadLimits => Input::ReadLimits,
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -919,7 +920,11 @@ impl Workspace {
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
-        if let Err(err) = native.driver.send(input) {
+        // The limits' read is ours: one that fails is not the user's to know.
+        let quiet = matches!(input, Input::ReadLimits);
+        if let Err(err) = native.driver.send(input)
+            && !quiet
+        {
             self.broke(err.to_string());
             return !sends;
         }
@@ -1140,7 +1145,7 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        // No page to draw them (Chromium off): only the cities' follows.
         let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
@@ -1511,6 +1516,14 @@ impl Workspace {
                 .children(self.chat_ended(subject, chat, cx))
                 .children(self.chat_cover(subject, cx))
                 .into_any_element();
+        }
+        // No Chromium to draw it: why, in the transcript's place. Its cards and composer stay native.
+        if let Some((why, again)) = self.web.off() {
+            let rows = self.chromium_off_body(why, again, cx);
+            let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
+            let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
+            let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
+            return self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx);
         }
         self.chat_body_native(subject, chat, cx)
     }
@@ -3171,7 +3184,7 @@ impl Workspace {
     }
 
     /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; how many went stale. A click opens a piece beside.
+    /// counts; its snippet; a chip for each piece of older code. A click opens a piece beside.
     fn proof_shelf(
         &self,
         id: ottospace_core::tasks::TaskId,
@@ -3188,10 +3201,35 @@ impl Workspace {
                 .text_xs()
                 .child(s.text)
         });
-        let stale = (shelf.stale > 0).then(|| {
-            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
-            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
-            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
+        // Named, never a bare count: each opens the copy kept then.
+        let chips: Vec<_> = shelf
+            .stale
+            .into_iter()
+            .map(|s| {
+                let n = s.n;
+                div()
+                    .id(ElementId::Name(format!("talk:proof:{n}").into()))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER_STRONG))
+                    .text_xs()
+                    .cursor_pointer()
+                    .child(self.controls.mark(format!("talk:proof:{n}")))
+                    .child(div().text_color(rgb(theme::MUTED)).child(s.glyph))
+                    .child(crate::cut_text(s.label).max_w(px(260.)))
+                    .children(s.commit.map(|commit| div().text_color(rgb(theme::MUTED)).child(commit)))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)),
+                    )
+            })
+            .collect();
+        let stale = (!chips.is_empty()).then(|| {
+            let words = div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::chat_page::STALE_WORDS);
+            div().flex().flex_col().gap_1().child(words).child(div().flex().flex_wrap().gap_1().children(chips))
         });
         div()
             .pt_1()
@@ -3433,7 +3471,7 @@ impl Workspace {
         true
     }
 
-    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it
     /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
     pub(crate) fn draws_as_page(&self, path: &str) -> bool {
         ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)
@@ -4465,6 +4503,7 @@ pub enum NativeInput {
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
     SetModel(String),
+    ReadLimits,
 }
 
 impl Native {
@@ -4569,6 +4608,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Compaction => Event::Compaction,
         Said::Limit { resets } => Event::Limit { resets },
+        Said::Windows { windows, whole } => Event::Windows { windows, whole },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.
@@ -5340,5 +5380,5 @@ pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde
         .iter()
         .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
         .collect();
-    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale.len() })
 }
