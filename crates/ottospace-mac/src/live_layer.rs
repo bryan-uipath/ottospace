@@ -9,7 +9,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CALayer, CAMetalLayer};
+use objc2_quartz_core::{CALayer, CAMetalLayer, CATransaction};
 
 use crate::motion_layer::{Mark, Motions};
 
@@ -69,10 +69,14 @@ impl LiveLayer {
         let height = parent.bounds().size.height;
         // The content view is not flipped: y from its bottom.
         let frame = NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h));
+        // Its layer is ours, so Core Animation would fade it in: the hole over it is open at once.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
         self.view.setFrame(frame);
         self.layer.setContentsScale(scale);
         self.motions.resize(w, h);
         self.view.setHidden(false);
+        CATransaction::commit();
     }
 
     /// Hidden, and nothing on it moves: the next `show` says its marks again.
@@ -113,7 +117,7 @@ impl MetalLayer {
 pub fn committed<R>(f: impl FnOnce() -> R) -> R {
     objc2::rc::autoreleasepool(|_| {
         let made = f();
-        objc2_quartz_core::CATransaction::flush();
+        CATransaction::flush();
         made
     })
 }

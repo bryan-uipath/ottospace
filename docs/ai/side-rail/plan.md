@@ -224,8 +224,8 @@ pointer are read ahead; the mountain line behind the city; square edges and a de
 
 Next, each a pull request, in this order:
 
-1. **Faster and steadier.** The rail's city is a picture copied each frame: put it on the live layer the main window's has. The
-   mountain line's foot follows the whole city's fit, which changes with each turn: hold it still.
+1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
+   glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
 2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
    parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
 3. **Everything at once, on main**: the city of a repository's main checkout with every agent's icon on it, whatever worktree it
