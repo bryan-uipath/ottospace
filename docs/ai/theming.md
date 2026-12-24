@@ -113,7 +113,7 @@ each new token starting at today's value, so nothing changes on screen:
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
-| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground, the text, black or white, the first to pass 4.5:1 |
+| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill. On a light theme (slice 9) the text, black or white where it is not |
 | `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
@@ -147,12 +147,12 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 |---|---|---|---|
 | `BACKGROUND` | `editor.background` | opaque | the theme is refused |
 | `TEXT` | `foreground`, `editor.foreground` | 5.5:1 on the ground, so a selected row has room | ours for its kind |
-| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it | mix 5 % |
+| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it; our colours hold on it (section 4) | mix 5 % |
 | `WELL` | none: halfway from `RAISED` to `BACKGROUND`, as now | | |
-| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED` | mix 12 % |
+| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED`; our colours hold on it | mix 12 %, else the nearest that passes |
 | `SELECTION` | `terminal.selectionBackground`, `editor.selectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground | mix 25 % |
 | `BORDER` | `sideBar.border`, `panel.border`, `editorGroup.border` | under 2:1 | mix 12 % |
-| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1 | mix 25 % |
+| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1; `TEXT` 4.5:1 on it, a hovered button's fill | mix 25 % |
 | `MUTED` | `descriptionForeground`, `sideBar.foreground`, `tab.inactiveForeground` | words | mix 65 % |
 | `PRIMARY` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
 | Terminal ground, text | none: `BACKGROUND`, `TEXT`, so words drawn there are checked once | | |
@@ -257,8 +257,10 @@ the only sign in light: each state keeps its glyph or word, and needs you is dra
 
 **Holding on any ground.** At load, each of our colours is checked on the same four grounds and moved in
 lightness if short (needs you and error on GitHub Light's selected row, 4.3 and 4.2, move a little): 4.5:1 for words, 3:1 for dots, lines and
-badges. Captured and on hold keep a floor of 2:1. A dark theme whose ground is so light that two of needs you, running,
-done and error come within 0.08 of each other (OKLab) is refused. A property test: random theme files, and after the
+badges. What recedes keeps a floor of 2:1 (captured, on hold, sleeping, `SUBTLE`: ours are no higher). Lightened enough, every colour
+is white: a fill on which two states or identities would keep less than half their distance (OKLab) is
+derived instead. On a ground lighter than about `#363636` only the states are held to that (a red task nears an error
+there: its name tells); a dark theme whose ground fails even them is refused. A property test: random theme files, and after the
 grounds settle every pair the UI draws passes and the states stay a least distance apart.
 Over a city behind a see-through pane the ground is not one colour: `code-city/behind-panes.md`'s 0.6 floor
 assumed near-black, so with a lighter dark ground the floor is measured again.

@@ -9,11 +9,10 @@ use serde_json::Value;
 use crate::strata::mix;
 use crate::theme::{self, Theme, Token};
 
-/// The largest file read, in bytes, its deepest nesting, its most `tokenColors` and its most scopes in one.
+/// The largest file read, in bytes, its deepest nesting and its most `tokenColors`.
 pub const MAX_BYTES: usize = 1 << 20;
 const MAX_DEPTH: usize = 64;
 const MAX_RULES: usize = 2000;
-const MAX_SCOPES: usize = 200;
 /// The most `include`s followed, one after another. Whoever reads the files counts them.
 pub const MAX_INCLUDES: usize = 4;
 
@@ -27,8 +26,10 @@ const TEXT_ON_GROUND: f32 = 5.5;
 const SEEN: f32 = 1.08;
 /// A line drawn dozens of times stays quiet: Dracula's is bright purple.
 const LOUD: f32 = 2.;
-/// The least OKLab distance between two states, and between the accent and a state it must not pass for.
+/// The least OKLab distance between the accent and a state it must not pass for.
 const APART: f32 = 0.08;
+/// How much of their distance in `Theme::DARK` two states or identities keep: less, and one passes for the other.
+const KEPT: f32 = 0.5;
 
 /// VS Code's own defaults (MIT), which many themes leave out: black, red, green, yellow, blue, magenta, cyan, white.
 const ANSI: [u32; 16] = [
@@ -78,6 +79,9 @@ impl File {
         if text.len() > MAX_BYTES {
             return Err("the theme's file is over 1 MB".into());
         }
+        if text.trim_start_matches('\u{feff}').trim_start().starts_with('<') {
+            return Err("a .tmTheme file is not read".into());
+        }
         let json = plain_json(text)?;
         let json: Value = serde_json::from_str(&json).map_err(|e| format!("not JSON: line {}", e.line()))?;
         let Value::Object(json) = json else { return Err("not a theme: no object".into()) };
@@ -114,37 +118,46 @@ impl File {
             Some((ground, 255)) => *ground,
             _ => return Err("it has no editor.background".into()),
         };
-        if kind.map_or(luminance(ground) > 0.18, |kind| kind == Kind::Light) {
+        if kind == Some(Kind::Light) || luminance(ground) > 0.18 {
             return Err("light themes are not supported yet".into());
         }
         self.dark(ground).ok_or_else(|| "its background is too light for a dark theme".into())
     }
 
-    /// The first of `keys` there, laid over `ground`, that `fits`.
-    fn first(&self, keys: &[&str], ground: u32, fits: impl Fn(u32) -> bool) -> Option<u32> {
-        keys.iter().filter_map(|key| self.colors.get(*key)).map(|colour| over(*colour, ground)).find(|c| fits(*c))
+    /// Those of `keys` there, in order, laid over `ground`.
+    fn laid(&self, keys: &[&str], ground: u32) -> impl Iterator<Item = u32> {
+        keys.iter().filter_map(|key| self.colors.get(*key)).map(move |colour| over(*colour, ground))
     }
 
     fn dark(&self, ground: u32) -> Option<Theme> {
         let ours = Theme::DARK;
-        let any = |_| true;
-        let text = self.first(&["foreground", "editor.foreground"], ground, any).unwrap_or(ours.hex(theme::TEXT));
+        let text = self.laid(&["foreground", "editor.foreground"], ground).next().unwrap_or(ours.hex(theme::TEXT));
         let text = readable(text, &[ground], TEXT_ON_GROUND)?;
         let read = |fill: u32| contrast(text, fill) >= WORDS;
-        // A fill of our own: `share` of the text over the ground, less while words on it are not read.
-        let fill = |share: f32| {
-            (0..20).map(|n| mix(ground, text, share * (1. - n as f32 / 20.))).find(|fill| read(*fill)).unwrap_or(ground)
+        // A ground: words are read on it, and our colours, moved to be read there, still tell what they tell.
+        // On a mid-grey ground the states alone: a red task's colour nears an error's there.
+        let all: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).collect();
+        let told = [&all[..], &STATES].into_iter().find(|tokens| told_apart(tokens, ground))?;
+        let holds = |fill: &u32| read(*fill) && told_apart(told, *fill);
+        // A fill of our own: `share` of the text over the ground, or less, or darker than the ground.
+        let fills = |share: f32| {
+            let lighter = (0..20).map(move |n| mix(ground, text, share * (1. - n as f32 / 20.)));
+            lighter.chain((1..20).map(move |n| mix(ground, 0, n as f32 / 20.)))
         };
-        let raised =
-            self.first(&["sideBar.background", "editorWidget.background"], ground, read).unwrap_or_else(|| fill(0.05));
-        let seen = |fill: u32| read(fill) && contrast(fill, ground) >= SEEN;
+        let raised = self.laid(&["sideBar.background", "editorWidget.background"], ground);
+        let raised = raised.chain(fills(0.05)).find(holds)?;
+        let seen = |fill: &u32| contrast(*fill, ground) >= SEEN;
         let rows = ["list.inactiveSelectionBackground", "list.hoverBackground", "list.activeSelectionBackground"];
-        let selected = self.first(&rows, ground, |fill| seen(fill) && contrast(fill, raised) >= SEEN);
-        let selected = selected.unwrap_or_else(|| fill(0.12));
+        // A lighter share too: at 12 % it may be the sidebar's very colour.
+        let ours_on = fills(0.12).chain([0.16, 0.2, 0.24].map(|share| mix(ground, text, share)));
+        let selected = self.laid(&rows, ground).chain(ours_on);
+        let selected = selected.filter(|fill| seen(fill) && contrast(*fill, raised) >= SEEN).find(holds)?;
         let grounds = [ground, raised, mix(raised, ground, 0.5), selected];
         let words = |colour: u32| readable(colour, &grounds, WORDS);
 
-        let quiet = |line: u32| contrast(line, ground) < LOUD;
+        let quiet = |line: &u32| contrast(*line, ground) < LOUD;
+        // Also a hovered button's fill, under words.
+        let under_words = |line: &u32| quiet(line) && read(*line);
         let border = ["sideBar.border", "panel.border", "editorGroup.border"];
         let strong = ["input.border", "dropdown.border", "editorWidget.border"];
         let muted = ["descriptionForeground", "sideBar.foreground", "tab.inactiveForeground"];
@@ -160,42 +173,37 @@ impl File {
             };
             made.set(token, readable(ours.hex(token), &grounds, least)?);
         }
-        let states = STATES.map(|token| made.hex(token));
-        let told_apart = |n: usize| states[n + 1..].iter().all(|other| distance(states[n], *other) >= APART);
-        if !(0..states.len()).all(told_apart) {
-            return None;
-        }
         let state = |c: u32| [theme::NEEDS_YOU, theme::ERROR].iter().any(|s| distance(c, made.hex(*s)) < APART);
-        let keys = accent.iter().filter_map(|key| self.first(&[key], ground, any)).filter_map(words);
-        let primary = keys.into_iter().find(|c| !state(*c)).unwrap_or(made.hex(theme::PRIMARY));
+        let mut accents = self.laid(&accent, ground).filter_map(words);
+        let primary = accents.find(|c| !state(*c)).unwrap_or(made.hex(theme::PRIMARY));
+        let selection = self.laid(&selection, ground).chain(fills(0.25)).find(|fill| seen(fill) && read(*fill))?;
+        let strong = self.laid(&strong, ground).chain(fills(0.25)).find(under_words)?;
         let its = [
             (theme::BACKGROUND, ground),
             (theme::RAISED, raised),
             (theme::WELL, grounds[2]),
             (theme::SELECTED, selected),
-            (theme::SELECTION, self.first(&selection, ground, seen).unwrap_or_else(|| fill(0.25))),
-            (theme::BORDER, self.first(&border, ground, quiet).unwrap_or_else(|| mix(ground, text, 0.12))),
-            (theme::BORDER_STRONG, self.first(&strong, ground, quiet).unwrap_or_else(|| mix(ground, text, 0.25))),
+            (theme::SELECTION, selection),
+            (theme::BORDER, self.laid(&border, ground).find(quiet).unwrap_or_else(|| mix(ground, text, 0.12))),
+            (theme::BORDER_STRONG, strong),
             (theme::SCROLL_THUMB_HOVER, mix(ground, text, 0.35)),
             (theme::SCROLL_THUMB_HELD, mix(ground, text, 0.5)),
             (theme::TEXT, text),
             (Token::TextSoft, words(mix(ground, text, 0.85))?),
-            (theme::MUTED, words(self.first(&muted, ground, any).unwrap_or(mix(ground, text, 0.65)))?),
+            (theme::MUTED, words(self.laid(&muted, ground).next().unwrap_or(mix(ground, text, 0.65)))?),
             (Token::Subtle, readable(mix(ground, text, 0.35), &grounds, FAINT)?),
             (theme::PRIMARY, primary),
+            // Each filled button's colour is read on the ground, so the ground is read on it.
+            (theme::ON_ACCENT, ground),
         ];
         its.into_iter().for_each(|(token, colour)| made.set(token, colour));
-        // Read on every ground, a fill is read under black: the last always passes.
-        let fills = [theme::PRIMARY, theme::CONFIRM, theme::SNEAK, theme::LIST, theme::VISUAL, theme::APP];
-        let on = |ink: &u32| fills.iter().all(|fill| contrast(*ink, made.hex(*fill)) >= WORDS);
-        made.set(theme::ON_ACCENT, [ground, text].into_iter().find(on).unwrap_or(0));
         for (token, scope) in SCOPES {
             let colour = self.scoped(scope).map_or(Some(text), |c| readable(over(c, ground), &[ground], CODE))?;
             made.set(token, colour);
         }
         for (n, colour) in made.ansi.iter_mut().enumerate() {
             let key = format!("terminal.ansi{}{}", if n < 8 { "" } else { "Bright" }, ANSI_KEYS[n % 8]);
-            *colour = self.first(&[&key], ground, any).unwrap_or(ANSI[n]);
+            *colour = self.laid(&[&key], ground).next().unwrap_or(ANSI[n]);
         }
         Some(made)
     }
@@ -228,7 +236,7 @@ fn selectors(scope: &Value) -> Vec<String> {
         _ => vec![],
     };
     let all = lists.into_iter().flat_map(|list| list.split(',')).map(str::trim);
-    all.filter(|s| !s.is_empty() && !s.contains(' ')).take(MAX_SCOPES).map(String::from).collect()
+    all.filter(|s| !s.is_empty() && !s.contains(' ')).map(String::from).collect()
 }
 
 /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`; nothing else is a colour.
@@ -250,7 +258,7 @@ fn over((colour, alpha): Rgba, ground: u32) -> u32 {
     mix(ground, colour, f32::from(alpha) / 255.)
 }
 
-/// JSON with comments and trailing commas as JSON, its lines kept. Refused: nested too deep.
+/// JSON with comments and trailing commas as JSON, its lines kept. Refused: nested too deep, a comment with no end.
 fn plain_json(text: &str) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
@@ -277,15 +285,20 @@ fn plain_json(text: &str) -> Result<String, String> {
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
-                let mut last = ' ';
+                out.push(' ');
+                let (mut last, mut ended) = (' ', false);
                 for c in chars.by_ref() {
                     if c == '\n' {
                         out.push(c);
                     }
-                    if (last, c) == ('*', '/') {
+                    ended = (last, c) == ('*', '/');
+                    if ended {
                         break;
                     }
                     last = c;
+                }
+                if !ended {
+                    return Err("not JSON: a comment has no end".into());
                 }
                 continue;
             }
@@ -311,6 +324,16 @@ fn plain_json(text: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Whether our colours for `tokens`, moved to be read on `ground`, still differ.
+fn told_apart(tokens: &[Token], ground: u32) -> bool {
+    let ours: Vec<u32> = tokens.iter().map(|token| Theme::DARK.hex(*token)).collect();
+    let Some(moved) = ours.iter().map(|c| readable(*c, &[ground], WORDS)).collect::<Option<Vec<u32>>>() else {
+        return false;
+    };
+    let kept = |a: usize, b: usize| distance(moved[a], moved[b]) >= KEPT * distance(ours[a], ours[b]);
+    (0..ours.len()).all(|a| (a + 1..ours.len()).all(|b| kept(a, b)))
+}
+
 /// `colour` where it reads at `least`:1 on every one of `grounds`: itself, else the nearest lightness
 /// that does, its hue kept. None: no lightness does.
 fn readable(colour: u32, grounds: &[u32], least: f32) -> Option<u32> {
@@ -325,7 +348,7 @@ fn readable(colour: u32, grounds: &[u32], least: f32) -> Option<u32> {
 
 /// The colour of that lightness and hue, as strong as sRGB has it.
 fn in_gamut(l: f32, a: f32, b: f32) -> u32 {
-    let strengths = (0..=20).map(|n| 1. - n as f32 / 20.);
+    let strengths = (0..20).map(|n| 1. - n as f32 / 20.);
     let linear = |s: f32| from_oklab([l, a * s, b * s]);
     let fits = |rgb: &[f32; 3]| rgb.iter().all(|c| (-0.001..=1.001).contains(c));
     let rgb = strengths.map(linear).find(fits).unwrap_or_else(|| linear(0.));

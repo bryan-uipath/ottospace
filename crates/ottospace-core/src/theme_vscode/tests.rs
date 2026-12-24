@@ -24,8 +24,20 @@ fn holds(made: &Theme) {
     }
     assert!(contrast(hex(theme::TEXT), hex(theme::SELECTION)) >= WORDS);
     assert!(contrast(hex(theme::ON_ACCENT), hex(theme::PRIMARY)) >= WORDS);
-    for (n, a) in STATES.iter().enumerate() {
-        STATES[n + 1..].iter().for_each(|b| assert!(distance(hex(*a), hex(*b)) >= APART, "{a:?} {b:?}"));
+    assert!(contrast(hex(theme::TEXT), hex(theme::BORDER_STRONG)) >= WORDS);
+    for ground in [theme::BACKGROUND, theme::RAISED] {
+        assert!(contrast(hex(theme::SELECTED), hex(ground)) >= SEEN, "a selected row on {ground:?}");
+    }
+    let mut ours: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).collect();
+    if !told_apart(&ours, hex(theme::BACKGROUND)) {
+        ours.truncate(STATES.len());
+    }
+    for (n, a) in ours.iter().enumerate() {
+        for b in &ours[n + 1..] {
+            let was = distance(Theme::DARK.hex(*a), Theme::DARK.hex(*b));
+            // A hair less: the grounds are judged one by one.
+            assert!(distance(hex(*a), hex(*b)) >= KEPT * was - 0.005, "{a:?} {b:?}");
+        }
     }
 }
 
@@ -36,7 +48,7 @@ fn a_themes_colours_take_their_places() {
         // A made-up theme.
         "colors": {
             "editor.background": "#202030", "foreground": "#eee", "sideBar.background": "#181828",
-            "list.hoverBackground": "#ffffff20", "sideBar.border": "#303040", "input.border": "#44445a",
+            "list.hoverBackground": "#ffffff14", "sideBar.border": "#303040", "input.border": "#44445a",
             "descriptionForeground": "#b0b0c8", "textLink.foreground": "#60b0ff",
             "terminal.ansiRed": "#ff5060", /* the rest are VS Code's */
         },
@@ -54,7 +66,7 @@ fn a_themes_colours_take_their_places() {
     let hex = |token| made.hex(token);
     assert_eq!([theme::BACKGROUND, theme::RAISED, theme::TEXT].map(hex), [0x202030, 0x181828, 0xeeeeee]);
     assert_eq!([theme::BORDER, theme::BORDER_STRONG, theme::MUTED].map(hex), [0x303040, 0x44445a, 0xb0b0c8]);
-    assert_eq!(hex(theme::SELECTED), over((0xffffff, 0x20), 0x202030), "laid over the ground");
+    assert_eq!(hex(theme::SELECTED), over((0xffffff, 0x14), 0x202030), "laid over the ground");
     assert_eq!((hex(theme::PRIMARY), hex(theme::ON_ACCENT)), (0x60b0ff, 0x202030));
     let code = [Token::SyntaxKeyword, Token::SyntaxString, Token::SyntaxFunction, Token::SyntaxType].map(hex);
     assert_eq!(code, [0xff80c0, 0xf0f080, 0x80ff80, 0x80e0ff], "the longest selector");
@@ -77,6 +89,29 @@ fn what_ottospace_means_stays_ours() {
     }
     assert_eq!(made.hex(theme::PRIMARY), Theme::DARK.hex(theme::PRIMARY), "an accent that reads as a state");
     assert!(contrast(made.hex(theme::BORDER), 0x101014) < LOUD, "a loud line");
+}
+
+/// One light fill neither refuses a dark theme nor washes our colours out: that fill is ours instead.
+#[test]
+fn a_fill_our_colours_do_not_hold_on_is_left() {
+    for (key, fill, token) in [
+        ("list.hoverBackground", "#686868", theme::SELECTED),
+        ("list.activeSelectionBackground", "#0078d4", theme::SELECTED),
+        ("sideBar.background", "#707070", theme::RAISED),
+    ] {
+        let text = format!(
+            r##"{{ "colors": {{ "editor.background": "#1e1e1e", "foreground": "#fff", "{key}": "{fill}" }} }}"##
+        );
+        let made = read(&text);
+        holds(&made);
+        assert!(contrast(made.hex(token), 0x1e1e1e) < 2., "{key}");
+    }
+    // Zenburn's grey.
+    holds(&read(r##"{ "colors": { "editor.background": "#3f3f3f", "foreground": "#dcdccc" } }"##));
+    // The sidebar is just what a selected row would be.
+    holds(&read(
+        r##"{ "colors": { "editor.background": "#1f1f1f", "foreground": "#ccc", "sideBar.background": "#343434" } }"##,
+    ));
 }
 
 #[test]
@@ -105,6 +140,10 @@ fn what_is_not_read_says_why() {
     assert_eq!(why("{}", None), "it has no editor.background");
     assert_eq!(why(r##"{ "colors": { "editor.background": "#10101080" } }"##, None), "it has no editor.background");
     assert_eq!(why(r##"{ "colors": { "editor.background": "#fff" } }"##, None), "light themes are not supported yet");
+    let white = r##"{ "colors": { "editor.background": "#fff", "foreground": "#000" } }"##;
+    assert_eq!(why(white, Some(Kind::Dark)), "light themes are not supported yet", "whatever it says it is");
+    assert_eq!(why("<?xml version=\"1.0\"?><plist/>", None), "a .tmTheme file is not read");
+    assert_eq!(why("{} /* no end", None), "not JSON: a comment has no end");
     assert_eq!(why(dark, Kind::named("vs")), "light themes are not supported yet");
     assert_eq!(why(dark, Kind::named("hc-black")), "high-contrast themes are not supported");
     assert_eq!(
@@ -115,7 +154,7 @@ fn what_is_not_read_says_why() {
     assert_eq!(why(&" ".repeat(MAX_BYTES + 1), None), "the theme's file is over 1 MB");
     let rules = vec!["{}"; MAX_RULES + 1].join(",");
     assert_eq!(why(&format!(r#"{{ "tokenColors": [{rules}] }}"#), None), "over 2,000 tokenColors");
-    let grey = r##"{ "colors": { "editor.background": "#777777" } }"##;
+    let grey = r##"{ "colors": { "editor.background": "#707070" } }"##;
     assert_eq!(why(grey, Some(Kind::Dark)), "its background is too light for a dark theme");
 }
 
@@ -123,9 +162,10 @@ fn what_is_not_read_says_why() {
 fn comments_and_trailing_commas_are_json_no_more() {
     let plain = |text: &str| plain_json(text).unwrap();
     assert_eq!(plain("{\"a\": [1, 2, ], } // end"), "{\"a\": [1, 2  ]  } ");
-    assert_eq!(plain("[1, /* , */ // x\n]"), "[1   \n]");
+    assert!(serde_json::from_str::<serde_json::Value>(&plain("[tr/**/ue]")).is_err(), "a comment parts words");
+    assert_eq!(plain("[1, /* , */ // x\n]"), "[1    \n]");
     assert_eq!(plain(r#"{"u": "https://a/*b*/, \"]"}"#), r#"{"u": "https://a/*b*/, \"]"}"#, "text is left alone");
-    assert_eq!(plain("\u{feff}[/* a\nb */1]"), "[\n1]", "its lines are kept");
+    assert_eq!(plain("\u{feff}[/* a\nb */1]"), "[ \n1]", "its lines are kept");
 }
 
 /// Any colours at all: every word is read on what it is drawn on and the states are told apart, or it is refused.
