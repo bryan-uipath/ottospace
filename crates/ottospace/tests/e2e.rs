@@ -2422,6 +2422,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 
 /// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
 /// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
+/// On that file a comment for the agent, made a note, is written up for the pull request.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_starts_with_its_pull_requests_description() {
@@ -2461,7 +2462,7 @@ fn a_review_starts_with_its_pull_requests_description() {
         &[
             ("OTTOSPACE_HOME", home.to_str().unwrap()),
             ("OTTOSPACE_GH", gh.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "pr_threads"),
+            ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ],
@@ -2497,6 +2498,24 @@ fn a_review_starts_with_its_pull_requests_description() {
         (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
     });
     assert_eq!(row(&otto), Some(json!(true)));
+    // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
+    otto.user_key("g g V j c w h y enter");
+    let kept = |want: Value| {
+        otto.wait_for("the comments", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let to: Vec<Value> = s["state"]["diff_comments"].as_array()?.iter().map(|c| c["to"].clone()).collect();
+            (json!(to) == want).then_some(())
+        })
+    };
+    kept(json!(["agent"]));
+    otto.user_key("tab");
+    kept(json!(["me"]));
+    otto.wait_for("Write up", |o| {
+        let at = &o.drawn()["viewers"][page.to_string()]["threads"]["write_up"];
+        at.is_array().then_some(())
+    });
+    otto.user_key("g p enter");
+    kept(json!(["me", "pr"]));
     let at_row = otto.control(&format!("review-row:{id}:0"));
     otto.user_click([at_row[0] + 14., at_row[1] + at_row[3] / 2.]);
     assert_eq!(row(&otto), Some(json!(false)));
@@ -29241,7 +29260,7 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(thread(&otto.user_key("g g ] n r t w o enter"), "said"), 4);
     // Who sees it: a click while it is typed in, ⇥ in focus.
     otto.user_key("g g ] n r");
-    otto.user_click(control("only_me"));
+    otto.user_click(control("note"));
     otto.user_key("m i n e enter");
     let reply = look(&otto);
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));

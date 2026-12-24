@@ -1470,7 +1470,7 @@ says so.
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** a bigger box and back), **⇥** says who sees it
-  (**Agent**, or **Only me**: never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
+  (**Agent**, or **Note**: only you see it, never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
@@ -1485,7 +1485,8 @@ says so.
   resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
-  default on another's pull request, the agent on your own). Each stays on this Mac, `draft`, until **Submit review…** in the
+  default on another's pull request, the agent on your own and on Review's pages). **gp** (or **Write up**) on a
+  thread the agent answered, or on a note, starts one with those words, to edit; the thread stays. Each stays on this Mac, `draft`, until **Submit review…** in the
   viewer's foot: it names the pull request, the repository and each comment, and ⌘↵ there posts them all as one
   review under your GitHub account. `x` takes an answer back, Discard all of them, each with Undo. Nothing goes
   if the pull request has new commits (open its diff again: comments still on their lines go with it), if you have an
