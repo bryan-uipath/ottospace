@@ -48,7 +48,7 @@ const CELL: f32 = 0.125;
 const GRID_ALPHA: f32 = 0.55;
 
 const SHADER: &str = r#"
-struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32>, grid: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 // `scene::STAGGER`, written in at start.
 const STAGGER: f32 = {STAGGER};
@@ -185,7 +185,6 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 
 // The ground's grid: a square of the ground round the point under the eye (`frame.eye.w`: the
 // eye's distance from what it looks at), drawn under the boxes, the city standing on it.
-const GRID: vec4<f32> = vec4<f32>({GRID});
 const CELL: f32 = {CELL};
 const QUAD = array<vec2<f32>, 6>(vec2(-1., -1.), vec2(1., -1.), vec2(1., 1.), vec2(-1., -1.), vec2(1., 1.), vec2(-1., 1.));
 
@@ -219,7 +218,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
         let tint = synthwave(in.world.xz - vec2(0.8, 0.5), 1.05);
         return vec4(tint, line * crowd * far * 0.682);
     }
-    return vec4(GRID.rgb, GRID.a * line * crowd * far);
+    return vec4(frame.grid.rgb, frame.grid.a * line * crowd * far);
 }
 "#;
 
@@ -408,6 +407,11 @@ pub(crate) fn rgb(hex: u32) -> [f32; 3] {
     [c.r, c.g, c.b]
 }
 
+/// `hex`, picked against our own ground, on the theme's (`palette::on_ground`).
+pub(crate) fn on_ground(hex: u32) -> u32 {
+    ottospace_core::palette::on_ground(hex, crate::look::hex(theme::BACKGROUND))
+}
+
 /// A box's top colour and its edges'. Four tones, quiet behind the hints: the background, the
 /// ground (streets), districts (plinths a step lighter per tier, their top edge lit: dimmed on
 /// their sides, `instance`) and buildings (edged lighter).
@@ -416,9 +420,9 @@ fn colour(kind: Kind) -> ([f32; 3], [f32; 3]) {
         Kind::Ground => (rgb(0x111115), rgb(0x111115)),
         Kind::Plate(tier) => {
             let tier = tier.clamp(1, 5) as u32 - 1;
-            (rgb(0x1f2632 + 0x06080a * tier), rgb(0x56cde8))
+            (rgb(on_ground(0x1f2632 + 0x06080a * tier)), rgb(0x56cde8))
         }
-        Kind::Building => (rgb(0x50505e), rgb(0x9a9aac)),
+        Kind::Building => (rgb(on_ground(0x50505e)), rgb(on_ground(0x9a9aac))),
         Kind::Lit(hex) => (rgb(hex), rgb(0xffffff)),
     }
 }
@@ -439,7 +443,7 @@ pub struct Gpu {
     grid: wgpu::RenderPipeline,
     /// The commits behind the city (`standing`): after the grid, under the text and the glass.
     ranges: wgpu::RenderPipeline,
-    /// The frame's uniform (camera, eye, fog, background, light: 32 floats), bound once.
+    /// The frame's uniform (camera, eye, fog, background, light, grid: 36 floats), bound once.
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
@@ -526,7 +530,7 @@ impl Boxes {
         let delays = scene.rise_delays();
         let review = !scene.changes.is_empty();
         let changed = |i: usize| scene.changes.get(i).is_some_and(Option::is_some);
-        let ground = 0x111115;
+        let ground = on_ground(0x111115);
         let tint = |i: usize| {
             let original = scene.tints.get(i).copied().flatten();
             if review && (scene.blocks[i].kind == Kind::Building || changed(i)) {
@@ -589,7 +593,8 @@ impl Boxes {
                 if dots {
                     // A little wider than the building, so it shows round the glass.
                     // Half its colour, half the dark: faint, yet seen once its dot has gone.
-                    let half = |s: u32| ((colour >> s & 0xff) + (0x09090b >> s & 0xff)) / 2 << s;
+                    let ground = crate::look::hex(theme::BACKGROUND);
+                    let half = |s: u32| ((colour >> s & 0xff) + (ground >> s & 0xff)) / 2 << s;
                     let faint = half(16) | half(8) | half(0);
                     let mut foot = Block { kind: Kind::Lit(faint), ..*b };
                     for axis in [0, 2] {
@@ -674,10 +679,6 @@ impl Gpu {
                     .replace("{STAGGER}", &format!("{:?}", ottospace_core::scene::STAGGER))
                     .replace("{APPEAR}", &format!("{:?}", ottospace_core::scene::APPEAR))
                     .replace("{CELL}", &format!("{CELL:?}"))
-                    .replace("{GRID}", &{
-                        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
-                        format!("{r:?}, {g:?}, {b:?}, {GRID_ALPHA:?}")
-                    })
                     .into(),
             ),
         });
@@ -812,7 +813,7 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
-        let uniform = buffer(&device, &[0.; 32], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
+        let uniform = buffer(&device, &[0.; 36], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
@@ -1117,12 +1118,14 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { 0x000000 } else { crate::look::hex(theme::BACKGROUND) });
+        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::hex(theme::BACKGROUND) });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
+        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
+        frame.extend([r, g, b, GRID_ALPHA]);
         self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
@@ -1443,7 +1446,8 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
     let mut out = Vec::new();
     let open = scene.open.as_ref().map(|open| (open.block, scene.opened(open.block))).filter(|(_, shown)| *shown > 0.);
     let idle = open.filter(|(i, _)| scene.worked.iter().all(|(at, ..)| at != i));
-    let rim = dim(crate::look::hex(theme::PRIMARY), PAGE);
+    let (page_dark, deep) = (on_ground(PAGE), on_ground(DEEP));
+    let rim = dim(crate::look::hex(theme::PRIMARY), page_dark);
     let pages = scene.worked.iter().map(|(i, colour, _)| (*i, *colour)).chain(idle.map(|(i, _)| (i, rim)));
     for (i, colour) in pages {
         let Some(page) = scene.page(i) else { continue };
@@ -1452,7 +1456,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
         let edits = scene.worked.iter().any(|(at, _, rows)| *at == i && rows.iter().any(Option::is_some));
         let colour = scene.perched.iter().find(|(at, _)| *at == i).map_or(colour, |(_, light)| *light);
         // Darker as it opens: its lines' colours stand out.
-        let dark = mix((0..4).fold(colour, |c, _| dim(c, PAGE)), DEEP, 0.85 * shown);
+        let dark = mix((0..4).fold(colour, |c, _| dim(c, page_dark)), deep, 0.85 * shown);
         // No one's page opens from the roof's middle.
         let wide = if idle.is_some_and(|(at, _)| at == i) { shown } else { 1. };
         let page: [[f32; 2]; 2] = std::array::from_fn(|end| {
@@ -1465,7 +1469,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
         };
         out.push(lit(page[0], page[1], [b.max[1], top], dark, colour));
         for (block, of) in row_blocks(scene, i).filter(|_| shown < 1.).into_iter().flatten() {
-            let own = of.map_or_else(|| dim(colour, if edits { PAGE } else { 0xffffff }), |of| of.colour());
+            let own = of.map_or_else(|| dim(colour, if edits { page_dark } else { 0xffffff }), |of| of.colour());
             let own = mix(own, dark, shown);
             let tall = (block.max[1] - block.min[1]) * (1. - shown);
             let flat = |p: [f32; 3]| [p[0], p[2]];
@@ -1489,7 +1493,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
     out
 }
 
-/// The dark a worked roof goes toward, and its rows' height, a share of their depth.
+/// The dark a worked roof goes toward (`on_ground`), and its rows' height, a share of their depth.
 pub(crate) const PAGE: u32 = 0x12141c;
 /// An open page's own.
 const DEEP: u32 = 0x090a10;

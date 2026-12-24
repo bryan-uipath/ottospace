@@ -217,7 +217,7 @@ pub const ICON: f32 = 20.;
 
 /// A notice's level: its toast card's left edge and glyph; the card and its words are neutral. A
 /// meeting's is a warning's amber, told apart by its glyph.
-pub fn notice(level: crate::notice::Level) -> Token {
+pub const fn notice(level: crate::notice::Level) -> Token {
     match level {
         crate::notice::Level::Error => ERROR,
         crate::notice::Level::Meeting => MEETING,
