@@ -50,6 +50,8 @@ pub(crate) struct Panel {
     pub(crate) cover: bool,
     /// The side rail's (`ottospace_mac::window::rail_panel`): on every Space, over full screen too.
     pub(crate) rail: bool,
+    /// Its window level, set before it opens: else the floating one.
+    pub(crate) level: Option<i64>,
     /// The side rail's code: under every app's window (`ottospace_mac::window::backdrop_panel`).
     pub(crate) backdrop: bool,
     /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
@@ -155,9 +157,9 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let view = ws.clone();
     let kind = ws.update(cx, |ws, _| {
         let panel = slot(ws, at);
-        (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.keys, panel.typed)
+        (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.level, panel.keys, panel.typed)
     });
-    let (cover, rail, backdrop, clicks, keys, typed) = kind.unwrap_or_default();
+    let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
             if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
@@ -206,6 +208,10 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                         }
                     },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
+                }
+                if let Some(level) = level {
+                    // SAFETY: as above.
+                    unsafe { ottospace_mac::window::curtain_level(view, level) };
                 }
             }
         });
