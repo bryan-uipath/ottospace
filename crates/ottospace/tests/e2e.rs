@@ -24400,11 +24400,12 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     otto.click(middle(otto.control("talk:handoff-toggle")), 1);
     assert_eq!(card(&otto)["open"], false, "a client's click");
+    // The page hears the user's click a moment later.
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], true);
+    otto.wait_for("the card open", |o| (card(o)["open"] == true).then_some(()));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], false);
+    otto.wait_for("the card folded", |o| (card(o)["open"] == false).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -27716,7 +27717,8 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     let silent = rise();
     // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
     assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
-    assert!(speaking.1.abs_diff(silent.1) <= 3, "frames rose {} speaking, {} silent", speaking.1, silent.1);
+    // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
+    assert!(speaking.1.abs_diff(silent.1) <= 8, "frames rose {} speaking, {} silent", speaking.1, silent.1);
     assert!(silent.0 >= 6, "a batch every tick, even empty: {silent:?}");
 }
 
