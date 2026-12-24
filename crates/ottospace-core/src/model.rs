@@ -1065,6 +1065,8 @@ pub enum Action {
     PaletteTasks,
     /// Features…: the palette, listing the flags to turn on or off. Only the user's.
     PaletteFeatures,
+    /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
+    PaletteThemes,
     /// Go to (⌘P): the palette, listing places, then a place's files. Only the user's.
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
@@ -2692,10 +2694,14 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
-    /// The theme `file` makes (`theme_vscode::read`), as asked (`Effect::ReadThemeFile`), or why none.
+    /// The theme `of`'s file makes (`theme_vscode::read`), as asked (`Effect::ReadTheme`), or why none.
     ThemeRead {
-        file: String,
+        of: themes::Choice,
         theme: Result<Box<crate::theme::Theme>, String>,
+    },
+    /// The themes of the installed VS Code extensions, as asked (`Effect::ListThemes`).
+    ThemesListed {
+        themes: Vec<crate::theme_vscode::Installed>,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -4241,6 +4247,7 @@ impl Action {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -4553,6 +4560,7 @@ impl Action {
             | Action::EditSettings
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -4919,6 +4927,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
+            Action::PaletteThemes => Some(Feature::Themes),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -5507,6 +5516,7 @@ impl Action {
             | Action::EditSettings
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -6116,10 +6126,12 @@ pub enum Effect {
     ApplyTheme {
         theme: Box<crate::theme::Theme>,
     },
-    /// Read the VS Code theme's file `file`, as the settings name it, with what it includes: `ThemeRead`.
-    ReadThemeFile {
-        file: String,
+    /// Read a VS Code theme's file, with what it includes: `ThemeRead`. `theme`: a file or an installed one.
+    ReadTheme {
+        theme: themes::Choice,
     },
+    /// List the themes of the installed VS Code extensions: `ThemesListed`.
+    ListThemes,
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
     ApplySettings {
@@ -8436,7 +8448,10 @@ impl Model {
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
             Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
-            Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+            Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
+            | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
                 Some("only ottospace reads settings.json")
@@ -8969,6 +8984,7 @@ impl Model {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -9080,6 +9096,13 @@ impl Model {
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
         }
+        // The past notices open from the menu bar too: under what covers the window they would take its keys.
+        let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
+        let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
+        let covered = covered || self.cookie_import.is_some();
+        if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
+            return Some("something else has the keyboard");
+        }
         // The new-task box has the keyboard, as the picker does: what is behind it waits, and
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
@@ -9092,6 +9115,7 @@ impl Model {
                 | Action::PaletteTasks
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
+                | Action::PaletteThemes
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
@@ -9387,6 +9411,7 @@ impl Model {
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
+        self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
@@ -9596,6 +9621,7 @@ impl Model {
                     | Action::PaletteTasks
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
+                    | Action::PaletteThemes
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AgentDraft { .. }
@@ -11339,7 +11365,7 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures => {
+            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
@@ -11357,7 +11383,10 @@ impl Model {
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
                 let query = Field::new("", MAX_FILTER);
-                self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
+                let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                // The theme in use: opening the list changes nothing.
+                let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
             }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
@@ -11414,6 +11443,17 @@ impl Model {
                             effects.push(Effect::SaveFeature { feature, on });
                         }
                         None => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing themes: the chosen one is written in the settings.
+                if palette.themes.is_some() {
+                    match palette.theme_matches().get(at).map(|choice| (*choice).clone()) {
+                        Some(choice) if !choice.broken => {
+                            self.palette_closed(effects);
+                            self.theme_choose(choice, effects);
+                        }
+                        _ => self.palette = Some(palette),
                     }
                     return;
                 }
@@ -11904,7 +11944,8 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
-            Action::ThemeRead { file, theme } => self.theme_read(file, theme, effects),
+            Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
+            Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -12708,6 +12749,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
+            self.palette_closed(effects);
+        }
         self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -18074,6 +18118,7 @@ mod tests {
         Action::PaletteTasks,
         Action::PaletteGoTo,
         Action::PaletteFeatures,
+        Action::PaletteThemes,
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -18381,6 +18426,7 @@ mod tests {
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
+        Action::ThemesListed { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -18756,6 +18802,7 @@ mod tests {
             Action::PaletteTasks,
             Action::PaletteGoTo,
             Action::PaletteFeatures,
+            Action::PaletteThemes,
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,
@@ -19118,7 +19165,8 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
-            Action::ThemeRead { file: "a.json".into(), theme: Err("gone".into()) },
+            Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
+            Action::ThemesListed { themes: Vec::new() },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20025,6 +20073,11 @@ mod tests {
         }
         open(&mut m, Origin::Socket);
         assert!(m.row_menu().is_none(), "a client's");
+        // From the menu bar with the palette open: not under it, taking its ↵.
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none() && m.palette.is_some(), "under the palette");
+        m.update(Action::ClosePalette.sent_by(Origin::User));
         open(&mut m, Origin::User);
         let (_, items) = m.row_menu().expect("the menu");
         let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
@@ -20255,7 +20308,10 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
                         Some("only ottospace reads settings.json")
@@ -31366,7 +31422,10 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
                         Some("only ottospace reads settings.json")

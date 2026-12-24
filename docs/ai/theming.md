@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 6b (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 7b (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -320,13 +320,15 @@ All three are one reader. The setting names one, and a palette command, Color Th
 { "theme": { "dark": "Dracula", "light": "GitHub Light", "follow_system": true } }
 ```
 
-The list shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
+The list (slice 7a) shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
 never written; ↵ writes the setting. A client's request to choose or preview is refused,
 as for features (`Origin::Socket`); an edit of `settings.json` is read as any other setting's is. An agent may propose it like other settings.
 
 Folders read: `~/.vscode/extensions/*/package.json` for `contributes.themes`, and VS Code's own in
-its app. VS Code's own names are placeholders (`%darkModernThemeLabel%`), looked up in `package.nls.json`
+its app. The user's folder has an `extensions.json` that says which are current: an old version's folder
+stays a while. VS Code's own names are placeholders (`%darkModernThemeLabel%`), looked up in `package.nls.json`
 beside it. Two extensions may use one name, so the setting keeps the ids; the list shows names. Only when the list opens or the setting names one, never at start for its own sake.
+An agent that asks for the settings is told the extension alone: a theme's name is its author's words.
 Cursor and Insiders are one more path each, when asked for. Nothing is fetched from a marketplace.
 
 **A theme file is untrusted data.** Anyone can publish one.
@@ -360,7 +362,8 @@ Each is one PR and works alone.
 | 5 | `theme_vscode::File`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
 | 6a | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
 | 6b | The city's ground, an inspected roof, reports. Done's seal stays ours: it says done | these follow too | city and report pictures |
-| 7 | Color Theme…, with preview; installed VS Code themes, light ones left out | the list | e2e with made-up folders |
+| 7a | Color Theme…, with preview: ours, those bundled, the file the settings name | the list | e2e: highlight, Esc, choose |
+| 7b | Installed VS Code themes in it, light ones left out | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |
 | 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
 | 9 | Light VS Code themes; follow the system | | |
 | 10 | The city in light | | city pictures |

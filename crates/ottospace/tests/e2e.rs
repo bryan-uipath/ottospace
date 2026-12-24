@@ -19678,13 +19678,6 @@ fn talk_stop(o: &Otto) -> Option<Value> {
     state["page_stops"].as_array()?.iter().find(|stop| stop["pane"] == pane).cloned()
 }
 
-/// The `page_stopped` lines of the event log in `root`'s home.
-fn stopped_lines(root: &Path) -> Vec<Value> {
-    let log = std::fs::read_to_string(root.join("home/log")).unwrap_or_default();
-    let lines = log.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
-    lines.filter(|line| line["ev"] == "page_stopped").collect()
-}
-
 /// A page of ours whose renderer cannot confirm WebRTC gone (`OTTOSPACE_E2E_WEBRTC_STAYS`) never
 /// runs: the drawer says "Stopped for safety" in place of the conversation, offers no Reload, and
 /// the log says why. Also the test that the mark (`web_scheme::OURS`) reaches the renderer: an
@@ -19707,7 +19700,7 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     assert_eq!(arrows, [None, None], "a pane is no drawer");
     // The stop is all there is: no composer, and no draft typed unseen.
     assert!(otto.control_opt("talk:composer").is_none());
-    let lines = stopped_lines(&root);
+    let lines = logged(&root.join("home"), "page_stopped");
     assert!(!lines.is_empty(), "logged");
     for line in &lines {
         assert_eq!((&line["page"], &line["stop"]), (&json!("conversation"), &json!("webrtc")), "{line}");
@@ -19962,7 +19955,7 @@ fn the_page_says_it_crashed_and_the_users_reload_opens_it_again() {
     kill_renderers(&otto);
     let stop = otto.wait_for("the drawer's page crashed", talk_stop);
     assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
-    let lines = stopped_lines(&root);
+    let lines = logged(&root.join("home"), "page_stopped");
     assert!(lines.iter().any(|line| line["stop"] == "crashed" && line["page"] == "conversation"), "{lines:?}");
     let reload = otto.wait_for("Reload", |o| o.control_opt("page-reload:talk"));
     otto.click(at(reload, 0.5, 0.5), 1);
@@ -35530,6 +35523,47 @@ fn build_worker() -> PathBuf {
     app.with_file_name("ottospace-worker")
 }
 
+/// The log's `ev` events.
+fn logged(home: &Path, ev: &str) -> Vec<Value> {
+    let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == ev).collect()
+}
+
+/// A launch with a worker paired, the Keychain's prompt unanswered: the app answers all the while,
+/// its port closed; once answered the worker connects, the key read once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_machines_key_waits_on_a_prompt_at_launch_the_app_answers_and_the_worker_connects_after() {
+    let mut rig = Rig::new("machines-slow-key", &[]);
+    rig.otto = None;
+    let _ = std::fs::remove_file(rig.home.join("log"));
+    let answer = rig.home.join("answer");
+    let vars = [("OTTOSPACE_HOME", rig.home.to_str().unwrap()), ("OTTOSPACE_KEY_WAIT", answer.to_str().unwrap())];
+    rig.otto = Some(Otto::launch_with(&rig.name, &vars));
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let asked = otto.wait_for("the prompt up", |_| Some(logged(&rig.home, "keychain_asked")).filter(|l| !l.is_empty()));
+    assert_eq!((asked.len(), &asked[0]["why"]), (1, &json!("worker_paired")), "{asked:?}");
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        let asked = Instant::now();
+        let m = otto.drawn()["machines"].clone();
+        assert!(asked.elapsed() < Duration::from_secs(1), "held {:?}", asked.elapsed());
+        assert_eq!(m["listening"], false, "no key, no port: {m}");
+        assert_ne!(m["workers"][0]["state"], "online", "{m}");
+    }
+    assert_eq!(logged(&rig.home, "keychain"), Vec::<Value>::new(), "the read has not ended");
+    std::fs::write(&answer, "").unwrap();
+    otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    let reads = otto.wait_for("the read logged", |_| Some(logged(&rig.home, "keychain")).filter(|l| !l.is_empty()));
+    assert_eq!(
+        (reads.len(), &reads[0]["why"], &reads[0]["ok"]),
+        (1, &json!("worker_paired"), &json!(true)),
+        "{reads:?}"
+    );
+    assert!(reads[0]["ms"].as_u64().is_some_and(|ms| ms >= 1000), "its wait is said: {reads:?}");
+}
+
 /// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
 /// types it in the Machines pane (dots only), both compare digits, the worker's user allows, then
 /// Pair here. Its run then dials and says hello: online. Remove revokes it. Never the code or the
@@ -35541,7 +35575,10 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
     let home = user_folder("machines-pair", &settings.to_string());
-    let otto = Otto::launch_with("machines-pair", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    // This Mac's key waits on a Keychain prompt until `answer` is there.
+    let answer = home.join("answer");
+    let vars = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_KEY_WAIT", answer.to_str().unwrap())];
+    let otto = Otto::launch_with("machines-pair", &vars);
     let wdir = support::temp(&format!("ottospace-e2e-w-{}", std::process::id()));
     std::fs::create_dir_all(&wdir).unwrap();
     let worker = |args: &[&str]| {
@@ -35598,7 +35635,17 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
         "the code never in the state"
     );
-    assert_eq!(otto.drawn()["machines"]["listening"], true);
+    // The prompt up: the app still answers, the code stays, nothing listens. A second enter asks no more.
+    otto.call(json!({"cmd": "key", "keys": "enter a", "as": "user"}));
+    let m = otto.drawn()["machines"].clone();
+    assert_eq!(
+        (&m["pairing"], &m["typed"], &m["listening"]),
+        (&json!("code"), &json!(code.replace('-', "").len()), &json!(false))
+    );
+    std::fs::write(&answer, "").unwrap();
+    otto.wait_for("listening", |o| (o.drawn()["machines"]["listening"] == true).then_some(()));
+    let reads = otto.wait_for("the read logged", |_| Some(logged(&home, "keychain")).filter(|l| !l.is_empty()));
+    assert_eq!((reads.len(), &reads[0]["why"], &reads[0]["op"]), (1, &json!("pair_code"), &json!("read")), "{reads:?}");
     otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
     let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains(&digits), "the digits never in the state");
@@ -37685,6 +37732,69 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Color Theme…: each theme is drawn as it is highlighted, Esc puts the one in use back, ↵ writes the chosen
+/// one in the settings.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn color_theme_shows_each_theme_and_enter_keeps_one() {
+    let home = user_folder("theme-list", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let otto = Otto::launch_with("theme-list", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let open = || {
+        otto.user_key("cmd-shift-p");
+        otto.user_key("c o l o r t h e m e");
+        otto.user_key("enter");
+        otto.wait_for("the themes", |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|r| r["palette_rows"][0]["group"] == "Theme")
+        })
+    };
+    let rows = open()["palette_rows"].clone();
+    let row = |at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
+    assert_eq!((row(0), row(1)), ((json!("ottospace"), Value::Null), (json!("Dark Modern"), json!("in use"))));
+    assert_eq!(otto.user_key("down")["theme"], json!({"name": "Dark Modern", "background": "282a36"}), "Dracula drawn");
+    assert_eq!(otto.user_key("escape")["theme"]["background"], "1f1f1f");
+    open();
+    otto.user_key("d r a c");
+    otto.user_key("enter");
+    let used = json!({"name": "Dracula", "background": "282a36"});
+    otto.wait_for("Dracula in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
+}
+
+/// Color Theme… lists the themes of the installed VS Code extensions (made-up ones): one is drawn as it is
+/// highlighted, one that cannot be read says so, and the chosen one is kept by its id.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn color_theme_lists_the_themes_of_installed_extensions() {
+    let home = user_folder("theme-installed", r#"{"features": {"themes": true}}"#);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vscode-extensions");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_THEMES_DIRS", folder)];
+    let otto = Otto::launch_with("theme-installed", &env);
+    otto.user_key("cmd-shift-p");
+    otto.user_key("c o l o r t h e m e");
+    otto.user_key("enter");
+    let rows = otto.wait_for("the installed themes", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
+        (rows.as_array()?.len() == 5).then_some(rows)
+    });
+    let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
+    assert_eq!(row(&rows, 3), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
+    assert_eq!(row(&rows, 4), (json!("Harbor Night"), json!("made-up.harbor")));
+    // Up from the first is the last.
+    let shown = otto.user_key("up");
+    assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
+    let broken = otto.user_key("up");
+    assert_eq!(row(&broken["palette_rows"], 3).1, "cannot be used");
+    assert_eq!(broken["theme"]["background"], "09090b");
+    assert_eq!(otto.user_key("enter")["palette_rows"][3]["key"], "cannot be used", "not chosen: the list stays");
+    otto.user_key("down");
+    otto.user_key("enter");
+    let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
+    otto.wait_for("it is in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["theme"], "made-up.harbor/Harbor");
 }
 
 /// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
