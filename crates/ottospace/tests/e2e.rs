@@ -38489,9 +38489,9 @@ fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
         viewers.values().map(|v| v["shows"].clone()).collect()
     };
     // Folded to one line until the user's click.
-    let line = middle(otto.control("talk:old-proof"));
+    let line = otto.control("talk:old-proof");
     assert!(otto.control_opt("talk:proof:1").is_none(), "folded");
-    otto.user_click(line);
+    otto.user_click([line[0] + line[2] / 2., line[1] + line[3] / 2.]);
     let r = otto.control("talk:proof:1");
     otto.click([r[0] + r[2] / 2., r[1] + r[3] / 2.], 1);
     assert!(viewers(&otto).is_empty(), "a client's click");
