@@ -239,6 +239,25 @@ mod tests {
         m.update(done(saved, more).sent_by(Origin::System))
     }
 
+    /// The editor's own conversation is gone: it is shown over another, whose composer then takes
+    /// no typing (both had the keyboard: seed 292).
+    #[test]
+    fn an_editor_left_by_its_conversation_is_alone_with_the_keyboard() {
+        let (mut m, one) = live();
+        let assign = crate::tasks::Assign::default();
+        m.update(Action::TaskAdd { title: "two".into(), priority: 3, state: State::Triaged, tab: None, assign });
+        let two = m.tasks.list.iter().map(|task| task.id).find(|id| one != Subject::Task(*id)).unwrap();
+        started(&mut m, Action::TaskTalk { id: two });
+        m.update(Action::AgentStarted { task: Subject::Task(two), session: None, at: 1 }.sent_by(Origin::System));
+        events(&mut m, &Subject::Task(two), vec![Event::TurnFinished { outcome: Outcome::Completed }]);
+        m.update(Action::TaskTalk { id: one.task().unwrap() });
+        m.update(Action::EditorOpen);
+        m.chats.retain(|chat| chat.subject != one);
+        m.update(Action::TaskTalk { id: two });
+        assert!(m.editor_shown() && m.editor_keys());
+        assert!(!m.talk_typing() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
+    }
+
     #[test]
     fn one_trailing_newline_goes_and_inner_ones_stay() {
         assert_eq!(saved_text("a\nb\n"), "a\nb");
