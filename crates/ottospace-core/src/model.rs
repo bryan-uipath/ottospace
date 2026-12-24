@@ -3410,6 +3410,10 @@ pub enum Action {
         notes: String,
         memory: bool,
     },
+    /// What changed in the routine `name`'s file since the user armed it, as a diff in a viewer.
+    RoutineDiff {
+        name: String,
+    },
     /// Each routine's notes file as the shell last read it, by name. The shell's alone.
     SetRoutineNotes {
         notes: Vec<crate::routines::Notes>,
@@ -4125,6 +4129,7 @@ impl Action {
                 | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
+                | Action::RoutineDiff { .. }
                 | Action::ViewerTab { .. }
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
@@ -4418,6 +4423,7 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::ViewerTab { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
@@ -5497,6 +5503,7 @@ impl Action {
             | Action::RoutineGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::SetRoutineNotes { .. }
             | Action::ViewerTab { .. }
             | Action::RoutineArm { .. }
@@ -5748,10 +5755,15 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
-    SaveWindowLayouts {
+    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
+    SaveWindowLayout {
         app: String,
-        layouts: Vec<crate::window_layout::Layout>,
+        layout: Option<crate::window_layout::Layout>,
+    },
+    /// A layout of these windows was saved: a surge of light round each, over display `over`.
+    Surge {
+        over: crate::ax::Frame,
+        windows: Vec<crate::ax::Frame>,
     },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
@@ -12242,6 +12254,7 @@ impl Model {
                 if !self.routines.on() {
                     self.section_gone(Section::Routines);
                 }
+                self.armed_diffs(effects);
             }
             Action::SetSkills { on, dir, listed } => {
                 self.skills.on = on;
@@ -12266,6 +12279,7 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
+            Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::SetRoutineNotes { notes } => {
                 self.routines.notes = notes;
                 // Notes rewritten while their tab shows, in the tab on show, are seen.
@@ -18169,6 +18183,7 @@ mod tests {
         Action::SkillGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
+        Action::RoutineDiff { .. },
         Action::SetRoutineNotes { .. },
         Action::ViewerTab { .. },
         Action::RoutineArm { .. },
@@ -18896,6 +18911,7 @@ mod tests {
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
+            Action::RoutineDiff { name: "ci".into() },
             Action::SetRoutineNotes { notes: Vec::new() },
             Action::ViewerTab { pane: None, memory: None },
             Action::RoutineNew,

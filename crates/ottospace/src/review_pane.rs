@@ -302,8 +302,10 @@ impl Workspace {
                                     div()
                                         .flex()
                                         .gap_1()
-                                        .child(div().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
-                                        .child(div().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)))
+                                        .child(div().text_color(rgb(theme::ADDED)).child(format!("+{}", file.added)))
+                                        .child(
+                                            div().text_color(rgb(theme::REMOVED)).child(format!("−{}", file.removed)),
+                                        )
                                 };
                                 row.text_color(rgb(if done { theme::MUTED } else { theme::TEXT }))
                                     .child(done_box(("review-done", at), done).on_click(cx.listener(

@@ -43,7 +43,7 @@ const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect 
 pub enum Floor {
     Main,
     Pane(PaneId),
-    /// The side rail's code panel.
+    /// The side rail's code backdrop.
     Rail,
 }
 

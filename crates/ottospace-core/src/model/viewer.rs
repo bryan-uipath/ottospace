@@ -6,6 +6,7 @@ use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::insets::{Inset, Insets};
 use crate::layout::Axis;
 use crate::marks::MarkInput;
+use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 
@@ -371,6 +372,54 @@ impl Model {
         self.viewers.insert(id, Viewer::diff(&path, from.filter(|from| *from != id), base));
         effects.push(Effect::ViewFile { pane: id });
         self.focus(id, effects);
+    }
+
+    /// `RoutineDiff`: what changed in the routine `name`'s file since the user armed it. One diff of
+    /// a routine a tab: the next shows in its pane. Not listed, or not changed: nothing.
+    pub(crate) fn routine_diff(&mut self, name: &str, effects: &mut Vec<Effect>) {
+        let Some((path, hash)) = self.routines.changed(name) else { return };
+        if !viewer::sound(&path) {
+            return;
+        }
+        // No root: a comment on it names the file by its whole path.
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), head: None };
+        let tab = self.focused.and_then(|id| self.tab_of(id));
+        let armed = |id: &PaneId| {
+            let of = self.viewers[id].base.as_ref();
+            of.is_some_and(|base| base.base == ARMED) && self.tab_of(*id) == tab
+        };
+        let Some(id) = self.viewers.keys().copied().find(armed) else {
+            return self.open_diff(path, None, Some(base), effects);
+        };
+        let kind = Kind::File { path: path.clone() };
+        let view = &self.viewers[&id];
+        let (same, opener) = (view.base.as_ref() == Some(&base), view.opener);
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id)
+            && (pane.kind != kind || !same)
+        {
+            pane.kind = kind;
+            self.marks.forget_pane(id);
+            self.viewers.insert(id, Viewer::diff(&path, opener, Some(base)));
+            effects.push(Effect::ViewFile { pane: id });
+        }
+        self.focus(id, effects);
+    }
+
+    /// The routines read again (each armed text kept by then): an open diff of one is from its text
+    /// as armed now, not as armed when it opened; one with no copy looks for it again.
+    pub(super) fn armed_diffs(&mut self, effects: &mut Vec<Effect>) {
+        for pane in &self.panes {
+            let Kind::File { path } = &pane.kind else { continue };
+            let Some(view) = self.viewers.get_mut(&pane.id) else { continue };
+            let Some(base) = view.base.as_mut().filter(|base| base.base == ARMED) else { continue };
+            let Some(hash) = self.routines.armed_as(path) else { continue };
+            if base.from.as_deref() != Some(hash) {
+                (base.from, view.read) = (Some(hash.to_string()), Read::Reading);
+            } else if view.read != Read::Missing {
+                continue;
+            }
+            effects.push(Effect::ViewFile { pane: pane.id });
+        }
     }
 
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.

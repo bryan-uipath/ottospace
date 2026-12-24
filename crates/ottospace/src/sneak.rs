@@ -62,7 +62,7 @@ pub fn chip() -> Div {
         .rounded_sm()
         .whitespace_nowrap()
         .bg(rgb(theme::SNEAK))
-        .text_color(rgb(theme::BACKGROUND))
+        .text_color(rgb(theme::ON_ACCENT))
         .text_xs()
         // The raised-panel shadow, scaled down for a chip.
         .shadow(vec![BoxShadow {
@@ -598,6 +598,11 @@ impl Workspace {
                     self.open_row_menu(row, true, window, cx);
                 }
                 None
+            }
+            // Its `diff`, by its row's place: what changed since armed.
+            ("routine-diff", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineDiff { name })
             }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
