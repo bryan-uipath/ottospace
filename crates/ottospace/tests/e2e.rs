@@ -975,6 +975,23 @@ impl Otto {
         self.wait_for(id, |o| Some(o.drawn()["compose_rects"][id].clone()).filter(Value::is_array).map(|r| rect(&r)))
     }
 
+    /// The user's click on the box's picker `mark`, and the state once its list is open. Its page passes
+    /// the click on a moment later, and may move the picker first (a line just typed): clicked again then.
+    fn open_picker(&self, mark: &str) -> Value {
+        self.wait_for(&format!("the {mark} picker's list"), |o| {
+            o.user_click(at(o.box_control(&format!("picker:{mark}")), 0.5, 0.5));
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                let state = o.call(json!({"cmd": "state"}));
+                if state["compose_picker"]["mark"] == mark {
+                    return Some(state);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            None
+        })
+    }
+
     /// The state after a fresh frame: a pointer move outside the window draws one first.
     fn drawn(&self) -> Value {
         self.mouse("move", [-50.0, -50.0])
@@ -8100,9 +8117,7 @@ fn an_effort_is_picked_for_a_model_that_takes_one_and_given_to_its_agent() {
     otto.user_key("escape escape");
     assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "one @claude-opus-5-6 "}))), "max effort");
     // Its list: the worker's level first, then the levels Opus takes; ↓ ↓ ↵ takes `high`.
-    otto.user_click(at(otto.box_control("picker:!"), 0.5, 0.5));
-    let open = otto
-        .wait_for("its list", |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| s["compose_picker"]["mark"] == "!"));
+    let open = otto.open_picker("!");
     let rows = open["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
     let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
     assert_eq!(names, ["default · max", "low", "high", "max"]);
@@ -8279,8 +8294,11 @@ fn a_path_typed_a_letter_at_a_time_keeps_its_dropdown_still() {
     compose("plan my week ");
     key("~");
     let first = otto.wait_for("the home folder's entries", |o| {
-        let reply = o.call(json!({"cmd": "state"}));
-        (!menu(&reply).0.is_empty()).then_some(reply)
+        let reply = o.drawn();
+        // Drawn by its page: the list hangs from the line.
+        let drawn = |r: &Value| r.is_array() && rect(r)[2] > 0.0;
+        let hung = drawn(&reply["compose_menu_bounds"]) && drawn(&reply["field"]["bounds"]);
+        (hung && !menu(&reply).0.is_empty()).then_some(reply)
     });
     // Directories first, a hidden one left out.
     assert_eq!(menu(&first).0, ["~/Documents/", "~/node/", "~/notes/", "~/notes.md"]);
@@ -8452,15 +8470,15 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
             (&open["compose_centred"], &choices["agent"], &choices["default"]),
             (&json!(true), &json!("claude"), &json!(true))
         );
-        // Tags typed fill their pickers.
+        // Tags typed fill their pickers: the project's grows with its name.
+        let empty = otto.box_control("picker:#")[2];
         otto.user_key("f i x space i t space > f l o w - a p p space # a - p r o j e c t - w i t h - a - v e r y - l o n g - n a m e space");
-        otto.wait_for("the tags to be read", |o| {
-            (o.call(json!({"cmd": "state"}))["compose_read"] == true).then_some(())
-        });
         let ids =
             ["compose-edge", "compose-tags", "compose-attach", "compose-start", "picker:#", "picker:>", "picker:@"];
-        let typed = otto.wait_for("its controls drawn", |o| {
-            Some(o.drawn()).filter(|s| ids.iter().all(|id| s["compose_rects"][id].is_array()))
+        let typed = otto.wait_for("the tags read and drawn", |o| {
+            let s = o.drawn();
+            let drawn = ids.iter().all(|id| s["compose_rects"][id].is_array());
+            (s["compose_read"] == true && drawn && rect(&s["compose_rects"]["picker:#"])[2] > empty).then_some(s)
         });
         let choices = &typed["compose_choices"];
         assert_eq!(choices["project"], "a-project-with-a-very-long-name", "{choices}");
@@ -11960,7 +11978,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
 
     // A pasted image's ×: two letters, and the image goes, as its click.
     assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
-    otto.box_control("compose-image:0");
+    otto.control("compose-image:0");
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
     assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
@@ -11977,7 +11995,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     // The tags' sheet: a cap's label types its mark, as its click; the priority's example has none.
     otto.user_key("cmd-n");
     assert!(!otto.user_key("cmd-/")["compose_hint"].is_null());
-    otto.box_control("compose:tag:#");
+    otto.wait_for("the sheet drawn", |o| o.drawn()["compose_tags"]["#"].is_array().then_some(()));
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert!(!labels.contains_key("compose:tag:p1"), "{labels:?}");
     let tagged = otto.user_key(&letters(&labels["compose:tag:#"]));
@@ -12407,9 +12425,7 @@ fn sneak_over_the_quick_note_leaves_a_pill_out() {
         |reply: &Value| reply["quick_pills"].as_array().is_some_and(|pills| pills.contains(&json!("front")));
     assert!(has_front(&otto.user_key("cmd-shift-n")));
     // Until its page has drawn it, the box takes no ⌘;.
-    otto.wait_for("the box drawn", |o| {
-        (o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"]["shown"] == true).then_some(())
-    });
+    otto.box_control("compose-start");
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert_eq!(labels["pill:front"].len(), 2, "{labels:?}");
     let left = otto.user_key(&letters(&labels["pill:front"]));
@@ -20064,9 +20080,7 @@ fn the_new_agent_box_page_keeps_its_workspace_choice() {
     otto.user_click(at(add, 0.5, 0.5));
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"].clone();
     otto.wait_for("the box's page shown", |o| (page(o)["shown"] == true).then_some(()));
-    let rects = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_rects"].clone();
-    let drawn = otto.wait_for("where", |o| Some(rects(o)).filter(|r| !r["picker:>"].is_null()));
-    let open = otto.user_click(at(rect(&drawn["picker:>"]), 0.5, 0.5));
+    let open = otto.open_picker(">");
     let rows: Vec<&Value> =
         open["compose_picker"]["rows"].as_array().into_iter().flatten().map(|r| &r["name"]).collect();
     assert_eq!(rows, ["new workspace", "this workspace"]);
@@ -20122,13 +20136,16 @@ fn the_task_box_page_folds_what_has_no_room() {
     let more = rect_of("picker:&");
     otto.click(at(rect(&more), 0.5, 0.5), 1);
     assert_eq!(otto.call(json!({"cmd": "state"}))["compose_picker"], Value::Null, "a client's click opens no list");
-    assert_eq!(menu(&click("picker:&")), (json!("&"), 3));
-    let left = click("attached-off:0");
-    assert_eq!(left["state"]["capture"]["materials"].as_array().map(Vec::len), Some(2), "{}", left["state"]["capture"]);
+    assert_eq!(menu(&otto.open_picker("&")), (json!("&"), 3));
+    click("attached-off:0");
+    otto.wait_for("two left", |o| {
+        let left = o.call(json!({"cmd": "state"}))["state"]["capture"]["materials"].as_array().map(Vec::len);
+        (left == Some(2)).then_some(())
+    });
     otto.user_key("escape");
     // A project with a long name takes the clock's room.
     otto.user_key("# a - p r o j e c t - w i t h - a - v e r y - l o n g - n a m e - i n d e e d space");
-    let folded = click("picker:…");
+    let folded = otto.open_picker("…");
     let rows = folded["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
     assert!(!rows.is_empty() && rows.iter().all(|row| row["name"] != "Where"), "{rows:?}");
     let opened = otto.user_key("enter");
@@ -36349,9 +36366,7 @@ fn the_new_task_box_picks_a_machine_and_says_when_it_cannot_take_the_line() {
     otto.user_key("escape");
     otto.user_key("cmd-n");
     otto.user_key("cmd-a backspace s a y space h i");
-    otto.user_click(at(otto.box_control("picker:%"), 0.5, 0.5));
-    otto.wait_for("its list", |o| (box_state(o)["compose_picker"]["mark"] == "%").then_some(()));
-    let rows = box_state(otto)["compose_picker"].clone();
+    let rows = otto.open_picker("%")["compose_picker"].clone();
     let names: Vec<_> = rows["rows"].as_array().unwrap().iter().map(|r| r["name"].clone()).collect();
     assert_eq!(names, ["this Mac", "atlas"], "{rows}");
     otto.user_key("down enter enter");
