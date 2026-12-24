@@ -176,13 +176,7 @@ impl Pr {
     pub fn initials(&self) -> String {
         let login = self.author.as_ref().map_or("", |author| &author.login);
         let login = login.strip_prefix("app/").unwrap_or(login);
-        let mut parts = login.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty());
-        let (first, second) = (parts.next().unwrap_or_default(), parts.next());
-        let letters: String = match second {
-            Some(second) => first.chars().take(1).chain(second.chars().take(1)).collect(),
-            None => first.chars().take(2).collect(),
-        };
-        letters.to_uppercase()
+        crate::talk::monogram(&login.replace(|c: char| !c.is_alphanumeric(), " "))
     }
 
     pub fn summary(&self) -> Summary {
@@ -316,13 +310,18 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
 }
 
 /// `open` with who opened each and its files, from a read of those alone (`files`), by number.
-pub fn with_files(open: &mut [Pr], files: Vec<Pr>) {
-    let mut files: std::collections::HashMap<u32, Pr> = files.into_iter().map(|pr| (pr.number, pr)).collect();
-    for pr in open {
-        if let Some(read) = files.remove(&pr.number) {
-            (pr.author, pr.files) = (read.author, read.files);
+pub fn with_files(open: &mut [Pr], files: &[Pr]) {
+    for read in files {
+        if let Some(pr) = open.iter_mut().find(|pr| pr.number == read.number) {
+            (pr.author, pr.files) = (read.author.clone(), read.files.clone());
         }
     }
+}
+
+/// Whether a repository whose city shows them needs its pull requests' files read now: never asked since
+/// one that asked for none, or the last ask (`asked`: when, and whether it came to them) failed `OPENED_MS` ago.
+pub fn files_due(asked: Option<(u64, bool)>, now: u64) -> bool {
+    asked.is_none_or(|(at, came)| !came && now.saturating_sub(at) >= OPENED_MS)
 }
 
 /// Whether a repository's pull requests are read again now: while the Repos section is open,
@@ -542,12 +541,14 @@ mod tests {
         let mut open = parse(r#"[{"number":7,"title":"a"},{"number":8}]"#).unwrap();
         let files = r#"[{"number":7,"author":{"login":"ada-lovelace","is_bot":false},
             "files":[{"path":"a.rs","additions":3,"deletions":1,"changeType":"MODIFIED"}]},{"number":9}]"#;
-        with_files(&mut open, parse(files).unwrap());
+        with_files(&mut open, &parse(files).unwrap());
         assert_eq!((open[0].title.as_deref(), open[0].initials().as_str()), (Some("a"), "AL"));
         let file = Touched { path: "a.rs".into(), additions: 3, deletions: 1 };
         assert_eq!(open[0].files, Some(vec![file]));
         assert_eq!((open[1].files.as_ref(), open[1].initials().as_str()), (None, ""));
         let by = |login: &str| Pr { author: Some(Login { login: login.into() }), ..Default::default() }.initials();
+        assert!(files_due(None, 5) && !files_due(Some((0, true)), EVERY_MS) && !files_due(Some((0, false)), 9));
+        assert!(files_due(Some((0, false)), OPENED_MS), "a failed one again, not at once");
         assert_eq!([by("grace"), by("app/dependabot"), by("x")], ["GR", "DE", "X"]);
     }
 

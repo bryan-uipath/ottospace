@@ -803,6 +803,8 @@ struct Made {
     /// so more pictures are asked for until it settles.
     tree: Arc<lod::Tree>,
     settling: bool,
+    /// Its highest top (`Scene::beam_height`): measured once a picture, not each paint.
+    tall: f32,
 }
 
 /// What a city pane waiting to glide shows and asks for (`Place::glide`).
@@ -1116,6 +1118,13 @@ struct Icon {
     trail: usize,
     /// It works in another worktree of the city's repository.
     elsewhere: bool,
+}
+
+impl Icon {
+    /// `at` is on it or on one of its sub-agents'.
+    fn hit(&self, at: Point<Pixels>) -> bool {
+        self.rect.contains(&at) || self.subs.iter().any(|sub| sub.rect.contains(&at))
+    }
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1746,6 +1755,7 @@ fn make(
     let render_us = started.elapsed().as_micros() as u64;
     let (places, plan, used) = (plan.places.len(), plan.clone(), Instant::now());
     let made = Made {
+        tall: scene.beam_height(),
         key: key.clone(),
         image,
         lit,
@@ -2664,10 +2674,10 @@ impl Workspace {
                 div().size_full().child(lattice).child(picture).into_any_element()
             };
         }
-        // A press on an agent's icon: the user's own goes to its task (`Model::city_agent_click`).
+        // A press on an agent's icon or a pull request's disc (`city_click`).
         let picture = div().absolute().size_full().child(picture.absolute().size_full()).on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.city_click(floor, at, e, window, cx)),
+            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.city_click(floor, e, window, cx)),
         );
         let backdrop = if shows {
             picture.into_any_element()
@@ -3270,7 +3280,7 @@ impl Workspace {
 
     /// A press in `floor`'s city: on an agent's icon, what the core says a click there does (the user's own
     /// goes to its task); on a pull request's disc, its page (⌘: in the browser).
-    fn city_click(&mut self, floor: Floor, of: At, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn city_click(&mut self, floor: Floor, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let at = e.position;
         // An icon under the hints is behind them: the press is theirs.
         if self.over_hints(floor, at) {
@@ -3280,10 +3290,11 @@ impl Workspace {
             place.icons.iter().rev().find(|icon| icon.rect.contains(&at)).map(|icon| (icon.task, icon.key.clone()))
         });
         let Some((task, key)) = icon else {
-            let drawn = self.city_drawn.borrow();
-            let pull = drawn.places.get(&floor).and_then(|p| Some(p.pulls[pulls::under(&p.pulls, at)?].number));
-            drop(drawn);
-            if let Some((number, repo)) = pull.zip(self.city_for(of).map(|city| city.dir.to_string())) {
+            let pull = (self.city_drawn.borrow().places.get(&floor)).and_then(|p| {
+                let over = p.icons.iter().any(|icon| icon.hit(at));
+                Some(p.pulls[pulls::under(&p.pulls, at).filter(|_| !over)?].number)
+            });
+            if let Some((number, repo)) = pull.zip(self.city_for(self.at_of(floor)).map(|city| city.dir.to_string())) {
                 cx.stop_propagation();
                 self.dispatch(
                     Action::CityPrOpen { repo, number, browser: e.modifiers.platform },
@@ -4224,18 +4235,16 @@ fn paint(
     }
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
+    // The last painted is on top; under the hints, the hints are (an icon there is behind them).
+    let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     // The pull requests, under the agents: none behind panes, nor over a city still rising.
-    let sky = !behind && made.key.rise >= 1000;
-    let open = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
-    let open = open.filter(|at| !was.iter().any(|icon| icon.rect.contains(at)));
-    let (pull_icons, pull_name) = match sky {
+    let open = pointer.filter(|at| !was.iter().any(|icon| icon.hit(*at)));
+    let (pull_icons, pull_name) = match !behind && made.key.rise >= 1000 {
         true => pulls::paint(made, pulls, open, bounds, window, cx, &shape),
         false => Default::default(),
     };
     let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
     let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, clear, window, cx, &shape);
-    // The last painted is on top; under the hints, the hints are (an icon there is behind them).
-    let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
     let hovered_agent = over_icon.map(|icon| icon.key.clone());
     if let Some(icon) = over_icon {

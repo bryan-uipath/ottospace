@@ -10075,8 +10075,8 @@ impl Model {
                 self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
             }
             Action::CityPrOpen { repo, number, browser } => {
-                let open = self.prs.iter().find(|(of, ..)| *of == repo).map_or(&[][..], |(_, open, _)| open);
-                let pr = open.iter().find(|pr| pr.number == number);
+                let open = self.prs.iter().find(|(of, ..)| *of == repo);
+                let pr = open.and_then(|(_, open, _)| open.iter().find(|pr| pr.number == number));
                 self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
             }
             Action::WebNew { axis } => self.web_new(axis, effects),

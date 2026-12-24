@@ -3,7 +3,7 @@
 //! its name under the user's pointer alone. Still: no frame of its own.
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
 use ottospace_core::atlas::Atlas;
@@ -22,14 +22,14 @@ const MARK: f32 = 12.;
 const REST: f32 = 0.85;
 const DRAFT: f32 = 0.45;
 const ASIDE: f32 = 0.3;
-/// The most files one is tied to while pointed at.
-const TIES: usize = 40;
+/// The ground's box in a scene.
+const GROUND: usize = 0;
 
 /// A repository's pull requests to draw, and each one's boxes in the plan they were found in.
 #[derive(Default)]
 pub(crate) struct Pulls {
     prs: Vec<Pr>,
-    boxes: std::cell::RefCell<(usize, Rc<Vec<Vec<usize>>>)>,
+    boxes: std::cell::RefCell<(Weak<Atlas>, Rc<Vec<Vec<usize>>>)>,
 }
 
 impl Pulls {
@@ -41,16 +41,24 @@ impl Pulls {
         }
     }
 
-    /// The boxes of each one's files: a file not in the city stands at its nearest folder that is.
+    /// The boxes of each one's files: a file not in the city stands at its nearest folder that is, else at
+    /// the ground. A folder with no plinth of its own is a building inside it.
     fn boxes(&self, made: &Made) -> Rc<Vec<Vec<usize>>> {
-        let plan = Arc::as_ptr(&made.plan) as *const Atlas as usize;
+        let plan = Arc::downgrade(&made.plan);
         let mut kept = self.boxes.borrow_mut();
-        if kept.0 != plan {
-            let at = |path: &str| {
-                std::iter::successors(Some(path), |p| Some(p.rsplit_once('/')?.0)).find_map(|p| box_of(made, p))
+        if !kept.0.ptr_eq(&plan) {
+            let folder = |path: &str| {
+                let mut above =
+                    std::iter::successors(path.rsplit_once('/'), |(p, _)| p.rsplit_once('/')).map(|(p, _)| p);
+                let folder = above.find(|p| made.plan.index(p).is_some())?;
+                let inside = |id: &str| id.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
+                let first =
+                    || made.plan.places.iter().filter(|p| !p.group && inside(&p.id)).find_map(|p| box_of(made, &p.id));
+                box_of(made, folder).or_else(first)
             };
+            let at = |path: &str| box_of(made, path).or_else(|| folder(path)).unwrap_or(GROUND);
             let of = |pr: &Pr| {
-                let mut boxes: Vec<usize> = pr.files.iter().flatten().filter_map(|file| at(&file.path)).collect();
+                let mut boxes: Vec<usize> = pr.files.iter().flatten().map(|file| at(&file.path)).collect();
                 boxes.sort_unstable();
                 boxes.dedup();
                 boxes
@@ -82,13 +90,13 @@ pub(super) fn under(pulls: &[PullIcon], at: Point<Pixels>) -> Option<usize> {
     pulls.iter().rposition(|pull| pull.rect.contains(&at))
 }
 
-/// A look's colour. Never amber: over a city that says an agent needs you.
+/// A look's colour, an open one's green as its mark's icon. Never amber: over a city that says an agent needs you.
 fn hue(look: Look) -> theme::Token {
     match look {
-        Look::Ready => theme::DONE,
+        Look::Ready | Look::Open => theme::DONE,
         Look::Pending => theme::PRIMARY,
         Look::Failing => theme::ERROR,
-        Look::Draft | Look::Open => theme::MUTED,
+        Look::Draft => theme::MUTED,
     }
 }
 
@@ -110,10 +118,11 @@ pub(super) fn paint(
     // A disc's width and a gap, of a ground most of the picture wide.
     let apart = (DISC * 1.6 / (0.6 * w.min(h * 1.5)).max(1.)).min(0.2);
     let side = gpui::size(px(DISC), px(DISC));
-    let stood = made.scene.over_files(&boxes, apart);
+    let stood = made.scene.over_files(&boxes, apart, made.tall);
     let mut shown: Vec<_> = (pulls.prs.iter().zip(boxes.iter()).zip(stood))
         .filter_map(|((pr, boxes), stood)| {
-            let (foot, top) = stood?;
+            let top = stood?;
+            let foot = [top[0], 0., top[2]];
             let rect = Bounds::centered_at(to_window(top)?, side);
             let inside = bounds.contains(&rect.origin) && bounds.contains(&rect.bottom_right());
             inside.then_some((pr, boxes, foot, rect))
@@ -149,11 +158,12 @@ pub(super) fn paint(
         if hovered {
             let line = colour.opacity(0.55);
             let mut out = PathBuilder::stroke(px(1.));
-            let mut ends: Vec<usize> = boxes.iter().filter_map(|i| shown_for(made, *i)).collect();
+            let mut ends: Vec<usize> =
+                boxes.iter().filter(|i| **i != GROUND).filter_map(|i| shown_for(made, *i)).collect();
             ends.sort_unstable();
             ends.dedup();
             for end in ends.into_iter().filter_map(|i| to_window(made.scene.blocks[i].top())) {
-                if ties < TIES && bounds.contains(&end) {
+                if bounds.contains(&end) {
                     out.move_to(at);
                     out.line_to(end);
                     crate::dial::disc(window, end, 2.5, colour);
@@ -163,16 +173,15 @@ pub(super) fn paint(
             if ties > 0 {
                 crate::dial::stroke(window, out, line);
             }
-            name = Some(format!("#{} {}", pr.number, pr.title.as_deref().unwrap_or_default()));
+            name = Some(pr.card().title);
         }
         glass(window, rect, 1.5, colour, seen);
         let letters = shape(&pr.initials(), Hsla::from(rgb(theme::TEXT)).opacity(seen), DISC * 0.4, window);
         let _ = letters.paint(point(at.x - letters.width / 2., at.y - px(7.)), px(14.), window, cx);
         // A pull request's mark on its rim: an agent's disc has letters too.
-        let mark = Bounds::centered_at(rect.bottom_right() - point(px(3.), px(3.)), gpui::size(px(MARK), px(MARK)));
-        let back = Hsla::from(rgb(theme::SELECTED)).opacity(seen);
-        window.paint_quad(gpui::fill(mark, back).corner_radii(px(MARK / 2.)));
-        let sign = Bounds::centered_at(mark.center(), gpui::size(px(MARK * 0.75), px(MARK * 0.75)));
+        let mark = rect.bottom_right() - point(px(3.), px(3.));
+        crate::dial::disc(window, mark, MARK / 2., Hsla::from(rgb(theme::SELECTED)).opacity(seen));
+        let sign = Bounds::centered_at(mark, gpui::size(px(MARK * 0.75), px(MARK * 0.75)));
         let _ = window.paint_svg(sign, "icons/pull-request.svg".into(), Default::default(), colour.opacity(seen), cx);
         icons.push(PullIcon { number: pr.number, rect, look, ties, hovered });
     }

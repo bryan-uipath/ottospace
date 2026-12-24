@@ -1086,9 +1086,9 @@ impl Scene {
     }
 
     /// Where each pull request stands, by the boxes of the files it changes: over their middle, above the
-    /// highest roof (lower where that is off the picture), and its foot on the ground under it. Pushed apart to
+    /// highest roof (`tall`, `beam_height`; lower where that is off the picture). Pushed apart to
     /// `apart` of the ground's longer side, in the city itself, so a turning camera never shuffles them. None for one with no box here.
-    pub fn over_files(&self, files: &[Vec<usize>], apart: f32) -> Vec<Option<([f32; 3], [f32; 3])>> {
+    pub fn over_files(&self, files: &[Vec<usize>], apart: f32, tall: f32) -> Vec<Option<[f32; 3]>> {
         let (Some(camera), Some(ground)) = (self.camera, self.blocks.first()) else { return vec![None; files.len()] };
         let middle = |of: &Vec<usize>| {
             let boxes = of.iter().filter_map(|i| self.blocks.get(*i));
@@ -1101,11 +1101,11 @@ impl Scene {
         let (low, high) = ([ground.min[0], ground.min[2]], [ground.max[0], ground.max[2]]);
         let longer = (high[0] - low[0]).max(high[1] - low[1]);
         let mut spots = spread(middles.iter().copied().flatten().collect(), longer * apart, low, high).into_iter();
-        let height = self.beam_height() + longer * PULL_LIFT;
+        let height = tall + longer * PULL_LIFT;
         let matrix = camera.matrix();
         let stand = |[x, z]: [f32; 2]| {
             let inside = |h: f32| camera.project_by(&matrix, [x, h, z]).is_some_and(|(_, y)| y >= PULL_MARGIN);
-            ([x, 0., z], [x, highest_inside(&inside, height), z])
+            [x, highest_inside(&inside, height), z]
         };
         middles.iter().map(|at| at.and_then(|_| spots.next()).map(stand)).collect()
     }
@@ -1272,17 +1272,17 @@ mod tests {
             .filter(|i| !matches!(scene.blocks[*i].kind, Kind::Ground | Kind::Plate(_)))
             .collect();
         let same = vec![leaves[0], leaves[1]];
-        let at = scene.over_files(&[same.clone(), vec![], same.clone(), same, vec![leaves[3]]], 0.15);
+        let at =
+            scene.over_files(&[same.clone(), vec![], same.clone(), same, vec![leaves[3]]], 0.15, scene.beam_height());
         assert_eq!(at.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true, true, true]);
         let stood: Vec<_> = at.into_iter().flatten().collect();
         let g = scene.blocks[0];
         let least = 0.15 * (g.max[0] - g.min[0]).max(g.max[2] - g.min[2]);
-        for (i, (foot, top)) in stood.iter().enumerate() {
+        for (i, top) in stood.iter().enumerate() {
             assert!((g.min[0]..=g.max[0]).contains(&top[0]) && (g.min[2]..=g.max[2]).contains(&top[2]));
-            assert_eq!((foot[0], foot[1], foot[2]), (top[0], 0., top[2]));
             let (_, y) = scene.camera.unwrap().project(*top).unwrap();
             assert!(y >= PULL_MARGIN - 1e-3, "in the picture: {y}");
-            for (_, other) in &stood[..i] {
+            for other in &stood[..i] {
                 assert!((top[0] - other[0]).hypot(top[2] - other[2]) >= least * 0.95, "{top:?} {other:?}");
             }
         }

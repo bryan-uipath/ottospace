@@ -447,12 +447,15 @@ impl Model {
     /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window
     /// nor too small for a city (`CitySmall`).
     fn city_shown(&self) -> bool {
-        let draws = |id: PaneId| match self.pane(id).map(|pane| &pane.kind) {
+        self.shown_panes().into_iter().any(|id| self.pane_draws_city(id))
+    }
+
+    fn pane_draws_city(&self, id: PaneId) -> bool {
+        match self.pane(id).map(|pane| &pane.kind) {
             Some(crate::Kind::City) => true,
             Some(crate::Kind::Empty) => !self.offer_waits(id) && !self.city_small.contains(&id),
             _ => false,
-        };
-        self.shown_panes().into_iter().any(draws)
+        }
     }
 
     /// The empty panes the shell last said are too small for a city.
@@ -1342,12 +1345,9 @@ impl Model {
 
     /// The repositories whose cities on show want their pull requests' files (`has_prs`): the shell reads them.
     pub fn city_prs_wanted(&self) -> Vec<String> {
-        let dirs =
-            self.empty_places().into_iter().filter_map(|at| self.empty_folder(at).filter(|dir| self.has_prs(at, dir)));
-        let mut dirs: Vec<String> = dirs.map(String::from).collect();
-        dirs.sort_unstable();
-        dirs.dedup();
-        dirs
+        let drawn = |at: &At| !matches!(at, At::Pane(id) if !self.pane_draws_city(*id));
+        let shown = self.empty_places().into_iter().filter(drawn);
+        shown.filter_map(|at| self.empty_folder(at).filter(|dir| self.has_prs(at, dir))).map(String::from).collect()
     }
 
     /// How far the review of `changes`, those of the checkout at `dir`, is. Comments: its pull request's
@@ -2747,11 +2747,20 @@ src/main.rs:9:loop
         };
         open(&mut m, "/code/app");
         assert_eq!(m.city_prs_wanted(), ["/code/app"]);
+        // In a pane too small for a city none is on show.
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Open { kind: crate::Kind::Empty, axis: Axis::Right, beside: None });
+        let empty = m.panes.iter().find(|pane| pane.kind == crate::Kind::Empty).unwrap().id;
+        assert_eq!(m.city_prs_wanted(), ["/code/app"]);
+        m.update(Action::CitySmall { panes: vec![empty] }.sent_by(Origin::System));
+        assert_eq!(m.city_prs_wanted(), Vec::<String>::new());
+        m.update(Action::CitySmall { panes: vec![] }.sent_by(Origin::System));
+        open(&mut m, "/code/app");
         let list = r#"[{"number":7,"url":"https://github.com/o/app/pull/7"},{"number":9},{"number":8}]"#;
         let mut prs = crate::prs::parse(list).unwrap();
         let files = r#"[{"number":7,"author":{"login":"sam"},"files":[{"path":"src/main.rs","additions":3}]},
             {"number":9,"files":[{"path":"src/lib.rs"}]},{"number":8,"files":[]}]"#;
-        crate::prs::with_files(&mut prs, crate::prs::parse(files).unwrap());
+        crate::prs::with_files(&mut prs, &crate::prs::parse(files).unwrap());
         assert_eq!(prs[0].author.as_ref().unwrap().login, "sam");
         let branch = crate::prs::Branch { path: "/code/app".into(), ..Default::default() };
         m.update(Action::SetPrs { repo: "/code/app".into(), prs, branches: vec![branch] }.sent_by(Origin::System));

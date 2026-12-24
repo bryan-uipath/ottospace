@@ -9207,8 +9207,7 @@ impl Workspace {
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
         self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
-        let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
-        for prs::Read { repo, result } in reads {
+        for prs::Read { repo, result, .. } in self.prs.take() {
             match result {
                 Ok((prs, branches)) => {
                     self.pr_note = None;
