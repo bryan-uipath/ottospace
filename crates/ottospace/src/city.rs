@@ -134,6 +134,8 @@ const ASKS: usize = 40;
 const HOVER_GAP: f32 = 14.;
 /// The gap between icons fanned side by side, in points.
 const FAN_GAP: f32 = 4.;
+/// The most of a hovered icon's name drawn, in characters.
+const NAMED: usize = 60;
 /// A glide's least and most time: a longer way takes longer, so it reads as one move, not a jump.
 const GLIDE: Duration = Duration::from_millis(280);
 const GLIDE_MOST: Duration = Duration::from_millis(480);
@@ -990,7 +992,7 @@ struct Glimmer {
 }
 
 /// The most glimpses a place remembers as played: the oldest are forgotten first.
-const SEEN: usize = 1024;
+const SEEN: usize = 8192;
 
 impl Glimmer {
     /// Whether `key` is new: then it is played, and remembered.
@@ -1053,9 +1055,9 @@ struct Floating {
 }
 
 impl Floating {
-    /// Its title as a hover says it, with its worktree: `fix the login · fix-login`.
+    /// Its title as a hover says it, with its worktree.
     fn named(&self) -> String {
-        self.tree.iter().fold(self.title.clone(), |title, tree| format!("{title} · {tree}"))
+        self.tree.as_ref().map_or_else(|| self.title.clone(), |tree| in_tree(&self.title, tree))
     }
 
     /// The colour of its disc and its light: its own, amber while it needs the person.
@@ -2193,8 +2195,7 @@ impl Workspace {
         let read = plan.is_some();
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
         // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
-        let folder_of =
-            |dir: &str| Path::new(dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder_of = ottospace_core::repos::name_of;
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
@@ -4550,7 +4551,7 @@ fn name_agent(
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) {
-    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(60).collect();
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(NAMED).collect();
     let line = shape(&title, Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
     let size = gpui::size(line.width + px(12.), px(18.));
     let y = icon.center().y - size.height / 2.;
@@ -4628,6 +4629,20 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
     at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
+/// An agent's title with the worktree it works in: `fix the login · fix-login`. A long title is cut for
+/// the worktree, never the other way round.
+fn in_tree(title: &str, tree: &str) -> String {
+    let tree = ottospace_core::ax::truncate(tree, NAMED / 2);
+    let room = NAMED - tree.chars().count() - 4;
+    format!("{} · {tree}", ottospace_core::ax::truncate(title, room))
+}
+
+/// From one icon of a fan of `n` to the next, in a picture `wide` across: all of them inside it.
+fn fan_step(n: usize, wide: f32) -> f32 {
+    let room = (wide - 2. - ICON) / (n.max(2) - 1) as f32;
+    room.clamp(1., ICON + FAN_GAP)
+}
+
 /// The room an agent's sub-agents' row takes under its icon, when it has one.
 fn row_below(agent: &Floating) -> Pixels {
     if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) }
@@ -4674,8 +4689,9 @@ fn agents(
     // With no live layer the window paints the marks, still.
     let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
-    // How far aside of its place an icon in a fan stands.
-    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
+    // How far aside of its place an icon in a fan stands: closer, one over the next, where a row of many
+    // would run out of the picture.
+    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * fan_step(n, w)), px(0.));
     // An icon's own box at `at`, its sub-agents' row under it in it (its height alone for one in a fan).
     let room = |agent: &Floating, blocks: &[Option<usize>], fan: (usize, usize), at: Point<Pixels>| {
         let row = blocks.iter().filter(|b| b.is_none() && fan.1 == 1).count().min(SUBS) as f32;
@@ -5443,6 +5459,26 @@ mod tests {
         let near = |p: [f32; 3]| (p[0] < 1.).then(|| point(px(p[0] * 100.), px(p[2] * 100.)));
         let ring = roof_ring([0., 0., 0.], 2., 12., &near).expect("its ring");
         assert!(ring.iter().all(|[x, y]| (x.hypot(*y) - 12.).abs() < 0.1), "{ring:?}");
+    }
+
+    /// A long title never hides the worktree, nor a long branch the title.
+    #[test]
+    fn a_hover_always_names_the_worktree() {
+        assert_eq!(in_tree("fix the login", "fix-login"), "fix the login · fix-login");
+        let long = in_tree(&"t".repeat(200), "fix-login");
+        assert!(long.ends_with(" · fix-login") && long.chars().count() <= NAMED, "{long}");
+        let both = in_tree(&"t".repeat(200), &"b".repeat(200));
+        assert!(both.starts_with("tttttttttt") && both.contains(" · bbbb") && both.chars().count() <= NAMED, "{both}");
+    }
+
+    /// A row of many agents closes up: none runs out of the picture.
+    #[test]
+    fn a_fan_of_many_fits_the_picture() {
+        for (n, wide) in [(1, 300.), (2, 300.), (30, 900.), (30, 300.), (60, 1400.)] {
+            let step = fan_step(n, wide);
+            assert!(step <= ICON + FAN_GAP && (n - 1) as f32 * step + ICON < wide, "{n} in {wide}: {step}");
+        }
+        assert_eq!(fan_step(5, 900.), ICON + FAN_GAP);
     }
 
     /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also
