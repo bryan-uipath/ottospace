@@ -190,7 +190,7 @@ pub fn near(all: &[Row], at: usize) -> bool {
 }
 
 /// The lines a comment on `rows` of a diff is posted on: the new side's, a removed one's the old.
-/// None: not lines of one hunk, as GitHub asks (`near`).
+/// None: not lines of one hunk, as GitHub asks (`near`). What an edited moved line was is no line of it.
 pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
     if !(first as usize..=last as usize).all(|at| near(all, at)) {
         return None;
@@ -199,7 +199,10 @@ pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
         Row::Line { old, new, .. } => new.map(|n| (Side::Right, n)).or(old.map(|n| (Side::Left, n))),
         Row::Hunk { .. } => None,
     };
-    let lines: Vec<(Side, u32)> = all.get(first as usize..=last as usize)?.iter().map(on).collect::<Option<_>>()?;
+    let lines: Vec<(Side, u32)> = (all.get(first as usize..=last as usize)?.iter())
+        .filter(|row| !crate::moves::stood(row))
+        .map(on)
+        .collect::<Option<_>>()?;
     Some([*lines.first()?, *lines.last()?])
 }
 
@@ -326,6 +329,11 @@ mod tests {
     fn a_comment_is_on_the_new_sides_lines_or_a_removed_ones_old_within_a_hunk() {
         let patch =
             crate::review::parse("@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three\n@@ -20,1 +20,2 @@\n twenty\n+more\n");
+        // Over the line it became, on neither side (`moves::mark`).
+        let mut moved = patch.rows.clone();
+        moved.insert(3, Row::Line { sign: crate::diff::Sign::Removed, old: None, new: None, text: "was".into() });
+        assert_eq!(spot(&moved, [1, 4]), Some([(Side::Right, 1), (Side::Right, 2)]));
+        assert_eq!(spot(&moved, [3, 3]), None);
         let on = |rows| spot(&patch.rows, rows);
         assert_eq!(on([1, 1]), Some([(Side::Right, 1); 2]));
         assert_eq!(on([2, 3]), Some([(Side::Left, 2), (Side::Right, 2)]));

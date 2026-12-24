@@ -932,6 +932,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
@@ -1070,6 +1071,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         keys(&mut m, &["V", "c"]);
@@ -1213,6 +1215,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         let effects = m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         assert!(effects.contains(&Effect::CommentsAnchor { pane }), "read again: found again");
@@ -1226,6 +1229,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         let moved = vec![Anchored { id: ids[1], rows: None, lines: None, on: None }];
@@ -1262,6 +1266,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         comment(&mut m, pane, [1, 1], "one");
@@ -1313,6 +1318,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         comment(&mut m, pane, [1, 1], "why?");

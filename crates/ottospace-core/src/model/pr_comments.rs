@@ -212,6 +212,7 @@ pub(super) mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/src/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));

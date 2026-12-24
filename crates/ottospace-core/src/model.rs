@@ -747,7 +747,7 @@ impl Left {
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Tasks,
@@ -2423,10 +2423,16 @@ pub enum Action {
         pane: PaneId,
         n: usize,
     },
-    /// A diff's unchanged lines at row `at` folded into one, or open again; none: every stretch of them.
+    /// A diff's unchanged lines, or moved code, at row `at` folded into one, or open again; none: every
+    /// stretch of unchanged ones.
     DiffFold {
         pane: PaneId,
         at: Option<u32>,
+    },
+    /// From the moved code at row `at` of a diff to its other half, in this file or its own diff.
+    DiffMoved {
+        pane: PaneId,
+        at: u32,
     },
     /// A diff's page is the file as it was (`before`), or as it is.
     DiffSide {
@@ -4764,6 +4770,7 @@ impl Action {
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
+            | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerText { .. }
@@ -5480,6 +5487,7 @@ impl Action {
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
+            | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
             | Action::ViewerZoom { .. }
@@ -11692,6 +11700,7 @@ impl Model {
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
+            Action::DiffMoved { pane, at } => self.moved_go(pane, at, effects),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
             Action::ViewerScrolled { pane, top, most, page } => self.viewer_scrolled(pane, top, most, page, effects),
             Action::ViewerText { pane, path, file, text, stamp } => {
@@ -14850,9 +14859,14 @@ impl Model {
     }
 
     /// A left rail cell's needs-you dot: Tasks while a task needs the user, whichever section is
-    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way.
+    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way. Routines
+    /// while one changed since armed: it fires nothing until the user arms it again.
     pub fn section_marked(&self, section: Section) -> bool {
-        section == Section::Tasks && self.needs_you() > 0
+        match section {
+            Section::Tasks => self.needs_you() > 0,
+            Section::Routines => self.routines.any_changed(),
+            _ => false,
+        }
     }
 
     /// The section ⌘⇧L toggles (`ToggleSection`): the open one, which closes
@@ -15571,6 +15585,7 @@ impl Model {
             live,
             thinking,
             shimmer,
+            waits: waiting,
             id: task.id,
             group,
             current,
@@ -18074,6 +18089,7 @@ mod tests {
         Action::ViewerInsets { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
+        Action::DiffMoved { .. },
         Action::DiffSide { .. },
         Action::ViewerRead { .. },
         Action::ViewerText { .. },
@@ -18781,6 +18797,7 @@ mod tests {
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
+            Action::DiffMoved { pane: 1, at: 0 },
             Action::DiffSide { pane: 1, before: true },
             Action::ViewerRead { pane: 1, path: "/w/a.md".into(), read: crate::viewer::Read::Missing },
             Action::ViewerText {

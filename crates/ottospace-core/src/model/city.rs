@@ -3065,6 +3065,7 @@ src/main.rs:9:loop
                 cut: false,
                 gone: false,
                 folds: vec![],
+                moved: vec![],
             },
         );
         assert_eq!(m.viewer(pane).unwrap().top, 9);

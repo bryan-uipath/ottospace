@@ -226,7 +226,8 @@ pub enum Read {
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
     /// line), the row each hunk starts at and (`ends`) ends at, the lines added and removed, and whether it was cut
     /// (`review::MAX_ROWS`); `gone`, the file is removed; `folds`, its unchanged stretches
-    /// (`review::Patch::stretches`).
+    /// (`review::Patch::stretches`); `moved`, the code in it that only moved, its names never in
+    /// the state.
     Diff {
         rows: u32,
         hunks: Vec<u32>,
@@ -239,6 +240,8 @@ pub enum Read {
         gone: bool,
         #[serde(default, skip_serializing)]
         folds: Vec<[u32; 2]>,
+        #[serde(skip)]
+        moved: Vec<crate::moves::Moved>,
     },
     /// A diff view of a file with no change since the last commit, or none git could read.
     NoChange,
@@ -341,6 +344,12 @@ pub struct Viewer {
     /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub folded: BTreeSet<usize>,
+    /// Which of a diff's moved blocks are folded, by place: at first those that left from there.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub moved_folded: BTreeSet<usize>,
+    /// The half of a move it opens at (`go` from the other): its line, and whether it left there.
+    #[serde(skip)]
+    pub(crate) start_move: Option<(u32, bool)>,
     /// The row that stays where it is as they fold or open, if not `here`.
     #[serde(skip)]
     pub(crate) hold: Option<u32>,
@@ -439,6 +448,47 @@ impl Viewer {
             Read::Diff { folds, .. } => folds,
             _ => &[],
         }
+    }
+
+    /// A diff's code that only moved, by its rows.
+    pub fn moved(&self) -> &[crate::moves::Moved] {
+        match &self.read {
+            Read::Diff { moved, .. } => moved,
+            _ => &[],
+        }
+    }
+
+    /// The moved block row `at` is in; else, at a change `]c` went to, the next one of that change.
+    pub(crate) fn moved_at(&self, at: u32) -> Option<usize> {
+        let hunks: &[u32] = if let Read::Diff { hunks, .. } = &self.read { hunks } else { &[] };
+        let next = hunks.iter().copied().find(|hunk| *hunk > at).unwrap_or(u32::MAX);
+        let end = if self.change_shown().is_some() { next } else { at + 1 };
+        self.moved().iter().position(|half| at <= half.rows[1] && half.rows[0] < end)
+    }
+
+    /// `moved_at`, else the first one on show from there.
+    pub(crate) fn moved_near(&self, at: u32) -> Option<usize> {
+        let below = self.insets.row(self.top.saturating_add(self.page));
+        self.moved_at(at).or_else(|| self.moved().iter().position(|half| (at..below).contains(&half.rows[0])))
+    }
+
+    /// It folds any of them.
+    pub fn folds_any(&self) -> bool {
+        !(self.folded.is_empty() && self.moved_folded.is_empty())
+    }
+
+    /// The rows it folds into one each: unchanged stretches and moved blocks, in order.
+    pub(crate) fn folds_asked(&self) -> Vec<[u32; 2]> {
+        let stretches = self.folded.iter().filter_map(|n| self.stretches().get(*n).copied());
+        let moved = self.moved_folded.iter().filter_map(|n| self.moved().get(*n).map(|half| half.rows));
+        let mut all: Vec<_> = stretches.chain(moved).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Its moved blocks as they are at first: those that left from there folded.
+    pub(crate) fn moved_at_first(&self) -> BTreeSet<usize> {
+        self.moved().iter().enumerate().filter(|(_, half)| half.away).map(|(n, _)| n).collect()
     }
 
     /// Every unchanged stretch of its diff is folded.
