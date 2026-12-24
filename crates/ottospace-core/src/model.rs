@@ -1162,6 +1162,11 @@ pub enum Action {
         notice: crate::notice::Kind,
         text: String,
     },
+    /// The toast got a notice at `at` (ms since 1970): kept for the bell's menu. The shell's alone.
+    NoticeSaid {
+        notice: crate::notice::Notice,
+        at: u64,
+    },
     /// Enter visual mode on the focused terminal, or leave it.
     ToggleVisual,
     LeaveVisual,
@@ -2228,6 +2233,8 @@ pub enum Action {
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
         motion: Vec<crate::motion::Moment>,
+        /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
+        at: u64,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -4357,6 +4364,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::LeaveVisual
             | Action::SetRepos { .. }
@@ -5266,6 +5274,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::ToggleVisual
             | Action::LeaveVisual
@@ -7174,6 +7183,9 @@ pub struct Model {
     /// leaves them out of the bar (`notice::shown`).
     #[serde(skip)]
     pub notice_hidden: Vec<crate::notice::Notice>,
+    /// The notices the toast had: other people's text among them, never in the state.
+    #[serde(skip)]
+    pub notice_log: crate::notice::Log,
     /// The key reference's `Known` group is open.
     #[serde(skip)]
     pub keys_known_open: bool,
@@ -7773,6 +7785,7 @@ impl Default for Model {
             key_use: KeyUse::default(),
             wins: wins::Wins::default(),
             notice_hidden: Vec::new(),
+            notice_log: Default::default(),
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
@@ -8382,6 +8395,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
@@ -8499,6 +8513,13 @@ impl Model {
                 }) =>
             {
                 Some(desktop::USERS_ALONE)
+            }
+            // The bell's menu says paths and meetings' titles.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. } => Some(crate::notice::LOG_USERS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices) =>
+            {
+                Some(crate::notice::LOG_USERS)
             }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
@@ -9251,6 +9272,14 @@ impl Model {
         if let Some(uses) = self.key_use_step(&sent) {
             if self.refusal(&sent.action, origin).is_none() {
                 self.key_use = uses;
+            }
+            return Vec::new();
+        }
+        // Nor is a notice the toast got.
+        if let Action::NoticeSaid { notice, at } = &sent.action {
+            // The user's own made-up one too is not taken.
+            if origin == Origin::System {
+                self.notice_log.add(notice.clone(), *at);
             }
             return Vec::new();
         }
@@ -11481,7 +11510,8 @@ impl Model {
             Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
-            | Action::NoticeDismiss { .. } => {}
+            | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. } => {}
             Action::ToggleVisual => {
                 if self.visual.is_some() {
                     self.leave_visual(effects);
@@ -11897,8 +11927,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion } => {
-                self.bug_start(word, size, (controls, panes), picture, motion, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
+                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -18069,6 +18099,7 @@ mod tests {
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
         Action::NoticeDismiss { .. },
+        Action::NoticeSaid { .. },
         Action::KeysKnown,
         Action::ToggleVisual,
         Action::LeaveVisual,
@@ -18964,6 +18995,7 @@ mod tests {
                 panes: Vec::new(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -19202,6 +19234,10 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::NoticeSaid {
+                notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
+                at: 0,
+            },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerSaid {
@@ -19969,6 +20005,43 @@ mod tests {
         )
     }
 
+    #[test]
+    fn the_bells_menu_lists_what_the_toast_said_to_the_user_alone_and_a_row_copies_it() {
+        use crate::notice::{Kind, Notice};
+        use crate::row_menu::MenuOf;
+        let mut m = Model::default();
+        let open =
+            |m: &mut Model, by| m.update(Action::RowMenu { row: MenuOf::Notices, dots: None, keys: true }.sent_by(by));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none(), "nothing said yet");
+        let long = format!("Not a repository: /made-up/{}", "a".repeat(200));
+        for (at, text) in [(0, "Made app-fix"), (60_000, long.as_str())] {
+            let notice = Notice { kind: Kind::Refused, text: text.into() };
+            // Only the shell's word is taken; it ends no mode and has no effect.
+            for by in [Origin::Socket, Origin::User] {
+                m.update(Action::NoticeSaid { notice: notice.clone(), at }.sent_by(by));
+            }
+            assert_eq!(m.update(Action::NoticeSaid { notice, at }.sent_by(Origin::System)), []);
+        }
+        open(&mut m, Origin::Socket);
+        assert!(m.row_menu().is_none(), "a client's");
+        open(&mut m, Origin::User);
+        let (_, items) = m.row_menu().expect("the menu");
+        let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!((lines.len(), lines[1].as_str()), (2, "00:00  Made app-fix"));
+        assert!(lines[0].starts_with("00:01  Not a repository") && lines[0].ends_with('…'));
+        // One that comes meanwhile moves no row. The newest was picked: copied whole.
+        let late = Notice { kind: Kind::Told, text: "late".into() };
+        m.update(Action::NoticeSaid { notice: late, at: 120_000 }.sent_by(Origin::System));
+        // Nor do so many that the log drops the rows listed.
+        for n in 0..crate::notice::LOG_MOST {
+            let notice = Notice { kind: Kind::Told, text: format!("step {n}") };
+            m.update(Action::NoticeSaid { notice, at: 180_000 }.sent_by(Origin::System));
+        }
+        assert_eq!(m.row_menu().map(|(_, now)| now), Some(items));
+        assert_eq!(m.update(Action::RowMenuChoose { index: None }), [Effect::Clip { text: long }]);
+    }
+
     /// Every action from every origin. The origin decides, not the action: only the user's own
     /// move ends sneak mode, and only the user takes the keyboard from under its labels.
     #[test]
@@ -20205,6 +20278,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
@@ -20387,7 +20461,7 @@ mod tests {
                     | Action::AxModeOff { .. } => false,
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
-                    Action::NoticeDismiss { .. } => false,
+                    Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -31315,6 +31389,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)

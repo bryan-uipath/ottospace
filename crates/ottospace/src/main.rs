@@ -685,6 +685,7 @@ impl AssetSource for Assets {
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
+            "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
@@ -2946,6 +2947,7 @@ impl Workspace {
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
+        self.log_notices();
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -12081,6 +12083,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .child(segments.notices)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.

@@ -9,11 +9,14 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, Bounds, ClickEvent, Context, Div, SharedString, Window, div, point, prelude::*, px, size};
+use gpui::{
+    AnyElement, App, Bounds, ClickEvent, Context, Div, SharedString, Stateful, Window, div, point, prelude::*, px, size,
+};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::{Action, Origin};
 use ottospace_core::motion::Anim;
 use ottospace_core::notice::{self, Kind, Notice, Offer};
+use ottospace_core::row_menu::MenuOf;
 
 use ottospace_mac::recovery::to_frame;
 
@@ -120,7 +123,8 @@ impl Workspace {
     }
 
     /// The notices not dismissed, each with which saying of it this is: a step's line by its count,
-    /// what a step did, an Undo and the editor's note by when. The others are one until they say something else.
+    /// what a step did, an Undo and the editor's note by when, a meeting's by its id. The others are one until
+    /// they say something else.
     fn notices_said(&self) -> Vec<notice::Said> {
         let held = self.held_now();
         let told = self.told.as_ref().map_or(0, |(_, at)| BuildHasherDefault::<DefaultHasher>::default().hash_one(at));
@@ -130,6 +134,7 @@ impl Workspace {
                 Kind::Failed | Kind::Refused => held.count,
                 Kind::Told => told,
                 Kind::Undo | Kind::Editor => self.model.notice_which(&notice),
+                Kind::Meeting => self.meeting_shown(&notice).map_or(0, |(id, _)| id),
                 _ => 0,
             };
             (notice, which)
@@ -146,6 +151,7 @@ impl Workspace {
             || live.is_some_and(|h| ax::is_active(h.pid)) && here(window)
             || std::env::var_os("OTTOSPACE_E2E").is_some();
         let front = front && self.model.curtain.is_none();
+        self.log_notices();
         let (said, cards) = (self.notices_said(), self.notice_stack().0);
         let hover = self.toast.hover.clone();
         let runs = |notice: &Notice| front && hover.as_ref() != Some(notice) && cards.contains(notice);
@@ -164,6 +170,35 @@ impl Workspace {
             self.toast.bars = bars;
             cx.notify();
         }
+    }
+
+    /// The notices that came are logged: after each step, so one replaced at once is kept too, and at each look.
+    pub(crate) fn log_notices(&mut self) {
+        let said = self.notices_said();
+        for notice in self.toast.clocks.came(&said) {
+            // Said again: its bar is whole again.
+            self.toast.bars.retain(|(card, _)| *card != notice);
+            self.model.update(Action::NoticeSaid { notice, at: crate::now_ms() }.sent_by(Origin::System));
+        }
+    }
+
+    /// The past notices' menu, over the bell. `keys`: from the palette, so the keys are on its first row.
+    pub(crate) fn show_notices(&mut self, keys: bool, window: &Window, cx: &mut Context<Self>) {
+        self.open_row_menu(MenuOf::Notices, keys, window, cx);
+        cx.notify();
+    }
+
+    /// "+N more": a click opens the past notices, which hold those too.
+    fn more(&self, more: usize, panel: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let show = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            // From a panel over a live app: the menu is ottospace's own, under the app until it is left.
+            if panel {
+                this.return_to_ottospace(window, cx);
+            }
+            this.show_notices(false, window, cx)
+        };
+        let label = (!panel).then(|| self.controls.mark("toast:more"));
+        toast::more_label(more).children(label).on_click(self.card_click(panel, show, cx))
     }
 
     /// How much of `card`'s time its bar shows, 1 to 0. None: it does not go by itself.
@@ -430,6 +465,7 @@ impl Workspace {
             return None;
         }
         let (cards, more) = self.toast_cards(false, cx)?;
+        let more = (more > 0).then(|| self.more(more, false, cx));
         Some(toast::stack(at, cards, more, self.toast.shown, mark(&self.marks, Mark::Toast)))
     }
 
@@ -441,7 +477,9 @@ impl Workspace {
         let count = cards.len();
         match cards.into_iter().nth(at) {
             Some(card) => toast::piece(card).into_any_element(),
-            None if at == count && more > 0 => toast::more_piece(more, mark(&marks, Mark::Toast)).into_any_element(),
+            None if at == count && more > 0 => {
+                toast::more_piece(self.more(more, true, cx), mark(&marks, Mark::Toast)).into_any_element()
+            }
             None => div().into_any_element(),
         }
     }

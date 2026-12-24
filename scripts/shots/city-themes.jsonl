@@ -1,0 +1,27 @@
+# The code city in ours, Dracula and Dark Modern, switched live (`themes` flag), then without
+# `city_synthwave`. Its fixtures are code-city's.
+{"env":{"OTTOSPACE_FEATURES":"themes"}}
+{"cmd": "section", "section": "repos"}
+{"cmd": "open_repo", "path": "{ROOT}/repos/app"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"until": "city.places", "is": 36, "timeout_ms": 30000}
+{"settle": 800}
+{"shot": "ours"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"Dracula\"}"}
+{"until": "theme.name", "is": "Dracula"}
+{"settle": 1200}
+{"shot": "dracula"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"Dark Modern\"}"}
+{"until": "theme.name", "is": "Dark Modern"}
+{"settle": 1200}
+{"shot": "dark-modern"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"Dracula\", \"city_synthwave\": false}"}
+{"until": "theme.name", "is": "Dracula"}
+{"settle": 1200}
+{"shot": "dracula-slate"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"theme\": \"ottospace\", \"city_synthwave\": false}"}
+{"until": "theme.name", "is": "ottospace"}
+{"settle": 1200}
+{"shot": "ours-slate"}

@@ -926,7 +926,8 @@ window; Screen Recording), then lays it over the window:
   brief, in `~/.ottospace/materials/<task>-<word>/`: the picture (`report.png`) and a copy with
   the marks (`report.annotated.png`), each mark's place and your comment, and, fenced as
   untrusted data, the build, the OS version, what was drawn under each mark (control ids, pane
-  numbers and kinds, rects: no text) and the event log's last 50 lines (names and numbers only).
+  numbers and kinds, rects: no text), the event log's last 50 lines (names and numbers only) and
+  the toast's last 10 notices in their words, so one that is gone is still there (never a meeting's).
   No folder for worktrees: nothing is filed, and a toast says so. Done keeps that
   worktree unless the repository is in Repos.
 - **Save for Later** files the same task and brief, but makes no worktree and starts no agent:
@@ -1764,6 +1765,10 @@ click between two cards goes to the app.
   another app is in front and under the Curtain (an Undo's does not), so what came while you were
   away is there when you are back. An error or a meeting has no bar: a settings problem stays until
   the file is right, a failure until the next one, or until dismissed.
+- **Past notices**: the bell in the status bar, Past Notices in the palette or a click on `+N more` lists
+  the last 50, newest first, each with its time, the dismissed, timed-out and replaced ones too; ↵ or a click copies one's
+  whole text. The bell has no badge. Kept until ottospace quits, never on disk; only yours: a socket
+  client neither opens the list nor reads it (the state has their count alone).
 - **Whose**: the toast is yours. Why a step did nothing, and what it did, is an answer to the one
   who took the step: your own shows on the toast; a socket client's (or a timer's) is in the
   reply's `notice` alone, so a refused client opens no toast, moves nothing of yours and
@@ -1921,7 +1926,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_commits` | The checkout's newest 400 commits of the past year stand behind its city, as two rows of bars over equal steps of time, the newest on the right: in front the lines changed (green: mostly added, red: mostly removed, slate: about even), behind the number of commits. Point at a bar for its time, commits and lines. While the city shows a change (a review), the commits that touched its files are lit and the rest dim; where none did, those that touched its folders. A commit of over 100 paths (a renamed file has two) counts for none. The city's layers button turns it off | `true` |
 | `city_layer` | How buildings are coloured; the city's layers button picks it too. Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `theme` | The app's colours, with the `themes` flag on: `"ottospace"`, `"Dark Modern"`, `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (dark only; what it includes is read from its folder alone). Switched when the settings are saved; a file edited since is read again then. Words are lightened where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. The code city and open reports keep their own colours for now | `"ottospace"` |
+| `theme` | The app's colours, with the `themes` flag on: `"ottospace"`, `"Dark Modern"`, `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (dark only; what it includes is read from its folder alone). Switched when the settings are saved; a file edited since is read again then. Words are lightened where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
