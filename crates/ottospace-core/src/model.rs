@@ -12351,11 +12351,9 @@ impl Model {
                 self.seeking.retain(|seek| seek.task != task);
                 // A mediator gone with no word: its session may lack the posts, so its next start is a new one,
                 // sent again what this one was.
-                if self.call_unheard(task) {
+                if self.chat(&subject).is_some_and(|chat| chat.unheard.is_some()) {
                     self.tasks.unlink(task);
-                    if ran {
-                        self.requeue_unheard(&subject, effects);
-                    }
+                    self.requeue_unheard(&subject, effects);
                 }
                 // Its program is gone: the session is no longer at work there.
                 if ran && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {

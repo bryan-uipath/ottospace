@@ -100,21 +100,6 @@ impl Model {
         }
     }
 
-    /// Task `id` is a call's, and its own agent said and did nothing since its first message
-    /// (`Chat::asked`: only a start of this run's, so never a session gone on with after a restart). A turn
-    /// begun or failed is no word.
-    pub(super) fn call_unheard(&self, id: TaskId) -> bool {
-        let word = |entry: &Entry| match entry {
-            Entry::Assistant { text, .. } => !text.text().trim().is_empty(),
-            Entry::Tool { .. } | Entry::AutoDenied { .. } => true,
-            _ => false,
-        };
-        self.call_phase(id).is_some()
-            && self
-                .chat(&Subject::Task(id))
-                .is_some_and(|chat| chat.asked.is_some() && !chat.transcript.items().any(|item| word(&item.entry)))
-    }
-
     /// The members are filed, and git is asked for a worktree each, from the task's checkout as it is.
     fn call_begin(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let (now, no_builds) = (self.now, self.low_disk);
@@ -888,29 +873,82 @@ pub(super) mod tests {
         assert_eq!((call(m).members.len(), asked(effects)), (2, vec![]));
     }
 
-    /// Two messages into its first turn, one a picture's: both wait for the next, in order, and what
-    /// ottospace itself sent does not.
+    /// `text` with ⌘↵: into its first turn.
+    fn now(m: &mut Model, text: &str) -> Vec<Effect> {
+        typed(m, text);
+        m.update(Action::TalkSendNow)
+    }
+
+    /// Into its first turn: they wait for the next, in order and whole, a word ottospace sends too among
+    /// them; what ottospace itself sent does not.
     #[test]
     fn what_a_silent_mediator_was_sent_waits_in_order() {
         let (mut m, _) = mediating();
         let picture = crate::tasks::Pasted::new("00000000000000ab", "png").unwrap();
-        let chat = &mut m.chat_mut(&HOST).unwrap().transcript;
-        chat.send_with("first", vec![picture.clone()], 1_100);
-        chat.send_with("continue", Vec::new(), 1_200);
-        chat.send_with("second", Vec::new(), 1_300);
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        m.chat_mut(&HOST).unwrap().images = vec![picture.clone()];
+        assert!(!now(&mut m, "first").is_empty());
+        m.chat_mut(&HOST).unwrap().transcript.send_with("continue", Vec::new(), 1_200);
+        now(&mut m, "continue");
         crashes(&mut m, false);
-        assert_eq!(waits(&m), ["first", "second"]);
+        assert_eq!(waits(&m), ["first", "continue"]);
         assert_eq!(m.queue_of(&HOST)[0].images, [picture]);
     }
 
-    /// Without `control` a device's message stays marked: a next agent that asks nothing waits for the user's ↵.
+    /// A write that failed is back in the queue at once: its agent's end adds no second one.
+    #[test]
+    fn a_message_not_written_waits_once() {
+        let (mut m, _) = mediating();
+        now(&mut m, "first");
+        now(&mut m, "second");
+        let failed = Action::AgentSendFailed { task: HOST, text: "second".into(), images: Vec::new() };
+        system(&mut m, failed);
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["first", "second"]);
+    }
+
+    /// Without `control` a device's message stays marked, also once the user sent it now: a next agent
+    /// that asks nothing waits for the user's ↵.
     #[test]
     fn a_devices_message_to_a_silent_mediator_stays_its_own() {
         let (mut m, _) = mediating();
-        m.chat_mut(&HOST).unwrap().transcript.send("push it", 1_100);
-        m.chat_mut(&HOST).unwrap().device = true;
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        typed(&mut m, "push it");
+        m.update(Action::TalkSend);
+        m.queue_mut(&HOST).unwrap()[0].device = true;
+        m.update(Action::TalkSendNow);
+        assert!(waits(&m).is_empty(), "sent");
         crashes(&mut m, false);
         assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+    }
+
+    /// Stopped for another effort before a word: started anew at once, told all again, as the user asked.
+    #[test]
+    fn a_silent_mediator_restarted_by_the_user_starts_anew() {
+        let (mut m, told) = mediating();
+        m.ending.push(HOST);
+        m.switching.push(HOST);
+        let effects = gone(&mut m, HOST);
+        told_all(&m, &effects, &told);
+    }
+
+    /// What an earlier process said is no word of this one's, nor is an earlier one's silence a terminal's.
+    #[test]
+    fn a_mediators_word_is_its_own_processs() {
+        let (mut m, told) = mediating();
+        says(&mut m, HOST, "Looking.");
+        crashes(&mut m, true);
+        let effects = m.update(Action::TalkStart);
+        told_all(&m, &effects, &told);
+        up_again(&mut m);
+        now(&mut m, "and add a test");
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["and add a test"]);
+        m.update(Action::TalkView { shows: View::Terminal });
+        m.update(Action::TalkStart);
+        up_again(&mut m);
+        gone(&mut m, HOST);
+        assert_eq!((waits(&m).len(), m.tasks.get(1).unwrap().session.is_some()), (1, true));
     }
 
     /// A turn begun, or failed, is no word: its next start is told all again, not its old session's.

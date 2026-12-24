@@ -740,7 +740,7 @@ impl Model {
                 }
                 let subject = Subject::Task(task);
                 let before: Vec<u64> = self.queue_of(&subject).iter().map(|queued| queued.id).collect();
-                self.send_or_queue(&subject, text, effects);
+                self.send_or_queue(&subject, text.clone(), effects);
                 // Queued without `control`: marked, so it is not sent once its agent asks nothing.
                 if !grants.control
                     && let Some(queue) = self.queue_mut(&subject)
@@ -750,8 +750,8 @@ impl Model {
                         .filter(|queued| !before.contains(&queued.id))
                         .for_each(|queued| queued.device = true);
                 }
-                if let Some(chat) = self.chat_mut(&subject).filter(|_| !grants.control) {
-                    chat.device = true;
+                if !grants.control {
+                    self.unheard_device(&subject, &text);
                 }
                 self.remote_start(task, grants, effects);
             }
