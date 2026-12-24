@@ -115,6 +115,15 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
     (blocks, asked)
 }
 
+/// The question itself, in plain words, as the card shows it in bold.
+pub(crate) fn asked(text: &str) -> String {
+    let question = match question_blocks(text).1 {
+        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
+        None => text.to_string(),
+    };
+    ottospace_core::transcript::clean(&question)
+}
+
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
 /// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 fn message_card(
