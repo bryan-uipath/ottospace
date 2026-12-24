@@ -789,9 +789,9 @@ impl Model {
             // A level the user picked: it waits for the window, once every tab is built.
             waits.extend(panes.iter().copied().zip(saved.tab.held()));
             for (pane, kept) in panes.iter().zip(record.held()) {
-                let started = self.pane(*pane).is_some_and(|open| open.kind == Kind::Terminal);
+                let open = self.pane(*pane).map(|open| &open.kind);
                 // The Settings tab's file. A terminal, as an older build kept it, is a shell now.
-                let file = self.pane(*pane).is_some_and(|open| matches!(open.kind, Kind::File { .. }));
+                let (started, file) = (open == Some(&Kind::Terminal), matches!(open, Some(Kind::File { .. })));
                 if file && saved.settings == Some(kept.id) && self.settings_pane.is_none() {
                     self.settings_pane = Some(*pane);
                 }
@@ -2313,10 +2313,9 @@ mod tests {
         r.update(Action::SpaceOpen { space: Owner::Home });
         assert_eq!((r.update(settings()), r.tabs.len(), r.active), (vec![], 2, 0));
         assert_eq!(r.focused, r.settings_pane);
-        // A client restores nothing, and opens none.
+        // A client restores nothing.
         let mut fresh = Model::default();
         assert!(fresh.update(restore(read).sent_by(Origin::Socket)).is_empty());
-        assert_eq!(fresh.refusal(&settings(), Origin::Socket), Some(crate::model::SETTINGS_USERS));
     }
 
     /// An older build's Settings tab was a terminal: a shell, and ⌘, opens the file.

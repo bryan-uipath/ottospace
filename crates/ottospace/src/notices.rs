@@ -93,9 +93,9 @@ impl Default for Toast {
     }
 }
 
-/// Where `settings.json` is, there or not. `None`: a test run that named no folder.
+/// `settings.json`'s path, as an action says it.
 fn settings_path() -> Option<String> {
-    Some(crate::config::settings_dir()?.join("settings.json").to_string_lossy().into_owned())
+    Some(crate::config::settings_path()?.to_string_lossy().into_owned())
 }
 
 impl Workspace {
@@ -317,8 +317,11 @@ impl Workspace {
         self.tick_now();
         let there = self.card_there(drawn);
         let still = self.notice_offer(drawn).filter(|(now, _)| there && *now == offer);
-        if let Some((_, action)) = still {
-            self.dispatch(action, self.input, window, cx);
+        match still {
+            // As ⌘,: the file is made first if it went meanwhile.
+            Some((Offer::OpenSettings, _)) => self.edit_settings(window, cx),
+            Some((_, action)) => drop(self.dispatch(action, self.input, window, cx)),
+            None => {}
         }
         cx.notify();
     }

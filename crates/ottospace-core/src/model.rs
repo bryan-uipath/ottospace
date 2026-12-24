@@ -21261,32 +21261,27 @@ mod tests {
 
     #[test]
     fn open_settings_opens_one_settings_tab_for_the_user_alone() {
+        let settings = || Action::EditSettings { file: "/o/settings.json".into() };
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         // A client's, or nobody's: nothing opens.
         for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(
-                m.refusal(&Action::EditSettings { file: "/o/settings.json".into() }, origin),
-                Some(SETTINGS_USERS)
-            );
-            assert_eq!(m.update(Action::EditSettings { file: "/o/settings.json".into() }.sent_by(origin)), []);
+            assert_eq!(m.refusal(&settings(), origin), Some(SETTINGS_USERS));
+            assert_eq!(m.update(settings().sent_by(origin)), []);
         }
         assert_eq!(m.tabs.len(), 2);
         // The user's: a tab of the focused pane in the selected workspace, the file in the editor.
-        assert_eq!(
-            m.update(Action::EditSettings { file: "/o/settings.json".into() }),
-            [Effect::Opened(2), Effect::ViewFile { pane: 2 }]
-        );
+        assert_eq!(m.update(settings()), [Effect::Opened(2), Effect::ViewFile { pane: 2 }]);
         assert_eq!(m.pane(2).map(|p| p.kind.clone()), Some(Kind::File { path: "/o/settings.json".into() }));
         assert_eq!((m.tabs.len(), m.space(), m.focused), (2, &WORKSPACE, Some(2)));
         assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
         // Again, from another tab: that tab comes forward, nothing opens.
         m.update(Action::Focus { pane: 1 });
-        assert_eq!(m.update(Action::EditSettings { file: "/o/settings.json".into() }), []);
+        assert_eq!(m.update(settings()), []);
         assert_eq!((m.tabs.len(), m.focused), (2, Some(2)));
         // Its pane closed: the next opens another.
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
-        let effects = m.update(Action::EditSettings { file: "/o/settings.json".into() });
+        let effects = m.update(settings());
         assert_eq!(effects, [Effect::Opened(3), Effect::ViewFile { pane: 3 }]);
     }
 
@@ -21411,6 +21406,13 @@ mod tests {
         let pane = m.settings_pane.expect("the Settings pane");
         assert!(m.settings_flag(pane).is_some_and(|flag| flag.contains("paste_confirm")));
         assert_eq!(m.settings_flag(pane + 1), None);
+        // Another file in that pane: not flagged, and ⌘, opens a tab of its own.
+        let (path, beside) = ("/o/notes.md".into(), Some(pane));
+        m.update(Action::OpenFile { path, axis: Right, beside, reuse: true, at: None, owner: None, tab: false });
+        assert_eq!((m.settings_flag(pane), m.settings_pane), (None, None));
+        m.update(Action::EditSettings { file: "/o/settings.json".into() });
+        let pane = m.settings_pane.expect("another Settings pane");
+        assert!(m.settings_flag(pane).is_some());
         // Removed: the flag goes.
         m.update(Action::SettingsRead { text: "{}".into(), written: false }.sent_by(Origin::System));
         assert_eq!(m.settings_flag(pane), None);
