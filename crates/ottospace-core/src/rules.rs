@@ -115,6 +115,13 @@ pub fn ignores(user: &[Rule], window: &Facts) -> bool {
     matches!(first(user, window), Some(Action::Ignore))
 }
 
+/// `ignores` for a window whose title, kind and identifier could not be read: true if a rule that
+/// says ignore may be for it, by its app alone. A `Private*` title never read is not taken.
+pub fn may_ignore(user: &[Rule], window: &Facts) -> bool {
+    let by_app = |rule: &Rule| Selector { app: rule.select.app.clone(), ..Selector::default() }.selects(window);
+    user.iter().chain(&built_in()).any(|rule| rule.action == Action::Ignore && by_app(rule))
+}
+
 /// Whether a slot may hold the window: one the picker lists and a new window's judgement would
 /// offer or split, so a dialog or panel too (Zoom's meeting chat, an `AXSystemDialog`). Never a
 /// sheet, a tiny window (a `split` rule's either), another kind, or one a rule ignores or floats.
@@ -504,6 +511,17 @@ mod tests {
         assert!(!ignores(&[], &dialog) && !manages(&[], &dialog));
         let rule: Rule = serde_json::from_str(r#"{"app": "Mail", "do": "ignore"}"#).unwrap();
         assert!(ignores(&[rule], &dialog));
+    }
+
+    #[test]
+    fn a_window_not_read_is_ignored_if_a_rule_for_its_app_may_say_so() {
+        let unread = |app| Facts { app, bundle: None, title: "", subrole: "", identifier: None };
+        let rule: Rule = serde_json::from_str(r#"{"app": "Notes", "title": "Private*", "do": "ignore"}"#).unwrap();
+        assert!(!ignores(std::slice::from_ref(&rule), &unread("Notes")), "its title is not known");
+        assert!(may_ignore(std::slice::from_ref(&rule), &unread("Notes")));
+        assert!(!may_ignore(&[rule], &unread("Mail")));
+        let any: Rule = serde_json::from_str(r#"{"title": "Private*", "do": "ignore"}"#).unwrap();
+        assert!(may_ignore(&[any], &unread("Mail")));
     }
 
     #[test]

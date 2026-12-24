@@ -22,7 +22,7 @@ pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, ta
 /// Why a client's tree is refused: only ottospace reads a window's tree.
 pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
 
-/// How far the pointer goes with the button down before it draws a box: less is a click.
+/// How far the pointer goes with the button down, across or down, before it draws a box: less is a click.
 const DRAG_FROM: f64 = 6.;
 /// The smallest side of a box drawn: a thinner one takes nothing.
 const DRAWN_MIN: f64 = 8.;
@@ -111,6 +111,11 @@ impl Comment {
         self.outline_again();
     }
 
+    /// A box is being drawn on a window found: the drag stays that window's, whatever comes over it.
+    pub fn drawing(&self) -> bool {
+        self.drawn.is_some() && self.under.is_some()
+    }
+
     fn outline_again(&mut self) {
         let window = self.under.as_ref().map(|under| under.id);
         if let Some(drawn) = self.drawn {
@@ -160,7 +165,7 @@ impl Model {
                 effects.push(Effect::CommentOverlay { on: true });
             }
             Action::CommentPoint { at, window } => {
-                let Some(comment) = &mut self.comment else { return };
+                let Some(comment) = self.comment.as_mut().filter(|comment| !comment.drawing()) else { return };
                 comment.point = Some(at);
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
@@ -459,10 +464,10 @@ mod tests {
         // Up and left past the window's corner: over both messages.
         let cut = Frame::new(100., 100., 400., 100.);
         assert_eq!(draw(&mut m, [500., 200.], [20., 30.]), Some((7, DRAWN.into(), cut)));
-        // The pointer looked at again, or sized: still the box.
-        point(&mut m, [150., 120.], Some(window(7, false)));
+        // Sized, or a dialog comes over where it began: still the box, on its window.
+        point(&mut m, [150., 120.], Some(window(8, false)));
         m.update(Action::CommentWiden);
-        assert_eq!(outlined(&m).map(|o| o.2), Some(cut));
+        assert_eq!(outlined(&m).map(|o| (o.0, o.2)), Some((7, cut)));
         m.update(Action::CommentTake);
         let material = &m.capture.as_ref().unwrap().materials[0];
         let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };

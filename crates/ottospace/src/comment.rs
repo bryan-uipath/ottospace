@@ -166,8 +166,8 @@ impl Workspace {
         }
     }
 
-    /// Each tick of the main window while comment mode is on: the displays, the pointer, then
-    /// its keys from any app and the panels' clicks.
+    /// Each tick of the main window while comment mode is on: the displays, its keys from any app
+    /// and the panels' clicks, then the pointer.
     pub(crate) fn comment_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.model.comment.is_none() {
             return;
@@ -177,11 +177,6 @@ impl Workspace {
             self.comments.covers = covers;
             self.sync_comment_panels(true, cx);
         }
-        // First where the pointer is: a click takes what is under it now.
-        if std::env::var_os("OTTOSPACE_E2E").is_none() {
-            let at = ottospace_mac::wheel::pointer();
-            self.comment_input(Input::At([at.x, at.y]), window, cx);
-        }
         let key = hotkey::take_comment_key().map(|key| match key {
             CommentKey::Escape => Key::Escape,
             CommentKey::Up => Key::Up,
@@ -190,6 +185,11 @@ impl Workspace {
         let queued = std::mem::take(&mut self.comments.queued);
         for input in key.map(Input::Key).into_iter().chain(queued) {
             self.comment_input(input, window, cx);
+        }
+        // Then where the pointer is: after a button let go, or its move since would be a drag.
+        if self.model.comment.is_some() && std::env::var_os("OTTOSPACE_E2E").is_none() {
+            let at = ottospace_mac::wheel::pointer();
+            self.comment_input(Input::At([at.x, at.y]), window, cx);
         }
     }
 
@@ -226,6 +226,8 @@ impl Workspace {
             self.comment_input(Input::At(at), window, cx);
         }
         let action = match input {
+            // A drag stays on the window it began on.
+            Input::At(_) if self.model.comment.as_ref().is_some_and(|c| c.drawing()) => return,
             Input::At(at) => {
                 self.comments.since += 1;
                 if self.comments.last == Some(at) && self.comments.since < LOOK_AGAIN {
@@ -414,7 +416,8 @@ impl Workspace {
                     read.map(|(_, tree)| (tree.root, truncated))
                 }
             };
-            tree.unwrap_or_default()
+            // Not read is not the same as nothing there: a box drawn on it says its text is cut.
+            tree.unwrap_or_else(|| (Node::default(), true))
         });
         cx.spawn_in(window, async move |this, cx| {
             let (root, truncated) = work.await;
@@ -796,7 +799,8 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
         subrole: &subrole,
         identifier: identifier.as_deref(),
     };
-    let ignored = rules::ignores(&config::live().windows, &window);
+    let user = &config::live().windows;
+    let ignored = if read { rules::ignores(user, &window) } else { rules::may_ignore(user, &window) };
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
     let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
