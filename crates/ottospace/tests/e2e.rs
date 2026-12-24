@@ -34298,7 +34298,8 @@ fn a_repositorys_city_shows_its_open_pull_requests() {
     ];
     let otto = Otto::launch_with("city-prs", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    otto.call(json!({"cmd": "new_tab"}));
+    // Its own pane: an empty tab's keys lie over so small a city and take the pointer.
+    otto.user_key("cmd-shift-p c o d e space c i t y enter");
     let prs = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["prs"].as_array().cloned().unwrap_or_default();
     // #9's files are not known: it stands nowhere.
     let two = otto.wait_for("both discs", |o| Some(prs(o)).filter(|prs| prs.len() == 2));
@@ -34314,6 +34315,7 @@ fn a_repositorys_city_shows_its_open_pull_requests() {
     assert_eq!(opens(click_with(&otto, [x, y], &["cmd"], false)), 0, "a client's click opens none");
     assert_eq!(opens(click_with(&otto, [x, y], &["cmd"], true)), 1);
     // The worktree's own city: none.
+    otto.call(json!({"cmd": "close"}));
     otto.call(json!({"cmd": "open_repo", "path": fix}));
     otto.call(json!({"cmd": "new_tab"}));
     let city = otto.wait_for("the worktree's city", |o| {
