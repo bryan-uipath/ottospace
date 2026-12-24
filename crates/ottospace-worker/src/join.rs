@@ -7,6 +7,7 @@ use std::io::{BufRead, Read};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use ottospace_core::workers::HOME_ALIAS;
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
 use ottospace_worker_core::policy::{Folder, Policy, alias_for};
@@ -103,6 +104,29 @@ pub(crate) fn carry(home: &Home) -> Result<(), String> {
     })?;
     println!("carrying");
     std::io::copy(&mut stdin, &mut std::io::sink()).map(drop).map_err(|e| e.to_string())
+}
+
+/// This user's own home folder: all *Full access* names.
+pub(crate) fn whole() -> Result<Folder, String> {
+    let path = std::env::home_dir().and_then(|d| crate::paths::folder(d.to_str()?));
+    let path = path.ok_or("this user's home folder is unknown")?;
+    Ok(Folder { alias: HOME_ALIAS.into(), path, write: true, bypass: false })
+}
+
+/// `full`: agents here do what this user can, unasked. `ask`: as before it.
+pub(crate) fn access(home: &Home, to: &str) -> Result<(), String> {
+    let full = match to {
+        "full" => Some(whole()?),
+        "ask" => None,
+        _ => return Err("access is full or ask".into()),
+    };
+    let mut policy = control::current(home)?;
+    if policy.full.is_some() == full.is_some() {
+        return Ok(());
+    }
+    let rev = policy.rev;
+    policy.full = full;
+    control::replace(home, policy, Some(rev)).map(drop)
 }
 
 /// This user's repositories added to the policy.

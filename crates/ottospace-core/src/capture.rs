@@ -23,10 +23,9 @@ pub const CLICK: f64 = 4.0;
 pub const NEAR: f64 = 8.0;
 
 /// Why a capture that is not the user's own is refused.
-pub const USERS_ALONE: &str = "only the user starts a capture: with the capture key, the menu or the bar";
+pub const USERS_ALONE: &str = "only the user starts a capture: with the capture key, the menu or the box";
 /// Why a client's key, click or request does nothing to a draft.
-pub const DRAFT_USERS: &str =
-    "the draft in the right bar is the user's: only they type in it, draw on it, add or drop it";
+pub const DRAFT_USERS: &str = "the draft with captures is the user's: only they type in it, draw on it, add or drop it";
 
 /// Caps on captured text. Per node or line, per annotation, and per capture.
 pub const MAX_NODE_TEXT: usize = 200;
@@ -516,24 +515,6 @@ impl Serialize for Material {
         s.serialize_field("stale", &self.stale)?;
         s.serialize_field("at", &self.at)?;
         s.end()
-    }
-}
-
-impl Material {
-    /// Whether the pane gave any text at all: `None` until it is read. A window of an app that
-    /// exposes nothing to accessibility gives none, and its capture is its picture.
-    pub fn text_exposed(&self) -> Option<bool> {
-        let whole = Frame { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
-        Some(match self.content.as_ref()? {
-            Content::App { root, shot, .. } => !nodes_under(root, shot, &whole).is_empty(),
-            Content::Terminal { lines, .. } => lines.iter().any(|line| !line.trim().is_empty()),
-            Content::Missing(_) => false,
-        })
-    }
-
-    /// The first note on it, for its row.
-    pub fn first_note(&self) -> Option<&str> {
-        self.marks.shapes.iter().find_map(Shape::note)
     }
 }
 
@@ -1537,7 +1518,6 @@ mod tests {
         let text = markdown(&brief);
         assert!(text.contains("No picture was kept of it. ") && !text.contains("1.png"), "{text}");
         assert!(text.contains("| no text: accessibility capture is off\n| no text was exposed by Slack\n"), "{text}");
-        assert_eq!(bare[0].text_exposed(), Some(false));
         let none = Material { picture: Some(false), ..material(1, slack(), None, boxed()) };
         let unknown = Material { picture: None, ..material(2, slack(), None, boxed()) };
         let stale = Material { stale: true, ..material(3, slack(), None, boxed()) };
@@ -1552,9 +1532,6 @@ mod tests {
         );
         // An app that gave no text, with a picture: the reader is sent to the picture.
         assert!(text.contains("| no text was exposed by Slack; read the image\n"), "{text}");
-        let empty = Content::Terminal { lines: vec![" ".into()], row: 1.0 };
-        let term = material(1, Source::Terminal { cwd: None, program: None }, Some(empty), boxed());
-        assert_eq!((term.text_exposed(), material(1, slack(), None, boxed()).text_exposed()), (Some(false), None));
         assert_eq!(brief.materials[2].clone().without_picture().image, None);
     }
 

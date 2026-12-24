@@ -21,6 +21,7 @@ use ottospace_agents::driver::Driver;
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
 use ottospace_core::runner::RunnerId;
+use ottospace_core::workers::HOME_ALIAS;
 use ottospace_link::frame::Decoder;
 use ottospace_link::msg::{self, Hello, JobId, Rejection, Ticket, ToMain, ToWorker};
 use ottospace_link::pairing::PinState;
@@ -48,6 +49,7 @@ use crate::paths;
 use crate::signin;
 #[cfg(unix)]
 use crate::tree::{self, Procs};
+use crate::variables;
 use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 
 /// Events a job keeps for a main that has not acked them.
@@ -63,6 +65,7 @@ const SHOWN_MAX: usize = 32 * 1024;
 const REFUSALS: u32 = 5;
 
 const READ_ONLY: &str = "that folder is read only there";
+const NO_REPOSITORY: &str = "it works in the home folder there, not in a repository: only one's work moves";
 
 /// Whether a main's list of commits is one.
 fn offerable(commits: &[String]) -> bool {
@@ -256,6 +259,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         apps: Vec::new(),
         policy_rev: 0,
         offline_limit: 0,
+        full: false,
     };
     let dialing = mains.keys().copied().collect();
     let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
@@ -787,6 +791,9 @@ impl Worker<'_> {
             return self.reject(main, job, no("another task is moving there: try again"));
         }
         self.give_way(main, &job);
+        if alias == HOME_ALIAS {
+            return self.reject(main, job, no(NO_REPOSITORY));
+        }
         let Some(folder) = self.policy.folder(alias) else { return self.reject(main, job, Rejection::Alias) };
         if !folder.write {
             return self.reject(main, job, no(READ_ONLY));
@@ -867,6 +874,9 @@ impl Worker<'_> {
     fn granted(&self, main: Key, job: &JobId) -> Result<(String, String), String> {
         let Some(j) = self.jobs.get(&main, job) else { return Err("that job is not known there".into()) };
         let cwd = j.cwd();
+        if j.spec.alias == HOME_ALIAS {
+            return Err(NO_REPOSITORY.into());
+        }
         let Some(folder) = self.policy.folder(&j.spec.alias).filter(|f| f.path == j.path) else {
             return Err("its folder is not shared there any more".into());
         };
@@ -1101,7 +1111,8 @@ impl Worker<'_> {
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
-        if !still_granted(&j.path) || !self.home.may_grant(&j.path) {
+        let whole = j.spec.alias == HOME_ALIAS && self.policy.full.is_some();
+        if !still_granted(&j.path) || !(whole || self.home.may_grant(&j.path)) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             return self.not_started(main, job, resume, "that folder was moved or deleted here");
         }
@@ -1147,6 +1158,10 @@ impl Worker<'_> {
                 let r = runner(&j.spec.runner).ok_or_else(|| std::io::Error::other("no runner"))?;
                 let session = resume.then_some(j.session.as_str());
                 let (var, dir) = signin::config(self.home, r, now, session).map_err(std::io::Error::other)?;
+                // The user's own, first: none is ever the runner's sign-in or its config folder.
+                let given =
+                    variables::load(self.home).map_err(|e| std::io::Error::other(format!("its variables: {e}")))?;
+                command.envs(given.into_iter().map(|v| (v.name, v.value)));
                 signin::scrub(&mut command, r);
                 command.env(var, dir);
                 self.spawn(&j, command, wire)
@@ -1343,8 +1358,13 @@ impl Worker<'_> {
             let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
             fold((self.policy.decide(&request, Origin::Main(main), self.host), None));
         }
-        // Every request's input is looked at for paths, whatever its station.
-        match paths::files(&tool, &full, station == Station::Files) {
+        // Every request's input is looked at for paths, whatever its station. Not under full access, where a
+        // command reaches any file unasked.
+        let named = match self.policy.full {
+            Some(_) => paths::Files::None,
+            None => paths::files(&tool, &full, station == Station::Files),
+        };
+        match named {
             paths::Files::Unchecked => fold((Decision::Deny(Why::OutsideFolder), None)),
             paths::Files::None => {}
             paths::Files::Paths(list, write) => {
@@ -1648,6 +1668,7 @@ impl Worker<'_> {
     fn hello_changed(&mut self) {
         let mut s = lock(&self.shared);
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
+        s.hello.full = self.policy.full.is_some();
         s.hello.apps = self.policy.apps.clone();
         s.hello.policy_rev = self.policy.rev;
         s.hello.offline_limit = self.policy.offline_limit;
@@ -1759,14 +1780,10 @@ impl Worker<'_> {
                         "the policy changed meanwhile (revision {rev}): not saved; edit it again"
                     ));
                 }
-                // Each folder canonical and a folder, whoever sent it; never in the worker's home.
-                let mut policy = *policy;
-                for f in &mut policy.folders {
-                    match paths::folder(&f.path).filter(|p| Path::new(p).is_dir()) {
-                        Some(p) if self.home.may_grant(&p) => f.path = p,
-                        _ => return Reply::err(format!("{}: not a folder a job may have", f.path)),
-                    }
-                }
+                let policy = match control::checked(&self.home, *policy, &self.policy) {
+                    Ok(policy) => policy,
+                    Err(why) => return Reply::err(why),
+                };
                 // Saved before it applies: a restart never comes back to the old one.
                 let mut next = self.policy.clone();
                 match next.change(policy, Origin::Local, self.host, &self.home.data()) {
@@ -1777,14 +1794,21 @@ impl Worker<'_> {
                         if next.only_adds(&self.policy) {
                             self.approvals.rebase(next.rev);
                         }
+                        let narrowed = self.policy.full.is_some() && next.full.is_none();
                         self.policy = next;
                         self.hello_changed();
-                        self.policy_changed();
+                        let survivors = self.policy_changed(narrowed);
                         // Connected mains hear the new aliases and revision on their next `Hello`.
                         for (_, conn) in std::mem::take(&mut self.conns) {
                             let _ = conn.stream.shutdown(Shutdown::Both);
                         }
-                        Reply::ok(format!("policy revision {rev}"))
+                        match survivors.is_empty() {
+                            true => Reply::ok(format!("policy revision {rev}")),
+                            false => Reply::err(format!(
+                                "saved as policy revision {rev}, but {} processes of the tasks it ends survive: {survivors:?}",
+                                survivors.len()
+                            )),
+                        }
                     }
                     Err(why) => Reply::err(why.text()),
                 }
@@ -1810,8 +1834,10 @@ impl Worker<'_> {
     }
 
     /// Answers raised under the old policy are stale: each is denied, and the runner told. A
-    /// running job whose folder is no longer granted as it was bound is stopped.
-    fn policy_changed(&mut self) {
+    /// running job whose folder is no longer granted as it was bound is stopped; with full access taken
+    /// back (`narrowed`), every one: what it began unasked goes on otherwise.
+    /// Those that could not be.
+    fn policy_changed(&mut self, narrowed: bool) -> Vec<i32> {
         // Nor does work go whose folder is no longer granted.
         let of = self.moves.iter().filter(|(main, on)| self.granted(**main, &on.job).is_err());
         let of = of.map(|(main, _)| *main).collect();
@@ -1819,12 +1845,13 @@ impl Worker<'_> {
         let unbound: Vec<(Key, JobId)> = self
             .jobs
             .running()
-            .filter(|j| self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path))
+            .filter(|j| narrowed || self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path))
             .map(|j| (j.main, j.id.clone()))
             .collect();
+        let mut survivors = Vec::new();
         for (main, job) in unbound {
-            eprintln!("job {}: its folder is no longer granted: stopped", job.0);
-            self.stop(main, &job);
+            eprintln!("job {}: what it ran under is no longer granted: stopped", job.0);
+            survivors.extend(self.stop(main, &job));
         }
         for t in self.approvals.stale(self.policy.rev) {
             let Some(p) = self.approvals.close(t) else { continue };
@@ -1836,6 +1863,7 @@ impl Worker<'_> {
             self.input(p.main, &p.job, Input::Answer { ticket, answer: agents::Answer::Deny { message } });
             self.emit(p.main, &p.job, msg::Event::PermissionClosed { ticket: t });
         }
+        survivors
     }
 }
 
@@ -1882,7 +1910,7 @@ fn shared_disk(policy: &Policy) -> (u64, u64) {
     let mut last = lock(&LAST);
     if !last.1 {
         last.1 = true;
-        let paths: Vec<String> = policy.folders.iter().map(|f| f.path.clone()).collect();
+        let paths: Vec<String> = policy.folders.iter().chain(&policy.full).map(|f| f.path.clone()).collect();
         std::thread::spawn(move || {
             let read = paths.iter().filter(|p| still_granted(p)).map(|p| disk(Path::new(p)));
             *lock(&LAST) = (tightest(read).unwrap_or((0, 0)), false);
@@ -1939,6 +1967,7 @@ mod tests {
 
     fn shared() -> Arc<Mutex<Shared>> {
         let hello = Hello {
+            full: false,
             pairing: [0; 32],
             pin: PinState::Pending,
             version: msg::VERSION,
@@ -2095,10 +2124,10 @@ mod tests {
         w.stale(&app);
         assert!(w.moves.is_empty());
         giving(&mut w);
-        w.policy_changed();
+        w.policy_changed(false);
         assert!(w.moves.contains_key(&main));
         w.policy.folders[0].write = false;
-        w.policy_changed();
+        w.policy_changed(false);
         assert!(w.moves.is_empty());
         assert_eq!(said(&w, "j"), READ_ONLY);
         w.policy.folders.clear();

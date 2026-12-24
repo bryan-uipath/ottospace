@@ -1,4 +1,4 @@
-//! The capture key, annotate mode and the right bar: the shell half. It freezes a pane's picture,
+//! The capture key and annotate mode: the shell half. It freezes a pane's picture,
 //! reads the text that goes with it, draws what the core says was drawn on it, and keeps the
 //! files. What is captured, how it is quoted and what a brief says are the core's
 //! (`ottospace_core::capture`). See `docs/ai/capture.md`.
@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 use core_video::pixel_buffer::{CVPixelBuffer, kCVPixelBufferLock_ReadOnly};
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, PathBuilder, Pixels, SharedString, Size, Stateful, Window, canvas, div, img, point, prelude::*, px,
-    relative, size, surface,
+    PathBuilder, Pixels, SharedString, Size, Stateful, Window, canvas, div, point, prelude::*, px, relative, size,
+    surface,
 };
 use ottospace_core::bug as core_bug;
 use ottospace_core::capture::{self, Brief, Content, Facts, MAX_BRIEF_BYTES, Material, Shape, Shot as Lie, Tool};
 use ottospace_core::rules;
 use ottospace_core::tasks::{self, Caller, TaskId};
-use ottospace_core::{Action, Kind, Mode, Origin, PaneId, theme};
+use ottospace_core::{Action, Mode, Origin, PaneId, theme};
 use ottospace_mac::{ax, image, process};
 
 use crate::look::rgb;
@@ -33,7 +33,7 @@ pub static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How long an app may take to answer for its tree before the capture goes without it.
 const AX_LIMIT: Duration = Duration::from_secs(8);
-/// A picture is taken once the pane is drawn beside the bar: this long after the key at least
+/// A picture is taken once the pane is drawn: this long after the key at least
 /// (a terminal's program draws again at its new width), and at most this long (a window's
 /// stream may never send a frame of the new size).
 const SETTLE: Duration = Duration::from_millis(90);
@@ -89,8 +89,8 @@ pub struct Shot {
     pub scale: f64,
 }
 
-/// A picture the core asked for, not taken yet: the bar opens first, so the pane is drawn at
-/// the size it has beside the bar and the picture has no cut edge.
+/// A picture the core asked for, not taken yet: the pane is drawn at its
+/// size first, so the picture has no cut edge.
 pub struct Pending {
     draft: String,
     n: u32,
@@ -316,9 +316,9 @@ impl Workspace {
         self.model.panes.iter().filter(|pane| shown.contains(&pane.id)).map(fact).collect()
     }
 
-    /// The user's capture key, the menu item, the bar's button, or their click on another pane
-    /// while annotating: a picture of `pane` (default: the one in use) to draw on, in the draft
-    /// in the right bar. `Err`: why nothing was captured. Only the user's: `origin` is theirs,
+    /// The user's capture key, the menu item, or their click on another pane
+    /// while annotating: a picture of `pane` (default: the one in use) to draw on, in the
+    /// new-task box's draft. `Err`: why nothing was captured. Only the user's: `origin` is theirs,
     /// or the core refuses.
     pub(crate) fn capture_pane(
         &mut self,
@@ -346,7 +346,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// `Effect::Snapshot`: the picture is taken once the pane is drawn beside the bar.
+    /// `Effect::Snapshot`: the picture is taken once the pane is drawn.
     pub(crate) fn ask_snapshot(&mut self, draft: &str, n: u32, pane: PaneId) {
         self.pending.push(Pending { draft: draft.to_string(), n, pane, since: Instant::now(), renders: self.renders });
     }
@@ -356,7 +356,7 @@ impl Workspace {
         self.pending.iter().any(|pending| pending.pane == pane)
     }
 
-    /// Each tick: takes the pictures whose pane is drawn at its size beside the bar. A terminal
+    /// Each tick: takes the pictures whose pane is drawn at its size. A terminal
     /// has had a moment to draw at its new width. A window's stream has sent a frame of the
     /// size the pane now shows, or it never will (a window that refused the size).
     pub(crate) fn take_snapshots(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -469,7 +469,7 @@ impl Workspace {
     }
 
     /// Encodes a capture's picture and, if pictures are kept, writes it to the draft's folder:
-    /// both on another thread. Back here it is held for the bar; if its draft or the capture is
+    /// both on another thread. Back here it is held for the box; if its draft or the capture is
     /// gone by then, what was written goes again.
     fn encode_picture(&mut self, draft: &str, n: u32, cx: &mut Context<Self>) {
         let Some((pixels, scale)) = self.shots.get(&n).and_then(|shot| Some((shot.frozen.still()?, shot.scale))) else {
@@ -806,36 +806,24 @@ impl Workspace {
         }
     }
 
-    /// What a control of the bar, the tool strip or the brief does, by its name: its click, and
+    /// What a control of the tool strip, or the way back, does, by its name: its click, and
     /// its sneak label.
     pub(crate) fn click_capture(&mut self, control: &str, window: &Window, cx: &mut Context<Self>) {
-        let number = control.rsplit_once(':').and_then(|(_, n)| n.parse::<u32>().ok());
-        let action = match (control.split(':').next().unwrap_or_default(), number) {
-            ("tool-ellipse", _) => Action::AnnotateTool { tool: Tool::Ellipse },
-            ("tool-box", _) => Action::AnnotateTool { tool: Tool::Box },
-            ("tool-stroke", _) => Action::AnnotateTool { tool: Tool::Stroke },
-            ("undo", _) => Action::AnnotateUndo,
-            ("redo", _) => Action::AnnotateRedo,
-            ("done", _) => Action::AnnotateLeave { title: true },
-            ("cancel", _) => Action::CaptureCancel,
-            ("discard", _) => Action::CaptureDiscard { yes: true },
-            ("keep", _) => Action::CaptureDiscard { yes: false },
-            ("add", _) => Action::ComposeSubmit { open: false },
-            ("start", _) => Action::ComposeSubmit { open: true },
-            ("back", _) => Action::CaptureBack,
-            ("edit", Some(n)) => Action::CaptureEdit { material: n },
-            ("remove", Some(n)) => Action::CaptureRemove { material: n },
-            ("more", _) => {
-                self.error = self.capture_pane(None, self.input, window, cx).err();
-                return cx.notify();
-            }
+        let action = match control {
+            "tool-ellipse" => Action::AnnotateTool { tool: Tool::Ellipse },
+            "tool-box" => Action::AnnotateTool { tool: Tool::Box },
+            "tool-stroke" => Action::AnnotateTool { tool: Tool::Stroke },
+            "undo" => Action::AnnotateUndo,
+            "redo" => Action::AnnotateRedo,
+            "done" => Action::AnnotateLeave { title: true },
+            "back" => Action::CaptureBack,
             _ => return,
         };
         self.dispatch(action, self.input, window, cx);
         cx.notify();
     }
 
-    /// A small button of the bar or the strip. `name` is its control: `draft:<name>`.
+    /// A small button of the strip. `name` is its control: `draft:<name>`.
     fn capture_button(&self, name: &'static str, label: String, lit: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let control = name.to_string();
         div()
@@ -936,211 +924,17 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A capture's row in the bar: a thumbnail with what was drawn, where it is from, its first
-    /// note, and × to take it out. A click annotates it again.
-    fn material_row(&self, material: &Material, annotating: bool, cx: &mut Context<Self>) -> AnyElement {
-        let n = material.n;
-        let shot = self.shots.get(&n);
-        // A terminal's picture is its PNG once encoded; a window's is the frozen frame itself.
-        let picture = match shot {
-            Some(Shot { frozen: Frozen::App { buffer, .. }, .. }) => {
-                surface(buffer.clone()).object_fit(ObjectFit::Fill).size_full().into_any_element()
-            }
-            Some(Shot { png: Some(png), .. }) => {
-                img(png.clone()).size_full().object_fit(ObjectFit::Fill).into_any_element()
-            }
-            _ => div().into_any_element(),
-        };
-        let thumb = div()
-            .relative()
-            .flex_none()
-            .w(px(72.))
-            .h(px(46.))
-            .rounded_sm()
-            .overflow_hidden()
-            .bg(rgb(theme::BACKGROUND))
-            .border_1()
-            .border_color(rgb(if annotating { theme::SNEAK } else { theme::BORDER_STRONG }))
-            .child(picture)
-            .child(shapes_layer(material.marks.shapes.clone(), None));
-        // Pictures are not kept and the pane gave no text: the task would get the notes alone.
-        let bare = !self.model.capture.as_ref().is_some_and(|bar| bar.images) && material.text_exposed() == Some(false);
-        let warning = bare.then(|| {
-            let line = div().text_xs().text_color(rgb(theme::ERROR));
-            line.child("no text exposed and pictures are off: only your notes will be kept")
-        });
-        let note = material.first_note().map_or_else(
-            || match material.marks.shapes.len() {
-                0 => "nothing drawn yet".to_string(),
-                1 => "1 annotation".to_string(),
-                n => format!("{n} annotations"),
-            },
-            str::to_string,
-        );
-        div()
-            .id(("material", n))
-            .relative()
-            .px_2()
-            .py_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .when(annotating, |d| d.bg(rgb(theme::SELECTED)))
-            .child(thumb)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().truncate().text_xs().child(material.source.label()))
-                    .child(div().truncate().text_xs().text_color(rgb(theme::MUTED)).child(note))
-                    .children(warning),
-            )
-            .child(self.controls.mark(format!("draft:edit:{n}")))
-            .on_click(cx.listener(move |this, _, window, cx| this.click_capture(&format!("edit:{n}"), window, cx)))
-            .child(
-                div()
-                    .id(("material-remove", n))
-                    .relative()
-                    .flex_none()
-                    .px_1()
-                    .rounded_sm()
-                    .text_color(rgb(theme::MUTED))
-                    .hover(|s| s.text_color(rgb(theme::ERROR)))
-                    .child("×")
-                    .child(self.controls.mark(format!("draft:remove:{n}")))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation(); // not a click on the row
-                        this.click_capture(&format!("remove:{n}"), window, cx);
-                    })),
-            )
-            .into_any_element()
-    }
-
-    /// The right bar's frame: the drawer, as high as the window and as wide as it is, less its rail.
-    fn right_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let at = self.bar_at.clone();
-        div()
-            .id("right-bar")
-            .relative()
-            .flex_none()
-            .w(px((self.drawer.width - self.drawer_rail_width()).max(0.)))
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .bg(rgb(theme::RAISED))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
-            .child(canvas(move |bounds, _, _| at.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-            // The bar is ottospace's own: a click on it takes the keyboard back from a live app.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::Leave, this.input, window, cx))),
-            )
-    }
-
-    /// The draft in the right bar: the new-task line as its title, then what was collected.
-    /// The workspace stays in use beside it.
-    pub(crate) fn render_draft(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The box's own ✎ draft is in the box, not here.
-        let bar = self.model.bar_draft()?;
-        let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-        let key = KEY.get().map(|key| format!(" ({})", key_label(key))).unwrap_or_default();
-        let rows: Vec<AnyElement> =
-            bar.materials.iter().map(|m| self.material_row(m, bar.annotating == Some(m.n), cx)).collect();
-        let open = self.model.open_windows().unwrap_or_default();
-        let panes: Vec<String> = open.panes.iter().map(ottospace_core::capture::Source::label).collect();
-        let tabs = if open.tabs.len() == 1 { "1 tab".to_string() } else { format!("{} tabs", open.tabs.len()) };
-        let open = [tabs].into_iter().chain(panes).collect::<Vec<_>>().join(" · ");
-        let back = match self.model.back_to.and_then(|pane| self.model.pane(pane)).map(|pane| &pane.kind) {
-            Some(Kind::App { name, .. }) => Some(self.capture_button("back", format!("↩ back to {name}"), false, cx)),
-            _ => None,
-        };
-        let buttons = bar.asked.then(|| {
-            let discard = self.capture_button("discard", "Discard (esc)".into(), false, cx);
-            div().flex().gap_2().child(discard).child(self.capture_button("keep", "Keep (↵)".into(), false, cx))
-        });
-        let asks = buttons.map(|buttons| {
-            let n = bar.materials.len();
-            let what = if n == 1 { "its capture".to_string() } else { format!("its {n} captures") };
-            div()
-                .p_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::CONFIRM))
-                .text_xs()
-                .child(format!("Discard this draft and {what}?"))
-                .child(buttons)
-        });
-        let hint = match self.model.mode() {
-            Mode::Annotate => "drag: circle · ⇧ box · ⌥ pen · click: note · ⌘Z undo · ⌫ remove · ↵ title · esc done",
-            _ => "click a capture to draw on it · esc cancels the draft",
-        };
-        let bar = self
-            .right_bar(cx)
-            .child(div().absolute().top(px(8.)).right(px(8.)).child(self.capture_button(
-                "cancel",
-                "×".into(),
-                false,
-                cx,
-            )))
-            .child(self.new_task_content(cx))
-            .children(asks)
-            .child(
-                div()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(rgb(theme::SNEAK))
-                    .child(format!("MATERIALS {}", bar.materials.len())),
-            )
-            // As high as its rows, and it scrolls under its bar when they do not fit.
-            .child(
-                self.bars
-                    .area(
-                        "materials",
-                        div().id("materials").flex().flex_col().min_h_0().overflow_y_scroll().children(rows),
-                        theme::RAISED,
-                    )
-                    .flex_initial(),
-            )
-            .child(self.capture_button("more", format!("+ capture the pane in use{key}"), false, cx))
-            .child(muted(hint.to_string()))
-            .child(muted(format!("Open: {open}")))
-            .children(back)
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(self.capture_button("add", "Add task (↵)".into(), true, cx))
-                    .child(self.capture_button("start", "Add and start (⌘↵)".into(), false, cx)),
-            );
-        Some(bar.into_any_element())
-    }
-
-    /// What was drawn of the draft, for the state: where the bar and the picture
-    /// being annotated are, which pictures are encoded, and where the draft's files go.
+    /// What was drawn of the draft, for the state: where the picture being annotated
+    /// is, which pictures are encoded, and where the draft's files go.
     pub(crate) fn capture_snapshot(&self) -> serde_json::Value {
         let bar = self.model.capture.as_ref();
-        // The box's own ✎ draft opens no bar.
-        let open = self.model.bar_draft().is_some();
         let mut encoded: Vec<u32> = self.shots.iter().filter(|(_, shot)| shot.png.is_some()).map(|(n, _)| *n).collect();
         encoded.sort_unstable();
         serde_json::json!({
             "key": KEY.get(),
-            "bar": open.then(|| crate::rect(self.bar_at.get())),
             "picture": self.model.annotated().map(|_| crate::rect(self.annotate_at.get())),
             "encoded": encoded,
-            // Pictures asked for and not taken yet: the pane is being drawn beside the bar.
+            // Pictures asked for and not taken yet: the pane is being drawn.
             "pending": self.pending.len(),
             "dir": bar.and_then(|bar| draft_dir(&bar.draft)),
         })
