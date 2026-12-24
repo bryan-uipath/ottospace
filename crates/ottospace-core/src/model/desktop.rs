@@ -407,7 +407,9 @@ impl Model {
             Action::DesktopWindows { mut windows } => {
                 // A window a pane took meanwhile is the pane's.
                 windows.retain(|w| !self.holds(w.id));
+                let was = self.side_rail_user_in();
                 self.desktop.windows = windows;
+                self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
             // Its level already: nothing written.
@@ -528,6 +530,12 @@ impl Model {
         // Clicked as it starts: followed no more, it would fill the display.
         self.desktop.pending.retain(|p| !p.app.same(&app));
         self.arrange_again(to, there, effects);
+    }
+
+    /// It was opened a moment ago, its window still followed.
+    pub(super) fn app_starts(&self, app: &str, bundle: Option<&str>) -> bool {
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        self.desktop.pending.iter().any(|p| p.app.same(&app))
     }
 
     /// The user's last arrangement was of `app`'s windows alone, and each is still where it was put.

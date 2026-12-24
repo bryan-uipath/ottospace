@@ -10,9 +10,9 @@ use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 
-/// Why a message cannot go now: its recipient's queue is full. It stays pending.
 /// Agents of one call answer apart: nothing goes between them until its mediator starts.
 pub(super) const APART: &str = "to: an agent of your call: each answers alone first";
+/// Why a message cannot go now: its recipient's queue is full. It stays pending.
 const FULL: &str = "has a full queue";
 /// Why it cannot go yet: ottospace is starting or ending its agent, a new effort's say.
 const RESTARTING: &str = "has an agent starting or stopping";
@@ -85,6 +85,20 @@ impl Model {
             self.session_of(&subject).into_iter().chain(ran).chain(live).collect::<Vec<_>>()
         });
         ids.collect()
+    }
+
+    /// The worktrees task `of`'s agent finds nothing in while its call's members work apart: the other
+    /// members', whose sessions may start before their ids are known.
+    pub fn folders_unsearched(&self, of: TaskId) -> Vec<String> {
+        let host = self.tasks.host(of);
+        if !self.call_waits(host) {
+            return Vec::new();
+        }
+        let dir = |id: TaskId| self.tasks.get(id).and_then(|task| task.dir().cloned());
+        // Not the caller's own, nor the task's checkout, which holds others' sessions.
+        let shared = [dir(of), dir(host)];
+        let others = self.call_agents(&Subject::Task(of)).into_iter().filter_map(|a| dir(a.task()?));
+        others.filter(|dir| !shared.contains(&Some(dir.clone()))).collect()
     }
 
     /// The task, not dismissed, whose session `id` is or was.

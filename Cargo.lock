@@ -4670,6 +4670,7 @@ dependencies = [
  "ottospace-core",
  "ottospace-link",
  "ottospace-mac",
+ "ottospace-moves",
  "ottospace-remote",
  "ottospace-routines",
  "ottospace-sessions",
@@ -4763,6 +4764,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ottospace-moves"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "libc",
+ "ottospace-core",
+ "ottospace-link",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ottospace-remote"
 version = "0.1.0"
 dependencies = [
@@ -4801,6 +4813,7 @@ dependencies = [
  "ottospace-agents",
  "ottospace-core",
  "ottospace-link",
+ "ottospace-moves",
  "ottospace-worker-core",
  "security-framework",
  "serde",

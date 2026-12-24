@@ -38,11 +38,13 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
+        MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
         MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
         MenuOf::Back => Some("top:back".into()),
@@ -99,13 +101,9 @@ impl Workspace {
     /// A foot chip's menu whose conversation's page draws it.
     fn page_draws_menu(&self, row: &MenuOf) -> bool {
         match row {
-            // The composer's on show: its tab's page.
-            MenuOf::Model(subject) | MenuOf::Effort(subject)
-                if self.model.talk_addressed().as_ref() == Some(subject) =>
-            {
-                self.model.talk_lane().is_some_and(|lane| self.chat_page_footed(&lane))
+            MenuOf::Model(subject) | MenuOf::Effort(subject) | MenuOf::Permission(subject) => {
+                self.chat_page_footed(subject)
             }
-            MenuOf::Model(subject) | MenuOf::Effort(subject) => self.chat_page_footed(subject),
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
             _ => false,
         }
@@ -457,8 +455,10 @@ impl Workspace {
             let label = match item {
                 ottospace_core::row_menu::Item::Model(_)
                 | ottospace_core::row_menu::Item::Effort(_)
+                | ottospace_core::row_menu::Item::Permission(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
+                | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::Start(..)

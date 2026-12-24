@@ -138,6 +138,7 @@ impl Model {
         let starts = open && self.by_user;
         let choice = self.box_worktree().filter(|_| self.by_user);
         let shares = !self.compose_picked.no_repo;
+        let permission = self.chosen_permission();
         let (fresh, joins) = (self.compose_worktree, self.compose_joined());
         let Some(id) = self.file_titled(&line, None, named, false) else { return };
         // Its project, unless the line names one: the line is filed as typed.
@@ -145,6 +146,7 @@ impl Model {
         if let (Some(repo), Some(project)) = (task, quick.project.clone()) {
             self.tasks.tag(id, Some(project), repo);
         }
+        self.tasks.set_permission(id, permission);
         self.compose = None;
         self.compose_reset();
         let note = self.quick_note(&quick);
@@ -386,6 +388,22 @@ mod tests {
         assert_eq!(m.picker_menu().map(|menu| menu.mark), Some('#'));
         m.update(Action::ComposePickerStep { delta: 1 });
         assert_eq!(m.picker_menu(), None);
+    }
+
+    /// Its mode picker's choice is its task's, filed or started.
+    #[test]
+    fn its_permission_mode_is_its_tasks() {
+        let plan = crate::agents::Permission::Plan;
+        let filed = |action: Action| {
+            let mut m = model();
+            open(&mut m, 1_000);
+            m.update(Action::ComposePick { mark: '?', name: Some("plan".into()) });
+            type_line(&mut m, "ask Ana");
+            m.update(action);
+            m.tasks.list.last().and_then(|task| task.permission)
+        };
+        assert_eq!(filed(Action::ComposeEnter), Some(plan));
+        assert_eq!(filed(Action::ComposeSubmit { open: true }), Some(plan));
     }
 
     /// Its ⌘↵ starts where its picker says, in its own space: the task in front's folder, as ↵ keeps for later.

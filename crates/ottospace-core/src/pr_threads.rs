@@ -8,7 +8,7 @@ use crate::review::Row;
 /// One page of a pull request's threads: `owner`, `name`, `number`, `first` and `after` are its
 /// variables. The hunk once a thread: it runs from its top to the line, and may be long.
 pub const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$first:Int!,$after:String){\
-repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid viewerDidAuthor \
+repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid viewerDidAuthor title body \
 reviewThreads(first:$first,after:$after){pageInfo{hasNextPage endCursor} \
 nodes{id isResolved viewerCanResolve viewerCanUnresolve isOutdated path line startLine diffSide startDiffSide \
 on:comments(first:1){nodes{diffHunk}} comments(first:50){totalCount nodes{author{login} body state}}}}}}}";
@@ -19,6 +19,9 @@ pub const PAGES: [u32; 2] = [20, 4];
 pub const MAX_THREADS: usize = 500;
 /// The most characters kept of a comment.
 pub const MAX_BODY: usize = 8000;
+
+/// The most characters kept of a description: GitHub's own limit.
+pub const MAX_BRIEF: usize = 65_536;
 
 /// The side of the diff a line is numbered on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +72,8 @@ pub struct Page {
     pub head: String,
     /// The user opened the pull request.
     pub mine: bool,
+    /// Its title and description, as markdown.
+    pub brief: String,
     pub threads: Vec<Thread>,
     /// Where the next page starts, if there is one.
     pub next: Option<String>,
@@ -98,6 +103,10 @@ mod wire {
         pub(super) head_ref_oid: String,
         #[serde(default)]
         pub(super) viewer_did_author: bool,
+        #[serde(default)]
+        pub(super) title: String,
+        #[serde(default)]
+        pub(super) body: String,
         pub(super) review_threads: Threads,
     }
     #[derive(Deserialize)]
@@ -166,6 +175,7 @@ pub fn parse(text: &str) -> Result<Page, String> {
     // serde's own words could quote the answer.
     let answer: wire::Answer = serde_json::from_str(text).map_err(|_| "gh's answer does not read".to_string())?;
     let pr = answer.data.repository.pull_request;
+    let brief = brief(&pr.title, &pr.body);
     let threads = pr.review_threads.nodes.into_iter().map(|t| Thread {
         lines: t.line.filter(|_| !t.is_outdated).map(|last| {
             let first = t.start_line.map_or((t.diff_side, last), |n| (t.start_diff_side.unwrap_or(t.diff_side), n));
@@ -181,7 +191,24 @@ pub fn parse(text: &str) -> Result<Page, String> {
     });
     let info = pr.review_threads.page_info;
     let next = info.end_cursor.filter(|_| info.has_next_page);
-    Ok(Page { head: pr.head_ref_oid, mine: pr.viewer_did_author, threads: threads.collect(), next })
+    Ok(Page { head: pr.head_ref_oid, mine: pr.viewer_did_author, brief, threads: threads.collect(), next })
+}
+
+/// A pull request's title and description as one page. Its `<!-- comments -->` are left out where it
+/// is drawn: only the markdown's parser knows one from code.
+fn brief(title: &str, body: &str) -> String {
+    let said = if only_comments(body) { "No description." } else { body.trim() };
+    let title = crate::spoken::one_line(title);
+    crate::transcript::clean(&format!("# {title}\n\n{said}")).chars().take(MAX_BRIEF).collect()
+}
+
+/// Whether `body` says nothing: a template's comments alone, or empty.
+fn only_comments(body: &str) -> bool {
+    let mut rest = body.trim();
+    while let Some((_, after)) = rest.strip_prefix("<!--").and_then(|rest| rest.split_once("-->")) {
+        rest = after.trim_start();
+    }
+    rest.is_empty()
 }
 
 /// Whether row `at` of a diff is in one of GitHub's hunks: at most 3 lines from a change.
@@ -190,7 +217,7 @@ pub fn near(all: &[Row], at: usize) -> bool {
 }
 
 /// The lines a comment on `rows` of a diff is posted on: the new side's, a removed one's the old.
-/// None: not lines of one hunk, as GitHub asks (`near`).
+/// None: not lines of one hunk, as GitHub asks (`near`). What an edited moved line was is no line of it.
 pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
     if !(first as usize..=last as usize).all(|at| near(all, at)) {
         return None;
@@ -199,7 +226,10 @@ pub fn spot(all: &[Row], [first, last]: [u32; 2]) -> Option<Lines> {
         Row::Line { old, new, .. } => new.map(|n| (Side::Right, n)).or(old.map(|n| (Side::Left, n))),
         Row::Hunk { .. } => None,
     };
-    let lines: Vec<(Side, u32)> = all.get(first as usize..=last as usize)?.iter().map(on).collect::<Option<_>>()?;
+    let lines: Vec<(Side, u32)> = (all.get(first as usize..=last as usize)?.iter())
+        .filter(|row| !crate::moves::stood(row))
+        .map(on)
+        .collect::<Option<_>>()?;
     Some([*lines.first()?, *lines.last()?])
 }
 
@@ -326,9 +356,25 @@ mod tests {
     fn a_comment_is_on_the_new_sides_lines_or_a_removed_ones_old_within_a_hunk() {
         let patch =
             crate::review::parse("@@ -1,3 +1,3 @@\n one\n-two\n+deux\n three\n@@ -20,1 +20,2 @@\n twenty\n+more\n");
+        // Over the line it became, on neither side (`moves::mark`).
+        let mut moved = patch.rows.clone();
+        moved.insert(3, Row::Line { sign: crate::diff::Sign::Removed, old: None, new: None, text: "was".into() });
+        assert_eq!(spot(&moved, [1, 4]), Some([(Side::Right, 1), (Side::Right, 2)]));
+        assert_eq!(spot(&moved, [3, 3]), None);
         let on = |rows| spot(&patch.rows, rows);
         assert_eq!(on([1, 1]), Some([(Side::Right, 1); 2]));
         assert_eq!(on([2, 3]), Some([(Side::Left, 2), (Side::Right, 2)]));
         assert_eq!((on([0, 1]), on([4, 6]), on([7, 9])), (None, None, None));
+    }
+
+    #[test]
+    fn a_brief_is_the_title_and_the_description() {
+        assert_eq!(
+            brief("Cap  the\nwaits", "Ten seconds.\r\nDone `<!-- x -->`\n"),
+            "# Cap the waits\n\nTen seconds.\nDone `<!-- x -->`"
+        );
+        for none in ["", " <!-- fill me in -->\n<!-- a\nb -->"] {
+            assert_eq!(brief("t", none), "# t\n\nNo description.");
+        }
     }
 }

@@ -337,16 +337,6 @@ impl Workspace {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        self.render_field_with(of, placeholder.into(), cx)
-    }
-
-    /// `render_field_of` with a placeholder made at the time: a suggested reply's ghost text.
-    pub fn render_field_with(
-        &self,
-        of: &'static str,
-        placeholder: SharedString,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
         // The new-task line shows which of its tags are understood.
         let spans = if of == "compose" { self.model.compose_spans() } else { Vec::new() };
@@ -382,11 +372,11 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder,
+                placeholder: placeholder.into(),
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
-                    "talk" | "btw" => ROWS,
+                    "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" if self.model.bar_draft().is_none() => ROWS,
                     _ => 1,

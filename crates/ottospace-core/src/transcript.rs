@@ -1622,6 +1622,8 @@ impl Transcript {
             self.end_calls(None);
         }
         (self.live, self.watched, self.past, self.replied, self.stopping) = (true, false, false, false, false);
+        // The mode of the process before: this one says its own.
+        self.mode = None;
         // Its stream's events are timed as they come, no longer by its file's records.
         self.recorded = None;
         // Subtasks a past process started end with it, and its timers.

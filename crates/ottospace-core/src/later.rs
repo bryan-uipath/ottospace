@@ -176,6 +176,9 @@ pub struct Runs {
     /// The agents its call starts, each with its effort.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<(String, Option<String>)>,
+    /// Its permission mode: a start that asks less is not the one armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<crate::agents::Permission>,
 }
 
 impl Runs {
@@ -205,6 +208,7 @@ impl Runs {
             calls: (task.board.iter().flat_map(|call| &call.members))
                 .map(|m| (m.name.clone(), m.effort.clone()))
                 .collect(),
+            permission: task.permission,
         }
     }
 }
@@ -282,6 +286,10 @@ mod tests {
         assert!(!arms.armed(&tasks.list[0]));
         tasks.list[0].worktree = None;
         assert!(arms.armed(&tasks.list[0]));
+        // Its permission mode loosened since: not as armed.
+        tasks.list[0].permission = Some(crate::agents::Permission::Auto);
+        assert!(!arms.armed(&tasks.list[0]));
+        tasks.list[0].permission = None;
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!arms.armed(&tasks.list[0]));

@@ -846,7 +846,7 @@ impl Workspace {
             .rounded_sm()
             .cursor_pointer()
             .text_xs()
-            .text_color(rgb(if lit { theme::BACKGROUND } else { theme::MUTED }))
+            .text_color(rgb(if lit { theme::ON_ACCENT } else { theme::MUTED }))
             .when(lit, |d| d.bg(rgb(theme::SNEAK)))
             .hover(|s| s.bg(rgb(theme::BORDER_STRONG)).text_color(rgb(theme::TEXT)))
             .child(label)
@@ -908,7 +908,7 @@ impl Workspace {
         });
         // The note being typed: the app's text field, where the click was.
         let typing = marks.note.as_ref().map(|(at, _)| {
-            chip(*at).w(px(220.)).text_color(rgb(theme::BACKGROUND)).child(self.render_field_of("note", "note", cx))
+            chip(*at).w(px(220.)).text_color(rgb(theme::ON_ACCENT)).child(self.render_field_of("note", "note", cx))
         });
         let picture = div().absolute().top_0().left_0();
         // At the size it was taken, from the pane's top left, as the pane draws a window's

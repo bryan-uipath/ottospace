@@ -116,7 +116,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
     };
     let d = match kind {
         Button::Primary(text) => {
-            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
         Button::Secondary(text) => {
@@ -135,7 +135,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
         }
         Button::Danger(text) => states(label(d, text).text_color(rgb(theme::CONFIRM)), state, fill, Some(held)),
         Button::DangerPrimary(text) => {
-            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
     };
@@ -179,7 +179,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .px(px(theme::SPACE_2))
             .rounded(px(theme::RADIUS_SM))
             .bg(rgb(accent))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
     }
 }
@@ -496,18 +496,27 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
 /// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
 /// cross beside the text that could read as the ×.
 pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl IntoElement) -> Div {
+    notice_frame(level).items_center().gap(px(theme::SPACE_2)).child(notice_mark(level, glyph)).child(text)
+}
+
+/// A notice's glyph in its level's colour.
+pub(crate) fn notice_mark(level: notice::Level, glyph: &'static str) -> Div {
     let ink = rgb(theme::notice(level));
     let mark = div().flex_none().text_color(ink).child(glyph);
-    let mark = match level {
+    match level {
         notice::Level::Error => {
             let round = mark.size(px(13.)).rounded_full().flex().items_center().justify_center();
             round.bg(ink).text_color(rgb(theme::RAISED)).font_weight(FontWeight::BOLD)
         }
         _ => mark,
-    };
+    }
+}
+
+/// A notice's neutral card, its left edge in the level's colour.
+pub(crate) fn notice_frame(level: notice::Level) -> Div {
     // An element has one border colour, so the edge is another over it, as round, its left border alone.
     let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
-    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(ink);
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(rgb(theme::notice(level)));
     div()
         .relative()
         .rounded(px(theme::RADIUS_MD))
@@ -516,14 +525,10 @@ pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl 
         .border_color(rgb(theme::BORDER_STRONG))
         .px(px(theme::SPACE_3))
         .flex()
-        .items_center()
-        .gap(px(theme::SPACE_2))
         .bg(rgb(theme::RAISED))
         .text_size(px(theme::TEXT_XS))
         .text_color(rgb(theme::TEXT))
         .child(edge)
-        .child(mark)
-        .child(text)
 }
 
 /// How far across a divider its grab reaches: a pane's border and padding on each side (3 points),
@@ -557,6 +562,8 @@ pub(crate) fn divider(id: impl Into<ElementId>, axis: Axis, state: State) -> Sta
 /// One pass of `shimmer`'s band across its line; a frame each `SWEEP_FRAME` meanwhile.
 pub(crate) const SWEEP_MS: u64 = 2_400;
 const SWEEP_FRAME: Duration = Duration::from_millis(40);
+/// A breathing dot's frame: 15 a second is smooth for so slow a fade.
+const BREATH_FRAME: Duration = Duration::from_millis(66);
 /// The band's half width, in letters, and the steps of its brightness.
 const BAND: f32 = 5.;
 const STEPS: f32 = 6.;
@@ -592,8 +599,13 @@ pub(crate) fn shimmer(text: impl Into<SharedString>, phase: Option<f32>) -> Styl
     StyledText::new(text).with_highlights(runs)
 }
 
-/// Keeps the shimmers on show moving: a frame each `SWEEP_FRAME` while one is drawn, none once
-/// none is. View state; `frames` is the state's `counts.shimmer_frames` (test runs).
+/// A breathing mark's opacity at `phase` (0 to 1, one breath): 1 to 0.4 and back.
+pub(crate) fn breath(phase: f32) -> f32 {
+    0.7 + 0.3 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// Keeps the shimmers, or the waiting dots, on show moving: frames while one is drawn, none once
+/// none is. View state; `frames` is its count in the state (`counts`, test runs).
 #[derive(Default)]
 pub(crate) struct Sweep {
     asked: Rc<Cell<bool>>,
@@ -604,6 +616,15 @@ impl Sweep {
     /// Where the band is now, and an element to draw beside it that asks for the next frame
     /// when painted. None under Reduce Motion (`calm`): still, and no frame.
     pub(crate) fn now(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(SWEEP_FRAME, calm)
+    }
+
+    /// `now` for a waiting dot: its opacity (`breath`), on fewer frames, as a wait may last hours.
+    pub(crate) fn breath(&self, calm: bool) -> Option<(f32, AnyElement)> {
+        self.every(BREATH_FRAME, calm).map(|(phase, next)| (breath(phase), next))
+    }
+
+    fn every(&self, frame: Duration, calm: bool) -> Option<(f32, AnyElement)> {
         if calm {
             return None;
         }
@@ -621,7 +642,7 @@ impl Sweep {
                 let view = window.current_view();
                 window
                     .spawn(cx, async move |cx| {
-                        cx.background_executor().timer(SWEEP_FRAME).await;
+                        cx.background_executor().timer(frame).await;
                         asked.set(false);
                         let _ = cx.update(|_, cx| cx.notify(view));
                     })

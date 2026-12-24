@@ -30,10 +30,23 @@ impl Frame {
             && other.y < self.y + self.h
     }
 
-    pub(crate) fn clip(&self, to: &Frame) -> Frame {
+    /// Whether `other` is inside it, edges shared.
+    pub(crate) fn holds(&self, other: &Frame) -> bool {
+        self.x <= other.x
+            && self.y <= other.y
+            && self.x + self.w >= other.x + other.w
+            && self.y + self.h >= other.y + other.h
+    }
+
+    pub fn clip(&self, to: &Frame) -> Frame {
         let (x, y) = (self.x.max(to.x), self.y.max(to.y));
         let (r, b) = ((self.x + self.w).min(to.x + to.w), (self.y + self.h).min(to.y + to.h));
         Frame { x, y, w: (r - x).max(0.0), h: (b - y).max(0.0) }
+    }
+
+    /// Its left, top, width and height, as shares of `area`.
+    pub fn share(&self, area: Frame) -> [f32; 4] {
+        [(self.x - area.x) / area.w, (self.y - area.y) / area.h, self.w / area.w, self.h / area.h].map(|v| v as f32)
     }
 }
 

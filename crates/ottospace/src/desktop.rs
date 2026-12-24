@@ -82,6 +82,8 @@ impl Workspace {
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
                 }
+                this.side_rail_covered(window, cx);
+                this.side_rail_looks(window, cx);
             });
         })
         .detach();

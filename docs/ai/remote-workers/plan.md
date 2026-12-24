@@ -80,6 +80,7 @@ deferred. Chosen: Noise over TCP, any carrier.
 | Crate | Role |
 |---|---|
 | `ottospace-link` (pure) | Frames, limits, both handshakes, the pairing code and rules, `msg` |
+| `ottospace-moves` | A moved task's work taken and landed (§11) |
 | `ottospace-worker-core` (pure) | `Policy::decide`, the job table, leases, approvals |
 | `ottospace-worker` (bin) | Per-user agent in the logged-in session: dialer, journal, driver |
 | `ottospace-worker-window` (bin) | Its local window: pairing, policy, jobs |
@@ -313,7 +314,7 @@ for agents.
 
 ## 11. Moving a running task to a machine
 
-A task started here goes on on a worker, its work with it. *Bring back* is the same the other way, later.
+A task started here goes on on a worker, its work with it; *Bring back* (below) is the same the other way.
 
 - **Who:** the user alone (rule 7): *Move to…* in the task's menu, or `%atlas` in its composer. Its agent may
   only propose it (`task_move`): a card in its conversation with the machine and why; *Move* on it is the user's.
@@ -328,7 +329,7 @@ A task started here goes on on a worker, its work with it. *Bring back* is the s
   (`Took`). The `Start` names the commit, so a worker starts on whole work or not at all. None in common: refused.
 - **There:** a branch and worktree of its own, `<folder>/.ottospace/worktrees/<name>`: inside the shared folder, so
   the policy's file check holds unchanged, and never over the user's checkout. The folder must allow writing. git
-  runs by a fixed argv, no hooks and no filter the repository's config names (the moved files could pick one),
+  runs by a fixed argv, no hooks and no filter the repository's config names (the moved files could pick one; a repository whose own config has an `includeIf` is refused),
   every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
   the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
@@ -337,6 +338,26 @@ A task started here goes on on a worker, its work with it. *Bring back* is the s
 - **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
+**Bring back** (the worker's half built, the app's next):
+
+- **Who:** the user alone. The agent there is asked for a handoff as its last reply (it has none of our tools),
+  then stopped: one writer at a time.
+- **How:** `Fetch` names the job and commits this side has; the worker takes the job's checkout as it is, as
+  above, and answers `Work` (the commit, `HEAD`, how many commits and files), then the pack in parts, each after
+  the last is `Got`. Or `Kept` and why: its agent still runs, its folder is no longer shared or is read only,
+  no commit in common, over 64 MB.
+- **What a job may have changed:** its own `.git`: config, hooks (git 2.54 runs those a config names), index flags,
+  refs. So the worker's git there only reads names; the files are read by a repository of ours in a temp folder,
+  over the job's objects and a copy of its index, with none of its config, and gone after. Refused: a worktree
+  that is a link or names another repository, objects borrowed from another (alternates, links), a submodule
+  checked out there, a sparse checkout, a file marked so that git misses its changes, a changed file a filter there
+  stores in another form (LFS, git-crypt: its plain content would go), a shallow history that ends short of ours.
+  An agent begun in that folder, or a grant taken back, while git ran or its pack went: `Kept`.
+- **One connection:** what was asked on a connection now gone is dropped, unless asked again on this one.
+- **There:** nothing is removed or changed, whatever comes of it; a try that fails is asked again.
+- **Here:** a new branch and worktree, never over the checkout it left; then an agent here goes on from the handoff.
+- **An older worker** (`Hello.version` under 5): not offered.
 
 ## Tests
 

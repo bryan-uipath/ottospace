@@ -120,7 +120,7 @@ His feed has no attendees, so "only me in it" cannot be read: the title and no l
   word `Focus` or the words `Deep Work` (any space between them). The prefix ends at a word's
   end: `Focus`, `Focus: writing`, `Deep work - API` are; `Focusing`, `Focus2`, `Refocus`,
   `Deepwork`, `Deep workshop` and a `Focus sync` on Zoom are not.
-- **Colour** (`calendar::paint`): `theme::MEETING_FOCUS`, the theme's green (`PICK`): no other
+- **Colour** (`calendar::paint`): `theme::MEETING_FOCUS`, a green of its own: no other
   kind on the band has it, and it is far from a call's amber and a block's grey. Order: a
   `calendar_colors` rule that matches the title (the user's is more specific), then away's
   slate, then focus, then call or block. Tentative, free and past lighten it as any entry.

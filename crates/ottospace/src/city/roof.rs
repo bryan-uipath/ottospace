@@ -179,7 +179,7 @@ fn edits(patch: review::Patch, lines: usize) -> Edits {
             }
             Row::Line { sign, new, text, .. } => {
                 let new_line = *sign == Sign::Added;
-                let color = if new_line { theme::PICK } else { theme::ERROR };
+                let color = if new_line { theme::ADDED } else { theme::REMOVED };
                 let line = pos.min(lines - 1);
                 if new_line {
                     added.push(line);
@@ -281,7 +281,7 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         Some(Ok(patch)) if !patch.gone => edits(patch, lines),
         // All of it one edit, its lines in their own colours: no old line to tell them from.
         Some(_) if !text.is_empty() && is_new(&top, rel) => {
-            let (label, color) = (String::new(), theme::PICK);
+            let (label, color) = (String::new(), theme::ADDED);
             let all = Part { label, color, depth: 0, start: 0, end: lines, hunk: Some(0), gone: None };
             Edits { parts: vec![all], ..Edits::default() }
         }
@@ -868,11 +868,7 @@ impl Workspace {
         if let Some(lines) = selected {
             bar = bar.child(SharedString::from(format!("  L{}–{}", lines.first, lines.last)));
         }
-        let id = match floor {
-            Floor::Main => "tab".to_string(),
-            Floor::Rail => "rail".to_string(),
-            Floor::Pane(id) => id.to_string(),
-        };
+        let id = place_id(at);
         let read = button("Read →".into()).relative().child(self.controls.mark(format!("city:read:{id}")));
         bar = bar.child(read.on_mouse_down(
             MouseButton::Left,
@@ -1060,7 +1056,7 @@ mod tests {
         assert_eq!(parts.last().and_then(|p| p.hunk), Some(changes as u32 - 1), "as `Patch::hunks` counts");
         assert_eq!(
             parts.iter().map(|p| (p.color, p.start, p.end, p.hunk)).collect::<Vec<_>>(),
-            vec![(theme::ERROR, 1, 2, Some(0)), (theme::PICK, 1, 3, Some(0)), (theme::ERROR, 12, 13, Some(1))]
+            vec![(theme::REMOVED, 1, 2, Some(0)), (theme::ADDED, 1, 3, Some(0)), (theme::REMOVED, 12, 13, Some(1))]
         );
     }
 }

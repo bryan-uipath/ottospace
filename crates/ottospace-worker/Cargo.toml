@@ -21,11 +21,10 @@ doc = false
 # A remote worker (`docs/ai/remote-workers/plan.md`): dials a paired main, runs its jobs under the
 # worker's policy. macOS, Windows and Linux.
 [dependencies]
-# A moved task's pack in the link's JSON.
-base64 = "0.23"
 ottospace-agents = { path = "../ottospace-agents" }
 ottospace-core = { path = "../ottospace-core" }
 ottospace-link = { path = "../ottospace-link" }
+ottospace-moves = { path = "../ottospace-moves" }
 ottospace-worker-core = { path = "../ottospace-worker-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
@@ -59,3 +58,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",
 ] }
+
+[dev-dependencies]
+# A pack in the link's JSON.
+base64 = "0.23"

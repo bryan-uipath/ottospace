@@ -1,0 +1,6 @@
+# A terminal's 16 colours as text and as ground, plain, bold, dim and inverse, and a few of the 256.
+{"cmd":"split"}
+{"cmd":"wait","pattern":"^\\$"}
+{"cmd":"type","text":"clear; for s in 0 1 2 7; do for b in 3 9 4 10; do for i in 0 1 2 3 4 5 6 7; do printf '\\033[%s;%s%sm  %s%s ' $s $b $i $b $i; done; printf '\\033[0m'; done; echo; done; for i in 16 21 46 110 196 208 231 232 244 255; do printf '\\033[48;5;%sm %s \\033[0m' $i $i; done; echo; echo done\r"}
+{"cmd":"wait","pattern":"^done$"}
+{"shot":"sheet"}

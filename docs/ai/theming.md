@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: a design, nothing built. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 4 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -24,9 +24,9 @@ supported later. This note is colour themes alone: no extension code runs, no ic
 |---|---|---|
 | Native UI | `theme::X`: 1,337 colour uses in 75 files, 978 of them exactly `rgb(theme::X)` | yes |
 | Its exceptions | hex in `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
-| Terminal | `palette.rs`: text and ground from `theme`, its own 16 ANSI colours; the 256 cube is xterm's | half |
+| Terminal | text, ground and 16 ANSI colours from the `Theme` (slice 4); the 256 cube is xterm's | yes |
 | Code | `highlight::colour`: 11 `Token`s onto UI tokens, e.g. a keyword is `VISUAL` | yes, by look |
-| Conversation page | `mockup.css`'s 16 colour variables, written by hand, and rgba copies of them: 122 literals in the two stylesheets | no: its brand is `#22d3ee`, the app's `#00b8db` |
+| Conversation page | variables from the `Theme` (`chat_page::theme_vars`, slice 3) and mixes of them; was 122 literals, its brand `#22d3ee`, the app's `#00b8db` | yes |
 | Code city | `city_gpu.rs`'s tones, `city_colours.rs`'s hues at a fixed lightness, `city_kinds.rs`, `strata.rs`, `review.rs` | ground and lit only |
 | Routine reports | `routines::REPORT_CSS`, copied into each report; drawn clear over the pane | no |
 | A phone's page | `ottospace-remote/src/page/index.html`: the conversation's variables, with a light set already | no |
@@ -91,28 +91,30 @@ No fade between themes: all at once.
 
 | Named for | Tokens |
 |---|---|
-| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED`, `CODE_PUNCTUATION`, `AGENT_*` |
+| A role, good as is | `BACKGROUND`, `TEXT`, `MUTED`, `BORDER*`, `SCROLL_THUMB*`, `SELECTED`, `SELECTION`, `ERROR`, `RECORDING`, `ARMED`, `MERGED` |
 | A place, also a role | `RAISED`, `WELL`: in a light theme "raised" may be darker than the ground. The name can stay, meaning "chrome" |
-| A mode, but used for more | `SNEAK` is needs you, warnings, meetings and a function's name. `PICK` is done, added lines and strings. `PRIMARY` is the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
+| A mode, but used for more, until slice 2 | `SNEAK` was needs you, warnings, meetings and a function's name. `PICK` was done, added lines and strings. `PRIMARY` was the primary button, running, network calls and JSON keys. `VISUAL`, `INSPECT`, `APP`, `MARK` also colour code |
 
-The third row is what blocks theming: one value cannot be both Dracula's accent and "running". Split,
+The third row is what blocked theming: one value cannot be both Dracula's accent and "running". Split,
 each new token starting at today's value, so nothing changes on screen:
 
 | New token | From | Its uses |
 |---|---|---|
+| `AGENT_SEE` | `PRIMARY` | an agent's level: never the colour of `AGENT_ACT` |
+| `SpeakerThem`, `SpeakerMe` | `PRIMARY`, `PICK` | a transcript's two voices |
 | `NEEDS_YOU` | `SNEAK` | `task`, `pulse`, `AGENT_ACT` |
 | `WARNING` | `SNEAK` | notices, `level` |
 | `MEETING`, `MEETING_FOCUS` | `SNEAK`, `PICK` | the band; amber and green stay ours |
 | `RUNNING` | `PRIMARY` | `task`, `pulse` |
 | `STATION_*` | six mode tokens, `PRIMARY`, `PICK` | the dial: each its own hue, as `agent-dial.md` asks |
 | `MODE_NORMAL` | `PRIMARY` | normal mode's line: a theme's accent may be amber, which is needs you |
-| `ACCENT` | `PRIMARY` | the primary button, links |
-| `theme::notice(level)`: `ERROR`, `SNEAK`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
+| `PRIMARY`, its name kept | itself | the accent alone: the primary button, links, what is picked |
+| `theme::notice(level)`: `ERROR`, `WARNING`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
 | `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground, the text, black or white, the first to pass 4.5:1 |
-| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge |
+| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
 
@@ -152,7 +154,7 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 | `BORDER` | `sideBar.border`, `panel.border`, `editorGroup.border` | under 2:1 | mix 12 % |
 | `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1 | mix 25 % |
 | `MUTED` | `descriptionForeground`, `sideBar.foreground`, `tab.inactiveForeground` | words | mix 65 % |
-| `ACCENT` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
+| `PRIMARY` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
 | Terminal ground, text | `terminal.background`, `terminal.foreground` | | `BACKGROUND`, `TEXT` |
 
 *Words*: 4.5:1 on `BACKGROUND`, `RAISED`, `WELL` and `SELECTED`, all four. A colour that falls short
@@ -179,7 +181,7 @@ GitHub Light Default 6.8.0. Contrast with the ground in brackets.
 | `BORDER` | `#2b2b2b` | `#41434d` derived: its `#bd93f9` is 5.9:1 | `#dfe4e9` from alpha |
 | `BORDER_STRONG` | `#3c3c3c` | `#191a21`, darker than the ground | `#d1d9e0` |
 | `MUTED` | `#9d9d9d` (6.1) | `#8e9fd4` (5.5), moved from `#6272a4` (3.0) | `#59636e` (6.1) |
-| `ACCENT` | `#4daafc` (6.7) | `#8e9fd4` (5.5), moved from the same `#6272a4` | `#0667d8` (5.3), moved from `#0969da` |
+| `PRIMARY` | `#4daafc` (6.7) | `#8e9fd4` (5.5), moved from the same `#6272a4` | `#0667d8` (5.3), moved from `#0969da` |
 | `ON_ACCENT` | the ground (6.7) | the ground (5.5) | white (5.3) |
 | `SELECTION` | `#4a4a4a` derived | `#44475a` | `#bbdfff` from alpha |
 | ANSI | 0 of 16: VS Code's | 16 | 16 |
@@ -260,18 +262,19 @@ assumed near-black, so with a lighter dark ground the floor is measured again.
 ## 5. The other surfaces
 
 **The conversation page.** Its stylesheets already use variables. Three steps:
-1. Every literal becomes a variable or a `color-mix` of one, e.g. `rgba(34,211,238,.28)` →
-   `color-mix(in srgb, var(--brand-hi) 28%, transparent)`.
-2. The core makes the variables from the `Theme` (`chat_page::theme_vars`), and `window.chat`'s patch
-   carries them. The theme's number joins the page's signature: an idle conversation sends nothing
-   today, and would keep the old colours. The page sets each by `style.setProperty`, which its policy allows
-   (its nonce guards `<style>`, not the script's own writes). Values are made from parsed `u32`s: no
-   text of a theme file reaches the page.
+1. **Done (slice 3).** Every literal is a variable or a `color-mix` of one, e.g.
+   `color-mix(in srgb, var(--brand-hi) 28%, transparent)`; veils, shadows and the wins' neon stay.
+   `chat_page::theme_vars` writes the variables into the document from the `Theme`. `--run` is apart
+   from the accent. The page's own cyan, green, amber and red became the app's.
+2. In slice 6 `window.chat`'s patch carries the variables too. The theme's number joins the page's signature:
+   an idle conversation sends nothing today, and would keep the old colours. The page sets each by
+   `style.setProperty`, which its policy allows (its nonce guards `<style>`, not the script's own writes).
+   Values are made from parsed `u32`s: no text of a theme file reaches the page.
 3. Task colours are sent as `#rrggbb` in each row today. Sent as a place in `IDENTITY` they become
    `var(--id-3)`, and a switch sends no rows again.
 
-First paint: the `data:` URL is made once a run, so the variables come with the first patch, before
-rows. Its brand and the app's cyan differ now; which one wins is seen in the pictures of that slice.
+First paint: the `data:` URL is made once a run, with the theme of that moment; a later one comes with the
+first patch, before rows.
 
 **Reports.** A marked report is drawn clear over the pane, so a light ground would put its pale text on
 white. The app already puts a sheet of its own before a marked report's (`web.rs`, `open_local`). That sheet
@@ -286,15 +289,14 @@ and glass and glows add light. Until then the whole city, names, their backings 
 included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
 Synthwave stays itself.
 
-**Terminals.** `palette` becomes part of `Theme`: text, ground, 16 colours, cursor, selection. The
-cube and the grey ramp stay xterm's. Three things to fix on the way:
-- A cell on the default ground is found by comparing colours (`bg != palette::BACKGROUND`,
-  `terminal.rs:1118`). Kept for a 24-bit colour equal to the ground (a
-  program that asked OSC 11 and fills with it stays see-through); a named or indexed one is default by its
-  name, looked at after inverse has swapped them.
-- A phone's terminal gets a word for each colour from its hue and lightness (`remote::tone`). In a light
-  theme, dark text would be called `dim`. A named colour or index 0 to 15 gives its
-  word by name; the cube, the ramp and 24-bit ones stay as they are.
+**Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.
+The cube and the grey ramp stay xterm's. Done in slice 4:
+- A cell paints no ground when its ground is the default by name, looked at after inverse has swapped the two, or
+  a 24-bit colour equal to it (a program that asked OSC 11 and fills with it stays see-through).
+- A phone's terminal gets a word for each colour. A named colour or index 0 to 15 gives its word by name
+  (`remote::ansi_tone`); the cube, the ramp and 24-bit ones by hue and lightness (`remote::tone`), as before.
+- An OSC 10, 11, 12 or 4 is answered from the theme in use when it is asked (`look::theme`).
+Left:
 - **Programs pinned to dark.** Bryan's own Claude Code is set to `"theme": "dark"`: near-white 24-bit
   text on white is 1.04:1. OSC 11 already answers with our ground, so programs that ask are right at
   their next start. For the rest, do as VS Code does: move text to a least contrast of 4.5:1
@@ -355,11 +357,11 @@ Each is one PR and works alone.
 | # | What | Seen | Proof |
 |---|---|---|---|
 | 1 | `Token` and `Theme::DARK`; the shell's `look::rgb`; constants change type; the core's number users read `DARK`; value tests move to `Theme` | nothing | `ui-gallery`, `ui-dialogs`, home and city pictures unchanged; `scripts/bench` |
-| 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; literals become tokens; a test that counts literals per file and only goes down, as `OWN_CLOCKS` | nothing | the same |
+| 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; a test that counts colours written by value per file and only goes down, as `OWN_CLOCKS`; each literal becomes a token in the slice that themes it | nothing | the same |
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
-| 4 | The palette in `Theme`, shared with the reader's thread; a cell's default ground by name; `tone` by index | nothing | unit tests (an inverse cell, index 196 on a phone); OSC 10, 11, 12, 4 asked of an open terminal after a switch |
+| 4 | The palette in `Theme`; the terminal's reader answers from `look::theme`; a cell's default ground by name; `tone` by index | a phone's ANSI green says green, not cyan | unit tests (an inverse cell, a made-up palette asked by OSC 4) |
 | 5 | `theme_vscode::read`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
-| 6 | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
+| 6 | `look::theme` from the shared cell (section 1), OSC asked of an open terminal after a switch; the `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
 | 7 | Color Theme…, with preview; installed VS Code themes, light ones left out | the list | e2e with made-up folders |
 | 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
 | 9 | Light VS Code themes; follow the system | | |

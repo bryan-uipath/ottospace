@@ -9,7 +9,7 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSScreenSaverWindowLevel, NSView,
+    NSEventType, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
@@ -510,6 +510,39 @@ pub unsafe fn rail_panel(ns_view: *mut c_void) {
     );
 }
 
+/// Makes a `rail_panel` the desktop's backdrop instead: under every app's window, on no full screen
+/// app's Space.
+///
+/// # Safety
+/// As `rail_panel`.
+pub unsafe fn backdrop_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(NSNormalWindowLevel - 1);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+}
+
+/// The backdrop over the apps on its display, a full screen one too, until one comes to the front; or under
+/// them all again.
+///
+/// # Safety
+/// As `rail_panel`.
+pub unsafe fn backdrop_front(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let Some(window) = view.window() else { return };
+    window.setLevel(if on { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 });
+    let full_screen = NSWindowCollectionBehavior::FullScreenAuxiliary;
+    let behavior = window.collectionBehavior() & !full_screen;
+    window.setCollectionBehavior(if on { behavior | full_screen } else { behavior });
+    if on {
+        window.orderFrontRegardless();
+    }
+}
+
 /// The view's window back from the Dock, if it is minimized there.
 ///
 /// # Safety
@@ -632,8 +665,8 @@ pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
     }
 }
 
-/// A Curtain window's level (`ottospace_core::curtain::cover_level`): under macOS's sheet while it
-/// asks, else screen-saver level.
+/// A panel's window level: comment mode's overlay's, or a Curtain window's
+/// (`ottospace_core::curtain::cover_level`: under macOS's sheet while it asks, else screen-saver level).
 ///
 /// # Safety
 /// As `curtain_panel`.
