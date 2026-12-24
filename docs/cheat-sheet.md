@@ -168,11 +168,12 @@ Key Counts forgets it.
 
 | I want to | Do |
 |---|---|
-| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (where, agent, effort, when) show what ↵ uses: click one, or Tab through them, to change it; those with no room are in "…" |
+| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (where, agent, effort, permission mode, when) show what ↵ uses: click one, or Tab through them, to change it; those with no room are in "…" |
 | Start a task in a repository's empty tab | Just type, the box is open at the tab's foot; Esc blurs it, a click brings it back |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
 | Set an agent's effort | `@claude-opus-5-6@high` in the line, or the effort picker beside the agent's; in a conversation, the chip beside the model's. The worker's: `default_effort` |
+| Set an agent's permission mode | Claude Code's `manual`, `accept edits`, `plan` or `auto`: the mode picker in the new-task box, or the mode chip in a conversation (at once, also mid-turn) |
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`new worktree` is the default; ⌥⌘N for `this checkout`, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |

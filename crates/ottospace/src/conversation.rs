@@ -673,6 +673,7 @@ impl Workspace {
                 let mut added =
                     crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 added.extend(start.effort_args());
+                added.extend(start.mode_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -864,6 +865,7 @@ impl Workspace {
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
             NativeInput::ReadLimits => Input::ReadLimits,
+            NativeInput::SetPermission(mode) => Input::SetPermission { mode },
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -3599,6 +3601,7 @@ pub enum NativeInput {
     Interrupt,
     SetModel(String),
     ReadLimits,
+    SetPermission(agents::Permission),
 }
 
 impl Native {

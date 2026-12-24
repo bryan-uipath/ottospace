@@ -3038,6 +3038,9 @@ impl Workspace {
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
+                Effect::AgentSetPermission { task, mode } => {
+                    drop(self.native_input(task, NativeInput::SetPermission(*mode)))
+                }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
                 }
@@ -6609,6 +6612,7 @@ impl Workspace {
                     "picker:%",
                     "picker:@",
                     "picker:!",
+                    "picker:?",
                     "picker:~",
                     "picker:&",
                     "picker:…",
