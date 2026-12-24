@@ -249,7 +249,16 @@ mod tests {
         assert_eq!(stale, [(3, "✗3", "cargo test"), (2, "▣", "the chart")]);
         assert_eq!(shelf.stale[1].commit.as_deref(), Some("abc"));
         assert_eq!(shelf.glyphs, "◌2");
+        // Folded to a count, until the user unfolds them.
+        assert!(!shelf.stale_open && !shelf.opens(2));
+        let fold = |m: &mut Model, origin| {
+            m.update(Action::Brief { id, does: Act::OldProof }.sent_by(origin));
+            crate::chat_page::brief_shelf(m, id).expect("the stale")
+        };
+        assert!(!fold(&mut m, Origin::Socket).stale_open, "a client's is refused");
+        let shelf = fold(&mut m, Origin::User);
         assert!(shelf.opens(2) && !shelf.opens(1) && !shelf.opens(4), "the named alone");
+        assert!(!fold(&mut m, Origin::User).stale_open, "folded again");
         assert!(open(&mut m, 2, Origin::Socket).is_empty());
         assert!(open(&mut m, 4, Origin::User).is_empty(), "its copy gone");
         assert_eq!(open(&mut m, 2, Origin::User), [Effect::OpenEvidence { task: id, n: 2 }]);

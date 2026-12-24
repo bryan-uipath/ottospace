@@ -727,6 +727,36 @@ impl Workspace {
         self.web.chat_close(host);
     }
 
+    /// Chromium told which pages have not drawn what they were sent (`Pages::chat_await`).
+    pub(crate) fn pages_await(&self) {
+        for host in self.web.chat_hosts() {
+            let shown = self.page_shown(host);
+            let sent = self.sent_at(host).is_some_and(|sent| sent.ready && sent.serial > 0);
+            self.web.chat_await(host, sent.then_some(shown));
+        }
+    }
+
+    /// Each page Chromium stopped painting (`Pages::chat_lost`) opens again by itself, once: asking
+    /// it again never helps. The wait for it goes on: one that offers Reload already is left.
+    pub(crate) fn pages_lost(&mut self) {
+        // A paint since the last render may have drawn it.
+        self.pages_await();
+        for host in self.web.chat_lost() {
+            let unshown = self.sent_at(host).and_then(|sent| sent.unshown.clone());
+            if unshown.as_ref().is_some_and(|(_, since)| since.elapsed() >= SILENT_WAIT) {
+                continue;
+            }
+            self.page_reopens += 1;
+            crate::event_log::event("page_lost", json!({ "page": host.kind() }));
+            crate::chat_trace::mark("page_lost", || json!({ "page": host.kind() }));
+            self.page_open_again(host);
+            self.web.chat_again(host);
+            if let Some(mut sent) = self.sent_at(host) {
+                sent.unshown = unshown;
+            }
+        }
+    }
+
     /// The kept conversation panes' pages for the socket (`snapshot`), each with its pane.
     pub(crate) fn chat_kept_snapshot(&self) -> Value {
         let kept = self.drawer.kept.borrow();
@@ -1082,7 +1112,7 @@ impl Workspace {
         if chat.deny {
             (placeholder, hint) = ("".into(), "");
         }
-        let editing = self.model.edits(subject).then(|| self.editing_words());
+        let editing = self.model.edits(subject).then(|| "In the editor…".to_string());
         let open = self.model.draft_open(subject);
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
         let keyed = talk && !chat.deny && !chat.answers_other();
@@ -2105,7 +2135,8 @@ impl Workspace {
         }
         let said = sent.said.unwrap_or_else(std::time::Instant::now);
         sent.heard = Some((sent.drawn, said));
-        if sent.echo == Some(serial) {
+        // Or a later push's, drawn in one frame with it.
+        if sent.echo.is_some_and(|echo| serial >= echo) {
             sent.drew = Some(std::time::Instant::now());
         }
         // Under its cover still: its paint may have come before this, and an idle

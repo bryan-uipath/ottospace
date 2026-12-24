@@ -130,8 +130,12 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
 /// The most characters of what an agent asks written beside it.
 const ASKS: usize = 40;
+/// From an agent at no file down to the highest roof, in points.
+const HOVER_GAP: f32 = 14.;
 /// The gap between icons fanned side by side, in points.
 const FAN_GAP: f32 = 4.;
+/// The most of a hovered icon's name drawn, in characters.
+const NAMED: usize = 60;
 /// A glide's least and most time: a longer way takes longer, so it reads as one move, not a jump.
 const GLIDE: Duration = Duration::from_millis(280);
 const GLIDE_MOST: Duration = Duration::from_millis(480);
@@ -988,7 +992,7 @@ struct Glimmer {
 }
 
 /// The most glimpses a place remembers as played: the oldest are forgotten first.
-const SEEN: usize = 1024;
+const SEEN: usize = 8192;
 
 impl Glimmer {
     /// Whether `key` is new: then it is played, and remembered.
@@ -1046,9 +1050,16 @@ struct Floating {
     trail: Vec<String>,
     /// The lines its edit adds and removes, after its line (`Agent::edited`).
     edited: Option<(usize, usize)>,
+    /// The worktree it works in, by its branch, where that is not the city's own checkout.
+    tree: Option<String>,
 }
 
 impl Floating {
+    /// Its title as a hover says it, with its worktree.
+    fn named(&self) -> String {
+        self.tree.as_ref().map_or_else(|| self.title.clone(), |tree| in_tree(&self.title, tree))
+    }
+
     /// The colour of its disc and its light: its own, amber while it needs the person.
     fn light(&self) -> theme::Token {
         if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
@@ -1100,6 +1111,8 @@ struct Icon {
     /// Its turn is over, and how many faint lines run to files it touched.
     over: bool,
     trail: usize,
+    /// It works in another worktree of the city's repository.
+    elsewhere: bool,
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1847,7 +1860,7 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "rests": i.rests, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "over": i.over, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
+                    "over": i.over, "elsewhere": i.elsewhere, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
@@ -2012,7 +2025,8 @@ impl Workspace {
             let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
             let exclude = exclude.clone();
             let lit = &mut on_show.entry(city.dir.to_string()).or_insert_with(|| (roots, exclude, Vec::new())).2;
-            for one in &city.lit {
+            // A worktree's own file is not in this checkout: a call there never reads its files again.
+            for one in city.lit.iter().filter(|one| one.from == city.dir) {
                 let one = (one.label.to_string(), one.running);
                 if !lit.contains(&one) {
                     lit.push(one);
@@ -2192,19 +2206,22 @@ impl Workspace {
         // Not read yet: its grid alone (`EMPTY`), where its city will rise.
         let read = plan.is_some();
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
-        // The checkout's own name: a file in its root is labelled with it.
-        let folder =
-            Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
+        let folder_of = ottospace_core::repos::name_of;
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
+                let folder = folder_of(lit.from);
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
         // Those a call is at now, not one just left.
         let running: Vec<String> = (city.lit.iter().filter(|lit| lit.running))
-            .flat_map(|lit| plan.labelled(lit.label, &folder).map(|place| place.id.clone()))
+            .flat_map(|lit| {
+                let folder = folder_of(lit.from);
+                plan.labelled(lit.label, &folder).map(|place| place.id.clone()).collect::<Vec<_>>()
+            })
             .collect();
         let trail = self.model.tour(at);
         let markers = trail.unwrap_or_default().to_vec();
@@ -2227,6 +2244,8 @@ impl Workspace {
         let glimpses = std::mem::take(&mut city.glimpses);
         let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
+                let folder = folder_of(agent.from);
+                let tree = (agent.from != city.dir).then(|| self.model.checkout_label(agent.from)).flatten();
                 let at = placed(Some(&plan), &folder, agent.at, &agent.near);
                 let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
                 // One that waits on the person is at its last file, its light whole.
@@ -2293,6 +2312,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -2323,6 +2343,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -2353,6 +2374,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                 })
@@ -4192,14 +4214,14 @@ fn paint(
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
-    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, window, cx, &shape);
+    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, clear, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
     let hovered_agent = over_icon.map(|icon| icon.key.clone());
     if let Some(icon) = over_icon {
-        let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
-        name_agent(icon.rect, title, icon.caption, bounds, window, cx, &shape);
+        let title = floating.iter().find(|f| f.key == icon.key).map(Floating::named).unwrap_or_default();
+        name_agent(icon.rect, &title, icon.caption, bounds, window, cx, &shape);
     }
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
@@ -4549,7 +4571,7 @@ fn name_agent(
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
 ) {
-    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(60).collect();
+    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).take(NAMED).collect();
     let line = shape(&title, Hsla::from(rgb(theme::TEXT)), theme::TEXT_XS, window);
     let size = gpui::size(line.width + px(12.), px(18.));
     let y = icon.center().y - size.height / 2.;
@@ -4567,7 +4589,7 @@ fn name_agent(
 }
 
 /// What an icon stands at, whatever the camera: its file, the box drawn for it (none: a row), and its
-/// place there: how far down the beam, how far aside, of how many.
+/// place there: how far down the beam (at no file: why it floats where it does), how far aside, of how many.
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
     of: Option<String>,
@@ -4627,11 +4649,30 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
     at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
+/// An agent's title with the worktree it works in: `fix the login · fix-login`. A long title is cut for
+/// the worktree, never the other way round.
+fn in_tree(title: &str, tree: &str) -> String {
+    let tree = ottospace_core::ax::truncate(tree, NAMED / 2);
+    let room = NAMED - tree.chars().count() - 4;
+    format!("{} · {tree}", ottospace_core::ax::truncate(title, room))
+}
+
+/// From one icon of a fan of `n` to the next, in a picture `wide` across: all of them inside it.
+fn fan_step(n: usize, wide: f32) -> f32 {
+    let room = (wide - 2. - ICON) / (n.max(2) - 1) as f32;
+    room.clamp(1., ICON + FAN_GAP)
+}
+
+/// The room an agent's sub-agents' row takes under its icon, when it has one.
+fn row_below(agent: &Floating) -> Pixels {
+    if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) }
+}
+
 /// Each agent's icon (`Scene::marks`): over the building it is at, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
-/// hovering at the picture's top edge over its middle, with no cone. Lowered along the beam until inside the picture,
-/// else not drawn. Never moved for the hints: they are drawn over it, so an icon stays where its
-/// work is whether they show or not. One that moves glides there (at once under Reduce Motion).
+/// hovering just over the highest roof in the picture, with no cone, at the top edge if the hints would cover it.
+/// Lowered along the beam until inside the picture, else not drawn. One at a file is never moved for the hints:
+/// they are drawn over it, so an icon stays where its work is whether they show or not. One that moves glides there (at once under Reduce Motion).
 /// A busy agent pulses (none under Reduce Motion): the pool on its building, or at no file a
 /// halo round its icon, swelling and fading once every `PULSE`.
 /// A running call draws round it: a shell line's beam, a network or MCP call's antenna.
@@ -4644,6 +4685,7 @@ fn agents(
     was: &[Icon],
     live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
+    hints: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
@@ -4667,6 +4709,47 @@ fn agents(
     // With no live layer the window paints the marks, still.
     let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
+    // How far aside of its place an icon in a fan stands: closer, one over the next, where a row of many
+    // would run out of the picture.
+    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * fan_step(n, w)), px(0.));
+    // An icon's own box at `at`, its sub-agents' row under it in it (its height alone for one in a fan).
+    let room = |agent: &Floating, blocks: &[Option<usize>], fan: (usize, usize), at: Point<Pixels>| {
+        let row = blocks.iter().filter(|b| b.is_none() && fan.1 == 1).count().min(SUBS) as f32;
+        let wide = px(ICON.max(row * (SUB_ICON + SUB_GAP)));
+        let origin = at + aside(fan) - point(wide / 2., px(ICON / 2.));
+        Bounds::new(origin, gpui::size(wide, px(ICON) + row_below(agent)))
+    };
+    let (at_files, at_none): (Vec<_>, Vec<_>) = shown.iter().zip(&marks).partition(|(_, mark)| mark.over.is_some());
+    // Where those at no file float: just over the highest roof in the picture and the agents at files; at
+    // the picture's top edge where the hints would cover them, or with no roof in it. And why there (`Spot`).
+    let hover = at_none.first().and_then(|(_, mark)| {
+        let end = to_window(mark.at)?;
+        let own = at_none.iter().map(|((agent, blocks), mark)| room(agent, blocks, mark.fan, end));
+        let own = own.reduce(|a, b| a.union(&b))?;
+        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
+        let half = own.size.width / 2.;
+        let (left, right) = (bounds.left() + half + px(1.), bounds.right() - half - px(1.));
+        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
+        // Room above it for its station's dot and a network call's waves (`rise`).
+        let edge = bounds.top() + px(WAVES + 2.);
+        let taken = at_files.iter().filter_map(|((agent, blocks), mark)| {
+            Some(room(agent, blocks, mark.fan, to_window(mark.at)?).dilate(px(FAN_GAP)))
+        });
+        let taken: Vec<Bounds<Pixels>> = taken.collect();
+        let high = own.size.height;
+        let at = |top: Pixels| Bounds::new(point(x - half, top), own.size);
+        let mut top = made.scene.roofline().map_or(edge, |y| bounds.top() + px(y * h - HOVER_GAP) - high);
+        let mut over = 0;
+        while let Some(icon) = taken.iter().find(|icon| icon.intersects(&at(top))) {
+            (top, over) = (icon.top() - high - px(1.), 1);
+        }
+        let top = top.min(bounds.bottom() - high - px(1.)).max(edge);
+        let covered = hints.intersects(&at(top));
+        let top = if covered { edge } else { top };
+        // Its row come or gone, an agent come under it: a glide there, not a jump.
+        let why = usize::from(high > px(ICON)) + 2 * over + 4 * usize::from(covered);
+        Some((point(x, top + px(ICON / 2.)), why))
+    });
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
     // A ring this wide on a box's top (its glowing slab's or page's, if it has one), and its middle.
@@ -4697,30 +4780,21 @@ fn agents(
     let mut lines: Vec<(usize, &Floating, &str, Pixels)> = Vec::new();
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for ((agent, blocks), mark) in shown.into_iter().zip(&marks) {
+    for ((agent, blocks), mark) in shown.iter().copied().zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
-        let offset = point(px((mark.fan.0 as f32 - (mark.fan.1 as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
-        // Its sub-agents' row under it, when it has one.
-        let below = if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) };
+        let offset = aside(mark.fan);
+        let below = row_below(agent);
         let fits = |at: Point<Pixels>| {
             let rect = Bounds::centered_at(at, side);
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
             (bounds.contains(&rect.origin) && bounds.contains(&rect.bottom_right())).then_some(at)
         };
-        // At no file: along the picture's top edge, a place of its own whatever covers the city
-        // (the hints stand in its middle, then go when a pane opens over it).
-        // Room above it for its station's dot and a network call's waves (`rise`).
-        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
-        let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
-        let (left, right) = (bounds.left() + half, bounds.right() - half);
-        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
-        let hover = point(x, bounds.top() + px(ICON / 2. + WAVES + 2.));
         let to = match foot {
             // Down its beam while it is off the picture.
             Some(f) => (0..4).find_map(|n| Some((n, fits(f + (end - f) * (1. - 0.25 * n as f32) + offset)?))),
-            None => fits(hover + offset).map(|to| (0, to)),
+            None => hover.and_then(|(at, why)| Some((why, fits(at + offset)?))),
         };
         let Some((down, to)) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
@@ -4917,6 +4991,7 @@ fn agents(
         }
         let subagents = agent.subagents;
         icons.push(Icon {
+            elsewhere: agent.tree.is_some(),
             task,
             key,
             glided,
@@ -5403,6 +5478,26 @@ mod tests {
         let near = |p: [f32; 3]| (p[0] < 1.).then(|| point(px(p[0] * 100.), px(p[2] * 100.)));
         let ring = roof_ring([0., 0., 0.], 2., 12., &near).expect("its ring");
         assert!(ring.iter().all(|[x, y]| (x.hypot(*y) - 12.).abs() < 0.1), "{ring:?}");
+    }
+
+    /// A long title never hides the worktree, nor a long branch the title.
+    #[test]
+    fn a_hover_always_names_the_worktree() {
+        assert_eq!(in_tree("fix the login", "fix-login"), "fix the login · fix-login");
+        let long = in_tree(&"t".repeat(200), "fix-login");
+        assert!(long.ends_with(" · fix-login") && long.chars().count() <= NAMED, "{long}");
+        let both = in_tree(&"t".repeat(200), &"b".repeat(200));
+        assert!(both.starts_with("tttttttttt") && both.contains(" · bbbb") && both.chars().count() <= NAMED, "{both}");
+    }
+
+    /// A row of many agents closes up: none runs out of the picture.
+    #[test]
+    fn a_fan_of_many_fits_the_picture() {
+        for (n, wide) in [(1, 300.), (2, 300.), (30, 900.), (30, 300.), (60, 1400.)] {
+            let step = fan_step(n, wide);
+            assert!(step <= ICON + FAN_GAP && (n - 1) as f32 * step + ICON < wide, "{n} in {wide}: {step}");
+        }
+        assert_eq!(fan_step(5, 900.), ICON + FAN_GAP);
     }
 
     /// A camera moved mid-glide takes the icon with it: the glide goes on and ends on time, also

@@ -83,8 +83,6 @@ pub struct Drawer {
     /// The end of each ended native agent's stderr, cleaned and its tokens hidden
     /// (`transcript::details`): drawn on the user's click only, never in the state or a log.
     pub details: HashMap<Subject, String>,
-    /// The user's editor on a draft (⌃G), while it runs (`editor`).
-    pub editor: Option<crate::editor::Editor>,
     /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
@@ -458,7 +456,6 @@ impl Workspace {
         }
         self.sync_sought(window, cx);
         self.sync_native(window, cx);
-        self.sync_editor(window, cx);
         if redraw {
             cx.notify();
         }
@@ -544,6 +541,7 @@ impl Workspace {
             ("talk", "brief-toggle") => brief(ottospace_core::summary::Act::Toggle),
             ("talk", "handoff-toggle") => task.map(|id| Action::HandoffFold { id }),
             ("talk", "handoff-continue") => task.map(|id| Action::HandoffContinue { id, agent: None }),
+            ("talk", "old-proof") => brief(ottospace_core::summary::Act::OldProof),
             ("talk", "brief-copy") => brief(ottospace_core::summary::Act::Copy),
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
@@ -654,8 +652,12 @@ impl Workspace {
                 };
                 Action::TalkAsk { ticket, act }
             }
-            ("talk", "editor-terminal", _) => {
+            ("talk", "editor-text", _) => {
                 self.editor_click(window, cx);
+                return true;
+            }
+            ("talk", "editor-done", _) => {
+                self.editor_end(window, cx);
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
