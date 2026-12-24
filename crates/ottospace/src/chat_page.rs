@@ -958,8 +958,8 @@ impl Workspace {
         Some(chat_page::Place { repo, path: place.path, pr, pr_merged: merged.is_some(), branch, full: place.full })
     }
 
-    /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
-    /// parts, decided as it decides them; the queue and the brief, the core's. A kept pane's
+    /// The composer as the page draws it (`chat_page::Foot`): its words and
+    /// parts (`composer_words`); the queue and the brief, the core's. A kept pane's
     /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
     fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
         use ottospace_core::summary::Suggestion;
@@ -1005,7 +1005,7 @@ impl Workspace {
             (t.unread_lines(), kinds.join("\n"))
         });
         let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
-        // As the native composer's button (`start_button`): Stop is the header's.
+        // As `start_button`: Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
             (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
                 Some(crate::talk::start_words(resumes).0)
@@ -1571,15 +1571,14 @@ impl Workspace {
             return Some(body.when(!shown, |body| body.child(input)).into_any_element());
         }
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
-        // Dictation as the native composer's, over the page: the ring round the field, the strip
+        // Dictation over the page: the ring round the field, the strip
         // floating above the composer.
         let ring = field.zip(self.dictate_ring(crate::dictate::Spot::Reply)).map(|(r, ring)| at(r).child(ring));
         let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, cx)).map(|(r, strip)| {
             let float = at([r[0], r[1] - 40., r[2], 36.]).flex().rounded_md().occlude();
             float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
         });
-        // Files from Finder, while the message can be written: their paths into it, quoted, as the
-        // native composer takes them.
+        // Files from Finder, while the message can be written: their paths into it, quoted.
         let body = body.when(self.model.shown_draft_chat().is_some(), |body| {
             body.on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                 let (paths, unreadable) = crate::dropped_names(dropped.paths());

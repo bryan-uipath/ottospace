@@ -3129,7 +3129,7 @@ fn rect_of(value: &Value) -> Result<[f32; 4], String> {
     Ok([at[0], at[1], at[2], at[3]])
 }
 
-/// The question card's controls, as `askEl` draws them, the native card's ids: `chat-ask:<tab>:<row>`, `chat-ask-tab:<n>`.
+/// The question card's controls, as `askEl` draws them: `chat-ask:<tab>:<row>`, `chat-ask-tab:<n>`.
 fn ask_control(ask: &AskView, name: &str) -> bool {
     let at = |prefix: &str| {
         name.strip_prefix(prefix).map(|rest| rest.split(':').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())

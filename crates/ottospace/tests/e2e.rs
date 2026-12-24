@@ -15741,7 +15741,7 @@ fn a_codex_conversation_offers_no_btw() {
         (chat["transcript"]["cards"] == json!([]) && chat["transcript"]["turn"].is_null()).then_some(())
     });
     otto.user_key("cmd-shift-k");
-    assert!(otto.control_opt("talk:chat-btw").is_none() && otto.control_opt("talk:btw-close").is_none());
+    assert!(otto.control_opt("talk:btw-close").is_none());
     assert_eq!(chat(&otto)["btw"]["offered"], false);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -15819,11 +15819,11 @@ fn a_codex_question_is_a_card_the_user_answers_into_its_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `side_questions` off (the default): a Claude conversation's composer has no "btw", and the
-/// user's ⌘⇧K opens no column.
+/// `side_questions` off (the default): the user's ⌘⇧K opens no column over a Claude
+/// conversation.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn without_side_questions_the_composer_offers_no_btw() {
+fn without_side_questions_cmd_shift_k_opens_no_column() {
     let init = json!({"type": "system", "subtype": "init", "model": "claude-opus-5-5", "permissionMode": "default",
         "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003"});
     let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
@@ -15834,7 +15834,6 @@ fn without_side_questions_the_composer_offers_no_btw() {
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.start_task(1);
     otto.wait_for("the foot's model", |o| o.control_opt("talk:talk-model"));
-    assert!(otto.control_opt("talk:chat-btw").is_none(), "no btw");
     otto.user_key("cmd-shift-k");
     let chat = otto.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     assert_eq!((&chat["btw"]["offered"], &chat["btw"]["open"]), (&json!(false), &json!(false)), "{chat}");

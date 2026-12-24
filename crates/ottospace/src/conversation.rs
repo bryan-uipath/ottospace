@@ -2148,7 +2148,7 @@ impl Workspace {
     }
 
     /// What the composer says now: its placeholder, what its keys do, and whether the placeholder is
-    /// the brief's suggested reply (ghost text). The native composer's and the page's.
+    /// the brief's suggested reply (ghost text).
     pub(crate) fn composer_words(
         &self,
         subject: &Subject,
