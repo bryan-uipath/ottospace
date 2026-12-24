@@ -1342,11 +1342,10 @@ struct Workspace {
     inspector_field: field::Shared,
     slot_field: field::Shared,
     btw_field: field::Shared,
-    /// What is held of each capture of the draft in the bar, by its number.
+    /// What is held of each capture the box holds, by its number.
     shots: HashMap<u32, collect::Shot>,
-    /// Where the picture being annotated and the right bar were last drawn.
+    /// Where the picture being annotated was last drawn.
     annotate_at: Rc<Cell<Bounds<Pixels>>>,
-    bar_at: Rc<Cell<Bounds<Pixels>>>,
     /// Briefs of tasks, as added in this run or read from their folders.
     briefs: HashMap<TaskId, collect::Shown>,
     /// The folders whose brief could not be read: not tried again in this run.
@@ -2389,7 +2388,6 @@ impl Workspace {
             btw_field: field::Shared::default(),
             shots: HashMap::new(),
             annotate_at: Rc::default(),
-            bar_at: Rc::default(),
             briefs: HashMap::new(),
             no_brief: Default::default(),
             pending: Vec::new(),
@@ -3327,6 +3325,11 @@ impl Workspace {
                     self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
+                Effect::HostAccess { host, full } => {
+                    if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
+                        self.workers.hosts.access(host.clone(), *full, provider.clone());
+                    }
+                }
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::WorkSend { task, worker, alias, dir, name } => {
@@ -4538,7 +4541,7 @@ impl Workspace {
                     self.compose_attach(&paths, Origin::Socket, window, cx);
                     None
                 }
-                // A draft in the bar has the line: this text has no box to go to.
+                // The box holds captures: this text has no box to go to.
                 Request::Compose { .. } if self.model.capture.is_some() => {
                     failure = Some(ottospace_core::capture_model::DRAFT_OPEN.into());
                     None
@@ -6381,9 +6384,8 @@ impl Workspace {
             // True once what the tags of the line in the new-task box may name has been read:
             // they are read on another thread, a moment after the line changes.
             "compose_read": self.model.compose_read(),
-            // Where the new-task box is: `drawer` (its new-task state), `bar` (the title of the
-            // draft being collected), or null while it is closed.
-            "compose_host": self.model.compose_host(),
+            // Where the new-task box is: `drawer`, or null while it is closed.
+            "compose_host": self.model.compose.as_ref().map(|_| "drawer"),
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
             "compose_placed": self.model.compose_placed(),
@@ -6750,7 +6752,7 @@ impl Workspace {
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
             "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
-            // The capture key, and what was drawn of the draft or the brief in the right bar.
+            // The capture key, and what was drawn of the draft or the brief.
             "capture": self.capture_snapshot(),
             // The bug button (`icon`), the report being made (`report`: its marks with their
             // comments, what has the keyboard), the rects blanked, and the picture's size in pixels.
@@ -10737,7 +10739,7 @@ impl Workspace {
                     ),
             )
             .children(line);
-        // Once its picture is taken. Until then the pane draws as ever, beside the bar.
+        // Once its picture is taken. Until then the pane draws as ever.
         let taken = |material: &&ottospace_core::capture::Material| self.shots.contains_key(&material.n);
         let annotated = self.model.annotated().filter(|material| material.pane == Some(id)).filter(taken);
         let content = if let Some(material) = annotated {

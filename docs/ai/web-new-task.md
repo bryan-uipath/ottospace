@@ -2,8 +2,7 @@
 
 Status: design C chosen by the owner 2026-12-10 (task 211); its rows became dropdowns 2026-12-12. Redesigned 2026-12-22 ("One box", below). Built (`chat_page/task_box.rs`): in the web build the page draws every new-task box (⌘N, comment, capture, quick note, new routine, new agent) but the ⌃G editor's and the bar's draft. Prototypes: `web-new-task/prototypes.html` (open it served, e.g.
 `python3 -m http.server` at the checkout's top; it loads the conversation page's `mockup.css`).
-Scope: the empty tab's box (`settle_place_box`) and ⌘N's box over the panes (`compose_centred`). Not the
-drawer's new-task state, nor the bar's draft.
+Scope: the empty tab's box (`settle_place_box`) and ⌘N's box over the panes (`compose_centred`).
 
 ## Why
 

@@ -327,7 +327,7 @@ impl World {
                 Greeted::More(g) => greeting = g,
                 Greeted::Done { hello, reconciled, send, session } => {
                     assert_ne!(reconciled, Reconciled::RePair);
-                    assert_eq!(hello.aliases.len(), hello.aliases.iter().filter(|a| *a == "app").count());
+                    assert!(hello.aliases.iter().all(|a| a == "app" || a == "~"), "{:?}", hello.aliases);
                     conn.stream.write_all(&send).unwrap();
                     conn.session = session;
                     return conn;
@@ -717,6 +717,57 @@ fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
     let again = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     assert!(!again.iter().any(limits), "not replayed: {again:#?}");
     assert_eq!(ask(&mut conn), [kept(vec![window(300, 43), window(10_080, 5)]), want]);
+}
+
+/// Full access: a job in the home folder, no repository named, and nothing it does is asked; taken back, it is
+/// a folder as any other.
+#[test]
+fn full_access_asks_nothing_and_needs_no_repository() {
+    let (mut w, conn) = World::started("full", 3_600_000, false);
+    std::fs::create_dir_all(w.dir.0.join("nohome")).unwrap();
+    let fx = w.dir.0.join("fixtures");
+    std::fs::copy(fx.join("turn1-allowed.jsonl"), fx.join("turn2-allowed.jsonl")).unwrap();
+    let access = |to: &str| w.command(&["access", to]).output().unwrap();
+    assert!(!access("all").status.success());
+    let out = access("full");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "~".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+    };
+    conn.send(&start("j1", 2));
+    let turn = |conn: &mut Conn| {
+        let seen = conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+        assert!(!seen.iter().any(|m| matches!(m, ToMain::Pending { .. })), "asked: {seen:#?}");
+        let edited = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::Text { text }, .. } if text == "edited");
+        assert!(seen.iter().any(edited), "{seen:#?}");
+    };
+    turn(&mut conn);
+    // A file outside every folder.
+    conn.send(&ToWorker::Send { job: JobId("j1".into()), op: 0, text: "more".into() });
+    turn(&mut conn);
+    let status = || String::from_utf8_lossy(&w.command(&["status"]).output().unwrap().stdout).into_owned();
+    assert!(status().contains("running, lease"), "{}", status());
+    // A shared folder gone since keeps nothing from being taken back; what runs there stops with it.
+    std::fs::rename(&w.work, w.dir.0.join("gone")).unwrap();
+    let out = w.command(&["access", "ask"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let mut conn = w.accept();
+    let said = String::from_utf8_lossy(&w.command(&["status"]).output().unwrap().stdout).into_owned();
+    assert!(!said.contains("running, lease"), "{said}");
+    conn.send(&start("j2", 3));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
 }
 
 #[test]
