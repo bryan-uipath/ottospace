@@ -20386,7 +20386,7 @@ fn the_page_composer_takes_the_input_method_cmd_keys_ctrl_g_and_esc() {
     // ↵ sends it; esc stops the turn it starts.
     otto.user_key("enter");
     otto.wait_for("a running turn", |o| chat(o)["transcript"]["turn"].is_string().then_some(()));
-    otto.wait_for("the message sent", |_| stdin().contains("日本 fix").then_some(()));
+    otto.wait_for("the message sent", |_| stdin().contains("日本語 fix").then_some(()));
     otto.user_key("escape");
     otto.wait_for("the interrupt", |o| chat(o)["transcript"]["turn"].is_null().then_some(()));
     assert!(stdin().contains(r#""subtype":"interrupt""#), "{}", stdin());
@@ -26086,8 +26086,9 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
     let text = otto.control("talk:editor-text");
     let caret = otto.wait_for("the caret drawn", |o| rect_opt(&view(o)["caret_rect"]));
     assert!(caret[0] > text[0] && caret[0] < text[0] + text[2] && caret[1] >= text[1], "{caret:?} in {text:?}");
-    // A client's keys reach nothing; the user's type, and ↵ is a line.
-    otto.call(json!({"cmd": "key", "keys": "x enter"}));
+    // A client's keys are refused; the user's type, and ↵ is a line.
+    let client = |keys: &str| otto.raw(&json!({"cmd": "key", "keys": keys}).to_string());
+    assert_eq!(client("x enter")["ok"], false);
     otto.user_key("enter a n d space t e s t space i t");
     let lower =
         otto.wait_for("the caret a line down", |o| rect_opt(&view(o)["caret_rect"]).filter(|now| now[1] > caret[1]));
@@ -26115,7 +26116,7 @@ fn ctrl_g_edits_the_draft_in_the_editor_and_sends_nothing() {
     otto.wait_for("the line that says so", |o| o.control_opt("talk:editor-waits"));
     // `a` and `d` are the editor's: no answer. Nor does a client's key answer.
     otto.user_key("a d");
-    otto.call(json!({"cmd": "key", "keys": "d"}));
+    assert_eq!(client("d")["ok"], false);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!stdin().contains("behavior"), "{}", stdin());
     // Back, clicked: as ⌃G.

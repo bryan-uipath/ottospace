@@ -5139,6 +5139,17 @@ impl Workspace {
                 // A test run only: the input method's words, as macOS hands them to the field's handler.
                 Request::InputMethod { mark, selected, commit } => {
                     use ottospace_core::edit::Edit;
+                    // An editor with the keyboard takes them (`editing.rs`), as the user's.
+                    if self.viewer_ime().is_some() {
+                        let input = std::mem::replace(&mut self.input, Origin::User);
+                        match mark.as_ref().or(commit.as_ref()) {
+                            Some(text) => self.viewer_ime_input(None, text, mark.is_some(), window, cx),
+                            None => self.viewer_unmark(window, cx),
+                        };
+                        self.input = input;
+                        let _ = reply.send(serde_json::json!({ "ok": true, "candidate": null }).to_string());
+                        continue;
+                    }
                     if self.model.field().is_none() {
                         let _ = reply.send(control::error("no field has the keyboard"));
                         continue;
