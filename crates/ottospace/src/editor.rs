@@ -230,7 +230,7 @@ impl Workspace {
                     .flex_col()
                     .child(self.controls.mark("talk:editor-card".to_string()))
                     .child(card)
-                    .child(div().px_3().pb_1().text_xs().text_color(rgb(theme::SNEAK)).child(words))
+                    .child(div().px_3().pb_1().text_xs().text_color(rgb(theme::WARNING)).child(words))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, window, cx| {

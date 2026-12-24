@@ -888,7 +888,7 @@ impl Workspace {
             )
             // What it hears now, for the eye alone: never in the state.
             .children(self.listen_hearing().map(|hearing| {
-                let colour = if hearing == Hearing::Silent { theme::SNEAK } else { theme::MUTED };
+                let colour = if hearing == Hearing::Silent { theme::WARNING } else { theme::MUTED };
                 // Clipped: past its label, the bars give way too.
                 div()
                     .min_w_0()
@@ -911,8 +911,8 @@ impl Workspace {
             .children(toggle.map(|toggle| toggle.text_xs()))
             .child(self.listen_button("listen-stop", "■", "view", Some(STOP_TIP), cx).text_xs());
         let speaker = |from: Speaker| match from {
-            Speaker::Them => ("them", theme::PRIMARY),
-            Speaker::Me => ("me", theme::PICK),
+            Speaker::Them => ("them", theme::Token::SpeakerThem),
+            Speaker::Me => ("me", theme::Token::SpeakerMe),
         };
         let line = |time: String, from: Speaker, text: String, volatile: bool| {
             let (word, colour) = speaker(from);
@@ -1106,12 +1106,12 @@ impl Workspace {
             .gap_2()
             .rounded_md()
             .bg(rgb(theme::PRIMARY))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
             .text_sm()
-            .child(gpui::svg().path("icons/waveform.svg").size(px(16.)).text_color(rgb(theme::BACKGROUND)))
+            .child(gpui::svg().path("icons/waveform.svg").size(px(16.)).text_color(rgb(theme::ON_ACCENT)))
             .child("Transcribe a window…")
             .child(self.controls.mark("listen-pick"))
             .on_click(cx.listener(|this, _, window, cx| this.listen_pick(window, cx)));
@@ -1200,8 +1200,8 @@ impl Workspace {
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
                 let (word, colour) = match from {
-                    Speaker::Them => ("them", theme::PRIMARY),
-                    Speaker::Me => ("me", theme::PICK),
+                    Speaker::Them => ("them", theme::Token::SpeakerThem),
+                    Speaker::Me => ("me", theme::Token::SpeakerMe),
                 };
                 div()
                     .flex()

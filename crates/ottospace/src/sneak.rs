@@ -62,7 +62,7 @@ pub fn chip() -> Div {
         .rounded_sm()
         .whitespace_nowrap()
         .bg(rgb(theme::SNEAK))
-        .text_color(rgb(theme::BACKGROUND))
+        .text_color(rgb(theme::ON_ACCENT))
         .text_xs()
         // The raised-panel shadow, scaled down for a chip.
         .shadow(vec![BoxShadow {

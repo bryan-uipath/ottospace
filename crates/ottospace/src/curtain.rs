@@ -558,7 +558,7 @@ impl Workspace {
             .child(face_canvas(face, self.curtain.face_at.clone()))
             .child(line(counts, theme::MUTED))
             .children(shows.note.then(|| line(note.into(), theme::TEXT)))
-            .children(shows.low.then(|| line(low.into(), theme::SNEAK)))
+            .children(shows.low.then(|| line(low.into(), theme::WARNING)))
             .child(
                 div()
                     .px(px(14.))

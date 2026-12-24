@@ -3824,8 +3824,8 @@ fn diff_rows(
                                 .collect();
                             // The drawer's diff cards' marks and colours.
                             let (mark, tint) = match sign {
-                                Sign::Added => ("+", Some(theme::PICK)),
-                                Sign::Removed => ("−", Some(theme::ERROR)),
+                                Sign::Added => ("+", Some(theme::ADDED)),
+                                Sign::Removed => ("−", Some(theme::REMOVED)),
                                 _ => (" ", None),
                             };
                             let number = page_number(*old, *new, before).map(|n| n.to_string()).unwrap_or_default();
