@@ -362,8 +362,8 @@ impl Workspace {
         if !ask.too_large && p.ends_with_newline {
             warnings.push("ends with a newline".to_string());
         }
-        let warning =
-            (!warnings.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(warnings.join(" · ")));
+        let warning = (!warnings.is_empty())
+            .then(|| div().flex_none().text_color(rgb(theme::WARNING)).child(warnings.join(" · ")));
         let send = |answer| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window: &mut Window, cx| {
                 this.offer_send(Action::CopyAnswer { pane, ask: id, answer, now: crate::loop_ms() }, window, cx)

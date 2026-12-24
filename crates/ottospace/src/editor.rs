@@ -224,7 +224,7 @@ impl Workspace {
                 .px_3()
                 .py_1()
                 .text_xs()
-                .text_color(rgb(theme::SNEAK))
+                .text_color(rgb(theme::WARNING))
                 .child(self.controls.mark("talk:editor-waits".to_string()))
                 .child("Its agent waits for your answer: close the editor to see the request")
         });

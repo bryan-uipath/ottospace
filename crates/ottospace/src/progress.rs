@@ -15,9 +15,8 @@ use ottospace_core::{Action, theme};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, home};
 
-/// The segments' colours, in the bar's order: needs you, running, sleeping, later, done.
-const SEGMENTS: [theme::Token; 5] =
-    [theme::SNEAK, theme::PRIMARY, theme::SLEEPING, theme::Token::Captured, theme::PICK];
+/// The segments, in the bar's order; each in its group's colour, as the task's dot.
+const SEGMENTS: [Group; 5] = [Group::NeedsYou, Group::Running, Group::Sleeping, Group::Captured, Group::Done];
 
 /// A hover card's frame: its title, then a dot and its state. The task's, the session's and a pull request's.
 pub(crate) fn frame(title: String, color: theme::Token, state: String) -> Div {
@@ -203,7 +202,7 @@ impl Render for SessionCard {
 /// The bar of a project's states: one segment a state, as wide as its share of the tasks.
 fn bar(segments: Segments) -> Div {
     let shares = segments.shares();
-    let parts = shares.iter().zip(SEGMENTS).filter(|(share, _)| **share > 0.);
+    let parts = shares.iter().zip(SEGMENTS.map(theme::task)).filter(|(share, _)| **share > 0.);
     div()
         .w(px(64.))
         .h(px(6.))

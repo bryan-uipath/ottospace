@@ -1,5 +1,6 @@
 # A turn over while a background task it started runs: the conversation's end says what it
-# waits on and for how long (`waits`), its row says so too (`row`). Then the task ends (`ended`): how long ago it spoke.
+# waits on and for how long (`waits`), its row says so too (`row`);
+# with --record, both dots breathe. Then the task ends (`ended`): how long ago it spoke.
 # The stand-in `claude` replays chat-page-waits/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
 {"cmd":"split","kind":"empty"}
@@ -13,9 +14,12 @@
 {"until":"drawer.native.chats.1.transcript.groups.0.running","is":1}
 {"settle":1500}
 {"shot":"waits"}
+{"record":"start"}
+{"sleep_ms":4000}
 {"section":"tasks"}
-{"settle":500}
+{"sleep_ms":4000}
+{"record":"stop"}
 {"shot":"row"}
-{"until":"drawer.native.chats.1.transcript.groups.0.running","is":0}
+{"until":"drawer.native.chats.1.transcript.groups.0.running","is":0,"timeout_ms":40000}
 {"settle":1500}
 {"shot":"ended"}

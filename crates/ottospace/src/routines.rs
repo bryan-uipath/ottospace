@@ -239,7 +239,7 @@ impl Workspace {
                 Entry::Routine(routine) => {
                     let bypass = routine
                         .bypasses()
-                        .then(|| div().flex_none().text_xs().text_color(rgb(theme::SNEAK)).child("bypass"));
+                        .then(|| div().flex_none().text_xs().text_color(rgb(theme::WARNING)).child("bypass"));
                     let last = self.model.routine_last(&routine.name);
                     let state = last.map(|run| run.shown());
                     let armed = self.model.routines.armed(routine);
@@ -255,16 +255,16 @@ impl Workspace {
                         }
                         _ if paused => row_meta("paused"),
                         // ◐ said in words: its next time would not fire.
-                        _ if armed == Armed::Changed && cron => row_meta("changed").text_color(rgb(theme::SNEAK)),
+                        _ if armed == Armed::Changed && cron => row_meta("changed").text_color(rgb(theme::WARNING)),
                         _ if self.model.routines.missed(routine) => {
-                            row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::SNEAK))
+                            row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::WARNING))
                         }
                         _ => row_meta(routine.when(now)),
                     };
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
                         Armed::On => ("●", theme::ARMED),
-                        Armed::Changed => ("◐", theme::SNEAK),
+                        Armed::Changed => ("◐", theme::WARNING),
                         Armed::Off => ("○", theme::MUTED),
                     };
                     let name = routine.name.clone();
@@ -527,11 +527,13 @@ impl Workspace {
             return crate::home::dot(theme::MUTED).size(px(6.)).into_any_element();
         }
         match (run.shown(), run.verdict.as_ref().map(|v| v.level)) {
-            (State::Running, _) => self.spinner_glyph(crate::dial::calm()).text_xs().into_any_element(),
+            (State::Running, _) => {
+                self.spinner_glyph(crate::dial::calm()).text_xs().text_color(rgb(theme::RUNNING)).into_any_element()
+            }
             (State::NeedsYou, Some(Level::Immediate)) => icon("icons/run-immediate.svg", theme::ERROR),
-            (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::SNEAK),
-            (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::SNEAK),
-            (State::Done, _) => icon("icons/run-done.svg", theme::PICK),
+            (State::NeedsYou, Some(Level::Critical)) => icon("icons/run-critical.svg", theme::NEEDS_YOU),
+            (State::NeedsYou, Some(Level::Unassessed)) => icon("icons/run-unassessed.svg", theme::NEEDS_YOU),
+            (State::Done, _) => icon("icons/run-done.svg", theme::DONE),
             _ => crate::home::dot(run.group().map_or(theme::MUTED, theme::task)).size(px(6.)).into_any_element(),
         }
     }
@@ -615,7 +617,7 @@ impl Workspace {
 
     /// The Routines rail cell's mark while all are paused: ⏸ at the icon's corner.
     pub(crate) fn routines_rail_mark(&self) -> Option<gpui::Div> {
-        let mark = div().absolute().bottom(px(6.)).right(px(8.)).text_xs().text_color(rgb(theme::SNEAK)).child("⏸");
+        let mark = div().absolute().bottom(px(6.)).right(px(8.)).text_xs().text_color(rgb(theme::WARNING)).child("⏸");
         self.model.routines.paused.then_some(mark)
     }
 }

@@ -2540,6 +2540,7 @@ const MAKERS: &[Make] = &[
         Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffMoved { pane: g.file_pane(), at: g.rng.below(80) as u32 },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
@@ -2553,7 +2554,27 @@ const MAKERS: &[Make] = &[
             6 => Read::Broken,
             7 | 8 => {
                 let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
-                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
+                // Moved code at a change: its other half at another, or in a second file.
+                let other = g.rng.coin().then(|| g.file_path());
+                let half = |away, at: u32, to: u32, file| crate::moves::Moved {
+                    rows: [at, at + 3],
+                    away,
+                    at,
+                    lines: 4,
+                    edited: 0,
+                    line: at,
+                    to,
+                    file,
+                    from: None,
+                    name: None,
+                };
+                let mut moved = Vec::new();
+                if g.rng.coin() {
+                    moved.push(half(true, 18, 38, other.clone()));
+                    moved.extend(other.is_none().then(|| half(false, 38, 18, None)));
+                }
+                let hunks = vec![18, 38, 58];
+                Read::Diff { rows: 80, hunks, added: 3, removed: 1, cut: false, gone: false, folds, moved }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
@@ -3218,11 +3239,21 @@ const MAKERS: &[Make] = &[
     |g| g.displays(),
     |g| {
         use crate::model::side_rail::Act;
+        use crate::window_layout::Change;
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(16) {
+        Action::SideRail(match g.rng.below(18) {
             15 => Act::Covered,
+            17 => Act::Seen { look: g.look() },
+            16 => {
+                let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
+                let change = match g.rng.below(2) {
+                    0 => Change::Big(g.rng.pick(&[0., 0.5, 9e9])),
+                    _ => Change::Rank { role: g.rng.pick(&["chat", "main", "x"]).into(), to: g.rng.below(9) },
+                };
+                Act::Shape { app: app.into(), bundle: bundle.map(str::to_string), change, done: g.rng.coin() }
+            }
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -9453,7 +9484,7 @@ impl Run {
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
-                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
+                Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10601,7 +10632,8 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. }) {
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+        {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
         }

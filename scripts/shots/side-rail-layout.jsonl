@@ -1,18 +1,22 @@
-# A pinned app's menu on the side rail (`side_rail` flag): its windows' layout, to save, then saved.
-{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications"}}
-{"write":"home/settings.json","text":"{\"rail_apps\": [\"Calendar\", \"Mail\", \"Notes\"]}"}
+# A pinned app's layout panel on the side rail (`side_rail` flag) and its projector: Zoom's windows (made up) by rank while someone shares, a row pointed at, the big area narrowed; then the layout saved, its windows lit.
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"{ROOT}/apps:/System/Applications"}}
+{"write":"home/settings.json","text":"{\"rail_apps\": [\"zoom.us\", \"Mail\", \"Notes\"]}"}
+{"write":"apps/zoom.us.app/Contents/Info.plist","text":"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>us.zoom.xos</string></dict></plist>"}
 {"cmd":"split"}
 {"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
-{"cmd":"slot_windows","look":{"bundle":"com.apple.mail","name":"Mail","running":true,"displays":[],"frontmost":null,"windows":[{"pid":20,"window":1,"title":"Inbox","identifier":null,"subrole":"AXStandardWindow","frame":{"x":1600,"y":0,"w":1280,"h":1080}},{"pid":20,"window":2,"title":"New Message","identifier":null,"subrole":"AXStandardWindow","frame":{"x":2880,"y":0,"w":640,"h":1080}}]}}
+{"cmd":"slot_windows","look":{"bundle":"us.zoom.xos","name":"zoom.us","running":true,"displays":[],"frontmost":null,"windows":[{"pid":20,"window":4,"title":"Meeting chat","identifier":null,"subrole":"AXStandardWindow","frame":{"x":2900,"y":120,"w":460,"h":600}},{"pid":20,"window":3,"title":"Design review","identifier":null,"subrole":"AXStandardWindow","frame":{"x":1700,"y":80,"w":1100,"h":640}},{"pid":20,"window":2,"title":"Design review","identifier":null,"subrole":"AXStandardWindow","frame":{"x":2000,"y":500,"w":900,"h":520}},{"pid":20,"window":1,"title":"Zoom Workplace","identifier":null,"subrole":"AXStandardWindow","frame":{"x":100,"y":100,"w":900,"h":600}}]}}
 {"until":"side_rail.side","is":"right"}
 {"cmd":"side_rail","at":[3519,500],"now":1000}
 {"cmd":"side_rail","at":[3519,500],"now":1200}
 {"until":"side_rail.out","is":true}
 {"settle":500}
-{"drag":"side-rail:app-1","button":"right"}
+{"drag":"side-rail:app-0","button":"right"}
 {"until":"side_rail.menu","is":true}
+{"settle":900}
+{"shot":"panel"}
+{"hover":"side-rail:role-meeting"}
 {"settle":300}
-{"shot":"menu"}
+{"shot":"pointed"}
 {"click":"side-rail:menu-keep"}
 {"settle":160}
 {"shot":"surge"}

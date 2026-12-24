@@ -149,7 +149,7 @@ pub fn clone_dir() -> Option<String> {
 }
 
 /// `dir` with its links resolved, as far as it is there: `/var/x/new` → `/private/var/x/new`.
-fn resolved(dir: &Path) -> PathBuf {
+pub(crate) fn resolved(dir: &Path) -> PathBuf {
     match (dir.canonicalize(), dir.parent(), dir.file_name()) {
         (Ok(dir), ..) => dir,
         (Err(_), Some(parent), Some(name)) => resolved(parent).join(name),
@@ -520,8 +520,8 @@ pub fn save_dictation_translate(on: bool) -> Result<(), String> {
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
-pub fn save_window_layouts(app: &str, layouts: &[ottospace_core::window_layout::Layout]) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_window_layouts(text, app, layouts))
+pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.

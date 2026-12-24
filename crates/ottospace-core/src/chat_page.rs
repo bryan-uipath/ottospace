@@ -450,7 +450,7 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
-    /// No turn runs: it waits on a background task (`Transcript::waiting`). Still, nothing to stop.
+    /// No turn runs: it waits on a background task (`Transcript::waiting`). Its ● breathes; nothing to stop.
     pub waits: bool,
     /// No turn runs: it sleeps, and wakes itself then (ms since 1970; the page counts down).
     /// `label` is why. Its Wake now is `TalkWake`.
@@ -1314,7 +1314,7 @@ impl RowAct {
 }
 
 /// `token` as the page reads it, `#rrggbb`.
-fn css(token: crate::theme::Token) -> String {
+pub fn css(token: crate::theme::Token) -> String {
     format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
 }
 

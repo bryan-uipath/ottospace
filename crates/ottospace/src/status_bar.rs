@@ -393,7 +393,7 @@ impl Workspace {
                             .child(icon("icons/repos.svg"))
                             .child(cut_text(branch))
                     }))
-                    .when(dirty, |d| d.child(div().flex_none().text_color(rgb(theme::SNEAK)).child("●")))
+                    .when(dirty, |d| d.child(div().flex_none().text_color(rgb(theme::MODIFIED)).child("●")))
                     .tooltip(tip)
                     .child(self.controls.mark("status:place"))
                     // The path drawn: a folder changed since is not the one clicked.

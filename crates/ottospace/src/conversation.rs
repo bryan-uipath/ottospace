@@ -1742,9 +1742,9 @@ impl Workspace {
             Block::Quote { callout: Some(callout), blocks: inner } => {
                 let (word, colour) = match callout {
                     Callout::Note => ("Note", theme::MARK),
-                    Callout::Tip => ("Tip", theme::PICK),
+                    Callout::Tip => ("Tip", theme::DONE),
                     Callout::Important => ("Important", theme::VISUAL),
-                    Callout::Warning => ("Warning", theme::SNEAK),
+                    Callout::Warning => ("Warning", theme::WARNING),
                     Callout::Caution => ("Caution", theme::ERROR),
                 };
                 div()
@@ -3012,7 +3012,7 @@ fn code_font(d: Div) -> Div {
 
 /// A task item's box, ticked when done; a reviewed file's.
 pub(crate) fn task_box(done: bool) -> Div {
-    let tick = div().text_size(px(9.)).text_color(rgb(theme::BACKGROUND)).child("✓");
+    let tick = div().text_size(px(9.)).text_color(rgb(theme::ON_ACCENT)).child("✓");
     div()
         .flex_none()
         .mt(px(4.))

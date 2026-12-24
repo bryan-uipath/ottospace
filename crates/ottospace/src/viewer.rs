@@ -27,6 +27,7 @@ use ottospace_core::insets::{Inset, Insets, Shown};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
+use ottospace_core::moves;
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -642,7 +643,12 @@ fn without_space(
 /// The change to the file at `path` since the last commit (`git diff HEAD`, hardened by
 /// `child::git_read`), parsed, its lines coloured by the lexer: only in a checkout Repos lists.
 fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
-    let Some(real) = fs::canonicalize(path).ok() else { return (Read::Missing, None) };
+    // A removed file's by its nearest folder still there.
+    let gone = !Path::new(path).exists();
+    if gone && Path::new(path).components().any(|part| part == std::path::Component::ParentDir) {
+        return (Read::Missing, None);
+    }
+    let real = crate::config::resolved(Path::new(path));
     // Its checkout from git's own files, resolved, checked before any git runs.
     let top = real.parent().and_then(crate::repos::checkout_of).and_then(|(top, _)| top.canonicalize().ok());
     let top = top.and_then(|top| top.to_str().map(str::to_string));
@@ -653,6 +659,7 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
         return (Read::Unreadable, None);
     };
     match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }) {
+        (Read::NoChange, None) if gone => (Read::Missing, None),
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -837,9 +844,10 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         Ok(patch) if show.whole => Ok(patch.whole()),
         read => read,
     };
-    let patch = match patch {
-        Ok(patch) => patch,
-        Err(read) => return (read, None),
+    let patch = match (patch, rels.last()) {
+        (Ok(patch), Some(rel)) if show.whole => with_moves(top, revs, path, rel, patch, show.space),
+        (Ok(patch), _) => patch,
+        (Err(read), _) => return (read, None),
     };
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
     let text: Vec<&str> = (patch.rows.iter())
@@ -850,7 +858,8 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         .collect();
     let text = text.join("\n");
     let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
-    let patch = review::Patch { outline: Arc::new(crate::outline::of_patch(path, &patch)), ..patch };
+    let mut patch = review::Patch { outline: Arc::new(crate::outline::of_patch(path, &patch)), ..patch };
+    name_moves(&mut patch.moved, &patch.outline);
     let read = Read::Diff {
         rows: patch.rows.len() as u32,
         hunks: patch.hunks(),
@@ -859,8 +868,40 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         cut: patch.cut,
         gone: patch.gone,
         folds: patch.stretches(),
+        moved: patch.moved.clone(),
     };
     (read, Some(Loaded::Diff(patch, marks)))
+}
+
+/// `patch`, the diff of `path` between `revs`, with the code in it that only moved, found over their
+/// whole change, its white space hidden too unless `space`; renames only where `revs` ask for them, as the
+/// pane's own read. `-U1`: with none git trims the files' shared end first, and may place a block otherwise. A change too large, or git too slow: as it is. It reads files
+/// nobody opened: by no filter the repository names (`git_unfiltered`), and into no submodule.
+fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch, space: bool) -> review::Patch {
+    let Some(mut diff) = crate::child::git_unfiltered(Path::new(top)) else { return patch };
+    // Paths as they are, whatever the user's git says of them.
+    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
+    diff.args(["--no-textconv", "--ignore-submodules=all"]);
+    diff.args(["--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "-U1"])
+        .args((!space).then_some("-w"))
+        .args(revs)
+        .arg("--");
+    let said = crate::child::run(diff, DIFF_TIME, DIFF_BYTES);
+    let Some(said) = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES) else { return patch };
+    let files = review::parse_all(&said.out);
+    let Some(file) = files.iter().position(|(path, _)| path == rel) else { return patch };
+    // The other files as this pane's path names them: a list's folder, or git's own.
+    let root = path.strip_suffix(rel).map_or(top, |root| root.trim_end_matches('/'));
+    moves::mark(patch, file, &files, &moves::find(&files), root)
+}
+
+/// The function or type that starts in each moved block, the outermost first in it.
+fn name_moves(moved: &mut [moves::Moved], [is, was]: &[Outline; 2]) {
+    for half in moved {
+        let outline = if half.away { was } else { is };
+        let starts = |part: &&ottospace_core::outline::Part| (half.rows[0]..=half.rows[1]).contains(&part.at);
+        half.name = (0..outline.len()).filter_map(|n| outline.get(n)).find(starts).map(|part| part.name.clone());
+    }
 }
 
 /// Rows of a diff as a comment quotes them.
@@ -908,10 +949,25 @@ fn quoted_at(quote: &[String], lines: [u32; 2], patch: &review::Patch, texts: &[
 /// Where comment `c` is in what was read, its rows `texts`. A pull request's by its line numbers, at
 /// their commit; at another, by what it quotes.
 fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) -> Option<[u32; 2]> {
+    let Some(patch) = patch.filter(|patch| patch.rows.iter().any(moves::stood)) else {
+        return comment_on(c, c.rows, texts, patch);
+    };
+    // Without what edited moved lines were, as it quotes them: those come and go with the move.
+    let kept: Vec<usize> = (0..patch.rows.len()).filter(|at| !moves::stood(&patch.rows[*at])).collect();
+    let rows = kept.iter().map(|at| patch.rows[*at].clone()).collect();
+    let fewer: Vec<String> = kept.iter().filter_map(|at| texts.get(*at).cloned()).collect();
+    let was = c.rows.map(|row| kept.partition_point(|at| *at < row as usize) as u32);
+    let at = comment_on(c, was, &fewer, Some(&review::Patch { rows, head: patch.head.clone(), ..Default::default() }));
+    // One on such a line alone.
+    at.map(|at| at.map(|n| kept[n as usize] as u32)).or_else(|| comment_on(c, c.rows, texts, Some(patch)))
+}
+
+/// `comment_at` on rows all of the file's own, `was` where it was.
+fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&review::Patch>) -> Option<[u32; 2]> {
     use ottospace_core::model::diff_comments::{anchor, anchor_alone};
     if !c.for_pr() {
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
-        return same.or_else(|| anchor(&c.quote, texts, c.rows));
+        return same.or_else(|| anchor(&c.quote, texts, was));
     }
     let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
     match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
@@ -1197,7 +1253,7 @@ impl Workspace {
                 // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
                 let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
                 // A diff with folded lines read again: the line at its top is there still.
-                let core = self.model.viewer(*id).filter(|core| !core.folded.is_empty());
+                let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
                 let line = core.and_then(|core| top_line(core, &view.body));
                 view.body = match loaded {
@@ -2110,18 +2166,23 @@ impl Workspace {
                     let change = core.and_then(|view| view.change);
                     let open = core.into_iter().flat_map(|view| {
                         let open = view.stretches().iter().enumerate().filter(|(n, _)| !view.folded.contains(n));
-                        open.map(|(_, [first, _])| *first)
+                        let moved = view.moved().iter().enumerate().filter(|(n, _)| !view.moved_folded.contains(n));
+                        open.map(|(_, [first, _])| *first).chain(moved.map(|(_, half)| half.rows[0]))
                     });
-                    let workspace = cx.weak_entity();
-                    let folds = Folds {
-                        open: open.collect(),
-                        turn: Rc::new(move |at, window, cx| {
-                            let turn = Action::DiffFold { pane: id, at: Some(at) };
+                    let act = |of: fn(PaneId, u32) -> Action| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
+                        let workspace = cx.weak_entity();
+                        Rc::new(move |at, window, cx| {
                             let _ = workspace.update(cx, |this, cx| {
-                                this.dispatch(turn, this.input, window, cx);
+                                this.dispatch(of(id, at), this.input, window, cx);
                                 cx.notify();
                             });
-                        }),
+                        })
+                    };
+                    let folds = Folds {
+                        open: open.collect(),
+                        turn: act(|pane, at| Action::DiffFold { pane, at: Some(at) }),
+                        go: act(|pane, at| Action::DiffMoved { pane, at }),
+                        controls: self.controls.clone(),
                     };
                     diff_rows(
                         id,
@@ -2604,7 +2665,15 @@ impl Workspace {
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
     pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
-        let quote = self.row_texts(pane, Some(rows))?;
+        let mut quote = self.row_texts(pane, Some(rows))?;
+        // Not what an edited moved line was: no line of this file.
+        if let Some(Body::Diff(patch, _)) = self.viewers.get(&pane).map(|view| &view.body) {
+            let own: Vec<bool> = (rows[0]..=rows[1]).map(|at| !moves::stood(&patch.rows[at as usize])).collect();
+            if own.contains(&true) {
+                let mut own = own.into_iter();
+                quote.retain(|_| own.next().unwrap_or(true));
+            }
+        }
         let (lines, on) = (self.rows_lines(pane, rows), self.rows_on(pane, rows));
         Some(Action::DiffCommentQuote { pane, rows, quote, lines, on })
     }
@@ -2819,6 +2888,13 @@ impl Workspace {
                 "hunks": patch.hunks().len(),
                 "added": patch.added,
                 "removed": patch.removed,
+                // Its moved blocks: rows and counts, never a name or the other file.
+                "moved": patch.moved.iter().map(|half| {
+                    serde_json::json!({
+                        "rows": half.rows, "away": half.away, "lines": half.lines, "edited": half.edited,
+                        "line": half.line, "to": half.to, "elsewhere": half.file.is_some(),
+                    })
+                }).collect::<Vec<_>>(),
                 "space_hidden": match self.viewers.get(&id).and_then(|view| view.space.as_ref()) {
                     Some(Space::Hidden(hidden)) => hidden.lines,
                     _ => Some(0),
@@ -3735,10 +3811,33 @@ fn diff_numbers(patch: &review::Patch) -> f32 {
     numbers.max().unwrap_or(1).to_string().len() as f32 * 7. + 8.
 }
 
-/// A diff's unchanged stretches: the first row of each open one, and a click's turn of one.
+/// A diff's unchanged stretches and moved blocks: the first row of each open one, a click's turn of
+/// one, and a click on a moved block's label.
 struct Folds {
     open: Vec<u32>,
     turn: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
+    go: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
+    /// Where each moved block's label is drawn, by its row.
+    controls: crate::sneak::Controls,
+}
+
+/// A moved block's words: `moved from route/index.ts`, `moved to line 40`.
+fn moved_label(half: &moves::Moved) -> String {
+    let way = if half.away { "to" } else { "from" };
+    match &half.file {
+        Some(path) => {
+            let last = path.rmatch_indices('/').nth(1).map_or(path.as_str(), |(at, _)| &path[at + 1..]);
+            format!("moved {way} {last} ↗")
+        }
+        None => format!("moved {way} line {} ↗", half.to),
+    }
+}
+
+/// A folded block's row: `9 lines, parcelIds, 1 edited`.
+fn moved_row(half: &moves::Moved) -> String {
+    let name = half.name.as_ref().map(|name| format!(", {name}")).unwrap_or_default();
+    let edited = if half.edited > 0 { format!(", {} edited", half.edited) } else { String::new() };
+    format!("▸ {} lines{name}{edited}", half.lines)
 }
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines git left out before it; a line
@@ -3769,7 +3868,30 @@ fn diff_rows(
         };
         // The other side's lines.
         let other = if before { Sign::Added } else { Sign::Removed };
-        let under = |at: usize| matches!(patch.rows.get(at), Some(review::Row::Line { sign, .. }) if *sign == other);
+        let under = |at: usize| {
+            let row = patch.rows.get(at);
+            matches!(row, Some(review::Row::Line { sign, .. }) if *sign == other) || row.is_some_and(moves::stood)
+        };
+        // Where its other half is: a click goes there.
+        let label = |half: &moves::Moved| {
+            let (go, at) = (folds.go.clone(), half.rows[0]);
+            div()
+                .flex_none()
+                .relative()
+                .ml_3()
+                .px(px(6.))
+                .rounded(px(7.))
+                .bg(rgb(theme::SELECTED))
+                .text_color(rgb(theme::INSPECT))
+                .hover(|label| label.text_color(rgb(theme::TEXT)))
+                .cursor_pointer()
+                .child(SharedString::from(moved_label(half)))
+                .child(folds.controls.mark(format!("diff-moved:{id}:{at}")))
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    go(at, window, cx)
+                })
+        };
         let one = |shown: Shown| {
             let at = match shown {
                 Shown::Line(row) => row as usize,
@@ -3780,9 +3902,11 @@ fn diff_rows(
                         div().h(px(LINE)).w_full().px(px(3.)).bg(rgb(theme::RAISED)).text_color(rgb(theme::MUTED));
                     let picked = notes.picked.is_some_and(|[from, to]| from <= last && first <= to);
                     let row = row.when(picked, |row| row.bg(gpui::Hsla::from(rgb(theme::SELECTION)).opacity(0.6)));
-                    let said = SharedString::from(format!("▸ {} unchanged lines", last - first + 1));
-                    let row =
-                        turns(row.hover(|row| row.text_color(rgb(theme::TEXT))).whitespace_nowrap().child(said), first);
+                    let half = patch.moved.iter().find(|half| half.rows[0] <= first && last <= half.rows[1]);
+                    let said = half.map_or_else(|| format!("▸ {} unchanged lines", last - first + 1), moved_row);
+                    let row = row.hover(|row| row.text_color(rgb(theme::TEXT))).whitespace_nowrap();
+                    let row = row.flex().items_center().child(SharedString::from(said));
+                    let row = turns(row.children(half.map(&label)), first);
                     return if insets.folding.is_empty() { insets.line(first, row) } else { row };
                 }
             };
@@ -3822,16 +3946,43 @@ fn diff_rows(
                                     (range, HighlightStyle { color: Some(colour), ..Default::default() })
                                 })
                                 .collect();
-                            // The drawer's diff cards' marks and colours.
+                            // An edited line of a move, with what it was: the words changed.
+                            let half =
+                                patch.moved.iter().find(|half| (half.rows[0]..=half.rows[1]).contains(&(at as u32)));
+                            let said = |at: usize| match patch.rows.get(at) {
+                                Some(review::Row::Line { text, .. }) => text.as_str(),
+                                _ => "",
+                            };
+                            let was = moves::stood(row);
+                            let now =
+                                at.checked_sub(1).is_some_and(|over| patch.rows.get(over).is_some_and(moves::stood));
+                            let changed = match (was, now) {
+                                (true, _) => moves::words(text, said(at + 1))[0].clone(),
+                                (_, true) => moves::words(said(at - 1), text)[1].clone(),
+                                _ => 0..0,
+                            };
+                            let changed = changed.start.min(line.len())..changed.end.min(line.len());
+                            let lit = (!changed.is_empty()).then(|| {
+                                let colour = gpui::Hsla::from(rgb(if was { theme::REMOVED } else { theme::ADDED }))
+                                    .opacity(0.32);
+                                (changed, HighlightStyle { background_color: Some(colour), ..Default::default() })
+                            });
+                            let styles: Vec<_> = gpui::combine_highlights(styles, lit).collect();
+                            // The drawer's diff cards' marks and colours. Only moved: quiet, no colour.
+                            let quiet = half.is_some() && !was && !now;
+                            // Its label stays on show: a long line is cut before it.
+                            let label = half.filter(|half| half.at == at as u32).map(&label);
                             let (mark, tint) = match sign {
-                                Sign::Added => ("+", Some(theme::PICK)),
-                                Sign::Removed => ("−", Some(theme::ERROR)),
+                                _ if quiet => ("┊", None),
+                                Sign::Added => ("+", Some(theme::ADDED)),
+                                Sign::Removed => ("−", Some(theme::REMOVED)),
                                 _ => (" ", None),
                             };
                             let number = page_number(*old, *new, before).map(|n| n.to_string()).unwrap_or_default();
                             div()
                                 .h(px(LINE))
                                 .min_w(gpui::relative(1.))
+                                .when(label.is_some(), |row| row.w_full())
                                 .flex()
                                 .gap_2()
                                 .whitespace_nowrap()
@@ -3857,8 +4008,11 @@ fn diff_rows(
                                     div()
                                         .text_color(rgb(theme::TEXT))
                                         .when(under(at), |text| text.opacity(0.8))
+                                        .when(quiet, |text| text.opacity(0.62))
+                                        .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
                                         .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
                                 )
+                                .children(label)
                         }
                     },
                 },
@@ -4293,6 +4447,124 @@ mod tests {
                 && matches!(space, Some(Loaded::Spaceless(Some(file), _)) if matches!(*file, Loaded::Lines(..)))
         );
         assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
+    }
+
+    /// A function moved to another file, its first line edited: each file's diff says where the other half
+    /// is, and an edited line has what it was over it.
+    #[test]
+    fn a_diff_says_what_only_moved_from_another_file() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
+        let moved_text = "fn shorten(label: &str, most: usize) -> String {
+    let mut words: Vec<&str> = label.split(' ').collect();
+    while words.join(\" \").len() > most && words.pop().is_some() {}
+    words.join(\" \")
+}
+";
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "diff.noprefix", "true"]);
+        write("from.rs", &format!("fn one() {{}}\n\n{moved_text}\nfn two() {{}}\n"));
+        write("to.rs", "fn three() {}\n");
+        write("other.txt", "one\n");
+        write(".gitattributes", "other.txt filter=own\n");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        // A filter the repository names, on a file not opened: never run.
+        let ran = top.join("ran");
+        git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
+        write("other.txt", "two\n");
+        write("from.rs", "fn one() {}\n\nfn two() {}\n");
+        write("to.rs", &format!("fn three() {{}}\n\npub {moved_text}"));
+        let roots = vec![top.to_string_lossy().into_owned()];
+        let read = |name: &str| match read_diff(&format!("{}/{name}", roots[0]), &roots, true) {
+            (Read::Diff { moved, .. }, Some(Loaded::Diff(patch, _))) => (moved, patch),
+            (read, _) => panic!("{read:?}"),
+        };
+        let (moved, patch) = read("to.rs");
+        let [half] = &moved[..] else { panic!("one half: {moved:?}") };
+        assert_eq!((half.away, half.lines, half.edited, half.name.as_deref()), (false, 5, 1, Some("shorten")));
+        assert_eq!(half.file, Some(format!("{}/from.rs", roots[0])));
+        assert_eq!(
+            (moved_label(half), moved_row(half)),
+            (
+                format!("moved from {}/from.rs ↗", top.file_name().unwrap().to_string_lossy()),
+                "▸ 5 lines, shorten, 1 edited".into(),
+            )
+        );
+        assert!(patch.rows.iter().any(moves::stood));
+        assert_eq!((patch.added, patch.removed), (6, 0), "git's own counts");
+        let (moved, patch) = read("from.rs");
+        assert_eq!(moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(), [(true, 5)]);
+        assert!(!patch.rows.iter().any(moves::stood));
+        assert!(!ran.exists(), "the repository's filter ran");
+        // The file it left is removed: its diff is still there to go to.
+        fs::remove_file(top.join("from.rs")).expect("removed");
+        let (moved, patch) = read("from.rs");
+        assert_eq!((patch.gone, moved.len()), (true, 1));
+        let never = read_diff(&format!("{}/never.rs", roots[0]), &roots, true);
+        assert!(matches!(never, (Read::Missing, None)));
+        // White space hidden: code only indented anew in another file took nothing from there.
+        let inner: String = moved_text.lines().map(|line| format!("    {line}\n")).collect();
+        write("to.rs", &format!("fn three() {{}}\n{moved_text}"));
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        write("from.rs", moved_text);
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "three"]);
+        fs::remove_file(top.join("from.rs")).expect("removed");
+        write("to.rs", &format!("fn three() {{}}\n{inner}"));
+        let (said, loaded) = read_diff(&format!("{}/from.rs", roots[0]), &roots, false);
+        let Some(Loaded::Diff(patch, _)) = loaded else { panic!("{said:?}") };
+        assert_eq!((patch.removed, patch.moved), (5, vec![]));
+        // A rename not committed reads as one file gone and one new, as each one's own diff does: both say it.
+        git(&["reset", "-q", "--hard"]);
+        git(&["mv", "from.rs", "named.rs"]);
+        for (name, away, other) in [("from.rs", true, "named.rs"), ("named.rs", false, "from.rs")] {
+            let (moved, _) = read(name);
+            let [half] = &moved[..] else { panic!("one half of {name}: {moved:?}") };
+            assert_eq!((half.away, half.file.clone()), (away, Some(format!("{}/{other}", roots[0]))));
+        }
+    }
+
+    /// A comment over an edited moved line quotes the file's own lines: found with the move said or not.
+    #[test]
+    fn a_comment_over_an_edited_moved_line_stays_on_it() {
+        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
+        let mut said = plain.clone();
+        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
+        said.rows.insert(1, was);
+        let mut c = DiffComment {
+            id: 1,
+            space: ottospace_core::model::spaces::Owner::Home,
+            path: "/w/a.rs".into(),
+            shown: "a.rs".into(),
+            diff: true,
+            base: None,
+            rows: [0, 2],
+            said: vec!["why?".into()],
+            sent: 0,
+            agents: vec![],
+            asked: None,
+            to: Default::default(),
+            folded: false,
+            quote: vec!["+/// Made up.".into(), "+pub fn a() {".into()],
+            lines: Some([1, 2]),
+            outdated: false,
+            github: None,
+            spot: None,
+        };
+        let at = |c: &DiffComment, patch: &review::Patch| comment_at(c, &diff_texts(&patch.rows), Some(patch));
+        assert_eq!((at(&c, &said), at(&c, &plain)), (Some([0, 2]), Some([0, 1])));
+        // On what the line was, alone: there while it is.
+        (c.quote, c.rows, c.lines) = (vec!["-fn a() {".into()], [1, 1], None);
+        assert_eq!((at(&c, &said), at(&c, &plain)), (Some([1, 1]), None));
     }
 
     #[test]

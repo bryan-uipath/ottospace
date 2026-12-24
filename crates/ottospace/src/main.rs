@@ -1428,6 +1428,8 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
+    /// The waiting dots' breath: frames while one is drawn.
+    breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
@@ -2429,6 +2431,7 @@ impl Workspace {
             chip_line: Rc::default(),
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
+            breath: ui::Sweep::default(),
             seals: seal::Seals::default(),
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
@@ -3191,8 +3194,8 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
-                Effect::SaveWindowLayouts { app, layouts } => {
-                    self.side_rail.saved = self.save_list(|| config::save_window_layouts(app, layouts));
+                Effect::SaveWindowLayout { app, layout } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
                 }
                 Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
                 // The save it is of failed, and said so.
@@ -6525,6 +6528,8 @@ impl Workspace {
                 "city_glides": self.city_glides.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
+                // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
+                "breath_frames": self.breath.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
                 // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
@@ -9375,7 +9380,13 @@ impl Workspace {
                     (false, Some(space)) => format!("diff · {space}"),
                     (false, None) => "diff".into(),
                 };
-                format!("{} · {said}", viewer::name_and_dir(path).0)
+                let moved = self.model.viewer(pane.id).map_or(&[][..], |view| view.moved());
+                let moved = match ottospace_core::moves::count(moved) {
+                    0 => String::new(),
+                    1 => " · 1 line moved".into(),
+                    n => format!(" · {n} lines moved"),
+                };
+                format!("{} · {said}{moved}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
@@ -9939,7 +9950,7 @@ impl Workspace {
             .cursor_pointer()
             .text_xs()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(glyph)))
+            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::NEEDS_YOU)).child(glyph)))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(words))
             .children(count.map(|count| muted().flex_none().child(count)))
             .child(self.controls.mark(format!("task-pending:{id}:{at}")))
@@ -10231,13 +10242,13 @@ impl Workspace {
         let (summary, card) = (pr.summary(), pr.card());
         let number = format!("#{}", summary.number);
         let (sign, color) = match summary.look {
-            Look::Ready => (Some("✓"), theme::PICK),
-            Look::Pending => (Some("●"), theme::SNEAK),
+            Look::Ready => (Some("✓"), theme::DONE),
+            Look::Pending => (Some("●"), theme::WARNING),
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
-        let state = if summary.draft { theme::MUTED } else { theme::PICK };
+        let state = if summary.draft { theme::MUTED } else { theme::DONE };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let icon = iconed.then_some(icon);
         let path = path.to_string();
@@ -10508,9 +10519,10 @@ impl Workspace {
         };
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
-        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::WARNING)));
         // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
-        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
+        let flag =
+            self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::WARNING)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
@@ -11940,7 +11952,12 @@ Open the conversation (⌘⇧R)"
         let past = self.model.viewer_past().map(|(forward, path)| {
             format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
         });
-        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
+        // At moved code: where `go` goes.
+        let moved = self.model.viewer_moved().map(|(file, line)| match file {
+            Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
+            None => format!("go: line {line}"),
+        });
+        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
@@ -12207,7 +12224,7 @@ fn space_breath(calm: bool) -> Option<f32> {
     const PERIOD: u64 = 2_400;
     let turn = (now_ms() % PERIOD) as f32 / PERIOD as f32;
     let still = std::env::var_os("OTTOSPACE_E2E").is_some();
-    (!calm).then(|| if still { 0.7 } else { 0.7 + 0.3 * (turn * std::f32::consts::TAU).cos() })
+    (!calm).then(|| if still { 0.7 } else { ui::breath(turn) })
 }
 
 /// Dropped files' names as text, and how many were not text (not UTF-8).

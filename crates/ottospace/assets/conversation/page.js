@@ -28,7 +28,7 @@
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
   const rows = new Map();
-  let key = "", revision = 0, still = false, working = null, workingEl = null, droppedEl = null, said = null, saidEl = null, composer = null;
+  let key = "", revision = 0, still = false, quiet = false, working = null, workingEl = null, droppedEl = null, said = null, saidEl = null, composer = null;
   // The permission card waiting first (`card`), drawn over the composer.
   let card = null, ask = null, menu = null;
   // The push whose draft the composer shows: its places are measured on it.
@@ -873,7 +873,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     if (w.wakes != null) return asleep(w);
-    // Waiting on a background task, no turn: a still ●, its words, its clock; nothing to stop.
+    // Waiting on a background task, no turn: a breathing ● (`breathe`), its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
     const g = el("span", "glyph", spun("think", w.waits || reduced()));
     if (!w.waits) g.dataset.spin = "think";
@@ -925,6 +925,18 @@
     const said = s < 3600 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : Math.floor(s / 3600) + "h" + String(Math.floor(s / 60) % 60).padStart(2, "0");
     const e = workingEl.querySelector(".elapsed");
     if (e.textContent !== said) e.textContent = said;
+    return breathe();
+  }
+
+  // A wait's ● fades to 0.4 and back every 2.4 s, as its row's dot (`ui::breath`); lit under Reduce
+  // Motion, and while the user types elsewhere (`quiet`). On the timer, not a CSS animation: a wait may last hours, and one draws at the display's rate.
+  // True if it moved in view.
+  function breathe() {
+    if (!working.waits) return false;
+    const g = workingEl.querySelector(".glyph");
+    if (headStill() || quiet) { g.style.opacity = ""; return false; }
+    g.style.opacity = (0.7 + 0.3 * Math.cos(Date.now() % 2400 / 2400 * 2 * Math.PI)).toFixed(2);
+    return g.getBoundingClientRect().top < scroll.getBoundingClientRect().bottom;
   }
 
   // As the core's `tasks::age`, by this page's clock: just now, 5m ago, 3h ago, 2d ago.
@@ -1864,6 +1876,7 @@
     document.body.classList.toggle("ask", key === "ask");
     revision = patch.revision;
     still = patch.still;
+    quiet = !!patch.quiet;
     document.body.classList.toggle("still", still);
     document.body.classList.toggle("clear", !!patch.clear);
     calm = !!patch.calm;
@@ -2225,12 +2238,12 @@
   setInterval(() => {
     if (window.__shown === false) return;
     const was = workingEl && workingEl.querySelector(".elapsed").textContent;
-    tick();
+    const breathed = tick();
     if (frame % 10 === 0) motion();
     frame++;
     const calm = reduced();
     for (const s of document.querySelectorAll("[data-spin]")) s.textContent = spun(s.dataset.spin, calm);
-    if (!moving && workingEl && workingEl.querySelector(".elapsed").textContent !== was) post({ t: "frame" });
+    if (!moving && workingEl && (breathed || workingEl.querySelector(".elapsed").textContent !== was)) post({ t: "frame" });
   }, 100);
 
   post({ t: "ready" });

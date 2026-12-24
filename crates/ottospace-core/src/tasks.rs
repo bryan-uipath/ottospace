@@ -151,6 +151,8 @@ pub struct TaskRow {
     pub thinking: Option<u64>,
     /// Its working line sweeps (`ui::shimmer`): Running only, never while it needs you.
     pub shimmer: bool,
+    /// Its turn is over and a background task runs (`Transcript::waiting`): its dot breathes.
+    pub waits: bool,
     pub id: TaskId,
     /// The inbox group, whatever heading the row is under: its dot's colour.
     pub group: Group,

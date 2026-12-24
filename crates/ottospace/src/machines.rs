@@ -53,8 +53,8 @@ fn machine_kind(os: Os) -> &'static str {
 /// A worker's dot: green up, amber connecting or back soon, grey offline. Its word says it too.
 fn state_colour(worker: &Worker, now: u64) -> theme::Token {
     match worker.state(now) {
-        State::Online | State::Busy => theme::PICK,
-        State::Connecting | State::Reconnecting => theme::SNEAK,
+        State::Online | State::Busy => theme::DONE,
+        State::Connecting | State::Reconnecting => theme::WARNING,
         State::Offline { .. } => theme::MUTED,
     }
 }
@@ -582,7 +582,7 @@ impl Workspace {
             let status = ends.is_empty();
             ends.extend(more.filter(|_| !asked && !ending));
             let row = sidebar_row(("host", at), false)
-                .child(crate::home::dot(if host.ready { theme::PICK } else { theme::MUTED }))
+                .child(crate::home::dot(if host.ready { theme::DONE } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
                 .when(status, |r| r.child(row_meta(host.status.clone())))
                 .children(ends)

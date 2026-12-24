@@ -3608,17 +3608,17 @@ pub(in crate::model) mod tests {
         let over = Event::TurnFinished { outcome: Outcome::Completed };
         events(&mut m, &one, vec![Event::TurnStarted, started.clone(), over.clone()]);
         assert_eq!(state(&m), Some(State::Running));
-        // Its row says why, still; the task's own words are not in it.
+        // Its row says why, its dot breathing, its words still; the task's own words are not in it.
         let row = |m: &Model| m.task_sections(9).into_iter().flat_map(|s| s.rows).find(|r| Some(r.id) == one.task());
-        let said = |m: &Model| row(m).map(|r| (r.live, r.shimmer));
-        assert_eq!(said(&m), Some((Some("waiting on a background task".into()), false)));
+        let said = |m: &Model| row(m).map(|r| (r.live, r.shimmer, r.waits));
+        assert_eq!(said(&m), Some((Some("waiting on a background task".into()), false, true)));
         // Still at work: the header's Done stops it.
         assert!(m.finish(&one).is_some_and(|b| b.done && b.snooze));
         let ended =
             Event::SubtaskEnded { id: Some("bg".into()), status: Status::Completed, summary: Text::new("done") };
         events(&mut m, &one, vec![ended]);
         assert_eq!(state(&m), Some(State::NeedsYou));
-        assert_eq!(said(&m), Some((None, false)));
+        assert_eq!(said(&m), Some((None, false, false)));
         // One its process never ended ends with it: a resumed agent does not wait on it.
         events(&mut m, &one, vec![Event::TurnStarted, started, over]);
         events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
