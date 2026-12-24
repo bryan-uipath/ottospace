@@ -9,9 +9,9 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::{CALayer, CAMetalLayer, CATransaction};
+use objc2_quartz_core::{CALayer, CAMetalLayer};
 
-use crate::motion_layer::{Mark, Motions};
+use crate::motion_layer::{Mark, Motions, at_once};
 
 /// The view and its layer. Removed from its window when dropped.
 pub struct LiveLayer {
@@ -46,16 +46,6 @@ impl LiveLayer {
         Some(LiveLayer { view, layer, motions })
     }
 
-    /// Whether it is under `gpui_view`: not once that view's window closed and another opened.
-    ///
-    /// # Safety
-    /// As `below`.
-    pub unsafe fn under(&self, gpui_view: *mut c_void) -> bool {
-        // SAFETY: the caller's view, and ours; a view in a window has its content view as superview.
-        let gpui = unsafe { (gpui_view as *const NSView).as_ref().and_then(|view| view.superview()) };
-        gpui.is_some_and(|parent| unsafe { self.view.superview() }.is_some_and(|ours| ours == parent))
-    }
-
     /// The `CAMetalLayer`, held, for a GPU surface on another thread.
     pub fn metal_layer(&self) -> MetalLayer {
         MetalLayer(self.layer.clone())
@@ -70,13 +60,12 @@ impl LiveLayer {
         // The content view is not flipped: y from its bottom.
         let frame = NSRect::new(NSPoint::new(x, height - y - h), NSSize::new(w, h));
         // Its layer is ours, so Core Animation would fade it in: the hole over it is open at once.
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        self.view.setFrame(frame);
-        self.layer.setContentsScale(scale);
-        self.motions.resize(w, h);
-        self.view.setHidden(false);
-        CATransaction::commit();
+        at_once(|| {
+            self.view.setFrame(frame);
+            self.layer.setContentsScale(scale);
+            self.motions.resize(w, h);
+            self.view.setHidden(false);
+        });
     }
 
     /// Hidden, and nothing on it moves: the next `show` says its marks again.
@@ -117,7 +106,7 @@ impl MetalLayer {
 pub fn committed<R>(f: impl FnOnce() -> R) -> R {
     objc2::rc::autoreleasepool(|_| {
         let made = f();
-        CATransaction::flush();
+        objc2_quartz_core::CATransaction::flush();
         made
     })
 }

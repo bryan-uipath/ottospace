@@ -275,6 +275,7 @@ impl Workspace {
         let files_shown = page != Page::City;
         let hidden = page == Page::Files { map: false };
         let (share, moves) = if hidden {
+            self.rail_city_still(window);
             self.side_rail.map = None;
             (1., false)
         } else {
@@ -288,10 +289,13 @@ impl Workspace {
                 hold
             };
             let waits = live && map.open() != files_shown && held.get_or_insert_with(hold).frame(window).is_some();
+            // None in time: there at once, on its layer.
+            let mut at_once = calm;
             if !waits && let Some(mut hold) = held.take() {
                 hold.end();
+                at_once = at_once.or(live.then_some(Why::Late));
             }
-            let (share, moves) = map.frame(Anim::RailMap, files_shown != waits, calm, MAP_MS, window);
+            let (share, moves) = map.frame(Anim::RailMap, files_shown != waits, at_once, MAP_MS, window);
             (share, moves || waits)
         };
         let into = ((share - CARD_SHARE) / (1. - CARD_SHARE)).max(0.);

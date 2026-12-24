@@ -186,13 +186,13 @@ impl Wall {
             |from: [f32; 3], axis: [f32; 3], n: f32| -> [f32; 3] { std::array::from_fn(|i| from[i] + axis[i] * n) };
         let foot = by(middle, away, far.clamp(BEHIND.0, BEHIND.1));
         // Its size where it stands: the height of the whole city's picture there, from the lens.
-        let tall = 2. * (whole.fov / 2.).tan() * dot(sub(foot, whole.eye), unit(sub(whole.target, whole.eye)));
+        let forward = unit(sub(whole.target, whole.eye));
+        let tall = 2. * (whole.fov / 2.).tan() * dot(sub(foot, whole.eye), forward);
         let half = (0.5 - SIDE) * tall * aspect;
-        let up = cross(across, unit(sub(whole.target, whole.eye)));
+        let up = cross(across, forward);
         let up = by([0.; 3], up, HIGH * tall);
         // Moved with the camera; then as far behind the city as before, larger: the same picture.
         let camera = fit.camera(view, aspect);
-        let forward = unit(sub(camera.target, camera.eye));
         let depth = |p: [f32; 3]| dot(sub(p, camera.eye), forward);
         let foot = [foot[0] + view.pan[0], foot[1] + view.elevation, foot[2] + view.pan[1]];
         let larger = (depth(by(middle, away, BEHIND.0)) / depth(foot)).max(1.);
