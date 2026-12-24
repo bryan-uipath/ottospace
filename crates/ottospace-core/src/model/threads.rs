@@ -12,6 +12,9 @@ use crate::marks::MarkInput;
 use crate::viewer::Viewer;
 use crate::vim_edit::{self, Mode};
 
+/// Said when `gp` has more than one comment holds (`MAX_COMMENT`).
+pub(super) const TOO_LONG: &str = "Too long for one comment (4,000 characters at most): not written up";
+
 /// Who sees a thread. Fixed once shared (`DiffComment::shared`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,10 +120,11 @@ impl Model {
         self.focused_thread(pane).filter(|_| free)
     }
 
-    /// `r`, `x`, ⇥ and Esc, and `R` where it resolves, are viewer `pane`'s thread's in focus.
+    /// `r`, `x`, ⇥ and Esc, `R` where it resolves and `gp` where it writes up, are viewer `pane`'s thread's in focus.
     pub fn thread_takes(&self, pane: PaneId, key: &str) -> bool {
         let on = self.thread_keys(pane);
         matches!(key, "r" | "x" | "tab" | "escape") && on.is_some()
+            || self.writes_up(pane, key)
             || key == "R" && on.is_some_and(|c| self.resolves(c) || self.resolving(c))
     }
 
@@ -130,12 +134,12 @@ impl Model {
         self.keyboard_viewer().is_some_and(|id| {
             let on = |view: &Viewer| view.delete || (view.select.is_some() && (view.bracket.is_none() || !view.diff));
             let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
-            comments || self.writes_up(id, key) || (key != "escape" && self.thread_takes(id, key))
+            comments || (key != "escape" && self.thread_takes(id, key))
         })
     }
 
     /// `gp` in viewer `pane`: its thread in focus has words to write up for the pull request.
-    pub(super) fn writes_up(&self, pane: PaneId, key: &str) -> bool {
+    fn writes_up(&self, pane: PaneId, key: &str) -> bool {
         key == "p"
             && self.viewers.get(&pane).is_some_and(|view| view.pending.after_g())
             && self.focused_thread(pane).is_some_and(|c| self.written_up(pane, c).is_some())
@@ -163,6 +167,7 @@ impl Model {
             "r" => self.thread_act(pane, id, ThreadAct::Reply, effects),
             "x" => self.thread_act(pane, id, ThreadAct::Close, effects),
             "R" => self.thread_act(pane, id, ThreadAct::Resolve, effects),
+            "p" => self.thread_act(pane, id, ThreadAct::WriteUp, effects),
             "tab" => self.thread_act(pane, id, ThreadAct::To(self.audience_next(pane, id, to)), effects),
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
@@ -244,7 +249,14 @@ impl Model {
             }
             ThreadAct::WriteUp => {
                 let (rows, words) = (c.rows, self.written_up(pane, c));
-                let Some(words) = words.filter(|_| self.mark_input_may_start()) else { return };
+                let Some(words) = words else { return };
+                // Never cut unsaid.
+                if words.chars().count() > MAX_COMMENT {
+                    return effects.push(Effect::Notice { text: TOO_LONG.into() });
+                }
+                if !self.mark_input_may_start() {
+                    return;
+                }
                 self.thread_focus(pane, id);
                 let text = Field::lines_of(&words, MAX_COMMENT);
                 let (comment, to) = (None, Audience::Pr);

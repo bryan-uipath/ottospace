@@ -2499,23 +2499,24 @@ fn a_review_starts_with_its_pull_requests_description() {
     });
     assert_eq!(row(&otto), Some(json!(true)));
     // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
-    let to =
-        |s: &Value| s["state"]["diff_comments"].as_array().map(|all| all.iter().map(|c| c["to"].clone()).collect());
     otto.user_key("g g V j c w h y enter");
-    let kept = |want: &[&str]| {
-        let want: Vec<Value> = want.iter().map(|to| json!(to)).collect();
-        otto.wait_for("the comments", |o| (to(&o.call(json!({"cmd": "state"}))) == Some(want.clone())).then_some(()))
+    let kept = |want: Value| {
+        otto.wait_for("the comments", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let to: Vec<Value> = s["state"]["diff_comments"].as_array()?.iter().map(|c| c["to"].clone()).collect();
+            (json!(to) == want).then_some(())
+        })
     };
-    kept(&["agent"]);
+    kept(json!(["agent"]));
     otto.user_key("tab");
-    kept(&["me"]);
+    kept(json!(["me"]));
     let write_up = |o: &Otto| {
         let at = rect(&o.drawn()["viewers"][page.to_string()]["threads"]["write_up"]);
         (at[2] > 0.).then_some(at)
     };
     otto.wait_for("Write up", write_up);
     otto.user_key("g p enter");
-    kept(&["me", "pr"]);
+    kept(json!(["me", "pr"]));
     let at_row = otto.control(&format!("review-row:{id}:0"));
     otto.user_click([at_row[0] + 14., at_row[1] + at_row[3] / 2.]);
     assert_eq!(row(&otto), Some(json!(false)));

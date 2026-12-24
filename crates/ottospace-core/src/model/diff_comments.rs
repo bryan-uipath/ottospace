@@ -303,14 +303,15 @@ impl Model {
         caret.or(view.selected().map(|[first, _]| first))
     }
 
-    /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
+    /// The comment viewer `pane`'s selection is on: the thread in focus, else the one on its rows exactly, else the first it
     /// overlaps; the user's own before a pull request's. What the foot shows, `c` writes again and
     /// `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
         let comments = self.drawn_comments(pane);
         let on = comments.iter().filter(|c| overlaps(c.rows, rows));
-        on.min_by_key(|c| (c.github.is_some(), c.rows != rows)).copied()
+        let focused = self.focused_thread(pane).map(|c| c.id);
+        on.min_by_key(|c| (c.github.is_some(), Some(c.id) != focused, c.rows != rows)).copied()
     }
 
     /// The workspace of the tab that holds `pane`.
@@ -445,14 +446,17 @@ impl Model {
             let quote = quote.iter().map(|row| quoted(row)).collect();
             let spot = self.comment_spot(pane, on);
             self.comment_quote = Some(Quote { pane, rows, quote, lines, spot });
-            let first = on.is_some() && self.posts_first(pane);
-            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut() {
-                match (first, on) {
-                    (true, _) => *to = Audience::Pr,
-                    // Written up (`gp`), but its lines are the pull request's no more.
-                    (_, None) if *to == Audience::Pr => *to = Audience::Me,
-                    _ => {}
-                }
+        }
+        let on = on.filter(|_| fits);
+        let first = on.is_some() && self.posts_first(pane);
+        if let Some(MarkInput::Comment { comment: None, to, .. }) =
+            self.mark_input.as_mut().filter(|_| writing && picked)
+        {
+            if first {
+                *to = Audience::Pr;
+            } else if on.is_none() && *to == Audience::Pr {
+                // Written up (`gp`), but its rows are not the pull request's alone.
+                *to = Audience::Me;
             }
         }
     }

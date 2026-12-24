@@ -82,8 +82,6 @@ impl Model {
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
                 || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
                 || (view.diff && key == "c" && view.bracket.is_some())
-                // `gp`: its thread's answer or note written up for the pull request.
-                || self.keyboard_viewer().is_some_and(|id| self.writes_up(id, key))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -533,13 +531,6 @@ impl Model {
                 // Any other key after `]`: dropped with it, and taken as itself.
                 _ => {}
             }
-        }
-        if self.writes_up(id, key) {
-            let thread = self.focused_thread(id).map(|c| c.id);
-            self.viewers.entry(id).and_modify(Viewer::drop_typed);
-            return thread
-                .into_iter()
-                .for_each(|on| self.thread_act(id, on, super::threads::ThreadAct::WriteUp, effects));
         }
         // Before a selection's keys: its rows are other lines after.
         if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {

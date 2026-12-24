@@ -158,7 +158,8 @@ impl Model {
     /// A new comment in viewer `pane` is the pull request's unless told otherwise: another's, and not
     /// a review list's page, where the agent is asked first.
     pub(super) fn posts_first(&self, pane: PaneId) -> bool {
-        self.viewer_posts(pane).is_some_and(|(_, mine)| !mine) && self.review_shown(pane).is_none()
+        self.viewer_posts(pane).is_some_and(|(_, mine)| !mine)
+            && self.viewers.get(&pane).is_none_or(|view| view.record.is_none())
     }
 
     /// A comment at `spot` may be posted from viewer `pane`.
@@ -526,7 +527,32 @@ mod tests {
             let drafts = m.review_drafts().unwrap();
             assert_eq!(drafts.fresh.iter().map(|c| c.said.clone()).collect::<Vec<_>>(), [[said]]);
             assert_eq!(m.diff_comments.iter().find(|c| c.id == id).map(|c| c.to), Some(to), "it stays");
+            // In focus, on the note's rows: `dc` takes it, not the note.
+            keys(&mut m, "d c");
+            assert!(m.review_drafts().is_none() && m.diff_comments.iter().any(|c| c.id == id));
         }
+    }
+
+    /// Rows the shell cannot quote whole (what an edited moved line was): a note, never a draft lost.
+    #[test]
+    fn a_note_whose_rows_are_not_all_the_pull_requests_is_not_written_up_for_it() {
+        let (mut m, pane) = posts(true);
+        write(&mut m, pane, 9, "why");
+        let id = m.typed_comment(pane).unwrap().id;
+        m.update(Action::Thread { pane, thread: id, act: ThreadAct::To(Audience::Me) });
+        m.update(Action::MarkSubmit);
+        keys(&mut m, "g p");
+        let none = Action::DiffCommentQuote { pane, rows: [9, 9], quote: vec![], lines: None, on: on(9) };
+        m.update(none.sent_by(Origin::System));
+        assert_eq!(m.typed_comment(pane).map(|typed| typed.to), Some(Audience::Me));
+        // One too long for a comment is said, never cut.
+        keys(&mut m, "escape");
+        m.diff_comments.iter_mut().find(|c| c.id == id).unwrap().said = vec!["a".repeat(3000), "b".repeat(1001)];
+        m.thread_focus(pane, id);
+        keys(&mut m, "g");
+        let said = m.update(Action::ViewerKey { key: "p".into() });
+        assert_eq!(said, [Effect::Notice { text: crate::model::threads::TOO_LONG.into() }]);
+        assert!(m.mark_input.is_none());
     }
 
     /// Another's pull request read page by page: its comments ask the agent first.
@@ -538,11 +564,16 @@ mod tests {
         m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
         m.update(Action::ReviewOpen { root: Some("/r".into()) });
         let list = m.focused.filter(|id| m.review(*id).is_some()).unwrap();
-        m.viewers.get_mut(&pane).unwrap().opener = Some(list);
         m.update(Action::Focus { pane });
-        write(&mut m, pane, 9, "hm");
-        let typed = m.typed_comment(pane).unwrap();
-        assert_eq!((typed.to, m.audiences(pane, typed.id).len()), (Audience::Agent, 3));
+        // Opened from Changes beside the list: no page of it.
+        for (record, to) in [(None, Audience::Pr), (Some("a".to_string()), Audience::Agent)] {
+            let view = m.viewers.get_mut(&pane).unwrap();
+            (view.opener, view.record) = (Some(list), record);
+            write(&mut m, pane, 9, "hm");
+            let typed = m.typed_comment(pane).unwrap();
+            assert_eq!((typed.to, m.audiences(pane, typed.id).len()), (to, 3));
+            keys(&mut m, "escape");
+        }
     }
 
     #[test]
