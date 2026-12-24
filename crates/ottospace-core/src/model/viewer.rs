@@ -592,18 +592,28 @@ impl Model {
                     view.top = top;
                     effects.push(Effect::ViewerScroll { pane: id, top });
                 }
-                // The editor's caret goes as far as the view, and stays on show.
+                // The editor's caret goes as far as the view, and stays on show; vim's all of a page's
+                // rows, though the view had fewer left to go.
+                let far = 1 << 30;
+                let paged = !matches!(motion, vim::Motion::Top | vim::Motion::Bottom);
+                let by = match view.vim.is_some() && paged {
+                    true => vim::moved(motion, count, far, u32::MAX, page) as i64 - far as i64,
+                    false => top as i64 - was as i64,
+                };
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
+                    // Not the empty line after a final break, in vim.
+                    let vim = view.vim.is_some();
+                    let lowest = if vim { crate::vim_edit::last_line(&doc.buffer) } else { doc.buffer.lines() - 1 };
                     // Wrapped, by its lines' rows.
                     if !view.wraps.is_empty() {
                         let buffer = &doc.buffer;
                         let at = view.caret_row(buffer, caret.head) as i64;
-                        let end = view.caret_row(buffer, buffer.text().len());
+                        let end = view.caret_row(buffer, buffer.line_start(lowest) + buffer.line(lowest).len());
                         let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
-                        let by = (at + top as i64 - was as i64).clamp(top as i64, last as i64) - at;
-                        let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, buffer.lines() - 1);
+                        let by = (at + by).clamp(top as i64, last as i64) - at;
+                        let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, lowest);
                         if let Some((head, goal)) = moved {
                             let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
                             let anchor = if visual { caret.anchor } else { head };
@@ -615,12 +625,12 @@ impl Model {
                         return;
                     }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
-                    let end = doc.buffer.lines() as u32 - 1;
+                    let end = lowest as u32;
                     let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
                     let was_at = view.insets.shown(doc.buffer.line_of(caret.head) as u32);
-                    let at = was_at as i64 + top as i64 - was as i64;
+                    let at = was_at as i64 + by;
                     let at = at.clamp(rows[0] as i64, rows[1] as i64) as u32;
-                    let near = view.insets.line_near(at, rows, end, top >= was);
+                    let near = view.insets.line_near(at, rows, end, by >= 0);
                     // Only an inset's words show: the caret waits at the line over them.
                     let line = near.unwrap_or(view.insets.row(at)) as usize;
                     if line != doc.buffer.line_of(caret.head) {

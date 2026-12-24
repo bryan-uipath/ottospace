@@ -49,6 +49,7 @@ pub enum Over {
     /// `d/text↵`, `dn`.
     Search {
         text: String,
+        whole: bool,
         forward: bool,
     },
     /// `diw`, `ya(`: a text object, with what is round it if `around`.
@@ -105,8 +106,8 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Over::Lines if line == last && times > 1 => return None,
         Over::Lines => return Some(lines(buffer, line, (line + times - 1).min(last))),
         Over::Selection { .. } => return None,
-        Over::Search { text, forward } => {
-            let to = vim_edit::find(buffer, at, text, *forward, count)?;
+        Over::Search { text, whole, forward } => {
+            let to = vim_edit::find(buffer, at, text, *whole, *forward, count)?;
             return Some(exclusive(buffer, chars(at, to), op));
         }
         Over::Object { object, around } => {
@@ -122,10 +123,12 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
     let taken = match motion {
         Motion::Down | Motion::NextLine if line == last => return None,
         Motion::Down | Motion::NextLine => return Some(lines(buffer, line, (line + times).min(last))),
-        Motion::Up if line == 0 => return None,
-        Motion::Up => return Some(lines(buffer, line.saturating_sub(times), line)),
-        // Rows as shown are the view's: no operator takes them yet.
-        Motion::RowDown | Motion::RowUp => return None,
+        Motion::Up | Motion::PrevLine if line == 0 => return None,
+        Motion::Up | Motion::PrevLine => return Some(lines(buffer, line.saturating_sub(times), line)),
+        Motion::ThisLine if line == last && times > 1 => return None,
+        Motion::ThisLine => return Some(lines(buffer, line, (line + times - 1).min(last))),
+        // Rows as shown are the view's: no operator takes them yet. `H` comes as a line of the file's.
+        Motion::RowDown | Motion::RowUp | Motion::Seen(_) => return None,
         Motion::Top | Motion::Bottom => {
             let to = buffer.line_of(to());
             return Some(lines(buffer, line.min(to), line.max(to)));
@@ -144,7 +147,10 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Motion::Word | Motion::BigWord => word(buffer, at, op, motion == Motion::BigWord, times, last),
         Motion::LineEnd if line == last && times > 1 => return None,
         Motion::LineEnd => chars(at, line_end(buffer, (line + times - 1).min(last))),
-        Motion::End | Motion::BigEnd => through(to()),
+        Motion::BackEnd | Motion::BigBackEnd if at == 0 => return None,
+        Motion::End | Motion::BigEnd | Motion::BackEnd | Motion::BigBackEnd => through(to()),
+        Motion::LastNonBlank if line == last && times > 1 => return None,
+        Motion::LastNonBlank => through(to()),
         Motion::Pair => through(vim_edit::pair(buffer, at)?),
         // Next to it already, `t` still takes the caret's own character.
         Motion::Find { to, forward, till, again } => {
@@ -164,9 +170,14 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         }
     };
     Some(match motion {
-        Motion::End | Motion::BigEnd | Motion::LineEnd | Motion::Pair | Motion::Find { forward: true, .. } => {
-            whole(buffer, taken, op)
-        }
+        Motion::End
+        | Motion::BigEnd
+        | Motion::BackEnd
+        | Motion::BigBackEnd
+        | Motion::LastNonBlank
+        | Motion::LineEnd
+        | Motion::Pair
+        | Motion::Find { forward: true, .. } => whole(buffer, taken, op),
         _ => exclusive(buffer, taken, op),
     })
 }

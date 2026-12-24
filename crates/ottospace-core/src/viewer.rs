@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::model::PaneId;
 use crate::vim::Keys;
+use crate::vim_edit::Spot;
 
 /// The most bytes the viewer reads of a file: past it, "too large".
 pub const MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -631,6 +632,35 @@ impl Viewer {
     pub fn caret_row(&self, buffer: &crate::buffer::Buffer, head: usize) -> u32 {
         let line = buffer.line_of(head);
         self.insets.shown(line as u32).saturating_add(self.wraps.row(line, head - buffer.line_start(line)))
+    }
+
+    /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as
+    /// the caret keeps.
+    pub(crate) fn seen(&self, spot: Spot, count: Option<u32>, last: u32, [above, below]: [u32; 2]) -> u32 {
+        let end = self.insets.shown(last).max(self.top);
+        let bottom = self.top.saturating_add(self.page.max(1) - 1);
+        let first = if self.top > 0 { (self.top + above).min(end) } else { 0 };
+        let rows = [first, if bottom < end { bottom.saturating_sub(below).max(first) } else { end }];
+        let line = |at: u32, down: bool| self.insets.line_near(at, rows, last, down).unwrap_or(self.insets.row(at));
+        let (top, foot, by) = (line(rows[0], true), line(rows[1], false), count.unwrap_or(1).max(1) - 1);
+        match spot {
+            Spot::Top => line(self.top, true).saturating_add(by).clamp(top, foot.max(top)),
+            Spot::Middle => line((self.top + bottom.min(end)) / 2, true),
+            Spot::Bottom => line(bottom.min(end), false).saturating_sub(by).clamp(top, foot.max(top)),
+        }
+    }
+
+    /// `zt`, `zz` or `zb`: scrolled so row `row` shows there, clear of the edges.
+    pub(crate) fn place(&mut self, row: u32, spot: Spot, clear: [u32; 2]) -> Option<u32> {
+        let (page, most) = (self.page.max(1), self.most?);
+        let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
+        let top = match spot {
+            Spot::Top => row.saturating_sub(above),
+            Spot::Middle => row.saturating_sub((page - 1) / 2),
+            Spot::Bottom => row.saturating_add(1 + below).saturating_sub(page),
+        };
+        let top = top.min(most);
+        (top != std::mem::replace(&mut self.top, top)).then_some(top)
     }
 
     /// `follow_to_end`, of the caret.
