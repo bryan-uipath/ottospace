@@ -1176,7 +1176,7 @@ pub enum Action {
         uses: KeyUse,
     },
     /// × on the toast, or Esc when nothing else takes it: the notice of kind `notice` that says
-    /// `text` goes. The user's alone.
+    /// `text` goes. The user's alone; the system's once its time is up (`notice::Clocks`).
     NoticeDismiss {
         notice: crate::notice::Kind,
         text: String,
@@ -8067,7 +8067,8 @@ impl Model {
             | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
-            // A notice is said to the user: no client takes it off the bar.
+            // A notice is said to the user: no client takes it off the bar. Its time may be up.
+            Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => None,
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
             Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
@@ -19703,6 +19704,12 @@ mod tests {
             assert_eq!(m.refusal(&sent, origin), Some(crate::notice::USERS_ALONE));
             assert_eq!((m.update(sent.sent_by(origin)), m.notice_hidden.len()), (vec![], 0));
         }
+        // One whose time is up goes by itself; a client still takes none.
+        let restart = dismiss(Kind::SettingsRestart, "restart to apply terminal");
+        assert_eq!(m.update(restart.clone().sent_by(Origin::Socket)), []);
+        let up = m.update(restart.sent_by(Origin::System));
+        assert_eq!((up, m.notice_hidden.len()), (vec![Effect::NoticeDismissed { kind: Kind::SettingsRestart }], 1));
+        m.notice_hidden.clear();
         // The user's: one that stays until fixed is remembered, one of a kind; it ends no mode.
         m.update(Action::ToggleKeys);
         let gone = vec![Effect::NoticeDismissed { kind: Kind::SettingsProblem }];
@@ -19879,6 +19886,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
@@ -30825,6 +30835,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),

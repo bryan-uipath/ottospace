@@ -1657,9 +1657,10 @@ mod tests {
         let layout = crate::window_layout::Layout { rank: vec!["chat".into()], big: 0.5 };
         let text = r#"{"window_layouts": {"Notes": {"bg": 2}}}"#;
         let saved = with_window_layout(text, "Zoom", Some(&layout)).unwrap();
+        // Compared as JSON: the order of a layout's keys is serde_json's (`preserve_order`, on beside the shell).
         assert_eq!(
-            value_of(&saved, "window_layouts").unwrap(),
-            r#"{"Notes":{"bg":2},"Zoom":{"big":0.5,"rank":["chat"]}}"#
+            serde_json::from_str::<serde_json::Value>(&value_of(&saved, "window_layouts").unwrap()).unwrap(),
+            serde_json::json!({"Notes": {"bg": 2}, "Zoom": {"big": 0.5, "rank": ["chat"]}})
         );
         let gone = with_window_layout(&saved, "Zoom", None).unwrap();
         assert_eq!(value_of(&gone, "window_layouts").unwrap(), r#"{"Notes":{"bg":2}}"#);
