@@ -9131,8 +9131,8 @@ impl Workspace {
 
     /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
     /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its
-    /// header's mark) or the open Changes section's, and what gh said, to the core. `"repos_prs": "off"`: none
-    /// read, and none shown.
+    /// header's mark) or the open Changes section's, and a review list's on show; what gh said, to the
+    /// core. `"repos_prs": "off"`: none read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -9157,10 +9157,14 @@ impl Workspace {
         let tasks = self.model.sidebar() == Some(Section::Tasks);
         let worked = if tasks { self.model.worked_checkouts() } else { Default::default() };
         let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
-        let wanted = |repo: &&Repo| listed || chat == Some(repo.path.as_str()) || worked_in(repo);
+        let reviewed = self.model.repos.iter().filter(|repo| self.model.reviews_repo(repo));
+        let reviewed: Vec<String> = reviewed.map(|repo| repo.path.clone()).collect();
+        let wanted = |repo: &&Repo| {
+            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || reviewed.contains(&repo.path)
+        };
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
-        self.prs.ask(listed, chat.as_deref(), repos, now_ms());
+        self.prs.ask(listed, chat.as_deref(), reviewed, repos, now_ms());
         let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
         for prs::Read { repo, result } in reads {
             match result {
