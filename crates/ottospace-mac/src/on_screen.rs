@@ -124,15 +124,53 @@ fn titles_of(pid: i32) -> std::collections::HashMap<u32, String> {
 }
 
 /// Moves and sizes window `id` of `pid` to `frame` (global points), never raising it; each call
-/// brief. A window gone, or an app that will not, says why.
-pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame) -> Result<(), String> {
+/// brief. A window gone, or an app that will not, says why. `insist` (the user asked): one that keeps
+/// its size still moves, one in full screen leaves it first, and an app that does not answer or will not
+/// yet (it is starting) is asked again for a second.
+pub fn place(pid: i32, id: u32, frame: ottospace_core::ax::Frame, insist: bool) -> Result<(), Refused> {
     use objc2_core_foundation::{CGPoint, CGSize};
-    let window = crate::ax::Window::all_quick(pid).into_iter().find(|w| w.id() == Some(id));
-    let window = window.ok_or("the window is gone")?;
+    use std::time::Duration;
     let (at, size) = (CGPoint::new(frame.x, frame.y), CGSize::new(frame.w, frame.h));
-    // Sized, moved, sized again: a window too big for where it goes is cut to fit there.
-    let moved = window.set_size(size).and_then(|()| window.set_position(at)).and_then(|_| window.set_size(size));
-    moved.map_err(|err| format!("the app would not move it ({err:?})"))
+    let put = || {
+        let window = crate::ax::Window::all_quick(pid).into_iter().find(|w| w.id() == Some(id));
+        let window = window.ok_or(Refused::Gone)?;
+        if insist && window.full_screen() {
+            window.leave_full_screen();
+            // macOS sets the window's old frame as its animation ends: after that.
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        // Sized, moved, sized again: a window too big for where it goes is cut to fit there.
+        let sized = window.set_size(size);
+        let moved = if insist { Ok(()) } else { sized }.and_then(|()| window.set_position(at));
+        let sized = moved.and_then(|_| window.set_size(size));
+        if insist { moved.map(|_| ()) } else { sized }.map_err(|err| Refused::Error(format!("{err:?}")))
+    };
+    let mut placed = put();
+    for _ in 0..if insist { 4 } else { 0 } {
+        if placed.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        placed = put();
+    }
+    placed
+}
+
+/// Why a window was not moved.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// Its app does not list it: closed, or the app does not answer.
+    Gone,
+    Error(String),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Refused::Gone => write!(f, "the window is gone"),
+            Refused::Error(err) => write!(f, "the app would not move it ({err})"),
+        }
+    }
 }
 
 #[cfg(test)]
