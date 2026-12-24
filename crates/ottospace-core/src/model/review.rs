@@ -34,9 +34,10 @@ impl Model {
     pub fn review_takes(&self, key: &str) -> bool {
         let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
         review.is_some_and(|review| {
-            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[")
+            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[" | "g")
                 || (key == "f" && review.bracket.is_some())
-        })
+                || (key == "escape" && (review.after_g || review.tour.at.is_some()))
+        }) || self.tour_listed(key).is_some()
     }
 
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
@@ -95,12 +96,17 @@ impl Model {
     }
 
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
-    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's.
+    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's;
+    /// `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
+        let tours = self.tour_listed(key).is_some();
         let Some(review) = self.reviews.get_mut(&id) else { return };
         review.touched = true;
+        let after_g = std::mem::replace(&mut review.after_g, key == "g");
         match (review.bracket.take(), key) {
+            (bracket, "t") if tours => self.tour_turn(id, bracket, effects),
+            (_, "escape") if !after_g => self.tour_end(id),
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
             (_, "down" | "j" | "up" | "k") => {
@@ -212,7 +218,7 @@ impl Model {
 
     /// The review list that opened diff `id`, and its page there: not another diff of that file, beside
     /// the list too (a staged change's).
-    fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
+    pub(super) fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
         let view = self.viewers.get(&id)?;
         match self.review_shown(id)? {
             (list, Some(Pick::Brief)) => Some((list, Pick::Brief)),

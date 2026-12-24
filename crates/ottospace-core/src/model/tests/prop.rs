@@ -1976,6 +1976,20 @@ const MAKERS: &[Make] = &[
         comment: g.rng.below(6) as u32,
         text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
     },
+    |g| {
+        let files: Vec<String> = g.m.reviews.values().flat_map(|r| r.files()).map(|f| f.path.clone()).collect();
+        let roots =
+            g.m.panes.iter().filter_map(|p| if let Kind::Review { root } = &p.kind { Some(root) } else { None });
+        let roots: Vec<String> = roots.cloned().collect();
+        let checkout = if roots.is_empty() { "/code/app".into() } else { roots[g.rng.below(roots.len())].clone() };
+        let stop = |g: &mut Gen| crate::model::tour::Stop {
+            file: if files.is_empty() { "a.rs".into() } else { files[g.rng.below(files.len())].clone() },
+            line: g.rng.below(40) as u32,
+            title: g.rng.pick(&["", "The limit"]).into(),
+            text: "why".into(),
+        };
+        Action::TourOffered { task: g.task(), checkout, stops: (0..g.rng.below(4)).map(|_| stop(g)).collect() }
+    },
     |g| Action::AgentMemory {
         id: g.task(),
         // A file as written: made up, now and then empty.
@@ -2830,6 +2844,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::ReviewDone { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ReviewTour { pane: g.review_pane() },
     |g| Action::ChangesDone { row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
     |g| {
@@ -2843,7 +2858,8 @@ const MAKERS: &[Make] = &[
             .map(|_| {
                 let at = g.rng.below(50) as u32;
                 let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
-                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None, on: None }
+                let quote = rows.map_or(Vec::new(), |[a, b]| (a..=b).map(|i| format!("+line {i}")).collect());
+                Anchored { id: 1 + g.rng.below(8) as u32, rows, lines: None, on: None, quote }
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
@@ -10806,6 +10822,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {

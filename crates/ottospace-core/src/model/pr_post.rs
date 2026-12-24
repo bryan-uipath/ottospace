@@ -675,7 +675,7 @@ mod tests {
         m.viewers.get_mut(&pane).unwrap().base.as_mut().unwrap().head = Some(head.clone());
         read(&mut m, pane, Vec::new());
         let id = m.viewer_comments(pane)[0].id;
-        let moved = vec![Anchored { id, rows: Some([11, 11]), lines: Some([11, 11]), on: on(11) }];
+        let moved = vec![Anchored { id, rows: Some([11, 11]), lines: Some([11, 11]), on: on(11), quote: vec![] }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let (going, _) = submit(&mut m);
         assert_eq!((going.of.head, Some(going.fresh[0].lines)), (head, on(11)));
@@ -710,7 +710,7 @@ mod tests {
         spot.of.number = 8;
         m.diff_comments.iter_mut().find(|c| c.id == was.id).unwrap().spot = Some(spot.clone());
         assert!(m.viewer_comments(pane).iter().all(|c| c.id != was.id));
-        let moved = vec![Anchored { id: was.id, rows: Some([1, 1]), lines: None, on: on(1) }];
+        let moved = vec![Anchored { id: was.id, rows: Some([1, 1]), lines: None, on: on(1), quote: vec![] }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         assert_eq!((draft(&m).spot, draft(&m).rows), (Some(spot), was.rows));
     }
