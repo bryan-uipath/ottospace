@@ -2035,8 +2035,14 @@ fn a_task_is_renamed_in_its_row_from_its_right_click_in_its_conversation() {
     let otto = Otto::launch_with("rename-in-chat", &env);
     otto.call(json!({"cmd": "task_new", "line": "hi, can you look at the made-up thing"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
     otto.start_task(1);
+    // Its list pinned beside it, then its row clicked: the keyboard is in the conversation.
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    let row = otto.control("task:1");
+    otto.user_click(at(row, 0.3, 0.3));
     let mode = |o: &Otto, want: &str| (o.call(json!({"cmd": "state"}))["mode"] == want).then_some(());
     otto.wait_for("the conversation to have the keyboard", |o| mode(o, "talk"));
     let rename = |o: &Otto| {
@@ -2055,7 +2061,6 @@ fn a_task_is_renamed_in_its_row_from_its_right_click_in_its_conversation() {
     assert_eq!(reply["mode"], "talk", "typing goes on in the conversation");
     // A press on nothing (the bar, under its one row) ends the typing; the conversation gets no keys.
     rename(&otto);
-    let row = otto.control("task:1");
     let reply = otto.user_click([row[0] + row[2] / 2., row[1] + row[3] + 120.]);
     assert_eq!(reply["state"]["mark_input"], Value::Null);
     assert_ne!(reply["mode"], "talk");
