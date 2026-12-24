@@ -261,3 +261,60 @@ fn an_extensions_themes_are_those_its_manifest_names() {
         assert!(installed(none, None).is_empty(), "{none}");
     }
 }
+
+#[test]
+fn our_light_theme_is_read_on_its_grounds_and_its_colours_are_told_apart() {
+    use crate::theme::{
+        BACKGROUND, BORDER_STRONG, DONE, ERROR, MUTED, NEEDS_YOU, ON_ACCENT, RAISED, SELECTED, TEXT, WELL,
+    };
+    let hex = |token| Theme::LIGHT.hex(token);
+    for token in theme::ALL {
+        let least = match token {
+            Token::Selection | Token::OnAccent => continue,
+            // Grounds and lines; the city's skyline, dark until slice 10.
+            _ if token as usize <= Token::ScrollThumbHeld as usize => continue,
+            _ if token as usize >= Token::SkylineGrew as usize => continue,
+            Token::Subtle | Token::Sleeping | Token::Captured | Token::OnHold => FAINT,
+            _ => WORDS,
+        };
+        for ground in [BACKGROUND, RAISED, WELL, SELECTED] {
+            let got = contrast(hex(token), hex(ground));
+            assert!(got >= least, "{token:?} on {ground:?}: {got}");
+        }
+    }
+    // A button's or a pill's words are the ground: read on each fill that is read on it.
+    assert_eq!(hex(ON_ACCENT), hex(BACKGROUND));
+    // A hovered button's fill, and a chosen picker's.
+    for word in [TEXT, Token::TextSoft, MUTED, theme::COMPOSE] {
+        assert!(contrast(hex(word), hex(BORDER_STRONG)) >= WORDS, "{word:?} on a button");
+    }
+    for ground in [BACKGROUND, RAISED] {
+        assert!(contrast(hex(BORDER_STRONG), hex(ground)) >= OUTLINE && contrast(hex(SELECTED), hex(ground)) >= SEEN);
+    }
+    assert!(contrast(hex(TEXT), hex(Token::Selection)) >= WORDS);
+    for (at, ansi) in Theme::LIGHT.ansi.into_iter().enumerate() {
+        assert!(contrast(ansi, hex(BACKGROUND)) >= WORDS, "terminal colour {at}");
+    }
+
+    let apart = |a: Token, b: Token, least: f32| {
+        let got = distance(hex(a), hex(b));
+        assert!(got >= least, "{a:?} and {b:?}: {got}");
+    };
+    // A session with no task is `MUTED` beside those with one.
+    let told: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).chain([MUTED]).collect();
+    for (at, a) in told.iter().enumerate() {
+        told[..at].iter().for_each(|b| apart(*a, *b, 0.095));
+    }
+    // Drawn side by side, by one more sign: an armed routine and a done run, an app's keys and an agent that may
+    // act there, away and a block, a dial idle, ended and asleep.
+    for (a, b) in [
+        (theme::ARMED, DONE),
+        (theme::APP, NEEDS_YOU),
+        (theme::APP, ERROR),
+        (theme::MEETING_AWAY, MUTED),
+        (Token::Captured, Token::OnHold),
+        (Token::Sleeping, Token::OnHold),
+    ] {
+        apart(a, b, 0.07);
+    }
+}
