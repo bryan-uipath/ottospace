@@ -98,6 +98,13 @@ tokens! {
     SyntaxFunction = 0xffb900,
     SyntaxPunctuation = 0xd4d4d8,
     SyntaxHunk = 0x51a2ff,
+    SkylineGrew = 0x3ecf96,
+    SkylineShrank = 0xf45c80,
+    SkylineEven = 0x686e96,
+    SkylineOld = 0xcd5caa,
+    SkylineNew = 0x54aade,
+    SkylineCommits = 0x3c326e,
+    SkylineMark = 0xa77bea,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.

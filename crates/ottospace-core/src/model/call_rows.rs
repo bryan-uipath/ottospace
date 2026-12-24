@@ -212,8 +212,13 @@ impl Model {
         // as History's look.
         let ended = found.as_ref().is_some_and(|found| !self.in_use(found));
         if let Some(found) = found {
-            let list = if ended { &mut self.history.listed } else { &mut self.found };
-            *list = crate::sessions::kept(list.drain(..).chain([*found]).collect());
+            match ended {
+                true => {
+                    let listed = std::mem::take(&mut self.history.listed).into_iter().chain([*found]).collect();
+                    self.history.set(self.history.on, listed);
+                }
+                false => self.found = crate::sessions::kept(self.found.drain(..).chain([*found]).collect()),
+            }
         }
         let open = if ended { Action::HistoryOpen { runner, id } } else { Action::SessionOpen { runner, id } };
         self.act(open, effects);

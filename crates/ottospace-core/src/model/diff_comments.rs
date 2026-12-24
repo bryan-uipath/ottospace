@@ -926,6 +926,7 @@ mod tests {
         let read = Read::Diff {
             rows: 40,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1064,6 +1065,7 @@ mod tests {
         let read = Read::Diff {
             rows: 40,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1207,6 +1209,7 @@ mod tests {
         let read = Read::Diff {
             rows: 40,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1220,6 +1223,7 @@ mod tests {
         let read = Read::Diff {
             rows: 6,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1256,6 +1260,7 @@ mod tests {
         let read = Read::Diff {
             rows: 40,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1307,6 +1312,7 @@ mod tests {
         let read = Read::Diff {
             rows: 40,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,

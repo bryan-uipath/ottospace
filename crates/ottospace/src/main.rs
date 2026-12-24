@@ -2259,6 +2259,8 @@ impl Workspace {
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
         }
+        let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
+        model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
         model.update(Action::SessionsRange { range }.sent_by(Origin::System));
         let settings = &config::get().settings;
@@ -2798,6 +2800,10 @@ impl Workspace {
         if self.quit_done {
             return Vec::new();
         }
+        // Nothing writes or sends a draft the user cannot see.
+        if origin == Origin::User && self.draft_unseen(&action) {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // Pasted or dictated into the composer: ⌘A is its.
@@ -3185,6 +3191,7 @@ impl Workspace {
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
+                Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
@@ -3538,6 +3545,8 @@ impl Workspace {
                     apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
+                    let layers = ottospace_core::city_layers::Layers::from_settings(settings);
+                    agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
                 }
                 // The text read at ⌘V, into the pane it was read for.
@@ -5178,8 +5187,8 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                Request::WebClick { pane, node, button } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), pass, reply, window, cx);
                     continue;
                 }
                 Request::WebType { pane, node, text, replace } => {
@@ -6500,6 +6509,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_menus": web::MENUS.load(std::sync::atomic::Ordering::Relaxed),
                 "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
@@ -10418,7 +10428,7 @@ impl Workspace {
         self.header_under(pane, HEADER_NARROW)
     }
 
-    fn header_under(&self, pane: PaneId, least: f32) -> bool {
+    pub(crate) fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
         width > 1. && width < least
     }
@@ -10459,7 +10469,10 @@ impl Workspace {
             true => 150.,
             false => 80.,
         };
-        let mut room = width - buttons - wide(&title);
+        // A review's box and marks.
+        let (marks, each) = self.meter_marks(id);
+        let meter = if self.model.review_page(id).is_some() { 60. + marks as f32 * each } else { 0. };
+        let mut room = width - buttons - meter - wide(&title);
         let name = self.header_title(id, title, cx);
         let mut fits = |wide: f32| {
             room -= wide;
@@ -10576,6 +10589,8 @@ impl Workspace {
                 };
                 div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
             });
+        // A review's: whether its file is read, and which of its changes were seen.
+        let meter = self.review_meter(id, cx);
         // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
@@ -10708,6 +10723,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(meter)
                     .children(sides)
                     .children(folds)
                     .children(edit)
@@ -10810,7 +10826,7 @@ impl Workspace {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
                 Some(url) => match self.web.stopped(id) {
-                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => self.web_body(id, &url, cx),
                 },
                 None => {
@@ -11961,7 +11977,13 @@ Open the conversation (⌘⇧R)"
             Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
             None => format!("go: line {line}"),
         });
-        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
+        let pending = self
+            .model
+            .viewer_pending()
+            .or(past)
+            .or(moved)
+            .or_else(|| self.model.explorer_pending())
+            .or_else(|| self.review_hint());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];

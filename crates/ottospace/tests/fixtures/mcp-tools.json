@@ -415,6 +415,10 @@
           },
           "ref": {
             "type": "integer"
+          },
+          "button": {
+            "type": "string",
+            "description": "left, or right: the page's own menu"
           }
         },
         "required": [
@@ -461,7 +465,7 @@
     },
     {
       "name": "web_steps",
-      "description": "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+      "description": "Run up to 20 steps in a page, each once its target is ready. Stops at a failure: which, why, the page. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -496,6 +500,12 @@
                 },
                 "replace": {
                   "type": "boolean"
+                },
+                "button": {
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
                 },
                 "key": {
                   "type": "string"

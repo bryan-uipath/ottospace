@@ -1593,6 +1593,10 @@ pub enum Action {
     Tick {
         now: u64,
     },
+    /// A pick of a city's layers menu (the user's), or the settings' own (the shell's).
+    CityLayers {
+        layers: crate::city_layers::Layers,
+    },
     /// The ☕ menu's pick (the user's), or the settings' `awake` (the shell's, at launch).
     Awake {
         mode: crate::awake::Mode,
@@ -2420,6 +2424,16 @@ pub enum Action {
         most: u32,
         page: u32,
     },
+    /// The view was still for a moment, its window on show: what it shows was seen (a review's
+    /// meter). The shell's alone.
+    ViewerRested {
+        pane: PaneId,
+    },
+    /// A diff at its change `n`, from 0.
+    DiffChange {
+        pane: PaneId,
+        n: usize,
+    },
     /// A diff's unchanged lines, or moved code, at row `at` folded into one, or open again; none: every
     /// stretch of unchanged ones.
     DiffFold {
@@ -2621,6 +2635,8 @@ pub enum Action {
         threads: Vec<crate::pr_threads::Thread>,
         /// The user opened it.
         mine: bool,
+        /// Its title and description.
+        brief: String,
     },
     /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
     PrThreadsPlaced {
@@ -3069,10 +3085,6 @@ pub enum Action {
     /// ⌃G in a composer or the new-task box: its text in the user's editor, in the drawer; while
     /// that runs, the keyboard back to it. Only the user's.
     EditorOpen,
-    /// The keyboard to the drawer's editor (`on`), or to the card shown above it. Only the user's.
-    EditorKeys {
-        on: bool,
-    },
     /// The editor exited: `saved` is what its file held, if it exited 0 and the file could be
     /// read; `more`: the file held more than that. Only the shell's.
     EditorDone {
@@ -4549,6 +4561,7 @@ impl Action {
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines
             | Action::QuickPill { .. }
+            | Action::CityLayers { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
             | Action::CurtainStir { .. }
@@ -4694,7 +4707,6 @@ impl Action {
             | Action::BtwUse { .. }
             | Action::BtwClose
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::SetFeatures { .. }
             | Action::ListenStart { .. }
@@ -4770,9 +4782,11 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -4893,6 +4907,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -5481,14 +5496,15 @@ impl Action {
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5798,6 +5814,10 @@ pub enum Effect {
     SaveDesktopGrant {
         app: String,
         level: crate::agent_mode::Level,
+    },
+    /// The user's pick of a city's layers: write `city_layer` and `city_commits` in the settings file.
+    SaveCityLayers {
+        layers: crate::city_layers::Layers,
     },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
@@ -7376,6 +7396,9 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// What the code city shows (`city_layers`).
+    #[serde(skip)]
+    pub city_layers: crate::city_layers::Layers,
     /// The conversation whose usage limits were on show at the last `LimitsAsk`.
     pub(crate) limits_seen: Option<Subject>,
     /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
@@ -7459,10 +7482,10 @@ pub struct Model {
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
-    /// The threads of each pull request a viewer shows, as last read. Other people's text: never
+    /// The threads and description of each pull request a viewer or a review list shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
-    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>, bool)>,
+    pub(crate) pr_threads: Vec<pr_comments::Read>,
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
@@ -7807,6 +7830,7 @@ impl Default for Model {
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
+            city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
             limits_seen: None,
             curtain: None,
@@ -8081,6 +8105,7 @@ impl Model {
             // A tick is what the user has read.
             Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
             Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
+            Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
@@ -8126,6 +8151,7 @@ impl Model {
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
@@ -8303,6 +8329,7 @@ impl Model {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
+            Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
             Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                 Some(crate::awake::USERS_ALONE)
             }
@@ -8429,6 +8456,16 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
+                Some(crate::city_layers::USERS_ALONE)
+            }
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if (self.row_menu.as_ref())
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::CityLayers(_))) =>
+            {
+                Some(crate::city_layers::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -8789,7 +8826,7 @@ impl Model {
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
-            Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+            Action::EditorOpen => Some(editor::USERS_ALONE),
             Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
@@ -9281,6 +9318,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;
@@ -11716,6 +11754,8 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerRested { pane } => self.viewer_rested(pane),
+            Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffMoved { pane, at } => self.moved_go(pane, at, effects),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
@@ -11756,7 +11796,7 @@ impl Model {
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
-                self.review_listed(root, asked, base, files, cut, head)
+                self.review_listed(root, asked, base, files, cut, head, effects)
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
@@ -11769,7 +11809,9 @@ impl Model {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
-            Action::SetPrThreads { of, threads, mine } => self.set_pr_threads(of, threads, mine, effects),
+            Action::SetPrThreads { of, threads, mine, brief } => {
+                self.set_pr_threads(pr_comments::Read::new(of, threads, mine, brief), effects)
+            }
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
@@ -11977,7 +12019,6 @@ impl Model {
             | Action::BtwUse { .. }
             | Action::BtwClose) => self.btw_act(action, effects),
             Action::EditorOpen => self.editor_open(effects),
-            Action::EditorKeys { on } => self.editor_keys_to(on, effects),
             // The shell's report alone: a key or click of the user's is none.
             Action::EditorDone { .. } if self.by_user => {}
             Action::EditorDone { saved, more } => self.editor_done(saved, more, effects),
@@ -12349,6 +12390,12 @@ impl Model {
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
+            Action::CityLayers { layers } => {
+                self.city_layers = layers;
+                if self.by_user {
+                    effects.push(Effect::SaveCityLayers { layers });
+                }
+            }
             Action::Awake { mode } => {
                 self.awake.mode = mode;
                 self.save_awake(effects);
@@ -18173,6 +18220,8 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerRested { .. },
+        Action::DiffChange { .. },
         Action::ViewerInsets { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
@@ -18316,6 +18365,7 @@ mod tests {
         Action::SetRoutineArms { .. },
         Action::SetLaterArms { .. },
         Action::SetZone { .. },
+        Action::CityLayers { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
         Action::CurtainDraw { .. },
@@ -18433,7 +18483,6 @@ mod tests {
         Action::BtwUse { .. },
         Action::BtwClose,
         Action::EditorOpen,
-        Action::EditorKeys { .. },
         Action::EditorDone { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
@@ -18882,6 +18931,8 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerRested { pane: 1 },
+            Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
@@ -18930,6 +18981,7 @@ mod tests {
                 of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
                 threads: Vec::new(),
                 mine: true,
+                brief: text(),
             },
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
@@ -19054,6 +19106,7 @@ mod tests {
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
             Action::SetZone { zone: crate::later::Zone::default() },
+            Action::CityLayers { layers: Default::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
             Action::CurtainDraw { now: 0, seed: 0 },
@@ -19196,7 +19249,6 @@ mod tests {
             Action::BtwUse { id: 1 },
             Action::BtwClose,
             Action::EditorOpen,
-            Action::EditorKeys { on: false },
             Action::EditorDone { saved: None, more: false },
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
@@ -20054,6 +20106,7 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
                     Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                         Some(crate::awake::USERS_ALONE)
                     }
@@ -20064,10 +20117,11 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
@@ -31156,6 +31210,7 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
                     Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                         Some(crate::awake::USERS_ALONE)
                     }
@@ -31166,10 +31221,11 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
