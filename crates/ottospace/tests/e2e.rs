@@ -35577,6 +35577,124 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["apps_bar"], json!({"on": false, "rows": [], "ready": []}));
 }
 
+/// Design (`apps` flag): the user's 💬 on an open app, a change said and drawn in its pane with what was
+/// typed there, one that does not load taken back, Keep one commit, Undo; a client opens none of it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
+    let temp = support::temp(&format!("ottospace-e2e-design-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/made-up-page");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.json"), r#"{"name": "Made-up page"}"#).unwrap();
+    // Says what it shows: its heading, and a field only the first load fills.
+    let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v><script type=module>
+        const v = document.querySelector("#v");
+        if (!await otto.store.get("filled")) { v.value = "typed here"; await otto.store.set("filled", true); }
+        await otto.ready();
+        await otto.store.set("shows", [document.querySelector("h1").textContent, v.value]);
+    </script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    // The builder's stand-in: made-up edits, by the words it is asked.
+    let builder = temp.join("builder");
+    let script = r##"#!/bin/sh
+while read -r line; do
+  case "$line" in
+    *bigger*) sed -i "" "s/<h1>Small/<h1>Big/" index.html ;;
+    *broken*) sed -i "" "s/<h1>Big/<h1>Broken/; s/await otto.ready/await nothing.here/" index.html ;;
+    *red*) sed -i "" "s/<h1>Big/<h1>Red/" index.html ;;
+  esac
+  echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
+  echo '{"type":"result","result":"Done."}'
+done
+"##;
+    std::fs::write(&builder, script).unwrap();
+    std::fs::set_permissions(&builder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("design", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let row = otto.wait_for("the app's row, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let row = &drawn["apps_bar"]["rows"][0]["row"];
+        (rest && !row.is_null()).then(|| rect(row))
+    });
+    otto.user_click(at(row, 0.3, 0.5));
+    let shows = |what: &str, heading: &str| {
+        otto.wait_for(what, |_| {
+            let text = std::fs::read_to_string(home.join("app-data/made-up-page/store.json")).ok()?;
+            let kept: Value = serde_json::from_str(&text).ok()?;
+            (kept["shows"] == json!([heading, "typed here"])).then_some(())
+        })
+    };
+    shows("the app drew", "Small");
+    let design = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["design"].clone();
+    // Its changes, with none on its way.
+    let settled = |what: &str, steps: u64| {
+        otto.wait_for(what, |o| {
+            let d = design(o);
+            let rest = d["making"] == false && d["loading"] == false && d["waiting"] == 0;
+            (rest && d["open"] == true && d["steps"] == steps).then_some(())
+        })
+    };
+    let kept = || std::fs::read_to_string(dir.join("index.html")).unwrap();
+    let commits = || {
+        let out = std::process::Command::new("git").arg("-C").arg(&dir).args(["log", "--format=%s"]).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect::<Vec<_>>()
+    };
+    let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].as_u64().unwrap();
+    let press = |name: &str| otto.user_click(at(rect(&design(&otto)["rects"][name]), 0.5, 0.5));
+    let say = |words: &str| {
+        otto.user_key(&words.split("").filter(|c| !c.is_empty()).collect::<Vec<_>>().join(" "));
+        otto.user_key("enter");
+    };
+
+    otto.click(at(otto.control(&format!("design:{pane}")), 0.5, 0.5), 1);
+    assert!(design(&otto).is_null(), "a client opens no Design");
+    otto.user_click(at(otto.control(&format!("design:{pane}")), 0.5, 0.5));
+    settled("Design open", 0);
+    say("bigger");
+    settled("the change drew", 1);
+    shows("the draft in the pane, the field as it was", "Big");
+    assert_eq!(kept(), page, "the app is as it was");
+
+    // Asked once to put it right, still broken: taken back.
+    say("broken");
+    settled("the broken one taken back", 1);
+    shows("the last good draft", "Big");
+
+    press("before");
+    shows("the app as kept", "Small");
+    press("before");
+    shows("the draft again", "Big");
+
+    // A click in the app tries it, Design still on.
+    let bar = rect(&design(&otto)["rects"]["line"]);
+    otto.user_click([bar[0] + 200., bar[1] - 120.]);
+    settled("Design still on", 1);
+    press("line");
+    otto.user_key("cmd-enter");
+    settled("kept", 0);
+    assert_eq!(kept(), page.replace("Small", "Big"));
+    assert_eq!(commits(), ["bigger", "Before Design"]);
+
+    say("red");
+    settled("another change", 1);
+    shows("the second draft", "Red");
+    otto.user_key("cmd-z");
+    settled("undone", 0);
+    shows("the app again", "Big");
+
+    otto.user_key("escape");
+    otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
+    assert_eq!(commits().len(), 2, "nothing more kept");
+}
+
 /// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
 /// neither its cell nor the section.
 #[test]

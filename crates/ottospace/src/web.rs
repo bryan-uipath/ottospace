@@ -146,9 +146,11 @@ pub(crate) fn theme_script() -> String {
 }
 
 /// What comes before an app's own page: `otto`, and the theme's colours.
-fn app_head(theme: &ottospace_core::theme::Theme) -> String {
+/// `load`: which load of it in Design this is, for its word that it drew.
+fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
-    format!("<!doctype html><meta charset=utf-8><script>{otto}</script><style id=otto-theme>{css}</style>")
+    let load = load.map(|n| format!("<script>window.__ottoLoad={n}</script>")).unwrap_or_default();
+    format!("<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>")
 }
 
 /// The most a page of ours reads of its file.
@@ -406,6 +408,8 @@ mod cef_pages {
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
         stopped: Option<PageStop>,
+        /// Its paints are dropped, the last picture up (`applet_show`).
+        held: bool,
         /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
         presses: ottospace_core::web_steps::RightPresses,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
@@ -781,13 +785,15 @@ mod cef_pages {
     struct Bytes {
         own: std::sync::Arc<[u8]>,
         sheet: Option<usize>,
+        /// An app's load in Design (`applet_show`).
+        load: Option<u64>,
     }
 
     impl Bytes {
         /// A marked report clear and in the theme's colours, an app after its head; any other page as it is.
         fn in_theme(&self, app: bool) -> std::sync::Arc<[u8]> {
             if app {
-                return [super::app_head(crate::look::theme()).as_bytes(), &self.own].concat().into();
+                return [super::app_head(crate::look::theme(), self.load).as_bytes(), &self.own].concat().into();
             }
             let Some(at) = self.sheet else { return self.own.clone() };
             let vars = ottospace_core::routines::report_vars(crate::look::theme());
@@ -1106,6 +1112,10 @@ mod cef_pages {
                 // A popup (a <select>'s list) is a second frame, drawn over the page.
                 let Some(info) = info.filter(|info| !info.shared_texture_io_surface.is_null()) else { return };
                 let popup = type_ != PaintElementType::default();
+                // Another version loads: the last picture stays (`applet_show`).
+                if self.painter.frame.borrow().held {
+                    return;
+                }
                 if !popup && skip(&self.painter.frame, browser.as_deref(), info) {
                     return;
                 }
@@ -2473,6 +2483,32 @@ mod cef_pages {
             let Pages::Running(pages) = self else { return };
             if let Some(page) = pages.get(&pane).filter(|page| page.local.as_deref().is_some_and(super::is_app)) {
                 page.run(script);
+            }
+        }
+
+        /// App pane `pane` loads `bytes`, as load `n` of Design; its picture stays until `applet_shown`.
+        pub(crate) fn applet_show(&self, pane: PaneId, bytes: Vec<u8>, n: u64) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            let Some(url) = page.local.as_ref().filter(|url| super::is_app(url)) else { return };
+            if let Ok(mut served) = SERVED.lock()
+                && let Some(served) = served.as_mut()
+            {
+                served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n) });
+            }
+            page.frame.borrow_mut().held = true;
+            // Where it is scrolled and what is typed in it, for the next version to take up.
+            page.run("window.__ottoHold?.()");
+            page.browser.reload();
+        }
+
+        /// Pane `pane`'s page is drawn again, painted anew.
+        pub(crate) fn applet_shown(&self, pane: PaneId) {
+            let Pages::Running(pages) = self else { return };
+            let Some(page) = pages.get(&pane) else { return };
+            page.frame.borrow_mut().held = false;
+            if let Some(host) = page.browser.host() {
+                host.invalidate(PaintElementType::default());
             }
         }
 
@@ -3859,7 +3895,7 @@ mod cef_pages {
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
         // An app too: no white before its first paint.
         let clear = sheet.is_some() || super::is_app(&url);
-        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet });
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet, load: None });
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
 
@@ -3951,6 +3987,7 @@ mod cef_pages {
             asks: 0,
             laid: false,
             stopped: None,
+            held: false,
             presses: Default::default(),
             guard: Guard {
                 fresh: true,

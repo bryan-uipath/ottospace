@@ -1405,6 +1405,16 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
+    /// The user's move (`design`) on app pane `pane` in Design, or to start it (`design`).
+    Design {
+        pane: PaneId,
+        design: design::DesignAct,
+    },
+    /// How Design `id`'s draft goes, as the shell saw it (`Effect::Design`).
+    DesignSaid {
+        id: u64,
+        news: design::DesignNews,
+    },
     /// Web pane `pane`'s page asks to load from this Mac or the local network (`local_access`), as
     /// Chromium's prompt `id`, at `now`. `users`: the user took the page where it is.
     LocalAsk {
@@ -4291,6 +4301,7 @@ impl Action {
             | Action::WorktreeEdit { .. }
             | Action::WebNew { .. }
             | Action::WebAddressEdit { .. }
+            | Action::Design { .. }
             // And the clone dialog's line.
             | Action::CloneOpen
             | Action::CloneMove { .. }
@@ -4423,6 +4434,7 @@ impl Action {
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. }
+            | Action::DesignSaid { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -4945,7 +4957,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
-            Action::PageOpen { page: web::Page::App { .. } } => Some(Feature::Apps),
+            Action::PageOpen { page: web::Page::App { .. } } | Action::Design { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -5184,6 +5196,7 @@ impl Action {
             | Action::WebAddressEdit { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. }
+            | Action::DesignSaid { .. }
             | Action::WebAt { .. }
             | Action::LocalAsk { .. }
             | Action::LocalAnswer { .. }
@@ -6054,6 +6067,11 @@ pub enum Effect {
         pane: PaneId,
         url: String,
     },
+    /// A step of Design `id` (`design`): on the draft's file, in git, or for its builder.
+    Design {
+        id: u64,
+        job: design::DesignJob,
+    },
     /// The page of ours in pane `pane` (None: the drawer's conversation) opens again, its file read
     /// again: after a crash.
     PageReload {
@@ -6744,6 +6762,7 @@ pub mod city;
 mod clone;
 pub mod comment;
 mod cookie_import;
+pub mod design;
 mod dictate;
 pub mod diff_comments;
 pub mod editing;
@@ -7249,6 +7268,12 @@ pub struct Model {
     /// The cookie import dialog (`cookie_import`), while open. Never in the state: its sites are the user's.
     #[serde(skip)]
     pub cookie_import: Option<crate::cookie_import::Dialog>,
+    /// The app in Design, if one is. Never in the state: its comments are the user's.
+    #[serde(skip)]
+    pub design: Option<design::Design>,
+    /// How many times one was: each its own id.
+    #[serde(skip)]
+    designs: u64,
     /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
     #[serde(skip)]
     pub profile_rules: Option<crate::profile_rules::Dialog>,
@@ -7833,6 +7858,8 @@ impl Default for Model {
             swept: None,
             clone: None,
             cookie_import: None,
+            design: None,
+            designs: 0,
             profile_rules: None,
             workers: Vec::new(),
             pairing: None,
@@ -8657,6 +8684,8 @@ impl Model {
             | Action::WebAddressEdit { .. }
             | Action::WebStep { .. }
             | Action::PageReload { .. } => Some(web::USERS_ALONE),
+            Action::Design { .. } => Some(design::USERS_ALONE),
+            Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
             Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
             // A site let onto this Mac's servers: the user's word alone, never a client's or a timer's.
             Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
@@ -8707,6 +8736,17 @@ impl Model {
                 if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
             {
                 Some(diff_comments::USERS_ALONE)
+            }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Design { .. })) =>
+            {
+                Some(design::USERS_ALONE)
             }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
@@ -9432,6 +9472,7 @@ impl Model {
         self.settle_tab_name();
         self.settle_task_name();
         self.settle_web_address();
+        self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
         self.settle_pr_replies();
@@ -9570,11 +9611,15 @@ impl Model {
         let renaming = self.mark_input.as_ref().is_some_and(|input| input.text().is_some());
         // So is a copy from it (⌘C, ⌘X): the name typed so far stays.
         let own_mark = own_mark || (renaming && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
+        // Design's buttons leave its line the keyboard: the next change is typed at once.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
         if user && !own_mark {
+            self.design_untype();
             self.mark_input = None;
         }
         // A row's menu closes on the user's other moves; sneak mode's labels reach its items.
@@ -10124,6 +10169,8 @@ impl Model {
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
+            Action::Design { pane, design } => self.design_act(pane, design, effects),
+            Action::DesignSaid { id, news } => self.design_news(id, news, effects),
             Action::WebAt { pane, url } => self.web_at(pane, &url),
             Action::LocalAsk { pane, id, site, target, users, now } => {
                 let until = now.saturating_add(local_access::ASK_MS);
@@ -10599,7 +10646,7 @@ impl Model {
             // To the field that has the keyboard: more than one can be open (the box's line
             // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
-                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
+                Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
                     }
@@ -11880,7 +11927,10 @@ impl Model {
             Action::MarkType { text } => self.mark_type(&text, effects),
             Action::MarkBackspace => self.mark_backspace(),
             Action::MarkSubmit => self.mark_submit(effects),
-            Action::MarkCancel => self.mark_input = None,
+            Action::MarkCancel => {
+                self.design_escape(effects);
+                self.mark_input = None;
+            }
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
@@ -16525,6 +16575,7 @@ impl Model {
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
+            Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -16575,6 +16626,10 @@ impl Model {
                 Some(MarkInput::Address { text, .. }) => Some(text),
                 _ => None,
             },
+            "design" => match &self.mark_input {
+                Some(MarkInput::Design { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -16599,6 +16654,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -18244,6 +18300,8 @@ mod tests {
         Action::WebAddressEdit { .. },
         Action::WebStep { .. },
         Action::PageReload { .. },
+        Action::Design { .. },
+        Action::DesignSaid { .. },
         Action::WebAt { .. },
         Action::LocalAsk { .. },
         Action::LocalAnswer { .. },
@@ -18934,6 +18992,8 @@ mod tests {
             Action::WebAddressEdit { pane: 1 },
             Action::WebStep { pane: 1, step: web::WebStep::Back },
             Action::PageReload { pane: None, stop: web::PageStop { end: web::RendererEnd::Crashed(11) } },
+            Action::Design { pane: 1, design: design::DesignAct::Undo },
+            Action::DesignSaid { id: 1, news: design::DesignNews::Kept },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -20433,6 +20493,8 @@ mod tests {
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
+                    Action::Design { .. } => Some(design::USERS_ALONE),
+                    Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }
@@ -31547,6 +31609,8 @@ mod tests {
                     | Action::WebAddressEdit { .. }
                     | Action::WebStep { .. }
                     | Action::PageReload { .. } => Some(web::USERS_ALONE),
+                    Action::Design { .. } => Some(design::USERS_ALONE),
+                    Action::DesignSaid { .. } if origin == Origin::Socket => Some(design::SHELLS_ALONE),
                     Action::WebAt { .. } if origin == Origin::Socket => Some(web::SHELLS_ALONE),
                     Action::LocalAnswer { .. } | Action::LocalForget { .. } => Some(local_access::USERS_ALONE),
                     Action::LocalAsk { .. } | Action::LocalGone { .. } | Action::LocalKept { .. }

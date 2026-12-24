@@ -91,6 +91,10 @@ impl Refused {
 pub enum Call {
     /// It has drawn.
     Ready,
+    /// An error of its own, or a load refused: `why`, in its words.
+    Broke {
+        why: String,
+    },
     Get {
         key: String,
     },
@@ -107,6 +111,8 @@ pub enum Call {
 pub struct Ask {
     pub token: String,
     pub id: u64,
+    /// The load of its document in Design (`__ottoLoad`); none: opened as it is.
+    pub load: Option<u64>,
     pub call: Result<Call, Refused>,
 }
 
@@ -125,6 +131,7 @@ pub fn ask(line: &str) -> Option<Ask> {
     };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
+        Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
@@ -132,7 +139,7 @@ pub fn ask(line: &str) -> Option<Ask> {
         }),
         _ => Err(Refused::BadInput),
     };
-    Some(Ask { token, id, call })
+    Some(Ask { token, id, load: line["load"].as_u64(), call })
 }
 
 /// The theme's colours an app is told, by variable: `var(--otto-ground)`.
@@ -223,12 +230,21 @@ mod tests {
         for bad in [
             r#""op":"run""#,
             r#""op":"get""#,
+            r#""op":"broke""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
         ] {
             assert_eq!(call(bad), Err(Refused::BadInput), "{bad}");
         }
+        assert_eq!(
+            call(r#""op":"broke","value":"x is not defined""#),
+            Ok(Call::Broke { why: "x is not defined".into() })
+        );
+        assert_eq!(
+            (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
+            (None, Some(3))
+        );
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {

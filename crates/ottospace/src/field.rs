@@ -184,7 +184,9 @@ impl Workspace {
             "bug" => self.bug_field.clone(),
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
-            "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" => self.mark_field.clone(),
+            "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design" => {
+                self.mark_field.clone()
+            }
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -227,6 +229,7 @@ impl Workspace {
             "worktree",
             "address",
             "comment",
+            "design",
             "inspector",
             "slot",
         ] {
@@ -242,7 +245,7 @@ impl Workspace {
     /// places the cursor, and does not end the typing.
     pub fn in_mark_name(&self, position: gpui::Point<Pixels>) -> bool {
         let renaming = self.model.field().is_some_and(|(of, _)| {
-            matches!(of, "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment")
+            matches!(of, "mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment" | "design")
         });
         // A comment's: who sees it, under its field.
         let typed = self.marks.borrow().get(&crate::Mark::ThreadTyped).is_some_and(|at| at.contains(&position));

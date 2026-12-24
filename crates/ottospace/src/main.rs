@@ -2641,7 +2641,7 @@ impl Workspace {
                             this.dispatch(Action::WebAt { pane, url }, Origin::System, window, cx);
                         }
                         this.local_heard(window, cx);
-                        this.applets_heard();
+                        this.applets_heard(window, cx);
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
@@ -3333,6 +3333,7 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
+                Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
                 Effect::WorkerForget(worker) => self.forget_worker(*worker),
@@ -7800,7 +7801,10 @@ impl Workspace {
         }
         // And for a mark that waits: a click on another row's pencil starts that one.
         // Not a click in the name being typed: that places its cursor.
-        if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
+        if self.model.mark_input.is_some()
+            && !self.in_mark_name(event.position)
+            && !self.design_press(event.position, window, cx)
+        {
             self.dispatch(Action::MarkCancel, self.input, window, cx);
         }
     }
@@ -10780,6 +10784,8 @@ impl Workspace {
                     .children(folds)
                     .children(edit)
                     .children(strip)
+                    // An app's 💬.
+                    .children(self.design_header(id, cx))
                     // ⋯: keep this pane as a slot, or edit the slot it is.
                     .children(self.slot_dots(id, cx))
                     .child(
@@ -10879,7 +10885,16 @@ impl Workspace {
                 // Its renderer ended: why, and Reload after a crash.
                 Some(url) => match self.web.stopped(id) {
                     Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
-                    None => self.web_body(id, &url, cx),
+                    None => {
+                        let body = self.web_body(id, &url, cx);
+                        match self.design_bar(id, cx) {
+                            Some(bar) => {
+                                let page = div().flex_1().min_h_0().child(body);
+                                div().size_full().flex().flex_col().child(page).child(bar).into_any_element()
+                            }
+                            None => body,
+                        }
+                    }
                 },
                 None => {
                     div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Its file is gone").into_any_element()
@@ -12006,6 +12021,9 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
+                Some(MarkInput::Design { .. }) => {
+                    ("DESIGN", "↵ send · ⌘Z undo · ⌘↵ keep · esc leaves, the draft waits")
+                }
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
         };
@@ -12791,7 +12809,8 @@ impl Workspace {
             }))
             // ⌘Z and ⇧⌘Z: the field's, else in annotate mode what was drawn.
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
-                if !this.web_edit(web::WebEdit::Undo)
+                if !this.design_key(ottospace_core::model::design::DesignAct::Undo, window, cx)
+                    && !this.web_edit(web::WebEdit::Undo)
                     && !this.annotate_step(Action::AnnotateUndo, window, cx)
                     && !this.viewer_undo(false, window, cx)
                 {
@@ -12848,6 +12867,7 @@ impl Workspace {
                     this.model.palette.as_ref().is_some_and(|p| p.view() == ottospace_core::commands::View::Files);
                 if files {
                     this.dispatch(Action::GoToSplit, this.input, window, cx);
+                } else if this.design_key(ottospace_core::model::design::DesignAct::Keep, window, cx) {
                 } else if this.model.bug.is_some() {
                     this.bug_send(false, window, cx);
                 } else if this.model.talk_sends() && this.model.talk_typing() {

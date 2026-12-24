@@ -538,6 +538,11 @@ Design note: `docs/ai/attention/plan.md`.
 - `OTTOSPACE_TASK_SUMMARY=<program>` (read only under `OTTOSPACE_E2E`) stands for the summarizer that
   briefs a task (`summarize.task_summaries`): given `<task>…</task>` on its stdin, it prints the brief's one
   line of JSON. A test run that names none briefs nothing: never the user's `claude`.
+- `OTTOSPACE_BUILDER=<program>` (read only under `OTTOSPACE_E2E`) stands for the `claude` that changes an app in
+  Design (`applets/design.rs`): run in the draft's folder, it reads a change a line on its stdin, edits `index.html` and
+  prints a `tool_result` line an edit and a `result` line at its end (`scripts/shots/apps/bin/builder`). A test run
+  that names none changes nothing: never the user's `claude`. The state's `apps_bar.design.rects` (null outside a
+  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
