@@ -121,6 +121,37 @@ pub fn git_read(dir: &std::path::Path) -> Command {
     command
 }
 
+/// A `git_read` that reads `dir`'s files with no filter the repository's own config names
+/// (`filter.<name>.clean`, picked by its `.gitattributes`). The user's own, e.g. LFS, still run. None
+/// where not every name is known for sure.
+pub fn git_unfiltered(dir: &std::path::Path) -> Option<Command> {
+    const MOST: u64 = 64 * 1024;
+    let mut config = git_read(dir);
+    // Bytes: in a UTF-8 locale a name that is not UTF-8 never matches, and is not listed.
+    config.env("LC_ALL", "C");
+    config.args(["config", "--show-scope", "--name-only", "-z", "--get-regexp", r"^filter\."]);
+    let said = run(config, Duration::from_secs(5), MOST).ok()?;
+    // Git fails with nothing said when there is no filter; cut, or a name not UTF-8: unknown.
+    let none = said.out.is_empty() && said.err.trim().is_empty();
+    if !(said.ok || none) || said.out.len() as u64 >= MOST || said.out.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
+    let mut command = git_read(dir);
+    let words: Vec<&str> = said.out.split('\0').collect();
+    let own = words.chunks_exact(2).filter(|pair| matches!(pair[0], "local" | "worktree"));
+    let names: std::collections::BTreeSet<&str> =
+        own.filter_map(|pair| Some(pair[1].strip_prefix("filter.")?.rsplit_once('.')?.0)).collect();
+    let off = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
+    let mut count = 0;
+    for (name, (key, value)) in names.iter().flat_map(|name| off.map(|set| (name, set))) {
+        command.env(format!("GIT_CONFIG_KEY_{count}"), format!("filter.{name}.{key}"));
+        command.env(format!("GIT_CONFIG_VALUE_{count}"), value);
+        count += 1;
+    }
+    command.env("GIT_CONFIG_COUNT", count.to_string());
+    Some(command)
+}
+
 /// A thread of its own that answers jobs with `read`, only the newest of those waiting (a
 /// focus that moved on while git ran needs no read of the old one), and wakes the app for
 /// each answer. It ends when either end is dropped.
