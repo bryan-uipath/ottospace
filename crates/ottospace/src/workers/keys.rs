@@ -8,10 +8,10 @@ use ottospace_link::pairing::{Pin, PinState};
 use ottospace_link::{Key, Keypair};
 use serde::{Deserialize, Serialize};
 
+use crate::keychain::{self, NOT_FOUND};
+
 const SERVICE: &str = "ottospace-main";
 const ACCOUNT: &str = "static-key";
-/// `errSecItemNotFound`.
-const NOT_FOUND: i32 = -25300;
 
 /// 32 bytes from the system's random source; none, no handshake.
 pub(crate) fn random() -> Option<Key> {
@@ -21,17 +21,23 @@ pub(crate) fn random() -> Option<Key> {
     Some(key)
 }
 
-/// The key, made and kept at first use. `Err`: why workers stay unreachable.
-pub(crate) fn load(home: &Path) -> Result<Keypair, String> {
+/// The key, made and kept at first use; `why` is logged. `Err`: why workers stay unreachable.
+/// Blocks while macOS's prompt is up: off the main thread, one at a time (`Link::ask_key`).
+pub(crate) fn load(home: &Path, why: &'static str) -> Result<Keypair, String> {
+    let refused = |code| format!("the Keychain refused ({})", security_framework::base::Error::from_code(code));
     let test = std::env::var_os("OTTOSPACE_E2E").is_some();
     let file = home.join("workers").join("test-key");
-    let found = match test {
-        true => std::fs::read(&file).ok(),
-        false => match security_framework::passwords::get_generic_password(SERVICE, ACCOUNT) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.code() == NOT_FOUND => None,
-            Err(e) => return Err(format!("the Keychain refused ({e})")),
-        },
+    let read = keychain::call("read", SERVICE, why, || match test {
+        true => {
+            prompt_stand_in();
+            std::fs::read(&file).map_err(|_| NOT_FOUND)
+        }
+        false => security_framework::passwords::get_generic_password(SERVICE, ACCOUNT).map_err(|e| e.code()),
+    });
+    let found = match read {
+        Ok(bytes) => Some(bytes),
+        Err(NOT_FOUND) => None,
+        Err(code) => return Err(refused(code)),
     };
     let private: Key = match found {
         Some(bytes) => bytes.try_into().map_err(|_| "the stored key is not 32 bytes".to_string())?,
@@ -41,14 +47,24 @@ pub(crate) fn load(home: &Path) -> Result<Keypair, String> {
                 true => {
                     crate::config::write_private(&home.join("workers"), "test-key", &key).map_err(|e| e.to_string())
                 }
-                false => security_framework::passwords::set_generic_password(SERVICE, ACCOUNT, &key)
-                    .map_err(|e| format!("the Keychain refused ({e})")),
+                false => keychain::call("write", SERVICE, why, || {
+                    security_framework::passwords::set_generic_password(SERVICE, ACCOUNT, &key).map_err(|e| e.code())
+                })
+                .map_err(refused),
             };
             kept?;
             key
         }
     };
     Ok(Keypair::from_private(private))
+}
+
+/// A test run's Keychain prompt: the load waits until the file `OTTOSPACE_KEY_WAIT` names is there.
+fn prompt_stand_in() {
+    let Some(answer) = std::env::var_os("OTTOSPACE_KEY_WAIT") else { return };
+    while !Path::new(&answer).exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// A paired worker as kept: its tag, what it said at pairing, its pin. `revoked`: removed here,

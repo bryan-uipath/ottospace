@@ -5,9 +5,9 @@
 use std::ffi::c_void;
 
 /// The browser's Safe Storage password, e.g. service `Chrome Safe Storage`, account `Chrome`.
-/// Blocks while macOS's prompt is up: call it off the main thread. Err: refused or not there.
-pub fn password(service: &str, account: &str) -> Result<Vec<u8>, String> {
-    security_framework::passwords::get_generic_password(service, account).map_err(|e| e.to_string())
+/// Blocks while macOS's prompt is up: call it off the main thread. Err: the `OSStatus`.
+pub fn password(service: &str, account: &str) -> Result<Vec<u8>, i32> {
+    security_framework::passwords::get_generic_password(service, account).map_err(|e| e.code())
 }
 
 // CommonCrypto, in libSystem.

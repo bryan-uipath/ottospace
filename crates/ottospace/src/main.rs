@@ -137,6 +137,7 @@ mod home;
 mod inspector;
 mod key_use;
 mod keycaps;
+mod keychain;
 mod layout_file;
 mod listen;
 mod listen_file;

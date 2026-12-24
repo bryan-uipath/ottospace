@@ -35504,6 +35504,45 @@ fn build_worker() -> PathBuf {
     app.with_file_name("ottospace-worker")
 }
 
+/// The log's `keychain` events.
+fn keychain_log(home: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+    text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["ev"] == "keychain").collect()
+}
+
+/// A launch with a worker paired, the Keychain's prompt unanswered: the app answers all the while,
+/// its port closed; once answered the worker connects, the key read once.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_launch_whose_key_waits_on_a_prompt_answers_and_the_worker_connects_after() {
+    let mut rig = Rig::new("machines-slow-key", &[]);
+    rig.otto = None;
+    let _ = std::fs::remove_file(rig.home.join("log"));
+    let answer = rig.home.join("answer");
+    let vars = [("OTTOSPACE_HOME", rig.home.to_str().unwrap()), ("OTTOSPACE_KEY_WAIT", answer.to_str().unwrap())];
+    rig.otto = Some(Otto::launch_with(&rig.name, &vars));
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        let asked = Instant::now();
+        let m = otto.drawn()["machines"].clone();
+        assert!(asked.elapsed() < Duration::from_secs(1), "held {:?}", asked.elapsed());
+        assert_eq!(m["listening"], false, "no key, no port: {m}");
+        assert_ne!(m["workers"][0]["state"], "online", "{m}");
+    }
+    assert_eq!(keychain_log(&rig.home), Vec::<Value>::new(), "the read has not ended");
+    std::fs::write(&answer, "").unwrap();
+    otto.wait_for("online", |o| (o.drawn()["machines"]["workers"][0]["state"] == "online").then_some(()));
+    let reads = otto.wait_for("the read logged", |_| Some(keychain_log(&rig.home)).filter(|l| !l.is_empty()));
+    assert_eq!(
+        (reads.len(), &reads[0]["why"], &reads[0]["ok"]),
+        (1, &json!("worker_paired"), &json!(true)),
+        "{reads:?}"
+    );
+    assert!(reads[0]["ms"].as_u64().is_some_and(|ms| ms >= 2000), "its wait is said: {reads:?}");
+}
+
 /// The real `ottospace-worker` over loopback, as Bryan's laptop pairs: it shows a code, the user
 /// types it in the Machines pane (dots only), both compare digits, the worker's user allows, then
 /// Pair here. Its run then dials and says hello: online. Remove revokes it. Never the code or the
@@ -35515,7 +35554,10 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let settings = json!({"features": {"workers": true}, "workers": {"port": port}});
     let home = user_folder("machines-pair", &settings.to_string());
-    let otto = Otto::launch_with("machines-pair", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    // This Mac's key waits on a Keychain prompt until `answer` is there.
+    let answer = home.join("answer");
+    let vars = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_KEY_WAIT", answer.to_str().unwrap())];
+    let otto = Otto::launch_with("machines-pair", &vars);
     let wdir = support::temp(&format!("ottospace-e2e-w-{}", std::process::id()));
     std::fs::create_dir_all(&wdir).unwrap();
     let worker = |args: &[&str]| {
@@ -35572,7 +35614,17 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
         !r.to_string().contains(&code.replace('-', "")) && !r.to_string().contains(&code),
         "the code never in the state"
     );
-    assert_eq!(otto.drawn()["machines"]["listening"], true);
+    // The prompt up: the app still answers, the code stays, nothing listens. A second enter asks no more.
+    otto.call(json!({"cmd": "key", "keys": "enter a", "as": "user"}));
+    let m = otto.drawn()["machines"].clone();
+    assert_eq!(
+        (&m["pairing"], &m["typed"], &m["listening"]),
+        (&json!("code"), &json!(code.replace('-', "").len()), &json!(false))
+    );
+    std::fs::write(&answer, "").unwrap();
+    otto.wait_for("listening", |o| (o.drawn()["machines"]["listening"] == true).then_some(()));
+    let reads = otto.wait_for("the read logged", |_| Some(keychain_log(&home)).filter(|l| !l.is_empty()));
+    assert_eq!((reads.len(), &reads[0]["why"], &reads[0]["op"]), (1, &json!("pair_code"), &json!("read")), "{reads:?}");
     otto.wait_for("the digits to compare", |o| (o.drawn()["machines"]["pairing"] == "compare").then_some(()));
     let digits = lines.find_map(|l| l.strip_prefix("Digits: ").map(|d| d[..6].to_string())).unwrap();
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains(&digits), "the digits never in the state");
