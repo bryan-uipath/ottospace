@@ -2,13 +2,14 @@
 //! conversation, inside the drawer, and the composer's "btw" control. Answers are what a model
 //! wrote: drawn as a reply is, never in the state. The core decides; this draws.
 
-use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Div, MouseButton, Stateful, div, prelude::*, px};
 use ottospace_core::model::btw::{Btw, Reply};
 use ottospace_core::talk::Subject;
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
 use crate::conversation::Links;
+use crate::look::rgb;
 use crate::markdown;
 
 /// The column's width: the drawer widens by it while it shows.
@@ -148,10 +149,6 @@ impl Workspace {
             .child(self.render_field_of("btw", placeholder, cx))
             // Before the field's own press, so the press lands in this field, not the composer.
             .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
-                // The keys leave the transcript: Esc and ⌘A are the input's.
-                if let Some(subject) = this.model.shown_chat().map(|chat| chat.subject.clone()) {
-                    this.transcript_leave(&subject);
-                }
                 this.dispatch(Action::Leave, this.input, window, cx);
                 this.dispatch(Action::BtwKeys { on: true }, this.input, window, cx);
             }))

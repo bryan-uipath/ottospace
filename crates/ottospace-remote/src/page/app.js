@@ -70,8 +70,8 @@ function link(url, props, ...kids) {
 }
 
 // Static icons, built as SVG nodes (the CSP allows no markup from strings). A string is a
-// path; `c` a circle (cx, cy, r); `r` a rect (x, y, w, h, rx). Tool and PR icons are the
-// conversation page's (assets/conversation/page.html).
+// path; `c` a circle (cx, cy, r); `r` a rect (x, y, w, h, rx). The PR icons are the
+// conversation page's (assets/conversation/page.html); the tools' are plainer ones of its own.
 const ICONS = {
   menu: ['M2.5 5.5h11M2.5 10.5h7'], back: ['M10 3L5 8l5 5'], chev: ['M6 3l5 5-5 5'], more: ['M3.5 8h0M8 8h0M12.5 8h0'],
   up: ['M8 13V3M3.5 7.5L8 3l4.5 4.5'], stop: [{ r: [4.5, 4.5, 7, 7, 1] }], check: ['M3 8.5l3 3 7-7'],
@@ -440,7 +440,7 @@ function cardView(card, inTask) {
     }, 'Answer') : null);
 }
 
-const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
+const GROUPS = [['needs_you', 'Needs you', 'warn'], ['running', 'Running', 'run'], ['sleeping', 'Sleeping', 'ring'], ['captured', 'Captured', 'ring'], ['on_hold', 'On hold', ''], ['done', 'Done', 'ok']];
 
 function taskRow(t, led) {
   const sub = [doingWords(t.doing), t.repo?.split('/').pop(), t.agent && `@${t.agent}`, t.needs && 'needs a reply'].filter(Boolean).join(' · ');
@@ -507,7 +507,7 @@ function agentRow(a) {
     h('i', { class: `led ${a.state === 'working' ? 'run' : waiting ? 'warn' : ''}` }),
     h('span', { class: 'body' },
       h('span', { class: 'title' }, a.task == null ? 'No task' : t ? t.title : `Task ${a.task}`),
-      h('span', { class: 'sub' }, waiting ? WAITS.get(a.waits_for) || 'Waiting' : a.state === 'working' ? 'Working' : a.state,
+      h('span', { class: 'sub' }, waiting ? WAITS.get(a.waits_for) || 'Waiting' : a.state === 'working' ? 'Working' : a.state === 'sleeping' ? 'Sleeping' : a.state,
         a.file ? [' · ', h('code', null, a.file)] : null, subs ? ` · ${plural(subs, 'sub-agent')}` : null),
       h('span', { class: 'sub mono' }, [a.runner, a.model].filter(Boolean).join(' · '))),
     a.context == null ? null : h('span', { class: `ctx ${a.context_level === 'red' ? 't-err' : a.context_level === 'amber' ? 't-warn' : ''}`, title: 'Context used' }, `${Math.round(a.context * 100)}%`)];

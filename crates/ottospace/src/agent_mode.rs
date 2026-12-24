@@ -10,13 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::pass::Pass;
 use crate::{Tooltip, Workspace, control, dialog, now_ms, rect};
 
@@ -199,8 +200,16 @@ fn item_control(index: usize) -> String {
 }
 
 /// What the robot says on hover, at a level.
-fn tip(level: Level) -> String {
+fn tip(level: Level, terminal: bool, picked: bool) -> String {
     match level {
+        Level::Act if terminal && !picked => {
+            format!("Tasks of this workspace can read this terminal. {}", agent_mode::ACT_OPENER)
+        }
+        Level::Off if terminal => "Off: no agent reads this terminal".into(),
+        Level::See if terminal => "Tasks of this workspace can read this terminal".into(),
+        Level::Act if terminal => {
+            format!("Tasks of this workspace can read this terminal. {}", agent_mode::ACT_TERMINAL)
+        }
         Level::Off => "Agent mode off: no task can see this window".into(),
         Level::See => "Every task can see this window".into(),
         Level::Act => format!("Every task can see this window. {}", agent_mode::ACT_APP),
@@ -258,7 +267,7 @@ fn picked(
     (Some((pick, limits)), (None, None))
 }
 
-fn colour(level: Level) -> u32 {
+fn colour(level: Level) -> theme::Token {
     match level {
         Level::Off => theme::MUTED,
         Level::See => theme::AGENT_SEE,
@@ -267,13 +276,15 @@ fn colour(level: Level) -> u32 {
 }
 
 impl Workspace {
-    /// The robot in an app pane's header: the glyph, the level's word and a caret, in the level's
-    /// colour. None on any other pane.
+    /// The robot in an app, web or terminal pane's header: the glyph, the level's word and a caret, in
+    /// the level's colour; on a terminal at its default See, the glyph alone, dimmed. None on any other pane.
     pub(crate) fn agent_header(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let grant = self.model.agent.panes.get(&pane).copied()?;
-        let (shown, colour) = (grant.level, colour(grant.level));
+        let quiet = grant.level == Level::See && self.agent_header_line(pane).is_none();
+        let (shown, colour) = (grant.level, if quiet { theme::MUTED } else { colour(grant.level) });
         let open = self.model.agent.menu.is_some_and(|menu| menu.pane == pane);
-        let tip = tip(shown);
+        let picked = self.model.agent.chosen.contains_key(&pane);
+        let tip = tip(shown, self.terminals.contains_key(&pane), picked);
         let robot = div()
             .id(("agent", pane as usize))
             .relative()
@@ -291,7 +302,7 @@ impl Workspace {
             .child(svg().path("icons/robot.svg").size(px(13.)).flex_none().text_color(rgb(colour)))
             // The word and ▾ give way first, cut where the header is short and gone where it is narrow:
             // the glyph, its colour, the tooltip and the click stay.
-            .when(!self.header_narrow(pane), |d| {
+            .when(!quiet && !self.header_narrow(pane), |d| {
                 d.child(
                     div().flex().gap_1().min_w_0().overflow_hidden().whitespace_nowrap().child(shown.word()).child("▾"),
                 )
@@ -305,10 +316,13 @@ impl Workspace {
     }
 
     /// The colour of the pane's header line where a task may use it: See's blue, See and act's
-    /// amber. None at Off.
-    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<u32> {
+    /// amber. None at Off, nor on a terminal at its default See.
+    pub(crate) fn agent_header_line(&self, pane: PaneId) -> Option<theme::Token> {
         let grant = self.model.agent.panes.get(&pane)?;
-        (grant.level != Level::Off).then(|| colour(grant.level))
+        let default = self.terminals.contains_key(&pane)
+            && grant.level == Level::See
+            && !self.model.agent.chosen.contains_key(&pane);
+        (grant.level != Level::Off && !default).then(|| colour(grant.level))
     }
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
@@ -382,10 +396,16 @@ impl Workspace {
         let list =
             dialog::floating(WIDTH).absolute().left(px(left)).top(px((y + h) as f32 + 2.)).p_1().text_sm().occlude();
         let shown = grant.level;
+        let terminal = self.terminals.contains_key(&menu.pane);
+        let opener = terminal && shown == Level::Act && !self.model.agent.chosen.contains_key(&menu.pane);
+        let (act, head) = match terminal {
+            true if opener => (agent_mode::ACT_OPENER_MENU, "What tasks here may do"),
+            true => (agent_mode::ACT_TERMINAL, "What tasks here may do"),
+            false => (agent_mode::ACT_APP, "What every task may do here"),
+        };
         let rows = Level::ALL.into_iter().enumerate().map(|(index, level)| {
             let ticked = level == shown;
-            let later =
-                (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(agent_mode::ACT_APP));
+            let later = (level == Level::Act).then(|| div().text_xs().text_color(rgb(theme::MUTED)).child(act));
             div()
                 .id(("agent-item", index))
                 .relative()
@@ -412,7 +432,7 @@ impl Workspace {
                     this.agent_send(Action::AgentMenuChoose { index: Some(index) }, window, cx);
                 }))
         });
-        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child("What every task may do here");
+        let head = div().px_2().py_1().text_xs().text_color(rgb(theme::MUTED)).child(head);
         Some(list.child(head).children(rows))
     }
 
@@ -838,6 +858,45 @@ impl Workspace {
         .detach();
     }
 
+    /// `terminal_open`: a task's agent's terminal in its workspace, its pane id the reply.
+    pub(crate) fn terminal_open(
+        &mut self,
+        caller: Caller,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let task = ottospace_core::Model::terminal_caller(caller)?;
+        self.model.terminal_open_check(task)?;
+        let action = Action::TerminalOpen { task };
+        if let Some(why) = self.model.refusal(&action, Origin::Socket) {
+            return Err(why.into());
+        }
+        let before = self.model.agent.terminals.clone();
+        self.dispatch(action, Origin::Socket, window, cx);
+        let opened = self.model.agent.terminals.keys().find(|pane| !before.contains_key(pane)).copied();
+        let pane = opened.ok_or("no terminal opened: its workspace is gone")?;
+        if !self.terminals.contains_key(&pane) {
+            // A pane with no shell: closed, or it would count as one of the task's.
+            let why = self.error.clone().unwrap_or("the shell did not start".into());
+            self.dispatch(Action::Close { pane: Some(pane) }, Origin::Socket, window, cx);
+            return Err(why);
+        }
+        let cwd = self.model.pane(pane).and_then(|pane| pane.cwd.clone());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task, "cwd": cwd }).to_string())
+    }
+
+    /// `terminal_type`: `text` into a terminal the task's agent opened. A newline is Return, as a key sends it.
+    pub(crate) fn terminal_type(&self, pane: PaneId, text: &str, caller: Caller) -> Result<String, String> {
+        let task = self.model.terminal_type_access(pane, caller)?;
+        let most = agent_mode::TYPED_MOST;
+        if text.chars().count() > most {
+            return Err(format!("text: at most {most} characters"));
+        }
+        let terminal = self.terminals.get(&pane).ok_or("that terminal has ended")?;
+        terminal.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
+        Ok(serde_json::json!({ "ok": true, "pane": pane, "task": task }).to_string())
+    }
+
     /// `web_open`: a task's agent's page in its workspace (`Model::web_open_check`), its address as
     /// `web_go`'s (a name looked up: none on the local network). The reply names the new pane.
     pub(crate) fn serve_web_open(
@@ -1184,7 +1243,7 @@ impl Workspace {
         };
         // Its own workspace's panes only, also an app's or a page's (`app_look` lets any task look).
         let caller = self.caller(pass.as_ref());
-        let task = self.model.pane_access(pane, caller).and_then(|()| match caller {
+        let task = self.model.pane_reads(pane, caller).and_then(|()| match caller {
             Caller::Task(task) => Ok(task),
             _ => Err("pane_snapshot is for a task's agent: its pass says whose panes it may picture".to_string()),
         });
@@ -1218,7 +1277,7 @@ impl Workspace {
     /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
     fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
         match self.terminals.contains_key(&pane) {
-            true => self.model.pane_access(pane, Caller::Task(task)).is_ok(),
+            true => self.model.pane_reads(pane, Caller::Task(task)).is_ok(),
             false => self.still_sees(pane),
         }
     }

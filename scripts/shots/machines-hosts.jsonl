@@ -30,4 +30,6 @@
 {"shot": "create"}
 {"click": "host-more:1"}
 {"settle": 300}
+{"click": "row-menu:0"}
+{"settle": 300}
 {"shot": "delete"}

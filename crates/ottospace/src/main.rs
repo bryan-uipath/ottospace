@@ -24,7 +24,7 @@ use gpui::{
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
     Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, rgb, size, surface, svg, transparent_black,
+    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -71,8 +71,11 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use screencapturekit::cm::CMSampleBufferSCExt;
 use screencapturekit::prelude::*;
 
+use crate::look::rgb;
+
 mod agent_mode;
 mod agents_section;
+mod all_clear;
 mod app_wheel;
 mod apps;
 mod ask_panel;
@@ -85,7 +88,6 @@ mod calendar;
 mod caps_return;
 mod changes;
 mod chat_page;
-mod chat_select;
 mod chat_trace;
 mod child;
 mod city;
@@ -141,6 +143,7 @@ mod listen_file;
 mod listen_live;
 mod listen_meter;
 mod local_access;
+mod look;
 mod machines;
 mod markdown;
 mod marks;
@@ -151,8 +154,10 @@ mod models_read;
 mod motion;
 mod new_task;
 mod notices;
+mod outline;
 mod overlays;
 mod pane_record;
+mod pane_slide;
 mod pane_tabs;
 mod parakeet;
 mod pass;
@@ -632,6 +637,18 @@ struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
+            "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
+            "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
+            "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
+            "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
+            "icons/tool-mcp.svg" => Some(include_bytes!("../assets/icons/tool-mcp.svg")),
+            "icons/tool-apps.svg" => Some(include_bytes!("../assets/icons/tool-apps.svg")),
+            "icons/tool-agents.svg" => Some(include_bytes!("../assets/icons/tool-agents.svg")),
+            "icons/tool-skills.svg" => Some(include_bytes!("../assets/icons/tool-skills.svg")),
+            "icons/tool-memory.svg" => Some(include_bytes!("../assets/icons/tool-memory.svg")),
+            "icons/tool-hooks.svg" => Some(include_bytes!("../assets/icons/tool-hooks.svg")),
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
@@ -807,6 +824,16 @@ const HEADER_TITLE_MIN: f32 = 72.;
 /// and a few letters) and the robot only its glyph, so ⋯ and × stay in (e.g. 164 pt: 40 + 21 + 32 + gaps).
 const HEADER_NARROW: f32 = 240.;
 const HEADER_NARROW_TITLE_MIN: f32 = 40.;
+/// A diff's header narrower than this has no Before and After: `gb` still turns it.
+const HEADER_SIDES: f32 = 340.;
+
+/// A breadcrumb's letter, about: enough to say what fits.
+const CRUMB_CHAR: f32 = 6.2;
+
+/// A press on a header that moved: a drag of its pane, not a click.
+fn dragged(e: &ClickEvent) -> bool {
+    matches!(e, ClickEvent::Mouse(m) if (m.up.position - m.down.position).magnitude() > 2.)
+}
 
 /// Top-bar buttons: the name in the control's id (`top:split_right`), icon, tooltip, split
 /// direction. No + for a tab, only ⌘T: two +s (workspace, tab) confused the owner.
@@ -1237,6 +1264,8 @@ struct Workspace {
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
     diffs_held: std::collections::HashMap<PaneId, (String, u32)>,
+    /// Lines to be at the top of their views once their new rows are taken.
+    lines_held: Vec<(PaneId, u32)>,
     /// Windows the picker's second step asked to host (`Effect::HostPicked`).
     window_picks: u32,
     /// How often "New window" asked by each kind of recipe (`Effect::NewWindow`): open, tell, the
@@ -1407,6 +1436,8 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    all_clear: all_clear::AllClear,
+    pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
     /// The key that ended sneak mode is still down: its repeats are typed nowhere.
@@ -1564,8 +1595,6 @@ struct Workspace {
     /// City panes that glide in once their first picture shows (`Effect::CityGlide`), and the glides started.
     city_glide: RefCell<Vec<(PaneId, Option<std::time::Instant>)>>,
     city_glides: Cell<usize>,
-    /// Frames that drew a conversation natively (`chat_body_native`): none while Chromium runs.
-    native_chats: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
@@ -2156,6 +2185,7 @@ impl Workspace {
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
+                        this.tell_disk(window, cx);
                         this.tick_prs(window, cx);
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
@@ -2308,6 +2338,7 @@ impl Workspace {
             editor_frames: Rc::default(),
             retired_pictures: Vec::new(),
             diffs_held: Default::default(),
+            lines_held: Vec::new(),
             window_picks: 0,
             new_window_asks: [0; 3],
             asked: None,
@@ -2398,6 +2429,8 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            all_clear: all_clear::AllClear::default(),
+            pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
             zoom_spent: false,
@@ -2464,7 +2497,6 @@ impl Workspace {
             city_ease: RefCell::new(None),
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
-            native_chats: Cell::new(0),
             city_changes: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
@@ -2754,6 +2786,10 @@ impl Workspace {
         }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
+        // Pasted or dictated into the composer: ⌘A is its.
+        if origin == Origin::User && matches!(action, Action::FieldEdit { .. }) {
+            self.chat_page_unpress();
+        }
         // What follows an action is the tick's: it runs each frame for a while. Not the system's:
         // the tick's own, or a thread's that woke it (a redraw it asks for wakes it as a frame).
         if origin != Origin::System {
@@ -3154,6 +3190,8 @@ impl Workspace {
                         self.broke(why);
                     }
                 }
+                // Attach a file, from the box's + menu: only the user's choice asks.
+                Effect::ComposeFiles => self.pick_files(window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3258,6 +3296,9 @@ impl Workspace {
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostConnect { host } => self.host_connect(host.clone(), window, cx),
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
+                Effect::WorkSend { task, worker, alias, dir, name } => {
+                    self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),
@@ -3324,14 +3365,14 @@ impl Workspace {
                         self.error = Some(format!("routines.json: {err}"));
                     }
                 }
-                Effect::RemoveWorktree { task, repo, path, force } => {
+                Effect::RemoveWorktree { task, repo, path, branch, force } => {
                     let root = config::worktrees_dir();
                     worktree::start_remove(
                         *task,
                         repo.clone(),
                         path.clone(),
                         root,
-                        force.clone(),
+                        (branch.clone(), *force),
                         self.removals.0.clone(),
                     );
                 }
@@ -3446,6 +3487,17 @@ impl Workspace {
                 }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
+                Effect::MenuOpen { row } => {
+                    // Its breadcrumb had no room: the `…` after it.
+                    let row = match row {
+                        MenuOf::Crumb(pane, at) if self.dots_at(row).is_none() => MenuOf::Crumb(*pane, at + 1),
+                        row => row.clone(),
+                    };
+                    if self.dots_at(&row).is_some() {
+                        self.open_row_menu(row, true, window, cx);
+                    }
+                }
+                Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
                 Effect::OpenEditor { text } => {
@@ -4086,21 +4138,32 @@ impl Workspace {
     }
 
     /// Takes from a task's agent's `state` what `capture` refuses it: the text of terminals outside its
-    /// workspace, and of other conversations' terminal views. Each says `withheld`.
+    /// workspace, and of other conversations' terminal views; from every client's, a terminal's the user
+    /// set Off. Each says `withheld`.
     fn withhold(&self, state: &mut serde_json::Value, caller: Caller) {
-        if caller == Caller::Anyone {
-            return;
-        }
         let blank = |terminal: &mut serde_json::Value| {
             terminal["lines"] = serde_json::json!([]);
             terminal["selection"] = serde_json::Value::Null;
             terminal["styled"] = serde_json::Value::Null;
             terminal["withheld"] = serde_json::json!(true);
         };
-        for id in self.terminals.keys().filter(|id| self.model.pane_access(**id, caller).is_err()) {
+        for id in self.terminals.keys().filter(|id| self.model.pane_reads(**id, caller).is_err()) {
             state["terminals"].get_mut(id.to_string()).map(blank);
+            // Its header names the program it runs, arguments and all.
+            state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
+        }
+        // Each terminal's level as this task's agent has it: See in one another task's opened.
+        if let Caller::Task(_) = caller {
+            for id in self.terminals.keys() {
+                if let Some(grant) = state["state"]["agent_mode"]["panes"].get_mut(id.to_string()) {
+                    grant["level"] = serde_json::json!(self.model.terminal_level(*id, caller));
+                }
+            }
         }
         let own = |subject: &ottospace_core::talk::Subject| matches!(caller, Caller::Task(task) if subject.task() == Some(task));
+        if caller == Caller::Anyone {
+            return;
+        }
         for subject in self.drawer.agents.keys().filter(|subject| !own(subject)) {
             state["drawer"]["agents"].get_mut(talk::key(subject)).map(blank);
         }
@@ -4252,7 +4315,7 @@ impl Workspace {
                 Request::Type { pane, text } => {
                     let id = pane.or(self.model.focused);
                     match id.and_then(|id| Some((id, self.terminals.get(&id)?))) {
-                        Some((id, terminal)) => match self.model.pane_access(id, caller) {
+                        Some((id, terminal)) => match self.model.pane_types(id, caller) {
                             Ok(()) => terminal.write(text.into_bytes()),
                             Err(why) => failure = Some(why),
                         },
@@ -4262,7 +4325,7 @@ impl Workspace {
                 }
                 Request::Close { pane } => {
                     let id = pane.or(self.model.focused).filter(|id| self.model.pane(*id).is_some());
-                    failure = id.and_then(|id| self.model.pane_access(id, caller).err());
+                    failure = id.and_then(|id| self.model.pane_types(id, caller).err());
                     failure.is_none().then_some(Action::Close { pane })
                 }
                 Request::Focus { pane } => Some(Action::Focus { pane }),
@@ -4352,7 +4415,7 @@ impl Workspace {
                 Request::HideSpace { index } => Some(Action::SpaceHide { index }),
                 Request::OpenSpace { space } => Some(Action::SpaceOpen { space }),
                 Request::CloseTab { index } => {
-                    failure = self.model.tab_access(index, caller).err();
+                    failure = self.model.tab_closes(index, caller).err();
                     failure.is_none().then_some(Action::CloseTab { index })
                 }
                 Request::PickerQuery { query } => Some(Action::PickerQuery { query }),
@@ -4366,6 +4429,17 @@ impl Workspace {
                 Request::Keys => Some(Action::ToggleKeys),
                 Request::Key { .. } => None,                          // answered by `press`
                 Request::Mouse { .. } | Request::Drag { .. } => None, // answered by `inject`
+                // A press, a drag or the wheel may go to the program: as typing. A drag goes to the pane
+                // its press was in, the user's too.
+                Request::MouseDown { pane, .. } | Request::MouseDrag { pane, .. } | Request::Scroll { pane, .. }
+                    if let Err(why) = (pane.or(self.model.focused).into_iter())
+                        .chain(self.reporting.map(|(id, ..)| id))
+                        .chain(self.dragging)
+                        .try_for_each(|id| self.model.pane_types(id, caller)) =>
+                {
+                    failure = Some(why);
+                    None
+                }
                 Request::MouseDown { pane, x, y, clicks } => {
                     match self.cell_position(pane, x, y) {
                         Ok((id, position)) => {
@@ -4981,7 +5055,7 @@ impl Workspace {
                 Request::Capture { pane, history } => {
                     let id = pane.or(self.model.focused);
                     // A task's agent reads only its own workspace's terminals.
-                    if let Some(Err(why)) = id.map(|id| self.model.pane_access(id, self.caller(pass.as_ref()))) {
+                    if let Some(Err(why)) = id.map(|id| self.model.pane_reads(id, self.caller(pass.as_ref()))) {
                         let _ = reply.send(control::error(&why));
                         continue;
                     }
@@ -5066,6 +5140,16 @@ impl Workspace {
                 }
                 Request::AppSet { pane, node, value } => {
                     self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
+                    continue;
+                }
+                Request::TerminalOpen => {
+                    let answer = self.terminal_open(caller, window, cx);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+                    continue;
+                }
+                Request::TerminalType { pane, text } => {
+                    let answer = self.terminal_type(pane, &text, caller);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
@@ -5160,6 +5244,27 @@ impl Workspace {
                 }
                 Request::Calendar { day, days } => {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
+                    continue;
+                }
+                Request::TaskMove { machine, why } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error(
+                            "task_move requires a live task pass: the user answers it in that task's conversation",
+                        ));
+                        continue;
+                    };
+                    let now = now_ms();
+                    let asked = self.model.move_proposable(task, &machine, &why, now);
+                    // Refused too: it counts in the hour's.
+                    drop(self.dispatch(Action::MovePropose { task, machine, why, now }, Origin::Socket, window, cx));
+                    let said = match asked {
+                        Err(why) => control::error(&why),
+                        Ok(_) => {
+                            let asked = self.model.move_ask(task).map(|(ask, ..)| ask.revision);
+                            serde_json::json!({ "ok": true, "status": "pending", "revision": asked }).to_string()
+                        }
+                    };
+                    let _ = reply.send(said);
                     continue;
                 }
                 Request::SettingsPropose { key, value, why } => {
@@ -5711,11 +5816,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // Resolved once: none named, the focused one, which a task's agent may read only in its
-        // own workspace (`pane_access`), as any pane.
+        // own workspace (`pane_reads`), as any pane.
         let Some(id) = pane.or(self.model.focused).filter(|id| self.terminals.contains_key(id)) else {
             return drop(reply.send(control::error("no terminal pane to wait on")));
         };
-        if let Err(why) = self.model.pane_access(id, self.caller(pass.as_ref())) {
+        if let Err(why) = self.model.pane_reads(id, self.caller(pass.as_ref())) {
             return drop(reply.send(control::error(&why)));
         }
         let regex = match regex::Regex::new(pattern) {
@@ -5730,7 +5835,7 @@ impl Workspace {
                 // Asked again each time: the pane may have left the workspace, or the agent ended.
                 let text = this.update(cx, |this, _| {
                     let caller = this.caller(pass.as_ref());
-                    this.model.pane_access(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
+                    this.model.pane_reads(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
                 });
                 let Ok(text) = text else { break control::error("ottospace is closing") };
                 let text = match text {
@@ -5753,10 +5858,23 @@ impl Workspace {
         .detach();
     }
 
-    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or a task's agent's while the
-    /// user is in a pane not its own.
+    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or this one's where it would
+    /// land (`key_types`). Under the labels no key reaches a pane: a letter goes by the control it
+    /// chooses, and Esc and ⌫ always do.
     fn client_key_refusal(&self, key: &Keystroke, caller: Caller) -> Option<String> {
-        self.key_refusal(key).map(str::to_string).or_else(|| self.model.key_access(caller).err())
+        if let Some(why) = self.key_refusal(key) {
+            return Some(why.to_string());
+        }
+        if let Some(sneak) = &self.model.sneak {
+            let Some(SneakKey::Type(letter)) = sneak_key(&key.key) else { return None };
+            let chosen = sneak.chooses(letter);
+            let access = self.model.key_access(caller);
+            return access.and_then(|()| chosen.map_or(Ok(()), |id| self.model.control_access(&id, caller))).err();
+        }
+        // ⌘⇧W closes the whole tab, not only the pane the user is in.
+        let closes = key.modifiers == (Modifiers { shift: true, ..Modifiers::command() }) && key.key == "w";
+        let tab = || if closes { self.model.tab_closes(None, caller) } else { Ok(()) };
+        self.model.key_types(caller).and_then(|()| tab()).err()
     }
 
     /// Why a client's key is not pressed: under the user's labels it types a label or leaves,
@@ -6383,7 +6501,6 @@ impl Workspace {
                 "city_frames": self.city_frames.get(),
                 // Glides a new task's city pane started (`Effect::CityGlide`): none under Reduce Motion.
                 "city_glides": self.city_glides.get(),
-                "native_chats": self.native_chats.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
@@ -6467,6 +6584,12 @@ impl Workspace {
                     "picker:@",
                     "picker:!",
                     "picker:~",
+                    "picker:&",
+                    "picker:…",
+                    "compose-comment",
+                    "attached-off:0",
+                    "attached-off:1",
+                    "attached-off:2",
                 ];
                 let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
@@ -7465,6 +7588,10 @@ impl Workspace {
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
         }
+        // A watched session's transcript, selected: Esc clears it, never the focused terminal's.
+        if self.chat_page_key(&key.key, crate::mods(key.modifiers)) {
+            return cx.stop_propagation();
+        }
         if self.model.keyboard_explorer().is_some() && self.explorer_key(event, window, cx) {
             cx.stop_propagation();
             return;
@@ -7560,6 +7687,9 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User {
+            self.chat_page_unpress();
+        }
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -7983,6 +8113,18 @@ impl Workspace {
             return; // ⌘ shortcuts still reach their bindings; ⌘⌃E leaves
         }
         cx.stop_propagation();
+        // Space on a changed file: done, or not.
+        if key.key == "space"
+            && !event.is_held
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && self.model.sidebar() == Some(Section::Changes)
+            && self.model.rail_focus.is_none()
+            && let Some(row) = self.model.list
+        {
+            self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
+            return cx.notify();
+        }
         // Vim's motions: counts, `gg`, `G`, ⌃d ⌃u ⌃f ⌃b. Not on a rail; held, only ⌃d and the like.
         let vim = viewer::key_name(event).filter(|name| !event.is_held || name.starts_with("ctrl-"));
         if let Some(key) = vim
@@ -8123,10 +8265,9 @@ impl Workspace {
     /// ⌘C: copies the open text field's selection, else the focused terminal's, in visual mode too. With nothing selected it
     /// does nothing.
     fn copy(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // The conversation page's selection, unless the composer has one (`chat_page`).
-        if self.transcript_copy(cx)
-            || self.web_edit(web::WebEdit::Copy)
-            || (!self.field_selected() && self.chat_page_copy())
+        // The conversation page's selection, unless the composer has one and was used last (`chat_page`).
+        if self.web_edit(web::WebEdit::Copy)
+            || ((self.chat_page_pressed() || !self.field_selected()) && self.chat_page_copy())
             || self.field_copy(false, window, cx)
             || self.viewer_copy(cx)
         {
@@ -8904,8 +9045,14 @@ impl Workspace {
             cx.notify();
         }
         let made: Vec<worktree::Made> = self.worktrees.1.try_iter().collect();
-        for worktree::Made { repo, asked, fresh, taken, result } in made {
+        for worktree::Made { repo, asked, fresh, taken, left, result } in made {
             let repos = repos::scan();
+            // What a call's member is told of its worktree, or its call why it has none.
+            let why = result.as_ref().err().cloned();
+            if why.is_some() || !left.is_empty() {
+                let said = Action::CallWorktree { asked: asked.clone(), left, why };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             match result {
                 // Made from a repository listed only as a worktree of another: not in the list to open.
                 // A bug report's repository need not be listed (`developer.ottospace_repo`): made
@@ -10230,8 +10377,12 @@ impl Workspace {
 
     /// The pane's header is narrow (`HEADER_NARROW`), by its last laid-out width; unmeasured: wide.
     pub(crate) fn header_narrow(&self, pane: PaneId) -> bool {
+        self.header_under(pane, HEADER_NARROW)
+    }
+
+    fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
-        width > 1. && width < HEADER_NARROW
+        width > 1. && width < least
     }
 
     /// A pane's title in its header. A file pane's (a viewer, a page an agent opened) is a button: its
@@ -10251,14 +10402,68 @@ impl Workspace {
             .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
             // No press stopped: the header still drags from here; a press that moved is a drag, not a click.
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
-                if let ClickEvent::Mouse(m) = e
-                    && (m.up.position - m.down.position).magnitude() > 2.
-                {
-                    return;
+                if !dragged(e) {
+                    this.open_row_menu(MenuOf::Title(id), false, window, cx);
                 }
-                this.open_row_menu(MenuOf::Title(id), false, window, cx);
             }))
             .into_any_element()
+    }
+
+    /// A file's title between its folders and the parts its line looked at is in, each a list to go from
+    /// (`Model::crumbs`). What has no room goes: the folders first, then the outer parts.
+    fn header_crumbs(&self, id: PaneId, title: String, cx: &mut Context<Self>) -> AnyElement {
+        let crumbs = self.model.crumbs(id);
+        let wide = |text: &str| text.chars().count() as f32 * CRUMB_CHAR + 12.;
+        let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
+        // The header's buttons, about: a diff's Before and After go when it is narrow.
+        let buttons = match self.model.viewer(id).is_some_and(|view| view.diff) {
+            true if width >= HEADER_SIDES => 240.,
+            true => 150.,
+            false => 80.,
+        };
+        let mut room = width - buttons - wide(&title);
+        let name = self.header_title(id, title, cx);
+        let mut fits = |wide: f32| {
+            room -= wide;
+            room >= 0.
+        };
+        let parts = crumbs.parts.iter().rev().take_while(|word| fits(wide(word))).count();
+        let first = crumbs.parts.len() - parts;
+        let dirs = first == 0 && fits(crumbs.dirs.iter().map(|dir| wide(dir)).sum());
+        let crumb = |at: usize, word: &str, lists: bool| {
+            let row = MenuOf::Crumb(id, at as u16);
+            let open = self.model.row_menu_of() == Some(&row);
+            let name = SharedString::from(format!("crumb:{id}:{at}"));
+            div()
+                .id(name.clone())
+                .flex_none()
+                .relative()
+                .text_color(rgb(if open { theme::TEXT } else { theme::MUTED }))
+                .child(SharedString::from(word.to_string()))
+                .when(lists, |crumb| {
+                    crumb
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(theme::TEXT)))
+                        .child(self.controls.mark(name.to_string()))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            if !dragged(e) {
+                                this.open_row_menu(row.clone(), false, window, cx);
+                            }
+                        }))
+                })
+        };
+        let sign = |sign: &'static str| div().flex_none().text_color(rgb(theme::MUTED)).opacity(0.6).child(sign);
+        let mut all: Vec<AnyElement> = Vec::new();
+        for (at, dir) in crumbs.dirs.iter().enumerate().filter(|_| dirs) {
+            all.push(crumb(at, dir, crumbs.lists).into_any_element());
+            all.push(sign("/").into_any_element());
+        }
+        all.push(name);
+        for (at, word) in crumbs.parts.iter().enumerate().skip(first) {
+            all.push(sign("›").into_any_element());
+            all.push(crumb(crumbs.dirs.len() + at, word, true).into_any_element());
+        }
+        div().flex().min_w_0().items_center().gap(px(5.)).children(all).into_any_element()
     }
 
     /// A file pane's full path for its title's tooltip, home as `~`. None: no file's pane.
@@ -10297,22 +10502,45 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.fit_pane(id, window, cx)))
         });
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
+        // A word of the header that does `action`: `on`, lit as what shows now.
+        let word_for = |id_of: &'static str, word: &'static str, on: bool, mark: String, action: Action| {
             div()
-                .id(("edit", id))
+                .id((id_of, id))
                 .flex_none()
                 .relative()
                 .cursor_pointer()
-                .text_color(rgb(theme::MUTED))
+                .text_color(rgb(if on { theme::TEXT } else { theme::MUTED }))
                 .hover(|s| s.text_color(rgb(theme::TEXT)))
-                .child("Edit")
-                .child(self.controls.mark(format!("viewer-edit:{id}")))
+                .child(word)
+                .child(self.controls.mark(mark))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx))
+                    drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
+        };
+        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
+        // on a file no viewer takes. None on a picture, nor where the editor types in place.
+        let edit = self.model.viewer_edit_shown(id).then(|| {
+            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        });
+        // A diff's page: the file as it was, or as it is. First to go where the header has no room.
+        let sides = self
+            .model
+            .viewer(id)
+            .filter(|view| {
+                matches!(view.read, ottospace_core::viewer::Read::Diff { .. }) && !self.header_under(id, HEADER_SIDES)
+            })
+            .map(|view| {
+                let side = |word: &'static str, before: bool| {
+                    let mark = format!("diff-{}:{id}", if before { "before" } else { "after" });
+                    word_for(word, word, view.before == before, mark, Action::DiffSide { pane: id, before })
+                };
+                div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
+            });
+        // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
+        let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
+        let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
+            word_for("folds", word, false, format!("diff-folds:{id}"), Action::DiffFold { pane: id, at: None })
         });
         // After a copy from it or a paste into it: "Copied 3 lines" in the header, and one pulse.
         let now = now_ms();
@@ -10386,7 +10614,8 @@ impl Workspace {
                 cx.listener(move |this, _, window, cx| {
                     // Its title's menu open: the pane is focused already, and a Focus would close the
                     // menu the title's click then opens again, not toggles shut.
-                    if this.model.row_menu().is_some_and(|(menu, _)| menu.row == MenuOf::Title(id)) {
+                    let of = this.model.row_menu_of();
+                    if of.is_some_and(|of| matches!(of, MenuOf::Title(at) | MenuOf::Crumb(at, _) if *at == id)) {
                         return;
                     }
                     this.dispatch(Action::Focus { pane: id }, this.input, window, cx);
@@ -10410,6 +10639,7 @@ impl Workspace {
                     .child(match (tabs, &pane.kind) {
                         (Some(strip), _) => strip,
                         (None, Kind::Web { url, profile }) => self.web_header(id, url, profile.as_deref(), cx),
+                        (None, Kind::File { .. }) => self.header_crumbs(id, title, cx),
                         (None, _) => self.header_title(id, title, cx),
                     })
                     .children(marked.map(|sign| div().flex_none().text_color(rgb(theme::MARK)).child(sign)))
@@ -10439,6 +10669,8 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(sides)
+                    .children(folds)
                     .children(edit)
                     .children(strip)
                     // ⋯: keep this pane as a slot, or edit the slot it is.
@@ -10554,7 +10786,7 @@ impl Workspace {
                 true => self.render_talk(None, cx),
                 false => self.chat_page_kept_body(id, subject, cx),
             };
-            drawn.unwrap_or_else(|| {
+            drawn.or_else(|| self.done_body(id, cx)).unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
         } else if let Kind::Inspector { .. } = &pane.kind {
@@ -10796,7 +11028,7 @@ impl Workspace {
     fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
             Node::Leaf(id) => match self.model.pane(*id) {
-                Some(pane) => self.render_pane(pane, cx).into_any_element(),
+                Some(pane) => self.pane_revealed(*id, self.render_pane(pane, cx).into_any_element()),
                 None => div().into_any_element(),
             },
             Node::Split { axis, ratio, a, b } => {
@@ -10823,7 +11055,7 @@ impl Workspace {
     /// buttons on the right.
     /// `room`: the points the top row has for its spaces.
     /// The colour a space is drawn in: its task's (`Model::space_task`), else the accent.
-    fn space_colour(&self, of: &Owner) -> u32 {
+    fn space_colour(&self, of: &Owner) -> theme::Token {
         let task = self.model.space_task(of).and_then(|id| self.model.tasks.get(id));
         task.map_or(theme::PRIMARY, |task| theme::identity(task.colour))
     }
@@ -11706,6 +11938,7 @@ Open the conversation (⌘⇧R)"
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .relative()
             .child(mark(&self.marks, Mark::Status))
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
@@ -11762,6 +11995,8 @@ Open the conversation (⌘⇧R)"
             .child(segments.agents)
             .child(segments.awake)
             .child(segments.apps)
+            // Over the words too.
+            .children(self.all_clear_sweep())
     }
 }
 
@@ -11837,7 +12072,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 }
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
-fn shade(top: bool, depth: f32, strength: f32) -> Div {
+pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
     let (dark, clear) = (black().opacity(strength), black().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));
@@ -12406,8 +12641,7 @@ impl Workspace {
             // Copy, in the menu too, only with something selected: in a field, else in the terminal;
             // a page's, always (its selection is Chromium's).
             .when(
-                self.transcript_selected()
-                    || self.field_selected()
+                self.field_selected()
                     || self.chat_page_selected()
                     || self.copy_pane().is_some()
                     || self.model.viewer_copy().is_some()
@@ -12421,9 +12655,9 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
-                if !this.transcript_select_all(cx)
-                    && !this.web_edit(web::WebEdit::SelectAll)
+                if !this.web_edit(web::WebEdit::SelectAll)
                     && !this.viewer_select_all(window, cx)
+                    && !this.chat_page_select_all()
                 {
                     this.field_menu(edit::Key::Edit(Edit::SelectAll), window, cx)
                 }
@@ -12891,8 +13125,10 @@ impl Render for Workspace {
         let (zoom, covered) = self.render_zoom(window, cx);
         // The tab on show: the live tree.
         let panes = Instant::now();
+        let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame
@@ -13054,6 +13290,7 @@ impl Render for Workspace {
                                                     .children(home)
                                                     .children(behind)
                                                     .children(tree)
+                                                    .children(slide)
                                                     .child(self.zoom_area())
                                                     .children(zoom),
                                             ),
