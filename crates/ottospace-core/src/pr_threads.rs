@@ -194,21 +194,21 @@ pub fn parse(text: &str) -> Result<Page, String> {
     Ok(Page { head: pr.head_ref_oid, mine: pr.viewer_did_author, brief, threads: threads.collect(), next })
 }
 
-/// A pull request's title and description as one page: a template's `<!-- comments -->` left out, as
-/// GitHub hides them.
+/// A pull request's title and description as one page. Its `<!-- comments -->` are left out where it
+/// is drawn: only the markdown's parser knows one from code.
 fn brief(title: &str, body: &str) -> String {
-    let body = body.replace("\r\n", "\n");
-    let (mut said, mut rest) = (String::new(), body.as_str());
-    while let Some((before, after)) = rest.split_once("<!--") {
-        // Never closed: it is no comment.
-        let Some((_, after)) = after.split_once("-->") else { break };
-        said.push_str(before);
-        rest = after;
-    }
-    said.push_str(rest);
-    let said = Some(said.trim()).filter(|said| !said.is_empty()).unwrap_or("No description.");
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = if only_comments(body) { "No description." } else { body.trim() };
+    let title = crate::spoken::one_line(title);
     crate::transcript::clean(&format!("# {title}\n\n{said}")).chars().take(MAX_BRIEF).collect()
+}
+
+/// Whether `body` says nothing: a template's comments alone, or empty.
+fn only_comments(body: &str) -> bool {
+    let mut rest = body.trim();
+    while let Some((_, after)) = rest.strip_prefix("<!--").and_then(|rest| rest.split_once("-->")) {
+        rest = after.trim_start();
+    }
+    rest.is_empty()
 }
 
 /// Whether row `at` of a diff is in one of GitHub's hunks: at most 3 lines from a change.
@@ -368,12 +368,13 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_is_the_title_and_the_description_without_its_templates_comments() {
+    fn a_brief_is_the_title_and_the_description() {
         assert_eq!(
-            brief("Cap  the\nwaits", "<!-- why? -->\r\nTen seconds.\r\n<!-- a\nb -->Done"),
-            "# Cap the waits\n\nTen seconds.\nDone"
+            brief("Cap  the\nwaits", "Ten seconds.\r\nDone `<!-- x -->`\n"),
+            "# Cap the waits\n\nTen seconds.\nDone `<!-- x -->`"
         );
-        assert_eq!(brief("t", " <!-- fill me in -->\n"), "# t\n\nNo description.");
-        assert_eq!(brief("t", "a <!-- b"), "# t\n\na <!-- b", "one never closed is no comment");
+        for none in ["", " <!-- fill me in -->\n<!-- a\nb -->"] {
+            assert_eq!(brief("t", none), "# t\n\nNo description.");
+        }
     }
 }

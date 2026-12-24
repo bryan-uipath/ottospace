@@ -252,7 +252,7 @@ impl Workspace {
                 .items_center()
                 .cursor_pointer()
                 .tooltip({
-                    let name = gpui::SharedString::from(page.path.clone());
+                    let name = gpui::SharedString::from(page.name().to_string());
                     move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(name.clone())))
                 })
                 .child(self.controls.mark(control))
@@ -333,7 +333,7 @@ impl Workspace {
     /// What Space does in the focused diff of a review, for the status bar.
     pub(crate) fn review_hint(&self) -> Option<String> {
         let (_, page, next) = self.model.review_page(self.model.keyboard_viewer()?)?;
-        let to = next.map(|next| file_name(&next.path).to_string());
+        let to = next.map(|next| file_name(next.name()).to_string());
         Some(match (page.done, to) {
             (true, None) => "all read".into(),
             (true, Some(to)) => format!("space goes on to {to}"),
@@ -396,7 +396,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(head));
         let focused = self.model.focused == Some(id);
         let pages = self.model.review_pages(id);
-        let brief = pages.first().is_some_and(|page| page.path == BRIEF_NAME && page.done);
+        let brief = self.model.review_brief_done(id);
         let progress = self.review_progress(id, &pages, selected, cx);
         let list = uniform_list(
             ElementId::Name(format!("review:{id}").into()),
@@ -510,7 +510,7 @@ impl Workspace {
         let shape = |id: PaneId, review: &ottospace_core::review::Review| {
             let (rows, done) = (review.rows(), self.model.review_files_done(id));
             let files = review.files();
-            let brief = self.model.review_pages(id).first().is_some_and(|page| page.path == BRIEF_NAME && page.done);
+            let brief = self.model.review_brief_done(id);
             let status = match &review.change.listing {
                 Listing::Reading => "reading",
                 Listing::Read { .. } => "read",

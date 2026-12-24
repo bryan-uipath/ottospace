@@ -80,7 +80,8 @@ impl Model {
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
-                || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
+                || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
+                || (view.diff && key == "c" && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
@@ -122,7 +123,7 @@ impl Model {
         let shows = |id: &PaneId| {
             self.pane(*id).is_some_and(|pane| matches!(&pane.kind, Kind::File { path: p } if p == path))
                 && self.tab_of(*id) == Some(tab)
-                && !self.viewers.get(id).is_some_and(|view| view.diff)
+                && !self.viewers.get(id).is_some_and(|view| view.is_page())
         };
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
     }
@@ -508,7 +509,7 @@ impl Model {
                 _ => {}
             }
         }
-        if view.diff || view.selectable() {
+        if view.is_page() || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
@@ -521,7 +522,7 @@ impl Model {
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
                 // The next or previous file of the review list that opened it, from the one on show.
-                (Some(forward), "f") if view.diff => {
+                (Some(forward), "f") if view.is_page() => {
                     if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
                     }

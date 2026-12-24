@@ -9299,6 +9299,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;

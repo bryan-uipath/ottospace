@@ -543,6 +543,13 @@ pub fn moved_base(base: &str, head: &str) -> String {
     if base == LAST_COMMIT { format!("{head}~1") } else { base.to_string() }
 }
 
+impl Base {
+    /// A review's brief, not a diff.
+    pub fn is_brief(&self) -> bool {
+        self.base == BRIEF
+    }
+}
+
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
 pub fn commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -631,8 +638,7 @@ impl Seen {
 pub struct Page {
     /// Its row in the list.
     pub row: usize,
-    /// The brief's is `BRIEF_NAME`.
-    pub path: String,
+    pub pick: Pick,
     /// The lines it changes.
     pub size: u32,
     pub done: bool,
@@ -641,6 +647,14 @@ pub struct Page {
 }
 
 impl Page {
+    /// Its file's path, or what the brief is called.
+    pub fn name(&self) -> &str {
+        match &self.pick {
+            Pick::File(path) => path,
+            _ => BRIEF_NAME,
+        }
+    }
+
     /// How many of its changes were on show.
     pub fn seen(&self) -> usize {
         self.seen.iter().filter(|seen| **seen).count()

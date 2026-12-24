@@ -440,7 +440,12 @@ impl Viewer {
 
     /// Whether it shows a review's brief: its pane's path is no file's.
     pub fn is_brief(&self) -> bool {
-        self.base.as_ref().is_some_and(|base| base.base == crate::review::BRIEF)
+        self.base.as_ref().is_some_and(crate::review::Base::is_brief)
+    }
+
+    /// Whether a review list may have opened it as a page: `]f` goes on to the next.
+    pub fn is_page(&self) -> bool {
+        self.diff || self.is_brief()
     }
 
     /// The rows it can scroll through: a file's lines, a diff's rows.

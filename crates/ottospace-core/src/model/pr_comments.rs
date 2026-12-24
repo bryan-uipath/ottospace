@@ -22,6 +22,12 @@ pub struct Of {
 }
 
 impl Of {
+    /// Open pull request `pr` in the checkout at `root`. None: not on github.com, or its commit is not known.
+    fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
+        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
+        Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
+    }
+
     /// `path` from the repository's top.
     pub(super) fn within<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.root.trim_end_matches('/'))?.strip_prefix('/')
@@ -73,6 +79,11 @@ pub struct Placed {
     pub lines: Option<[u32; 2]>,
 }
 
+/// One pull request in one checkout, at whichever commit.
+fn same(a: &Of, b: &Of) -> bool {
+    a.root == b.root && super::pr_post::same_pr(a, b)
+}
+
 impl Model {
     /// The open pull request viewer `pane`'s diff is the whole change of: from its base to its head.
     pub fn viewer_pr(&self, pane: PaneId) -> Option<Of> {
@@ -95,26 +106,24 @@ impl Model {
                 self.checkout_pr(&base.root).filter(|pr| crate::prs::at_head(pr, branch) && to_base(pr))?
             }
         };
-        let slug = pr.base_slug()?;
-        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
-        Some(Of { root: base.root.clone(), number: pr.number, slug, head })
+        Of::new(&base.root, pr)
     }
 
     /// The open pull request of the checkout at `root`, whose description its review list opens with:
     /// also with commits of the user's not pushed yet.
     pub(super) fn review_pr(&self, root: &str) -> Option<Of> {
         let pr = self.checkout_pr(root).filter(|_| self.features.on(Feature::PrThreads))?;
-        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
-        Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
+        Of::new(root, pr)
     }
 
-    /// The pull request of the checkout at `root` as last read, its description another's words.
+    /// The pull request of the checkout at `root` as last read, its description another's words: also
+    /// at the commit before, while a push is read.
     pub fn review_brief(&self, root: &str) -> Option<&Read> {
         let of = self.review_pr(root)?;
-        self.pr_threads.iter().find(|read| read.of == of)
+        self.pr_threads.iter().find(|read| same(&read.of, &of))
     }
 
-    /// The pull requests whose diffs are open in viewers or whose review lists are, each once: whose
+    /// The pull requests whose diffs or briefs are open in viewers, or whose review lists are, each once: whose
     /// threads and description are read.
     pub fn prs_viewed(&self) -> Vec<Of> {
         let mut all: Vec<Of> = Vec::new();
@@ -122,7 +131,9 @@ impl Model {
             super::Kind::Review { root } => self.review_pr(root),
             _ => None,
         });
-        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)).chain(lists) {
+        let briefs = self.viewers.values().filter_map(|view| view.base.as_ref().filter(|base| base.is_brief()));
+        let briefs = briefs.filter_map(|base| self.review_pr(&base.root));
+        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)).chain(lists).chain(briefs) {
             if !all.contains(&of) {
                 all.push(of);
             }
@@ -144,9 +155,7 @@ impl Model {
         self.pr_threads.retain(|had| (&had.of.root, had.of.number) != (&read.of.root, read.of.number));
         let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&read.of));
         effects.extend(on.map(|&pane| Effect::CommentsAnchor { pane }));
-        let root = read.of.root.clone();
         self.pr_threads.push(read);
-        self.brief_followed(&root);
     }
 
     /// Where the threads are on viewer `pane`'s diff: those not there are drawn no more.
@@ -209,7 +218,8 @@ impl Model {
             return;
         }
         let (viewed, typed) = (self.prs_viewed(), self.typed_on());
-        self.pr_threads.retain(|read| viewed.contains(&read.of));
+        // One of the commit before stays until its next is read: its description is the same.
+        self.pr_threads.retain(|read| viewed.iter().any(|of| same(of, &read.of)));
         let stays = |c: &DiffComment| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of));
         self.diff_comments.retain(|c| stays(c) || typed == Some(c.id));
     }
