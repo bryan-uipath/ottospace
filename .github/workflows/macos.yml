@@ -35,8 +35,8 @@ jobs:
   macos:
     # Apple Silicon. The build links macOS frameworks (ScreenCaptureKit, AppKit) and runs Swift.
     runs-on: macos-26
-    # A full run takes about 100: setup 20, e2e 75 (628 tests), app windows 5.
-    timeout-minutes: 120
+    # A full run takes about 100: setup 20 (more with no cache), e2e 75 (628 tests), app windows 5.
+    timeout-minutes: 135
     permissions:
       contents: read
     outputs:
@@ -101,7 +101,7 @@ jobs:
       - name: E2E
         id: e2e
         continue-on-error: true
-        # Under the job's: too slow, it fails alone, and the report, the app windows and the verdict still run.
+        # Should nextest's own limit (80) fail: the report, the app windows and the verdict still run.
         timeout-minutes: 85
         env:
           OTTOSPACE_E2E_OUT: ${{ runner.temp }}/e2e
