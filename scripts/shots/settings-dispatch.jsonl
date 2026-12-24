@@ -1,0 +1,12 @@
+# A settings problem's toast: at rest, pointed at, and the task its Dispatch to worker starts.
+{"cmd":"split","kind":"empty"}
+{"write":"home/settings.json","text":"{\"repos\": [], \"restore_layout\": false, \"sessions\": false, \"conversation_view\": \"native\", \"made_up\": {\"vim\": true}}\n"}
+{"until":"notice_level","is":"error"}
+{"sleep_ms":700}
+{"shot":"rest"}
+{"hover":{"rect":"toast.cards.0.rect"},"at":[0.1,0.5]}
+{"settle":300}
+{"shot":"hover"}
+{"click":"toast:0:dispatch"}
+{"settle":1500}
+{"shot":"task"}

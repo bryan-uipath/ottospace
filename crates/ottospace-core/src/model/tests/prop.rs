@@ -467,6 +467,7 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Permission(Subject::Task(self.task())),
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
@@ -1149,6 +1150,7 @@ impl Gen<'_> {
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
+            permission: self.rng.coin().then(|| self.rng.pick(&agents::Permission::ALL)),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
@@ -2013,10 +2015,10 @@ const MAKERS: &[Make] = &[
     |_| Action::ComposeSheet,
     // The pickers, the box's own menus (+, its attachments, "…"), and no list's mark.
     |g| {
-        let marks = ['#', '>', '@', '!', '~', '%', '+', '&', '…', '/'];
+        let marks = ['#', '>', '@', '!', '?', '~', '%', '+', '&', '…', '/'];
         Action::ComposePicker { mark: if g.rng.one_in(8) { None } else { Some(g.rng.pick(&marks)) } }
     },
-    |g| Action::ComposeMore { marks: ['>', '!', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
+    |g| Action::ComposeMore { marks: ['>', '!', '?', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -2040,9 +2042,21 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
-        let names =
-            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '?', '~']);
+        let names = [
+            "app",
+            "claude",
+            "codex-gpt-6-astra",
+            "ana",
+            "--yolo",
+            "tonight",
+            "in 1 hour",
+            "high",
+            "max",
+            "atlas",
+            "plan",
+            "auto",
+        ];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -2489,6 +2503,7 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::StartFresh,
     |_| Action::EditSettings,
+    |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
         axis: g.axis(),
@@ -3123,6 +3138,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkEffort { effort: g.effort() },
+    |g| Action::TalkPermission { mode: g.rng.pick(&agents::Permission::ALL) },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
@@ -4033,6 +4049,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
@@ -5760,6 +5777,10 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::Start(id, _) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
             }
+            // The shown conversation's agent takes a permission mode.
+            MenuOf::Permission(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_modes(subject)
+            }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
             // A pane's ⋯: on show, an app pane, a slot or a web pane.
@@ -7157,13 +7178,16 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal, or its time, takes one off the bar, and only a
-        // read of the settings (their line fixed or changed) puts one back. No input: one effect.
+        // A notice is said to the user: only their dismissal, its time, or (the settings' line they
+        // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
+        // line fixed or changed) puts one back. No input: one effect.
         let dismisses = matches!(&action, Action::NoticeDismiss { notice, .. } if origin == Origin::User
             || (origin == Origin::System && notice.lasts().is_some()));
+        let has_it = matches!(action, Action::SettingsDispatch { .. }) && origin == Origin::User
+            || matches!(action, Action::AgentStarted { .. }) && origin != Origin::Socket;
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            dismisses || reads || m.notice_hidden == hidden,
+            dismisses || has_it || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");
@@ -7894,6 +7918,7 @@ impl Run {
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
                     | Effect::AgentSetModel { .. }
+                    | Effect::AgentSetPermission { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -8875,7 +8900,7 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, None),
-                        agents::Start::Resume { runner, session, model, effort } => {
+                        agents::Start::Resume { runner, session, model, effort, .. } => {
                             agents::resume(*runner, session, model.as_deref(), effort.as_deref(), Vec::new())
                         }
                     };
@@ -8968,7 +8993,8 @@ impl Run {
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
                 | Effect::AgentInterrupt { task }
-                | Effect::AgentSetModel { task, .. } => {
+                | Effect::AgentSetModel { task, .. }
+                | Effect::AgentSetPermission { task, .. } => {
                     let shown = m.talk.as_ref().is_some_and(|t| t.open && t.task == *task);
                     // Or Send on an agent's message to it, in its sender's conversation.
                     let decided = matches!(&action, Action::SessionSendDecide { draft, act: crate::chat_page::RowAct::Send }
@@ -10379,6 +10405,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
+        ("permission", "agents::Permission"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
@@ -10732,6 +10759,10 @@ fn code(sent: &Envelope) -> String {
             }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            // `mode` is Stay awake's elsewhere.
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
+                out += &format!("agents::Permission::{token}")
+            }
             _ if c.is_uppercase()
                 && !(STRUCTS.contains(&token.as_str()) && text.get(end + 1) == Some(&'{'))
                 && !matches!(token.as_str(), "Some" | "None" | "Ok" | "Err") =>
@@ -11228,6 +11259,28 @@ fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
         Action::TabEdit { tab: Some(1) }.into(),
         Action::Thread { pane: 1, thread: 2, act: ThreadAct::To(Audience::Pr) }.into(),
+    ])
+    .unwrap();
+}
+
+/// A recording started at the clock's last ms ends in its own step (seed 42, with the mode's maker).
+#[test]
+fn a_recording_at_the_clocks_end_starts_and_stops_at_once() {
+    replay(&[
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 9,
+            state: State::Parked,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .into(),
+        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::Socket),
+        Action::Tick { now: u64::MAX }.into(),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::Terminal] }.into(),
+        Action::PickerChoose { index: None }.sent_by(Origin::Socket),
+        Action::PaneRecordStart { pane: 3, task: 1, ms: Some(0) }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }

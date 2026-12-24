@@ -67,17 +67,19 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
 pub const MOVES: u32 = 3;
 /// The first version that takes `ReadLimits`: an older worker would end the session.
 pub const LIMITS: u32 = 4;
+/// The first version that gives a job's work back (`Fetch`, `Got`).
+pub const GIVES: u32 = 5;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
-/// The most commits an `Offer` names.
+/// The most commits an `Offer` or a `Fetch` names.
 pub const MAX_OFFER: usize = 256;
 
 /// What a moved task's agent works on, its commits by their whole hex names. `commit`: the checkout as it
@@ -191,6 +193,19 @@ pub enum ToWorker {
         data: String,
         last: bool,
     },
+    /// Give an ended job's work back (`GIVES` or later). `commits`: what this side has, newest first. Answered
+    /// with `Work` and its pack's parts, or `Kept`, each saying its `ask`: another's is an ask given up. A new one
+    /// drops a pack half given: a part before the `Work` that answers it is the dropped one's, never `Got`.
+    Fetch {
+        job: JobId,
+        ask: u64,
+        commits: Vec<String>,
+    },
+    /// The worker's `Part` `n` is written: the next may come.
+    Got {
+        job: JobId,
+        n: u32,
+    },
     /// Go on with the job's session. Never a session id: the worker bound it to the job.
     Resume {
         job: JobId,
@@ -300,6 +315,29 @@ pub enum ToMain {
     Took {
         job: JobId,
         n: u32,
+    },
+    /// An ended job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
+    /// main lacks; `files`: changed or new since `head`.
+    Work {
+        job: JobId,
+        ask: u64,
+        commit: String,
+        head: String,
+        commits: usize,
+        files: usize,
+    },
+    /// Part `n` (from 0) of that pack, base64: the next once the main `Got` it.
+    Part {
+        job: JobId,
+        n: u32,
+        data: String,
+        last: bool,
+    },
+    /// Its work stays there, and why.
+    Kept {
+        job: JobId,
+        ask: u64,
+        why: String,
     },
     /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
     Landed {

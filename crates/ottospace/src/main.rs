@@ -970,6 +970,7 @@ enum Mark {
     ToastClose(usize),
     ToastOffer(usize),
     ToastNewTask(usize),
+    ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
@@ -3037,6 +3038,9 @@ impl Workspace {
                 Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
+                }
+                Effect::AgentSetPermission { task, mode } => {
+                    drop(self.native_input(task, NativeInput::SetPermission(*mode)))
                 }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
@@ -6609,6 +6613,7 @@ impl Workspace {
                     "picker:%",
                     "picker:@",
                     "picker:!",
+                    "picker:?",
                     "picker:~",
                     "picker:&",
                     "picker:…",
@@ -13131,6 +13136,7 @@ impl Render for Workspace {
                     | Mark::ToastClose(_)
                     | Mark::ToastOffer(_)
                     | Mark::ToastNewTask(_)
+                    | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
                     | Mark::Heading(..)
