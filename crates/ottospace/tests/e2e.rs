@@ -36060,6 +36060,39 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn routines_section_cell_has_a_dot_while_an_armed_routine_has_changed() {
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("routine-dot", &settings.to_string());
+    let file = home.join("routines/made-up-yearly.md");
+    std::fs::create_dir_all(home.join("routines")).unwrap();
+    let text = "---\nname: made-up-yearly\ntrigger:\n  cron: \"0 0 1 1 *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(&file, text).unwrap();
+    let otto = Otto::launch_with("routine-dot", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let last = std::cell::Cell::new(None);
+    let arm = otto.wait_for("the arm control at rest", |o| {
+        let now = o.control_opt("routine-arm:0")?;
+        (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+    });
+    let armed = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0]["armed"].clone();
+    otto.user_click(arm);
+    otto.wait_for("armed", |o| (armed(o) == "on").then_some(()));
+    assert!(otto.drawn()["routines_dot"].is_null(), "as armed");
+
+    // Its file edited: the dot, on another section too.
+    std::fs::write(&file, format!("{text}Edited.\n")).unwrap();
+    otto.wait_for("changed", |o| (armed(o) == "changed").then_some(()));
+    assert!(otto.drawn()["routines_dot"].is_array(), "changed");
+    otto.call(json!({"cmd": "section", "section": "repos"}));
+    let drawn = otto.drawn();
+    assert!(drawn["routines_dot"].is_array() && drawn["tasks_dot"].is_null(), "on Repos");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn routines_section_opens_a_changed_routines_diff_from_its_armed_text() {
     let home = user_folder("routine-diff", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
     let dir = home.join("routines");
