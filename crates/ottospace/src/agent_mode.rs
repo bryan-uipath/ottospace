@@ -1802,7 +1802,7 @@ async fn web_act(
                     .and_then(Result::ok)
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
-            if button == Button::Right && menu_refused(this, cx, pane).await {
+            if button == Button::Right && menu_refused(this, cx, pane, (x, y)).await {
                 return Ok(Some(NO_MENU));
             }
         }
@@ -1916,10 +1916,15 @@ async fn web_act(
 
 /// Whether the page left a task's right-click to the browser's menu, which was refused. Chromium asks
 /// for it apart from its answer to the press, so it is waited for a moment.
-async fn menu_refused(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp, pane: PaneId) -> bool {
+async fn menu_refused(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncApp,
+    pane: PaneId,
+    at: (f64, f64),
+) -> bool {
     let until = std::time::Instant::now() + MENU_WAIT;
     loop {
-        if this.read_with(cx, |this, _| this.web.menu_refused(pane)).unwrap_or(false) {
+        if this.read_with(cx, |this, _| this.web.menu_refused(pane, at)).unwrap_or(false) {
             return true;
         }
         if std::time::Instant::now() >= until {

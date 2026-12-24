@@ -17719,7 +17719,7 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
 
 /// A task's own page of `body` (`web_open`), ready for its `web_steps`: the app, the pane, its pass, and
 /// the folder to remove.
-fn tasks_page(name: &str, body: &str) -> (Otto, u64, String, PathBuf) {
+fn tasks_page(name: &str, body: &'static str) -> (Otto, u64, String, PathBuf) {
     let port = page_server(body);
     let (root, record, mut env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
     env.push(("OTTOSPACE_FEATURES".into(), "web_devtools,ghost_cursor".into()));
@@ -17798,6 +17798,8 @@ fn a_tasks_web_right_click_never_opens_the_browsers_menu_in_chromium() {
     says(&done[0], &ran);
     assert_eq!(done[1]["note"], Value::Null, "a left click: {ran}");
     let click = json!({"cmd": "web_click", "pane": page, "ref": done[0]["ref"], "button": "right", "pass": pass});
+    // A click every 300 ms at most, the list's last one counted.
+    std::thread::sleep(Duration::from_millis(400));
     let clicked = otto.raw(&click.to_string());
     assert_eq!((&clicked["ok"], &clicked["done"]), (&json!(true), &json!("click")), "{clicked}");
     says(&clicked, &clicked);

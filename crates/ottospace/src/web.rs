@@ -374,11 +374,25 @@ mod cef_pages {
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
         stopped: Option<PageStop>,
-        /// The last right press was a task's (`Pages::devtools`), and whether the page then left it to the
-        /// browser's menu, refused (`Menus`). None: the user's, whose menu opens.
-        task_menu: Option<bool>,
+        /// A task's last right press (`Pages::devtools`), whose menu is refused (`Menus`). None: the
+        /// user's opens.
+        task_menu: Option<TaskMenu>,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
+    }
+
+    /// A task's right press, in points of the page. `users`: the user right-clicked elsewhere since, so only a
+    /// menu asked for at `at` is the task's (a slow page asks late). `refused`: its menu was asked for.
+    struct TaskMenu {
+        at: (f64, f64),
+        users: bool,
+        refused: bool,
+    }
+
+    impl TaskMenu {
+        fn is_at(&self, x: f64, y: f64) -> bool {
+            (self.at.0 - x).abs() <= 1. && (self.at.1 - y).abs() <= 1.
+        }
     }
 
     /// While a task holds a page (`Model::web_guard`), each step of its navigations (a redirect, a
@@ -1428,8 +1442,9 @@ mod cef_pages {
                 let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
                 let (origin, view) = {
                     let mut frame = self.painter.frame.borrow_mut();
-                    if let Some(refused) = &mut frame.task_menu {
-                        *refused = true;
+                    let at = (params.xcoord().into(), params.ycoord().into());
+                    if let Some(menu) = frame.task_menu.as_mut().filter(|menu| !menu.users || menu.is_at(at.0, at.1)) {
+                        menu.refused = true;
                         callback.cancel();
                         return 1;
                     }
@@ -2646,7 +2661,11 @@ mod cef_pages {
         if let Pointer::Press { button, .. } = pointer
             && (button == MouseButton::Right || modifiers.control)
         {
-            page.frame.borrow_mut().task_menu = None;
+            let task_menu = &mut page.frame.borrow_mut().task_menu;
+            task_menu.take_if(|menu| menu.is_at(event.x.into(), event.y.into()));
+            if let Some(menu) = task_menu {
+                menu.users = true;
+            }
         }
         if page.frame.borrow().drag.is_some() {
             return drag(&page.frame, &host, pointer, &event);
@@ -2895,7 +2914,8 @@ mod cef_pages {
                 frame.guard.task_at = Some(std::time::Instant::now());
                 frame.guard.users = false;
                 if params["type"] == "mousePressed" && params["button"] == "right" {
-                    frame.task_menu = Some(false);
+                    let at = (params["x"].as_f64().unwrap_or_default(), params["y"].as_f64().unwrap_or_default());
+                    frame.task_menu = Some(TaskMenu { at, users: false, refused: false });
                 }
             }
             if page.tools.is_none() {
@@ -2918,10 +2938,12 @@ mod cef_pages {
             Some(answer)
         }
 
-        /// Whether pane `pane`'s page left a task's last right-click to the browser's menu, refused.
-        pub(crate) fn menu_refused(&self, pane: PaneId) -> bool {
+        /// Whether pane `pane`'s page left a task's right-click at (`x`, `y`) to the browser's menu, refused.
+        pub(crate) fn menu_refused(&self, pane: PaneId, (x, y): (f64, f64)) -> bool {
             let Pages::Running(pages) = self else { return false };
-            pages.get(&pane).is_some_and(|page| page.frame.borrow().task_menu == Some(true))
+            let refused =
+                |page: &Page| page.frame.borrow().task_menu.as_ref().is_some_and(|m| m.refused && m.is_at(x, y));
+            pages.get(&pane).is_some_and(refused)
         }
 
         /// A task's script goes to pane `pane`'s page now (`sent`), or has just answered: a navigation
