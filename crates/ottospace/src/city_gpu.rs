@@ -1386,13 +1386,10 @@ fn instance(
 /// Box `b` (made as `one`) an agent is at: its walls and floors drawn in the agent's colour, the box itself
 /// only tinted, so what it is still shows; a folder a search covers fainter.
 fn inhabited(b: &Block, colour: u32, one: [f32; 21]) -> [f32; 21] {
-    let mix = |t| ottospace_core::strata::mix(TENANTED, colour, t);
+    let mix = |t| ottospace_core::strata::mix(crate::look::hex(Token::CityTenanted), colour, t);
     let body = if matches!(b.kind, Kind::Plate(_)) { mix(0.12) } else { mix(0.32) };
     instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], Some((body, colour)), one[15], one[16], None)
 }
-
-/// The dark an agent's building is tinted from.
-const TENANTED: u32 = 0x1a1830;
 
 /// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
 /// its colour (a slab over its top, edged whiter). Lit (unfogged), standing (no rise), depth tested as

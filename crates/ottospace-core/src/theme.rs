@@ -103,6 +103,7 @@ tokens! {
     SkylineNew = 0x54aade,
     SkylineCommits = 0x3c326e,
     SkylineMark = 0xa77bea,
+    CityTenanted = 0x1a1830,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
