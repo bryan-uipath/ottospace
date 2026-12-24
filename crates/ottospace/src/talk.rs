@@ -630,6 +630,10 @@ impl Workspace {
                 let Some(task) = task else { return true };
                 Action::EvidenceOpen { task, n }
             }
+            // A row of the page's `@` list, as its press.
+            ("talk", _, _) if let Some(index) = name.strip_prefix("mention:").and_then(|n| n.parse().ok()) => {
+                Action::TalkMention { act: ottospace_core::model::mention::Mention::Take { index } }
+            }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`.
             ("talk", _, _) if name.starts_with("chat-ask") => {
                 let card = self.model.shown_chat().and_then(|chat| chat.transcript.cards.front());
@@ -723,6 +727,7 @@ impl Workspace {
             // The box's "?" and its +.
             ("compose-sheet", _, _) => Action::ComposeSheet,
             ("compose-pen", _, _) => Action::ComposePen,
+            ("compose-switch", _, _) => Action::ComposeHere,
             ("compose-editor", _, _) => Action::EditorOpen,
             ("snapshot", n, _) => {
                 let Ok(material) = n.parse() else { return true };

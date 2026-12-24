@@ -86,7 +86,7 @@ pub enum Item {
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
     TranscriptShow,
-    /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
+    /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
     /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
@@ -440,7 +440,10 @@ impl Model {
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_) | Target::Page(_), _) => &[Item::CopyPath],
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
-                &[Item::RoutineFile, Item::DeleteRoutine]
+                match self.routines.changed(name) {
+                    Some(_) => &[Item::RoutineFile, Item::OpenDiff, Item::DeleteRoutine],
+                    None => &[Item::RoutineFile, Item::DeleteRoutine],
+                }
             }
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
@@ -958,6 +961,10 @@ impl Model {
             }
             // The shell starts it as the menu closes (`RoutineDiscuss`: it knows the files' paths).
             (MenuOf::Row(ListRow::RoutineRun(_)), Item::Discuss) => return Some(Action::RowMenuClose),
+            // Waits as the row's `diff` does (visual mode).
+            (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
+                return Some(Action::RoutineDiff { name: name.clone() });
+            }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
             // Its frontmatter set as the menu closes (`front_pick`).
@@ -1043,6 +1050,7 @@ impl Model {
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),

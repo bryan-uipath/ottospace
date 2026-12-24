@@ -31,10 +31,33 @@ fn folders() -> Vec<PathBuf> {
     }
 }
 
+/// Where `app` (a name or bundle id) is installed. An E2E run looks only in the folders it named.
+pub(crate) fn installed(app: &str) -> Option<PathBuf> {
+    let user = std::env::var_os("OTTOSPACE_E2E").is_none();
+    let known = || icon::app_of_bundle(app).or_else(|| icon::app_named(app));
+    icon::app_path_in(app.trim_end_matches(".app"), &folders()).or_else(|| user.then(known).flatten())
+}
+
 /// The bundle path of every running app, windows or none: an app with no window on this Space
 /// (minimised, on another Space, in the menu bar) is running, not one to start.
 pub fn running_bundles() -> Vec<String> {
     icon::running_bundles().into_iter().map(|path| path.to_string_lossy().into_owned()).collect()
+}
+
+/// The bundle of each app with a window on screen, the one last used first: the windows' order,
+/// front to back. A test run's are `OTTOSPACE_RECENT_APPS` (paths, `:` between them), never the user's.
+pub fn recent_bundles() -> Vec<String> {
+    if std::env::var_os("OTTOSPACE_E2E").is_some() {
+        let made_up = std::env::var("OTTOSPACE_RECENT_APPS").unwrap_or_default();
+        return made_up.split(':').filter(|path| !path.is_empty()).map(String::from).collect();
+    }
+    let mut pids: Vec<i32> = Vec::new();
+    for w in ottospace_mac::on_screen::windows() {
+        if w.layer == 0 && !pids.contains(&w.pid) {
+            pids.push(w.pid);
+        }
+    }
+    pids.into_iter().filter_map(icon::bundle_of).map(|path| path.to_string_lossy().into_owned()).collect()
 }
 
 impl Workspace {
@@ -55,6 +78,8 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 this.installed.apps = apps;
                 this.tell_installed();
+                // The side rail's grid is as tall as its apps.
+                ottospace_mac::wake::post();
                 cx.notify();
             });
         })
@@ -85,14 +110,17 @@ impl Workspace {
     pub(crate) const NOT_WRITTEN: &str = "settings.json was not written: ";
 
     /// Writes one of the settings' lists by `save`. A file that cannot be read as settings is
-    /// left alone, and the status bar says so.
-    pub fn save_list(&mut self, save: impl FnOnce() -> Result<(), String>) {
+    /// left alone, and the status bar says so. Whether it was written.
+    pub fn save_list(&mut self, save: impl FnOnce() -> Result<(), String>) -> bool {
         // The lists of a run that hosts only its test app are not the user's.
         if self.host_only.is_some() {
-            return;
+            return false;
         }
         match save() {
-            Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+            Err(why) => {
+                self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                false
+            }
             Ok(()) => {
                 let not_written = |text: &str| text.starts_with(Self::NOT_WRITTEN);
                 if self.error.as_deref().is_some_and(not_written) {
@@ -102,6 +130,7 @@ impl Workspace {
                 if self.bar_line.said.as_ref().is_some_and(|said| not_written(&said.text)) {
                     self.bar_line = Default::default();
                 }
+                true
             }
         }
     }

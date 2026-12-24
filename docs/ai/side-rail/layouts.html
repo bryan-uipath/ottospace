@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Ranked windows: a layout mock</title>
+<style>
+:root{--bg:#09090b;--raised:#18181b;--line:#27272a;--line2:#3f3f46;--text:#fafafa;--muted:#a1a1aa;--dim:#71717a;--cyan:#00b8db;--green:#00d492;--amber:#ffb900}
+*{box-sizing:border-box}
+body{margin:0;background:#050506;color:var(--text);font:14px/1.45 -apple-system,"SF Pro Text",system-ui,sans-serif;padding:22px 26px 40px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto}
+header{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+h1{font-size:17px;font-weight:600;margin:0}
+.tabs{display:flex;gap:4px;background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:3px}
+.tabs button{padding:5px 14px;border-radius:6px;color:var(--muted)}
+.tabs button[aria-pressed=true]{background:var(--line);color:var(--text)}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;min-height:34px}
+.bar .lab{color:var(--muted);margin-right:2px}
+.chip{border:1px solid var(--line2);border-radius:99px;padding:4px 12px;color:var(--muted);display:flex;gap:7px;align-items:center}
+.chip::before{content:"";width:7px;height:7px;border-radius:9px;background:var(--line2)}
+.chip[aria-pressed=true]{color:var(--text);border-color:#52525b;background:var(--raised)}
+.chip[aria-pressed=true]::before{background:var(--green)}
+.screen{position:relative;width:100%;aspect-ratio:16/9.3;border-radius:14px;border:1px solid var(--line2);overflow:hidden;background:radial-gradient(120% 100% at 20% 0,#1c2a4a,#121626 45%,#0a0b14)}
+.menubar{position:absolute;inset:0 0 auto;height:22px;background:#0009;font-size:11px;color:#d4d4d8;display:flex;gap:14px;align-items:center;padding:0 12px;z-index:1}
+.area{position:absolute;left:0;top:22px;right:48px;bottom:0}
+.win{position:absolute;border-radius:9px;overflow:hidden;border:1px solid #0008;box-shadow:0 14px 38px #000a,0 0 0 .5px #fff3 inset;transition:left .34s cubic-bezier(.2,.8,.2,1),top .34s cubic-bezier(.2,.8,.2,1),width .34s cubic-bezier(.2,.8,.2,1),height .34s cubic-bezier(.2,.8,.2,1),opacity .2s;display:flex;flex-direction:column;background:#1a1a1d}
+.win .tb{flex:none;height:26px;background:#2a2a2e;display:flex;align-items:center;gap:6px;padding:0 9px;font-size:11.5px;color:#d4d4d8;white-space:nowrap;overflow:hidden}
+.win .tb i{width:9px;height:9px;border-radius:9px;background:#ff5f57;flex:none}.win .tb i+i{background:#febc2e}.win .tb i+i+i{background:#28c840;margin-right:6px}
+.win .bd{flex:1;min-height:0;position:relative;overflow:hidden}
+.win.lit{border-color:var(--cyan);box-shadow:0 0 0 2px var(--cyan),0 0 26px 4px #00b8db99,0 14px 38px #000a}
+.win.lit .bd::after{content:"";position:absolute;inset:0;background:#00b8db14}
+.rail{position:absolute;right:0;top:22px;bottom:0;width:48px;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:7px;padding:9px 0;z-index:20}
+.grip{width:18px;height:4px;border:solid #52525b;border-width:1px 0;margin-bottom:5px}
+.ic{width:36px;height:36px;border-radius:9px;display:grid;place-items:center}
+.ic:hover,.ic.on{background:var(--line)}
+.ic svg{width:19px;height:19px;stroke:#d4d4d8;fill:none;stroke-width:1.6}
+.app{width:25px;height:25px;border-radius:6.5px;display:grid;place-items:center;font-weight:700;font-size:12px;color:#fff}
+.zoom{background:linear-gradient(#4a9bff,#0b5cff)}.slack{background:linear-gradient(#611f69,#4a154b)}.chrome{background:conic-gradient(#ea4335 0 33%,#fbbc05 0 66%,#34a853 0);position:relative}
+.chrome::after{content:"";width:10px;height:10px;border-radius:9px;background:#4285f4;border:2px solid #fff}
+.sep{width:24px;height:1px;background:var(--line);margin:3px 0}
+.fly{position:absolute;right:56px;top:46px;width:352px;background:var(--raised);border:1px solid var(--line2);border-radius:11px;box-shadow:0 22px 60px #000c;z-index:30;padding:13px;max-height:calc(100% - 60px);overflow:auto}
+.fly h2{font-size:14px;margin:0;font-weight:600}
+.fly .sub{color:var(--muted);font-size:12px;margin-bottom:10px}
+.map{position:relative;height:136px;background:var(--bg);border:1px solid var(--line);border-radius:7px;margin-bottom:11px}
+.cell{position:absolute;padding:2.5px;transition:all .22s}
+.cell>div{height:100%;border:1px solid var(--line2);border-radius:5px;background:#202024;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;overflow:hidden;white-space:nowrap}
+.cell.big>div{background:#00b8db1c;border-color:#00b8db88}
+.cell.lit>div{border-color:var(--cyan);box-shadow:0 0 12px #00b8db77}
+.num{width:17px;height:17px;border-radius:5px;background:var(--line2);display:inline-grid;place-items:center;font-size:11px;font-weight:600;flex:none}
+.div{position:absolute;top:0;bottom:0;width:13px;margin-left:-6px;cursor:col-resize;z-index:3;display:grid;place-items:center;touch-action:none}
+.div::after{content:"";width:3px;height:30px;border-radius:3px;background:#a1a1aa}
+.div:hover::after{background:var(--cyan)}
+.row{border-radius:7px;padding:6px 7px;display:grid;grid-template-columns:14px 17px 1fr auto;gap:8px;align-items:center;cursor:grab}
+.row:hover{background:var(--line)}.row.off{color:var(--dim)}.row.off .num{background:var(--line);color:var(--dim)}
+.row.over{box-shadow:0 -2px 0 var(--cyan)}
+.row .h{color:#52525b;letter-spacing:-2px;font-size:12px}
+.row b{font-weight:500}.row small{display:block;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:205px}
+.row.off small{color:var(--dim)}
+.ok{color:var(--green);font-size:12px}.none{color:var(--dim);font-size:12px}
+.why{color:var(--muted);font-size:12px;padding:2px 6px;border-radius:5px}.why:hover{background:var(--line2);color:var(--text)}
+.det{margin:2px 0 8px 39px;font-size:12px;color:var(--muted);border-left:2px solid var(--line2);padding-left:10px}
+.det label{display:flex;gap:7px;align-items:center;padding:2px 0;color:var(--text);cursor:pointer}.det label span{margin-left:auto;color:var(--muted);white-space:nowrap}
+.det input{accent-color:var(--cyan);margin:0}
+.lab2{color:var(--muted);font-size:12px;padding:9px 7px 3px}
+.left{padding:3px 7px;font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between}
+.acts{display:flex;gap:7px;margin-top:12px}
+.acts button{flex:1;border:1px solid var(--line2);border-radius:7px;padding:6px 8px;font-size:13px}
+.acts .go{background:var(--cyan);border-color:var(--cyan);color:#001a20;font-weight:600}
+.acts button:disabled{opacity:.4;cursor:default}
+.proj{position:absolute;left:0;top:22px;right:48px;bottom:0;z-index:19;pointer-events:none;opacity:0;transition:opacity .25s;overflow:hidden}
+.proj.on{opacity:1}
+.proj .paper{position:absolute;inset:0;background:linear-gradient(270deg,#00b8db26,#00b8db0a 55%,#00b8db05),repeating-linear-gradient(0deg,#00b8db17 0 1px,transparent 1px 32px),repeating-linear-gradient(90deg,#00b8db17 0 1px,transparent 1px 32px)}
+.proj svg{position:absolute;inset:0;width:100%;height:100%}
+.proj .ray{fill:url(#beam);transition:opacity .15s}
+.proj .edge{stroke:#5fe3f7;stroke-opacity:.35;stroke-width:1;vector-effect:non-scaling-stroke}
+.pl{position:absolute;transition:all .22s}
+.pl>div{position:absolute;inset:6px;border:1.5px dashed #5fe3f7cc;border-radius:7px;background:#00b8db12;color:#b6f3fd;box-shadow:0 0 18px #00b8db33,0 0 30px #00b8db1f inset}
+.pl>div::before,.pl>div::after{content:"";position:absolute;width:15px;height:15px;border:solid #b6f3fd;border-width:2px 0 0 2px;left:-2px;top:-2px}
+.pl>div::after{left:auto;top:auto;right:-2px;bottom:-2px;border-width:0 2px 2px 0}
+.pl p{position:absolute;left:14px;bottom:11px;margin:0;font:600 clamp(13px,1.5vw,20px)/1.25 -apple-system,system-ui;text-shadow:0 0 12px #00b8db,0 1px 3px #000}
+.pl p small{display:block;font:11.5px ui-monospace,Menlo,monospace;color:#8fe6f5;letter-spacing:.02em}
+.pl.lit>div{border-style:solid;border-color:#b6f3fd;background:#00b8db33;box-shadow:0 0 34px #00b8db99,0 0 60px #00b8db44 inset}
+.proj.dimmed .pl:not(.lit){opacity:.45}.proj.dimmed .ray:not(.lit){opacity:.25}
+.lens{position:absolute;right:0;width:3px;height:34px;border-radius:3px;background:#b6f3fd;box-shadow:0 0 14px 4px #00b8db}
+@keyframes flick{0%{opacity:0}18%{opacity:.7}30%{opacity:.25}48%{opacity:.9}60%{opacity:.6}100%{opacity:1}}
+.proj.on.start{animation:flick .42s linear}
+.toast{position:absolute;left:34%;transform:translateX(-50%);bottom:16px;background:#18181bf2;border:1px solid var(--line2);border-radius:9px;padding:7px 14px;font-size:13px;z-index:25;transition:opacity .2s;white-space:nowrap}
+.note{color:var(--muted);margin:13px 2px 0;max-width:86ch}
+/* window contents */
+.tiles{display:grid;height:100%;gap:5px;padding:7px;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));grid-auto-rows:1fr;background:#111}
+.tiles div{border-radius:7px;background:#26262b;display:grid;place-items:center;min-height:0}
+.tiles span{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600}
+.slide{position:absolute;inset:0;background:#f8fafc;color:#0f172a;padding:5% 6%;font-size:13px}
+.slide h3{margin:0 0 4%;font-size:clamp(14px,2vw,26px)}.bars{display:flex;gap:4%;align-items:flex-end;height:58%}.bars i{flex:1;background:#2563eb;border-radius:4px 4px 0 0}
+.lines{padding:10px 12px;font-size:12px;color:#d4d4d8;display:grid;gap:9px}.lines b{color:#fff}.lines p{margin:0}
+.sl{display:grid;grid-template-columns:minmax(90px,24%) 1fr;height:100%}.sl nav{background:#3f0e40;padding:9px;font-size:12px;color:#d8c3d9;display:grid;gap:5px;align-content:start}
+.page{background:#fff;color:#111;height:100%;padding:16px;font-size:12px}.page div{background:#e5e7eb;border-radius:4px;height:11px;margin:9px 0}
+.dev{background:#202124;height:100%;font:11.5px/1.65 ui-monospace,Menlo,monospace;color:#9aa0a6;padding:9px 11px;white-space:pre;overflow:hidden}.dev em{color:#5db0d7;font-style:normal}.dev s{color:#9bbbdc;text-decoration:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (max-width:900px){.fly{width:300px}}
+</style></head><body><div class="wrap">
+<header><h1>Ranked windows</h1><div class="tabs" id="tabs"></div></header>
+<div class="bar" id="open"></div>
+<div class="screen" id="screen">
+  <div class="menubar"><b id="mb"></b><span>File</span><span>Edit</span><span>View</span><span>Window</span></div>
+  <div class="area" id="area"></div>
+  <div class="proj" id="proj" aria-hidden="true"></div>
+  <div class="fly" id="fly"></div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="rail" id="rail"></div>
+</div>
+<p class="note" id="note"></p>
+</div>
+<script>
+const tiles=(n)=>`<div class="tiles">${[["AK","#7c3aed"],["DM","#0891b2"],["RS","#b45309"],["JL","#15803d"]].slice(0,n).map(([a,c])=>`<div><span style="background:${c}">${a}</span></div>`).join("")}</div>`;
+const page=(t)=>`<div class="page"><b>${t}</b>${[90,70,82,55,76,64].map(w=>`<div style="width:${w}%"></div>`).join("")}</div>`;
+const APPS={
+ zoom:{name:"Zoom",cls:"zoom",ch:"Z",split:.68,builtin:true,
+  note:"Zoom's roles are built in: no filter to write. Try the presets, then click the Zoom icon. How Zoom's popped-out participants window is named is still to be measured in a real meeting.",
+  roles:[
+   {id:"share",name:"Shared screen",how:"The extra window open beside the meeting",clue:["Same title as the meeting, no internal name","Only while the meeting window is open too"]},
+   {id:"meeting",name:"Meeting",how:"Zoom's internal meeting name",clue:["Its internal name says it is the meeting","None has that: the one left over"]},
+   {id:"chat",name:"Chat",how:"Titled “Meeting chat”",clue:["Its title is always the same"]},
+   {id:"people",name:"Participants",how:"Popped out of the meeting",clue:["Not measured yet"]}],
+  wins:[
+   {id:"home",role:null,title:"Zoom Workplace",at:[3,8,40,52],on:true,why:"Home window",body:`<div class="lines"><p><b>Today</b></p><p>10:00 Design review</p><p>13:30 Weekly sync</p></div>`},
+   {id:"meeting",role:"meeting",title:"Design review",at:[24,18,44,58],on:true,body:tiles(4)},
+   {id:"share",role:"share",title:"Design review",label:"Dana's screen",at:[10,30,42,48],on:true,body:`<div class="slide"><h3>Q1 rollout by region</h3><div class="bars"><i style="height:42%"></i><i style="height:63%"></i><i style="height:55%"></i><i style="height:88%"></i><i style="height:74%"></i></div></div>`},
+   {id:"chat",role:"chat",title:"Meeting chat",at:[44,44,22,44],on:true,body:`<div class="lines"><p><b>Ana</b><br>Can we see March?</p><p><b>Dana</b><br>Next slide</p><p><b>Ravi</b><br>Link is in the doc</p></div>`},
+   {id:"people",role:"people",title:"Participants (4)",at:[50,10,18,40],on:false,body:`<div class="lines"><p>Ana K</p><p>Dana M</p><p>Ravi S</p><p>Jo L</p></div>`}],
+  presets:{"Just talking":["home","meeting"],"Talking + chat":["home","meeting","chat"],"Someone shares":["home","meeting","share","chat"],"Everything":["home","meeting","share","chat","people"]}},
+ slack:{name:"Slack",cls:"slack",ch:"S",split:.64,
+  note:"Fullscreen alone, side by side once something pops out. The main window has no filter on its title, since that changes with the channel.",
+  roles:[
+   {id:"main",name:"Main window",how:"Any window nothing else names",pick:0,opts:[["Any other window",1],["Title is “#design”",1],["Title contains “Slack”",0]]},
+   {id:"pop",name:"Pop-outs",how:"Title starts with “Huddle” or “Thread”",pick:0,opts:[["Title starts with “Huddle” or “Thread”","n"],["Any window but the biggest","n"],["Title is “Huddle: #design”",1]]}],
+  wins:[
+   {id:"main",role:"main",title:"#design",at:[6,9,54,66],on:true,body:`<div class="sl"><nav><b style="color:#fff">Acme</b><span># general</span><span style="color:#fff"># design</span><span># releases</span></nav><div class="lines"><p><b>Ana</b><br>New mock is up</p><p><b>Ravi</b><br>The ranked list makes sense to me</p><p><b>Dana</b><br>Joining a huddle to talk it through</p></div></div>`},
+   {id:"huddle",role:"pop",title:"Huddle: #design",at:[40,26,28,46],on:false,body:tiles(2)},
+   {id:"thread",role:"pop",title:"Thread: releases",at:[30,40,26,44],on:false,body:`<div class="lines"><p><b>Jo</b><br>Is 2.4 out?</p><p><b>Ravi</b><br>Tonight</p></div>`},
+   {id:"prefs",role:null,title:"Preferences",at:[34,20,30,46],on:false,why:"You chose: leave alone",body:`<div class="lines"><p>Notifications</p><p>Themes</p><p>Advanced</p></div>`}],
+  presets:{"Alone":["main"],"Huddle popped out":["main","huddle"],"Huddle and a thread":["main","huddle","thread"]}},
+ chrome:{name:"Chrome",cls:"chrome",ch:"",split:.6,
+  note:"The frontmost browser window goes beside DevTools; the other browser windows stay where they are. macOS does not say which window DevTools belongs to: if it is the wrong one, bring the right one forward and click again.",
+  roles:[
+   {id:"web",name:"Browser",how:"Any other window: the frontmost",one:true,pick:0,opts:[["Any other window, the frontmost","n"],["Title contains “localhost”",1]]},
+   {id:"dev",name:"DevTools",how:"Title starts with “DevTools - ”",pick:0,opts:[["Title starts with “DevTools - ”",1],["Title is “DevTools - localhost:3000”",1],["Any other window","n"]]}],
+  wins:[
+   {id:"docs",role:"web",title:"Docs",at:[4,8,42,54],on:true,body:page("Docs")},
+   {id:"mail",role:"web",title:"Inbox",at:[12,22,42,56],on:true,body:page("Inbox")},
+   {id:"app",role:"web",title:"Checkout · localhost:3000",at:[22,14,44,60],on:true,body:page("Checkout")},
+   {id:"dev",role:"dev",title:"DevTools - localhost:3000",at:[32,42,38,46],on:false,body:`<div class="dev"><em>&lt;main</em> <s>class</s>="checkout"<em>&gt;</em>
+  <em>&lt;h1&gt;</em>Checkout<em>&lt;/h1&gt;</em>
+  <em>&lt;form</em> <s>id</s>="pay"<em>&gt;</em>
+    <em>&lt;button&gt;</em>Pay<em>&lt;/button&gt;</em>
+  <em>&lt;/form&gt;</em>
+<em>&lt;/main&gt;</em></div>`}],
+  presets:{"Browsing":["docs","mail","app"],"DevTools undocked":["docs","mail","app","dev"]}}};
+for(const a of Object.values(APPS)) a.wins.forEach(w=>{w.free=[...w.at]});
+let cur="zoom",open=true,det=null,lit=null,undo=null,said="",z=5;
+const $=id=>document.getElementById(id),A=()=>APPS[cur];
+// The one rule: open windows by rank; the first is big, the rest share the column.
+function ranked(a){const out=[];for(const r of a.roles){let ws=a.wins.filter(w=>w.on&&w.role===r.id);if(r.one)ws=ws.slice(-1);ws.forEach(w=>out.push({r,w}))}return out}
+function places(a){const l=ranked(a),n=l.length;return l.map((x,i)=>({...x,at:n===1?[0,0,100,100]:i===0?[0,0,a.split*100,100]:[a.split*100,(i-1)*100/(n-1),(1-a.split)*100,100/(n-1)]}))}
+function snap(){const a=A(),p=places(a);undo=a.wins.map(w=>[w,[...w.at]]);p.forEach(x=>{x.w.at=[...x.at];x.w.z=++z});said=p.length?`${p[0].r.name} ${p.length>1?"takes the big area":"fills the display"}${open?"":" · right-click the icon for its layout"}`:"Nothing to place";render()}
+function back(){undo?.forEach(([w,at])=>w.at=at);undo=null;said="Put back";render()}
+function set(ids){const a=A();a.wins.forEach(w=>{const on=ids.includes(w.id);if(on&&!w.on)w.at=[...w.free],w.z=++z;w.on=on});undo=null;said="Nothing moves until you click the icon";render()}
+function render(){const a=A();
+ $("tabs").innerHTML=Object.entries(APPS).map(([k,v])=>`<button aria-pressed="${k===cur}" data-app="${k}">${v.name}</button>`).join("");
+ $("open").innerHTML=`<span class="lab">Try</span>`+Object.keys(a.presets).map(k=>`<button class="chip" aria-pressed="${JSON.stringify(a.presets[k].slice().sort())===JSON.stringify(a.wins.filter(w=>w.on).map(w=>w.id).sort())}" data-preset="${k}">${k}</button>`).join("")+`<span class="lab" style="margin-left:14px">Open windows</span>`+a.wins.map(w=>`<button class="chip" aria-pressed="${w.on}" data-win="${w.id}">${w.label||w.title}</button>`).join("");
+ $("mb").textContent=a.name;$("note").textContent=a.note;
+ const ar=$("area");for(const el of [...ar.children])if(!a.wins.some(w=>w.on&&el.id===cur+w.id))el.remove();
+ a.wins.filter(w=>w.on).forEach(w=>{let el=$(cur+w.id);if(!el){el=document.createElement("div");el.id=cur+w.id;el.innerHTML=`<div class="tb"><i></i><i></i><i></i>${w.label?w.title+" · "+w.label:w.title}</div><div class="bd">${w.body}</div>`;ar.append(el)}
+  el.className="win"+(lit===w.id?" lit":"");const[x,y,W,H]=w.at;Object.assign(el.style,{left:x+"%",top:y+"%",width:W+"%",height:H+"%",zIndex:lit===w.id?18:Math.min(17,2+a.wins.filter(o=>(o.z||0)<(w.z||0)).length)})});
+ $("rail").innerHTML=`<div class="grip"></div><button class="ic" title="Code city"><svg viewBox="0 0 24 24"><path d="M4 20V9h5v11M9 20V4h6v16M15 20v-8h5v8M2 20h20"/></svg></button>`+Object.entries(APPS).map(([k,v])=>`<button class="ic ${k===cur?"on":""}" data-snap="${k}" title="${v.name}: click to snap, right-click for its layout"><span class="app ${v.cls}">${v.ch}</span></button>`).join("")+`<div class="sep"></div><button class="ic" title="New task"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>`;
+ const t=$("toast");t.textContent=said;t.style.opacity=said?1:0;
+ $("fly").hidden=!open;$("fly").style.display=open?"":"none";if(!open)return;
+ const p=places(a),big=p.length>1;
+ const rows=a.roles.map((r,i)=>{const mine=p.filter(x=>x.r===r),all=a.wins.filter(w=>w.on&&w.role===r.id),n=mine.length;
+  const names=n?mine.map(x=>x.w.label||x.w.title).join(", "):"Not open";
+  let d="";if(det===r.id)d=`<div class="det">${r.clue?r.clue.map((c,j)=>`<div>${j+1}. ${c}</div>`).join(""):r.opts.map(([o,c],j)=>`<label><input type="radio" name="o" data-opt="${r.id}:${j}" ${j===r.pick?"checked":""}>${o}<span>${c==="n"?all.length:c} open</span></label>`).join("")}</div>`;
+  return `<div class="row ${n?"":"off"}" draggable="true" tabindex="0" data-row="${i}" data-role="${r.id}"><span class="h">⋮⋮</span><span class="num">${n?p.indexOf(mine[0])+1:"–"}</span><span><b>${r.name}</b><small title="${names}">${names}</small></span><button class="why" data-det="${r.id}">${a.builtin?"How?":"Filter"}</button></div>${d}`}).join("");
+ const left=a.wins.filter(w=>w.on&&!p.some(x=>x.w===w));
+ $("fly").innerHTML=`<h2>${a.name}</h2><div class="sub">Highest open window takes the big area. Drag to rank.</div>
+ <div class="map" id="map">${p.map((x,i)=>`<div class="cell ${i===0&&big?"big":""} ${lit===x.w.id?"lit":""}" style="left:${x.at[0]}%;top:${x.at[1]}%;width:${x.at[2]}%;height:${x.at[3]}%"><div><span class="num">${i+1}</span>${x.at[3]<26?"":x.r.name}</div></div>`).join("")}${big?`<div class="div" id="div" role="separator" aria-label="Width of the big area" tabindex="0" style="left:${a.split*100}%"></div>`:""}</div>
+ ${rows}
+ ${left.length?`<div class="lab2">Left alone</div>${left.map(w=>`<div class="left"><span>${w.title}</span><span>${w.why||"Behind the frontmost"}</span></div>`).join("")}`:""}
+ <div class="acts"><button class="go" id="go">Snap <span style="opacity:.7">⌃⌥S</span></button><button id="back" ${undo?"":"disabled"}>Put back</button></div>`;
+}
+document.addEventListener("click",e=>{const q=s=>e.target.closest(s);let b;
+ if(b=q("[data-app]")){cur=b.dataset.app;det=lit=undo=null;open=true;said="Click its icon to snap";render()}
+ else if(b=q("[data-preset]"))set(A().presets[b.dataset.preset]);
+ else if(b=q("[data-win]")){const s=new Set(A().wins.filter(w=>w.on).map(w=>w.id));s.has(b.dataset.win)?s.delete(b.dataset.win):s.add(b.dataset.win);set([...s])}
+ else if(b=q("[data-snap]")){if(cur!==b.dataset.snap){cur=b.dataset.snap;det=null}open=false;snap()}
+ else if(b=q("[data-det]")){det=det===b.dataset.det?null:b.dataset.det;render()}
+ else if(q("#go"))snap();else if(q("#back"))back()});
+document.addEventListener("change",e=>{const o=e.target.dataset?.opt;if(o){const[r,j]=o.split(":");A().roles.find(x=>x.id===r).pick=+j}});
+document.addEventListener("contextmenu",e=>{const b=e.target.closest("[data-snap]");if(b){e.preventDefault();open=cur===b.dataset.snap?!open:true;cur=b.dataset.snap;det=null;render()}});
+document.addEventListener("mouseover",e=>{const r=e.target.closest(".row"),x=r&&places(A()).find(x=>x.r.id===r.dataset.role),n=x?x.w.id:null;if(n!==lit){lit=n;A().wins.forEach(w=>$(cur+w.id)?.classList.toggle("lit",w.id===lit));[...document.querySelectorAll(".cell")].forEach((c,i)=>c.classList.toggle("lit",places(A())[i]?.w.id===lit));const el=$(cur+lit);A().wins.forEach(w=>{const k=$(cur+w.id);if(k)k.style.zIndex=w.id===lit?18:Math.min(17,2+A().wins.filter(o=>(o.z||0)<(w.z||0)).length)})}});
+// The projector: the places at full size on the display, lit from the app's icon.
+let shone=false;
+function project(){const a=A(),p=places(a),el=$("proj"),on=open&&p.length>0,box=el.getBoundingClientRect(),ic=document.querySelector(`[data-snap="${cur}"]`)?.getBoundingClientRect();
+ if(on&&ic){const cy=(ic.top+ic.height/2-box.top)/box.height*100,W=1872,H=1058;
+  const ray=x=>{const[l,t,w,h]=x.at,pts=[[l,t],[l,t+h],[l+w,t],[l+w,t+h]];const s=pts.map(q=>({q,m:Math.atan2(q[1]-cy,100-q[0]+.01)})).sort((m,n)=>m.m-n.m);return[s[0].q,s[3].q]};
+  el.innerHTML=`<div class="paper"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="beam" x1="1" x2="0"><stop offset="0" stop-color="#7be9fb" stop-opacity=".42"/><stop offset=".35" stop-color="#00b8db" stop-opacity=".1"/><stop offset="1" stop-color="#00b8db" stop-opacity=".02"/></linearGradient></defs>${p.map(x=>{const[u,v]=ray(x);return`<g class="ray ${lit===x.w.id?"lit":""}"><polygon points="100,${cy} ${u} ${v}"/><line class="edge" x1="100" y1="${cy}" x2="${u[0]}" y2="${u[1]}"/><line class="edge" x1="100" y1="${cy}" x2="${v[0]}" y2="${v[1]}"/></g>`}).join("")}</svg>${p.map((x,i)=>`<div class="pl ${lit===x.w.id?"lit":""}" style="left:${x.at[0]}%;top:${x.at[1]}%;width:${x.at[2]}%;height:${x.at[3]}%"><div><p>${i+1} ${x.r.name}<small>${Math.round(x.at[2]*W/100)} × ${Math.round(x.at[3]*H/100)}</small></p></div></div>`).join("")}<div class="lens" style="top:calc(${cy}% - 17px)"></div>`}
+ el.className="proj"+(on?" on":"")+(on&&!shone?" start":"")+(lit&&p.some(x=>x.w.id===lit)?" dimmed":"");shone=on}
+const drawn=render;render=function(){drawn();project()};
+document.addEventListener("mouseover",()=>{const l=$("proj").dataset.lit||"";if((lit||"")!==l){$("proj").dataset.lit=lit||"";project()}});
+addEventListener("resize",()=>project());
+let from=null;
+const move=(i,j)=>{const r=A().roles;r.splice(j,0,r.splice(i,1)[0]);said="Ranked. Click the icon to snap";render()};
+document.addEventListener("dragstart",e=>{const r=e.target.closest?.(".row");if(r)from=+r.dataset.row});
+document.addEventListener("dragover",e=>{const r=e.target.closest?.(".row");if(from===null||!r)return;e.preventDefault();document.querySelectorAll(".row.over").forEach(x=>x.classList.remove("over"));r.classList.add("over")});
+document.addEventListener("drop",e=>{const r=e.target.closest?.(".row");if(from!==null&&r){e.preventDefault();move(from,+r.dataset.row)}from=null});
+document.addEventListener("dragend",()=>{from=null;document.querySelectorAll(".row.over").forEach(x=>x.classList.remove("over"))});
+document.addEventListener("keydown",e=>{const r=e.target.closest?.(".row"),d=e.key==="ArrowUp"?-1:e.key==="ArrowDown"?1:0;if(r&&d){e.preventDefault();const i=+r.dataset.row,j=i+d;if(j>=0&&j<A().roles.length){move(i,j);document.querySelector(`[data-row="${j}"]`).focus()}}
+ if(e.target.id==="div"&&/Arrow(Left|Right)/.test(e.key)){A().split=Math.min(.82,Math.max(.4,A().split+(e.key==="ArrowLeft"?-.02:.02)));render();$("div").focus()}
+ if(e.code==="KeyS"&&e.ctrlKey&&e.altKey){e.preventDefault();snap()}});
+document.addEventListener("pointerdown",e=>{if(e.target.id!=="div")return;e.preventDefault();const b=$("map").getBoundingClientRect(),mv=v=>{A().split=Math.min(.82,Math.max(.4,(v.clientX-b.left)/b.width));render()};addEventListener("pointermove",mv);addEventListener("pointerup",()=>{removeEventListener("pointermove",mv);said="Click the icon to snap";render()},{once:true})});
+said="The rail shines where each window will go. Click the Zoom icon to snap";
+const h=new URLSearchParams(location.search);if(h.get("app"))cur=h.get("app");if(h.get("p"))set(A().presets[h.get("p")]);if(h.get("det"))det=h.get("det");if(h.has("shut"))open=false;if(h.get("lit"))lit=h.get("lit");h.has("snap")?snap():render();
+</script></body></html>

@@ -1178,7 +1178,7 @@ pub enum Action {
         uses: KeyUse,
     },
     /// × on the toast, or Esc when nothing else takes it: the notice of kind `notice` that says
-    /// `text` goes. The user's alone.
+    /// `text` goes. The user's alone; the system's once its time is up (`notice::Clocks`).
     NoticeDismiss {
         notice: crate::notice::Kind,
         text: String,
@@ -3417,6 +3417,10 @@ pub enum Action {
         notes: String,
         memory: bool,
     },
+    /// What changed in the routine `name`'s file since the user armed it, as a diff in a viewer.
+    RoutineDiff {
+        name: String,
+    },
     /// Each routine's notes file as the shell last read it, by name. The shell's alone.
     SetRoutineNotes {
         notes: Vec<crate::routines::Notes>,
@@ -4132,6 +4136,7 @@ impl Action {
                 | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
+                | Action::RoutineDiff { .. }
                 | Action::ViewerTab { .. }
                 | Action::CityOpen { .. }
                 | Action::CityDiff { .. }
@@ -4425,6 +4430,7 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::ViewerTab { .. }
             | Action::TasksView { .. }
             | Action::ToggleProject { .. }
@@ -5506,6 +5512,7 @@ impl Action {
             | Action::RoutineGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
+            | Action::RoutineDiff { .. }
             | Action::SetRoutineNotes { .. }
             | Action::ViewerTab { .. }
             | Action::RoutineArm { .. }
@@ -5757,6 +5764,20 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
+    SaveWindowLayouts {
+        app: String,
+        layouts: Vec<crate::window_layout::Layout>,
+    },
+    /// A layout of these windows was saved: a surge of light round each, over display `over`.
+    Surge {
+        over: crate::ax::Frame,
+        windows: Vec<crate::ax::Frame>,
+    },
+    /// Write the apps pinned to the side rail (`rail_apps`).
+    SaveRailApps {
+        apps: Vec<String>,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
@@ -6214,9 +6235,11 @@ pub enum Effect {
     MoveMain {
         to: crate::ax::Frame,
     },
-    /// Move and size each desktop window, never raising it.
+    /// Move and size each desktop window, never raising it. `by_user`: the user asked, so a window
+    /// leaves full screen for it, and a refusal is told.
     MoveWindows {
         moves: Vec<desktop::Move>,
+        by_user: bool,
     },
     /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
     /// asked, so it comes to the front; an agent's opens behind the window the user is in.
@@ -8069,7 +8092,8 @@ impl Model {
             | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
-            // A notice is said to the user: no client takes it off the bar.
+            // A notice is said to the user: no client takes it off the bar. Its time may be up.
+            Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => None,
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
             Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
@@ -8742,7 +8766,7 @@ impl Model {
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
-            Action::SideRail(act) => self.side_rail_refusal(*act, origin),
+            Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
             Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -11060,6 +11084,7 @@ impl Model {
             }
             Action::SetInstalled { apps, running } => {
                 self.installed = (apps, running);
+                self.side_rail_list();
                 // The transcript's picker lists sound apps alone: no installed app joins it.
                 // Nor the second step: its rows are one app's windows.
                 if let Some(picker) = self.picker.as_mut().filter(|picker| !picker.transcribe && picker.app.is_none()) {
@@ -12252,6 +12277,7 @@ impl Model {
                 if !self.routines.on() {
                     self.section_gone(Section::Routines);
                 }
+                self.armed_diffs(effects);
             }
             Action::SetSkills { on, dir, listed } => {
                 self.skills.on = on;
@@ -12276,6 +12302,7 @@ impl Model {
             Action::ProjectOpen { path, axis } => self.project_open(&path, axis, effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
             Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
+            Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::SetRoutineNotes { notes } => {
                 self.routines.notes = notes;
                 // Notes rewritten while their tab shows, in the tab on show, are seen.
@@ -16754,6 +16781,8 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.side_rail.pin_apps(&started.rail_apps);
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -16802,6 +16831,8 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.side_rail.pin_apps(&settings.rail_apps);
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -18194,6 +18225,7 @@ mod tests {
         Action::SkillGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
+        Action::RoutineDiff { .. },
         Action::SetRoutineNotes { .. },
         Action::ViewerTab { .. },
         Action::RoutineArm { .. },
@@ -18922,6 +18954,7 @@ mod tests {
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
             Action::RoutineRuns { name: "ci".into() },
             Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
+            Action::RoutineDiff { name: "ci".into() },
             Action::SetRoutineNotes { notes: Vec::new() },
             Action::ViewerTab { pane: None, memory: None },
             Action::RoutineNew,
@@ -19727,6 +19760,12 @@ mod tests {
             assert_eq!(m.refusal(&sent, origin), Some(crate::notice::USERS_ALONE));
             assert_eq!((m.update(sent.sent_by(origin)), m.notice_hidden.len()), (vec![], 0));
         }
+        // One whose time is up goes by itself; a client still takes none.
+        let restart = dismiss(Kind::SettingsRestart, "restart to apply terminal");
+        assert_eq!(m.update(restart.clone().sent_by(Origin::Socket)), []);
+        let up = m.update(restart.sent_by(Origin::System));
+        assert_eq!((up, m.notice_hidden.len()), (vec![Effect::NoticeDismissed { kind: Kind::SettingsRestart }], 1));
+        m.notice_hidden.clear();
         // The user's: one that stays until fixed is remembered, one of a kind; it ends no mode.
         m.update(Action::ToggleKeys);
         let gone = vec![Effect::NoticeDismissed { kind: Kind::SettingsProblem }];
@@ -19903,6 +19942,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
@@ -30895,6 +30937,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),

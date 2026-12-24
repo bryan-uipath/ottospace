@@ -1,0 +1,20 @@
+# A pinned app's menu on the side rail (`side_rail` flag): its windows' layout, to save, then saved.
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications"}}
+{"write":"home/settings.json","text":"{\"rail_apps\": [\"Calendar\", \"Mail\", \"Notes\"]}"}
+{"cmd":"split"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"cmd":"slot_windows","look":{"bundle":"com.apple.mail","name":"Mail","running":true,"displays":[],"frontmost":null,"windows":[{"pid":20,"window":1,"title":"Inbox","identifier":null,"subrole":"AXStandardWindow","frame":{"x":1600,"y":0,"w":1280,"h":1080}},{"pid":20,"window":2,"title":"New Message","identifier":null,"subrole":"AXStandardWindow","frame":{"x":2880,"y":0,"w":640,"h":1080}}]}}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"drag":"side-rail:app-1","button":"right"}
+{"until":"side_rail.menu","is":true}
+{"settle":300}
+{"shot":"menu"}
+{"click":"side-rail:menu-keep"}
+{"settle":160}
+{"shot":"surge"}
+{"settle":1200}
+{"shot":"saved"}

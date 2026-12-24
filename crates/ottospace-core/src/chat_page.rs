@@ -2470,6 +2470,15 @@ pub enum Ask {
         ticket: u64,
         act: crate::ask::Act,
     },
+    /// Link `n` of question card `ticket`'s question `tab`, the one on show, in its markdown's order;
+    /// `menu`: a right press on it.
+    QuestionLink {
+        ticket: u64,
+        tab: usize,
+        n: usize,
+        cmd: bool,
+        menu: bool,
+    },
     /// A row of the open model menu, as its click: `RowMenuChoose`.
     Menu(usize),
     /// A row of the composer's `@` dropdown, as its click: `TalkMention`.
@@ -2604,6 +2613,7 @@ impl Ask {
             | Ask::Row(_)
             | Ask::Proof(_)
             | Ask::Link { .. }
+            | Ask::QuestionLink { .. }
             | Ask::CallFile(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
@@ -2851,6 +2861,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let menu = view.foot.as_ref().and_then(|foot| foot.mention.as_ref()).ok_or("no @ list")?;
             let n = value["n"].as_u64().map(|n| n as usize).filter(|n| *n < menu.rows.len());
             Ok(Ask::Mention(n.ok_or("not a row on show")?))
+        }
+        Some("ask_link") => {
+            let ask = view.ask.as_ref().filter(|ask| !ask.review).ok_or("no question")?;
+            let n = value["n"].as_u64().ok_or("no link")? as usize;
+            if value["ticket"].as_u64() != Some(ask.ticket) || value["tab"].as_u64() != Some(ask.tab as u64) {
+                return Err("not the question on show".into());
+            }
+            let (cmd, menu) = (value["cmd"] == true, value["menu"] == true);
+            Ok(Ask::QuestionLink { ticket: ask.ticket, tab: ask.tab, n, cmd, menu })
         }
         Some("ask") => {
             let ask = view.ask.as_ref().ok_or("no question")?;
@@ -3128,8 +3147,11 @@ fn ask_control(ask: &AskView, name: &str) -> bool {
         name.strip_prefix(prefix).map(|rest| rest.split(':').map(str::parse::<usize>).collect::<Result<Vec<_>, _>>())
     };
     match name {
-        "chat-ask" | "chat-ask-send" | "chat-ask-decline" => true,
+        "chat-ask" | "chat-ask-context" | "chat-ask-send" | "chat-ask-decline" => true,
         "ask-other" => ask.rows.last().is_some_and(|row| row.other.is_some()),
+        _ if let Some(n) = name.strip_prefix("card-proof:") => {
+            n.parse().is_ok_and(|n| ask.proof.as_ref().is_some_and(|proof| proof.opens(n)))
+        }
         _ => match (at("chat-ask:"), at("chat-ask-tab:")) {
             (Some(Ok(at)), _) => matches!(at[..], [tab, row] if tab == ask.tab && row < ask.rows.len()),
             (_, Some(Ok(at))) => matches!(at[..], [tab] if !ask.tabs.is_empty() && tab <= ask.tabs.len()),
@@ -3250,6 +3272,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
         _ if let Some(i) = n("suggest:") => (i as usize) < foot.chips.len(),
+        _ if let Some(i) = n("mention:") => foot.mention.as_ref().is_some_and(|list| (i as usize) < list.rows.len()),
         _ => false,
     }
 }
@@ -3284,7 +3307,8 @@ mod tests {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
         let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
-        for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
+        let asked = Ask::QuestionLink { ticket: 1, tab: 0, n: 0, cmd: false, menu: true };
+        for read in [Ask::Group(1), Ask::Row(2), link, asked, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
         let press = Ask::Press { at: 0, count: 1, shift: false };
@@ -4892,6 +4916,10 @@ mod tests {
         assert!(asked(&shown, rects("talk:chat-ask:0:1")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask-tab:2")).is_ok());
         assert!(asked(&shown, rects("talk:chat-ask:1:0")).is_err());
+        // A link of the question on show, by number; never another's.
+        let link = |ticket: u64, tab: usize| json!({"t": "ask_link", "key": "1", "ticket": ticket, "tab": tab, "n": 0});
+        assert!(matches!(asked(&shown, link(1, 0)), Ok(Ask::QuestionLink { ticket: 1, tab: 0, n: 0, .. })));
+        assert!(asked(&shown, link(1, 1)).is_err() && asked(&shown, link(2, 0)).is_err());
         assert!(asked(&shown, rects("talk:ask-other")).is_err());
     }
 }
