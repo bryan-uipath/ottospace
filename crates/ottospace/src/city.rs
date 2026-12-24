@@ -4500,7 +4500,7 @@ fn name_agent(
 }
 
 /// What an icon stands at, whatever the camera: its file, the box drawn for it (none: a row), and its
-/// place there: how far down the beam, how far aside, of how many.
+/// place there: how far down the beam (at no file: why it floats where it does), how far aside, of how many.
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
     of: Option<String>,
@@ -4560,6 +4560,11 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
     at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
+/// The room an agent's sub-agents' row takes under its icon, when it has one.
+fn row_below(agent: &Floating) -> Pixels {
+    if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) }
+}
+
 /// Each agent's icon (`Scene::marks`): over the building it is at, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
 /// hovering just over the highest roof in the picture, with no cone, at the top edge if the hints would cover it.
@@ -4601,9 +4606,46 @@ fn agents(
     // With no live layer the window paints the marks, still.
     let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
-    // Where the agents at a file stand: one at no file goes over them, never on one.
-    let at_files: Vec<_> = marks.iter().filter(|m| m.over.is_some()).filter_map(|m| to_window(m.at)).collect();
-    let roofline = boxes.contains(&None).then(|| made.scene.roofline()).flatten();
+    // How far aside of its place an icon in a fan stands.
+    let aside = |(k, n): (usize, usize)| point(px((k as f32 - (n as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
+    // An icon's own box at `at`, its sub-agents' row under it in it (its height alone for one in a fan).
+    let room = |agent: &Floating, blocks: &[Option<usize>], fan: (usize, usize), at: Point<Pixels>| {
+        let row = blocks.iter().filter(|b| b.is_none() && fan.1 == 1).count().min(SUBS) as f32;
+        let wide = px(ICON.max(row * (SUB_ICON + SUB_GAP)));
+        let origin = at + aside(fan) - point(wide / 2., px(ICON / 2.));
+        Bounds::new(origin, gpui::size(wide, px(ICON) + row_below(agent)))
+    };
+    let (at_files, at_none): (Vec<_>, Vec<_>) = shown.iter().zip(&marks).partition(|(_, mark)| mark.over.is_some());
+    // Where those at no file float: just over the highest roof in the picture and the agents at files; at
+    // the picture's top edge where the hints would cover them, or with no roof in it. And why there (`Spot`).
+    let hover = at_none.first().and_then(|(_, mark)| {
+        let end = to_window(mark.at)?;
+        let own = at_none.iter().map(|((agent, blocks), mark)| room(agent, blocks, mark.fan, end));
+        let own = own.reduce(|a, b| a.union(&b))?;
+        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
+        let half = own.size.width / 2.;
+        let (left, right) = (bounds.left() + half + px(1.), bounds.right() - half - px(1.));
+        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
+        // Room above it for its station's dot and a network call's waves (`rise`).
+        let edge = bounds.top() + px(WAVES + 2.);
+        let taken = at_files.iter().filter_map(|((agent, blocks), mark)| {
+            Some(room(agent, blocks, mark.fan, to_window(mark.at)?).dilate(px(FAN_GAP)))
+        });
+        let taken: Vec<Bounds<Pixels>> = taken.collect();
+        let high = own.size.height;
+        let at = |top: Pixels| Bounds::new(point(x - half, top), own.size);
+        let mut top = made.scene.roofline().map_or(edge, |y| bounds.top() + px(y * h - HOVER_GAP) - high);
+        let mut over = 0;
+        while let Some(icon) = taken.iter().find(|icon| icon.intersects(&at(top))) {
+            (top, over) = (icon.top() - high - px(1.), 1);
+        }
+        let top = top.min(bounds.bottom() - high - px(1.)).max(edge);
+        let covered = hints.intersects(&at(top));
+        let top = if covered { edge } else { top };
+        // Its row come or gone, an agent come under it: a glide there, not a jump.
+        let why = usize::from(high > px(ICON)) + 2 * over + 4 * usize::from(covered);
+        Some((point(x, top + px(ICON / 2.)), why))
+    });
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
     // A ring this wide on a box's top (its glowing slab's or page's, if it has one), and its middle.
@@ -4634,40 +4676,21 @@ fn agents(
     let mut lines: Vec<(usize, &Floating, &str, Pixels)> = Vec::new();
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for ((agent, blocks), mark) in shown.into_iter().zip(&marks) {
+    for ((agent, blocks), mark) in shown.iter().copied().zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
-        let offset = point(px((mark.fan.0 as f32 - (mark.fan.1 as f32 - 1.) / 2.) * (ICON + FAN_GAP)), px(0.));
-        // Its sub-agents' row under it, when it has one.
-        let below = if agent.subagents > 0 || !agent.subs.is_empty() { px(4. + SUB_ICON) } else { px(0.) };
+        let offset = aside(mark.fan);
+        let below = row_below(agent);
         let fits = |at: Point<Pixels>| {
             let rect = Bounds::centered_at(at, side);
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
             (bounds.contains(&rect.origin) && bounds.contains(&rect.bottom_right())).then_some(at)
         };
-        // At no file: just over the highest roof, its sub-agents' row too; at the picture's top edge
-        // where the hints would cover it, or with no roof in the picture.
-        // The whole fan inside the picture's sides (a city panned aside), if it has the room.
-        let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
-        let (left, right) = (bounds.left() + half, bounds.right() - half);
-        let x = if left <= right { end.x.clamp(left, right) } else { end.x };
-        // Room above it for its station's dot and a network call's waves (`rise`).
-        let edge = bounds.top() + px(ICON / 2. + WAVES + 2.);
-        let mut over = roofline.map_or(edge, |y| bounds.top() + px(y * h) - below - px(ICON / 2. + HOVER_GAP));
-        let meets = |y: Pixels, at: &&Point<Pixels>| {
-            (at.x - x).abs() < half + px(ICON / 2.) && at.y - px(ICON) < y + below && at.y + px(ICON) > y
-        };
-        while let Some(at) = at_files.iter().find(|at| meets(over, at)) {
-            over = at.y - px(ICON + FAN_GAP) - below;
-        }
-        let y = over.min(bounds.bottom() - below - px(ICON / 2.)).max(edge);
-        let row = Bounds::new(point(x - half, y - px(ICON / 2.)), gpui::size(half * 2., px(ICON) + below));
-        let hover = point(x, if hints.intersects(&row) { edge } else { y });
         let to = match foot {
             // Down its beam while it is off the picture.
             Some(f) => (0..4).find_map(|n| Some((n, fits(f + (end - f) * (1. - 0.25 * n as f32) + offset)?))),
-            None => fits(hover + offset).map(|to| (0, to)),
+            None => hover.and_then(|(at, why)| Some((why, fits(at + offset)?))),
         };
         let Some((down, to)) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
