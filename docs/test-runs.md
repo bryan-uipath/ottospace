@@ -443,6 +443,6 @@ By one gate (`control::test_refusal`).
 - `scripts/typing-latency --loaded --no-record` measures New Task script delivery, DOM updates,
   animation callback and Chromium paint.
 - `scripts/chat-latency --bin <web bundle>` times the conversation page
-  (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` makes the app and
+  (clicks, keys, first show, reopen, frames at rest): `OTTOSPACE_CHAT_TRACE=<file>` (read outside a test run too) makes the app and
   the page append each stage there, and `OTTOSPACE_INJECT_NO_DRAW` draws no frame around a `mouse`
   request's events, as real input. See `docs/ai/web-conversation.md`.
