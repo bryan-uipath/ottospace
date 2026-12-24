@@ -1,5 +1,5 @@
 //! What the code city shows over its files, as its layers menu picks: how its buildings are
-//! coloured (by commit, hot spots or fixes), and the commits behind it.
+//! coloured (by commit, hot spots or fixes), the commits behind it, and the open pull requests over it.
 
 use std::num::NonZeroUsize;
 
@@ -18,11 +18,13 @@ pub struct Layers {
     pub ground: Option<Layer>,
     /// The settings' `city_commits`.
     pub commits: bool,
+    /// The settings' `city_prs`.
+    pub prs: bool,
 }
 
 impl Default for Layers {
     fn default() -> Self {
-        Self { ground: None, commits: true }
+        Self { ground: None, commits: true, prs: true }
     }
 }
 
@@ -35,13 +37,19 @@ pub enum Pick {
     Fixes,
     /// The commits behind the city, turned over.
     Skyline,
+    /// The open pull requests over a repository's own city, turned over.
+    Prs,
 }
 
-pub const PICKS: [Pick; 4] = [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline];
+pub const PICKS: [Pick; 5] = [Pick::Colours, Pick::Hotspots, Pick::Fixes, Pick::Skyline, Pick::Prs];
 
 impl Layers {
     pub fn from_settings(settings: &crate::settings::Settings) -> Self {
-        Self { ground: settings.city_layer, commits: settings.city_commits.unwrap_or(true) }
+        Self {
+            ground: settings.city_layer,
+            commits: settings.city_commits.unwrap_or(true),
+            prs: settings.city_prs.unwrap_or(true),
+        }
     }
 
     fn has(self, pick: Pick) -> bool {
@@ -50,6 +58,7 @@ impl Layers {
             Pick::Hotspots => matches!(self.ground, Some(Layer::Hotspots(_))),
             Pick::Fixes => matches!(self.ground, Some(Layer::Fixes(_))),
             Pick::Skyline => self.commits,
+            Pick::Prs => self.prs,
         }
     }
 
@@ -57,6 +66,7 @@ impl Layers {
     pub fn picked(self, pick: Pick) -> Self {
         let ground = match pick {
             Pick::Skyline => return Self { commits: !self.commits, ..self },
+            Pick::Prs => return Self { prs: !self.prs, ..self },
             _ if self.has(pick) => self.ground,
             Pick::Colours => None,
             Pick::Hotspots => Some(Layer::Hotspots(HOTSPOTS)),
@@ -72,6 +82,7 @@ impl Layers {
             Pick::Hotspots => "Hot spots",
             Pick::Fixes => "Fixes",
             Pick::Skyline => "Commit skyline",
+            Pick::Prs => "Pull requests",
         };
         format!("{}{name}", if self.has(pick) { "✓ " } else { "" })
     }
@@ -87,12 +98,13 @@ mod tests {
     fn a_colour_is_one_of_three_and_the_commits_are_their_own() {
         let layers = Layers::default();
         let on = |l: Layers| PICKS.map(|pick| l.has(pick));
-        assert_eq!(on(layers), [true, false, false, true]);
+        assert_eq!(on(layers), [true, false, false, true, true]);
         let hot = layers.picked(Pick::Hotspots);
-        assert_eq!((on(hot), hot.ground), ([false, true, false, true], Some(Layer::Hotspots(HOTSPOTS))));
-        assert_eq!(on(hot.picked(Pick::Fixes).picked(Pick::Skyline)), [false, false, true, false]);
+        assert_eq!((on(hot), hot.ground), ([false, true, false, true, true], Some(Layer::Hotspots(HOTSPOTS))));
+        assert_eq!(on(hot.picked(Pick::Fixes).picked(Pick::Skyline)), [false, false, true, false, true]);
+        assert_eq!(on(layers.picked(Pick::Prs)), [true, false, false, true, false]);
         assert_eq!(hot.picked(Pick::Colours), layers);
-        let own = Layers { ground: Some(Layer::Hotspots(NonZeroUsize::new(4).unwrap())), commits: true };
+        let own = Layers { ground: Some(Layer::Hotspots(NonZeroUsize::new(4).unwrap())), ..layers };
         assert_eq!(own.picked(Pick::Hotspots), own, "the settings' own count stays");
         assert_eq!((own.label(Pick::Hotspots), own.label(Pick::Fixes)), ("✓ Hot spots".into(), "Fixes".into()));
     }
@@ -101,7 +113,7 @@ mod tests {
     fn the_users_pick_is_kept_and_a_client_has_none() {
         let mut m = Model::default();
         m.update(Action::NewTab.sent_by(Origin::User));
-        let layers = Layers { ground: None, commits: false };
+        let layers = Layers { commits: false, ..Layers::default() };
         let set = Action::CityLayers { layers };
         assert_eq!(m.refusal(&set, Origin::Socket), Some(USERS_ALONE));
         // The settings', read again: nothing to write.

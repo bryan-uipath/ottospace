@@ -1080,6 +1080,7 @@ impl Gen<'_> {
             title: Some(g.text()),
             base_ref_name: Some(g.rng.pick(&["main", "feature"]).into()),
             head_ref_oid: Some("0123456789".repeat(4)),
+            files: Some(vec![crate::prs::Touched { path: g.name(DIRS), ..Default::default() }]),
             ..Default::default()
         };
         (0..self.rng.below(3)).map(|_| pr(self)).collect()
@@ -1772,6 +1773,7 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
+    |g| Action::CityPrOpen { repo: g.repo_path(), number: g.rng.below(200) as u32, browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -8051,7 +8053,12 @@ impl Run {
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
-                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+                Some(
+                    Action::LinkOpen { .. }
+                        | Action::CallGo { .. }
+                        | Action::PrOpen { browser: false, .. }
+                        | Action::CityPrOpen { browser: false, .. }
+                )
             )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
@@ -9832,7 +9839,10 @@ impl Run {
                 }
                 // A pull request opens by the user's click alone, and only a plain GitHub link.
                 Effect::OpenPr { url } => {
-                    ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    ensure!(
+                        user && matches!(action, Action::PrOpen { .. } | Action::CityPrOpen { .. }),
+                        "{origin:?}'s {action:?} opened {url}"
+                    );
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.
@@ -11662,6 +11672,8 @@ fn a_users_pr_click_opens_a_web_pane() {
     use crate::prs::{Branch, Login, Named, Pr};
     let repo = Repo { name: "app".into(), path: "/code/app-2".into(), branch: Some("main".into()), worktrees: vec![] };
     let pr = Pr {
+        author: None,
+        files: None,
         number: 178,
         title: Some("/".into()),
         is_draft: true,
@@ -15819,6 +15831,8 @@ fn a_window_picked_at_the_last_tick_overflows_nothing() {
 fn a_users_pr_click_may_open_a_web_pane() {
     use crate::prs::{Branch, Login, Named, Pr};
     let pr = Pr {
+        author: None,
+        files: None,
         number: 58,
         title: Some("#x".into()),
         is_draft: true,
