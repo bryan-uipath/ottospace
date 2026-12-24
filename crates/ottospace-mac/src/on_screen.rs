@@ -113,8 +113,7 @@ pub fn front_window(skip: &[u32]) -> Option<u32> {
     if front == std::process::id() as i32 {
         return None;
     }
-    let mine =
-        |w: &&Listed| w.pid == front && w.layer == 0 && !skip.contains(&w.id) && w.frame.w >= 2. && w.frame.h >= 2.;
+    let mine = |w: &&Listed| w.pid == front && w.layer == 0 && !skip.contains(&w.id) && w.frame.w >= 2. && w.frame.h >= 2.;
     windows().iter().find(mine).map(|w| w.id)
 }
 

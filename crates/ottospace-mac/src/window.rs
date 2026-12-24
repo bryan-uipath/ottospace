@@ -9,8 +9,8 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
-    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSScreenSaverWindowLevel, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowOcclusionState,
+    NSEventType, NSFloatingWindowLevel, NSImage, NSScreen, NSScreenSaverWindowLevel, NSView,
+    NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
@@ -621,8 +621,7 @@ pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
             let was = window.collectionBehavior();
             *kept = Some(was.0);
             // AppKit refuses both: joining every Space replaces moving to the active one.
-            let all =
-                (was & !NSWindowCollectionBehavior::MoveToActiveSpace) | NSWindowCollectionBehavior::CanJoinAllSpaces;
+            let all = (was & !NSWindowCollectionBehavior::MoveToActiveSpace) | NSWindowCollectionBehavior::CanJoinAllSpaces;
             window.setCollectionBehavior(all);
         }
         (false, Some(was)) => {
