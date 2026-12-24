@@ -65,7 +65,7 @@ fn line(width: f32, from: Point<Pixels>, points: &[surge::Point]) -> PathBuilder
 }
 
 fn paint_surge(frame: &surge::Frame, at: Bounds<Pixels>, window: &mut Window) {
-    let (hue, white) = (colour(theme::PRIMARY), gpui::white());
+    let (hue, white) = (colour(theme::PRIMARY), colour(theme::TEXT));
     window.paint_quad(fill(at, hue.opacity(0.16 * frame.flash)));
     // Its glow, widest and faintest first, then the line itself.
     for (width, alpha) in [(22., 0.08), (12., 0.16), (6., 0.3), (2.5, 1.)] {
