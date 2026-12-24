@@ -131,6 +131,9 @@ The new-task box is the page's (`docs/ai/web-new-task.md`), not on this system.
   a choice its one consequence line.
 - **Untrusted text is marked.** Text a model, a meeting or another app wrote is drawn as data
   (quoted, labelled or in its own muted style), never as ottospace's own words or instructions.
+- **One menu.** A row's, a tab's or a button's menu is a `MenuOf` with its `Item`s (`row_menu.rs`, drawn by
+  `render_row_menu`): sentence case, `…` when it asks first, the destructive item last. AppKit's `NSMenu`
+  (`ottospace_mac::context_menu`) is only for a web page's own right click and the web profile's menu.
 - **Every button is a real control with a sneak label.** A clickable element has an id, a
   control mark and a click; sneak mode reaches it as a hand would.
 

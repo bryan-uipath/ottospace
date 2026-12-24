@@ -898,6 +898,18 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   e.g. `docs/ideas/1-initial-brainstorm.md` → `docs/ai/1-initial-brainstorm/plan.md`.
   Plan changes go here, never back into `docs/ideas/`.
 
+## UI
+
+The design system is `docs/ai/ui.md`: read it before you draw anything, and extend it, never start a second one.
+What agents get wrong most:
+
+- **Menus** are `row_menu.rs`: its items are decided in the core, in sentence case, a destructive one last.
+- **Native or web**: the sidebar, headers, menus and dialogs are GPUI, from `ui/`'s builders. The conversation,
+  the new-task box and reports are pages. A change moves none from one to the other unless asked to; a page
+  takes the theme's colours and the core's words.
+- **Motion** plays on `motion::Clock`, and is at once under Reduce Motion (`docs/ai/motion.md`).
+- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`, never a value.
+
 ## Style
 
 - Format with `cargo fmt` (`rustfmt.toml`: 120 columns).
