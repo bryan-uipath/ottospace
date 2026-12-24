@@ -150,6 +150,35 @@ Projects                                         ↑↓ move · ↵ go · / filt
   `archives/`, with Undo; its links follow. Both write to the notes, on your act alone (to confirm: an
   earlier decision allowed only your typed words there).
 
+## The canvas
+
+Asked (owner): zooming out (⌘⇧\\) shows the files around the project too, on a 2D canvas (images, videos,
+Markdown previews), for visual brainstorming. The canvas, its camera and placing by hand are built
+([zoom-out.md](../zoom-out.md), slices 1 and 2); this is what its slice 3, "things on the canvas", is filled with.
+
+**First: the project's files, on the canvas that is there.**
+- Zoomed out in a workspace whose task has a project, its files lie below the tabs, in a group per folder: those of
+  the project's folder and its linked resources. Never a repository's: the code city draws those.
+- **A card by kind**: an image, a video's first frame with ▶, a Markdown file's first lines drawn, a PDF's
+  first page; anything else, its name. Far out, a card is its picture or its name alone, as a tab's tile is.
+- ↵ or a click opens it in a pane, as from Files; a video plays there. Space looks at it large, in place, and
+  again puts it back.
+- A drag places a card, snapped as a tile is; Tidy puts all back. **Placement is the project's**, not the
+  workspace's, in ottospace's folder by path: every workspace of the project shows the same board.
+- From a project's row, ⌘⇧\\ opens its board with no tab open.
+
+**Then: thinking on it.**
+- Drop a file or paste an image: copied into the project's folder. Type on the empty canvas: a note, a `.md` there.
+  Both are the user's own words and acts, as New project is.
+- **Select a few, ⌘N**: a task with those files attached. The board is where work starts, not a picture of it.
+- Arrows, ink and named groups after that, if the board is used.
+
+**Holds:**
+- The user's alone, as zoom-out is: an agent moves no card, and what it adds to the folder joins its group at the
+  end, moving nothing placed.
+- No file's name or text in the state. Files are read on a thread of their own while zoomed out, within the
+  section's limits; past 200 a folder is one stacked card. No frames at rest, and no video plays by itself.
+
 ## Scratch
 
 **⌘⇧N, type, ⌘↵** starts a conversation; **↵** files a note. Those keys work today, with two faults:
@@ -237,10 +266,11 @@ The owner's priority: 1, 2 and 4.
    tasks and work.
 3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
 4. **The dispatcher files them**, and File Tasks into Projects.
-5. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.
-6. **Scratch folders**: own folder, read, resumable, in History. Independent: may go at any point.
-7. **Linked repositories**: links, `also` for Claude; Codex after a probe.
-8. **Moves and resources**: Continue in repository…, Save to notes…, linked resources, archive search.
+5. **The canvas**: the project's files on it. Thinking on it is a pull request of its own after.
+6. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.
+7. **Scratch folders**: own folder, read, resumable, in History. Independent: may go at any point.
+8. **Linked repositories**: links, `also` for Claude; Codex after a probe.
+9. **Moves and resources**: Continue in repository…, Save to notes…, linked resources, archive search.
 
 Not built: a notes editor, status fields, progress percentages, projects the dispatcher makes up, syncing or
 merging two notes folders, worktrees across repositories, an MCP server for projects.
