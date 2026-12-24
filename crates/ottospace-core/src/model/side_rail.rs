@@ -10,6 +10,8 @@ use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
 use crate::settings::Installed;
+use crate::slot::{Look, Seen};
+use crate::window_layout::{self, Layouts};
 
 /// Why anyone but the user may not pin or move the rail.
 pub const USERS_ALONE: &str = "only the user pins or moves the side rail";
@@ -36,6 +38,11 @@ const CODE_WIDTH: (f64, f64) = (320., 760.);
 const GRID_OFF: f64 = 8.;
 const GRID_DOWN: f64 = 24.;
 const GRID_MOST: f64 = 0.7;
+/// A pinned app's menu: its width, a row's height, and the room of its words and its edges.
+const MENU_WIDTH: f64 = 264.;
+pub const MENU_ROW: f64 = 30.;
+pub const MENU_WORDS: f64 = 74.;
+pub const MENU_PAD: f64 = 6.;
 /// Why a fifth app is not pinned.
 pub const FULL: &str = "four apps at most on the side rail: unpin one first";
 /// At the edge this long, the rail comes out: a pointer passing by does not call it.
@@ -66,6 +73,16 @@ pub enum Act {
     /// front window filling the rail's display. `bundle`: its id, as installed (`Visual Studio Code` runs as
     /// `Code`). The user's.
     App { app: String, bundle: Option<String> },
+    /// As `App`, of one with a layout (`side_rail_layout`): its windows (`look`) to their places. The user's.
+    Snap { app: String, bundle: Option<String>, look: Look },
+    /// A pinned app's menu opens beside its icon, `y` down the rail, or closes. The user's.
+    Menu { app: String, bundle: Option<String>, y: f64, look: Look },
+    /// Its windows on the rail's display (`look`) are its layout, as they lie. The user's.
+    Keep { app: String, bundle: Option<String>, look: Look },
+    /// Its windows go back where they were before the last click. The user's.
+    Back { app: String, bundle: Option<String> },
+    /// Its layouts are gone: a click fills the display again. The user's.
+    Forget { app: String, bundle: Option<String> },
     /// The grid of every app opens beside the rail, or closes. The user's.
     Grid {
         /// The apps last used, by path, the last one first.
@@ -100,8 +117,36 @@ pub struct SideRail {
     listed: Vec<(Installed, bool)>,
     /// The code panel is open.
     code: bool,
+    /// A pinned app's menu is open.
+    menu: Option<Menu>,
+    /// Where each app's windows go (`window_layouts`).
+    pub(super) layouts: Layouts,
     /// The apps last used as the grid opened, by path; and how many of `listed` they are, its first.
     recent: (Vec<String>, usize),
+}
+
+/// A pinned app's menu, open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub app: String,
+    pub bundle: Option<String>,
+    /// Its icon's top, down the rail.
+    y: f64,
+    /// Its windows on the rail's display as it opened: what a save keeps.
+    pub windows: usize,
+    /// They were saved from it.
+    pub saved: bool,
+}
+
+/// A row of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuRow {
+    /// Save the windows' places.
+    Keep,
+    /// Its windows back where they were before the last click.
+    Back,
+    Forget,
+    Unpin,
 }
 
 /// The rail as the shell draws it.
@@ -116,6 +161,8 @@ pub struct Shown {
     pub boxed: bool,
     /// The grid of every app is open beside it: pinned too, it follows the pointer until that closes.
     pub grid: bool,
+    /// A pinned app's menu is open beside it, as the grid.
+    pub menu: bool,
     /// The code panel is open beside it: it stays out.
     pub code: bool,
     /// Where it is while out.
@@ -125,7 +172,7 @@ pub struct Shown {
 impl Shown {
     /// It comes and goes with the pointer.
     fn follows(&self) -> bool {
-        !self.boxed && (!(self.pinned || self.code) || self.grid)
+        !self.boxed && (!(self.pinned || self.code) || self.grid || self.menu)
     }
 }
 
@@ -162,6 +209,11 @@ fn carried(window: Frame, from: Frame, to: Frame) -> Frame {
 }
 
 impl SideRail {
+    /// What is open beside it by a click, but the code panel, closes.
+    fn shut(&mut self) {
+        (self.grid, self.menu) = (false, None);
+    }
+
     /// The settings' `rail_apps`: the first `APPS`, each once, none that is no app's name.
     pub(super) fn pin_apps(&mut self, named: &[String]) {
         let mut apps: Vec<String> = Vec::new();
@@ -197,6 +249,67 @@ impl Model {
         }
     }
 
+    /// The layouts' own spelling of an app: by its bundle id, else as it was named.
+    fn side_rail_layout_key(&self, app: &str, bundle: Option<&str>) -> Option<String> {
+        let find = |app: &str| self.side_rail.layouts.keys().find(|key| key.eq_ignore_ascii_case(app)).cloned();
+        bundle.and_then(find).or_else(|| find(app))
+    }
+
+    /// The user saved where this app's windows go: a click on it is `Act::Snap`.
+    pub fn side_rail_layout(&self, app: &str, bundle: Option<&str>) -> bool {
+        self.side_rail_layout_key(app, bundle).is_some()
+    }
+
+    /// The windows of `look` a layout is of: those on the desktop (not a floating panel: none moves
+    /// one), none a pane's. With none on it the app is hidden: all of them.
+    fn side_rail_windows<'a>(&self, look: &'a Look) -> Vec<&'a Seen> {
+        let mut all = window_layout::windows(look, &self.window_rules);
+        all.retain(|seen| !self.holds(seen.window));
+        if look.windows.iter().any(|seen| self.frame_of(seen.window).is_some()) {
+            all.retain(|seen| self.frame_of(seen.window).is_some());
+        }
+        all
+    }
+
+    fn side_rail_lies(&self, seen: &Seen) -> bool {
+        self.side_rail().is_some_and(|rail| self.display_under(seen.frame) == Some(rail.display))
+    }
+
+    /// Where each window of `look` goes by the app's layout.
+    fn side_rail_given(&self, app: &str, bundle: Option<&str>, look: &Look) -> Vec<(u32, Frame)> {
+        let layouts = self.side_rail_layout_key(app, bundle).and_then(|key| self.side_rail.layouts.get(&key));
+        let (Some(layouts), Some(rail), Some(free)) = (layouts, self.side_rail(), self.side_rail_fill()) else {
+            return Vec::new();
+        };
+        let area = self.side_rail_area(rail.display);
+        let lies = |seen: &Seen| self.side_rail_lies(seen);
+        window_layout::give(layouts, look, &self.side_rail_windows(look), (area, free), lies)
+    }
+
+    /// The open menu of a pinned app, and its rows.
+    pub fn side_rail_menu(&self) -> Option<(&Menu, Vec<MenuRow>)> {
+        self.side_rail().filter(|rail| rail.menu)?;
+        let menu = self.side_rail.menu.as_ref()?;
+        let of = (menu.app.as_str(), menu.bundle.as_deref());
+        let rows = [
+            (MenuRow::Keep, menu.windows > 0),
+            (MenuRow::Back, self.app_unsnaps(of.0, of.1)),
+            (MenuRow::Forget, self.side_rail_layout(of.0, of.1)),
+            (MenuRow::Unpin, true),
+        ];
+        Some((menu, rows.into_iter().filter(|(_, on)| *on).map(|(row, _)| row).collect()))
+    }
+
+    /// Where it is: beside its icon.
+    pub fn side_rail_menu_frame(&self) -> Option<Frame> {
+        let (menu, rows) = self.side_rail_menu()?;
+        let rail = self.side_rail()?;
+        let (at, h) = (rail.frame, MENU_WORDS + rows.len() as f64 * MENU_ROW + 2. * MENU_PAD);
+        let x = if rail.side == Side::Left { at.x + at.w + GRID_OFF } else { at.x - GRID_OFF - MENU_WIDTH };
+        let y = (at.y + menu.y).clamp(at.y, (at.y + at.h - h).max(at.y));
+        Some(Frame::new(x, y, MENU_WIDTH, h))
+    }
+
     /// No window of `app` is on the desktop: with none installed either, its icon opens nothing.
     pub fn side_rail_app_unseen(&self, app: &str) -> bool {
         self.desktop_window(app, None).is_none()
@@ -226,7 +339,8 @@ impl Model {
 
     /// The Curtain comes down over it: a wait under way ends.
     pub(crate) fn side_rail_covered(&mut self) {
-        (self.side_rail.since, self.side_rail.grid) = (None, false);
+        self.side_rail.since = None;
+        self.side_rail.shut();
     }
 
     /// The rail, while its flag is on and a display is free for it. None under the Curtain.
@@ -235,7 +349,7 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, grid, code, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, code, ref menu, .. } = self.side_rail;
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
         let out = self.side_rail.out || boxed || code;
         let area = self.side_rail_area(display);
@@ -243,8 +357,8 @@ impl Model {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
         };
-        let grid = grid && out && !boxed;
-        Some(Shown { display, side, out, pinned, boxed, grid, code, frame: Frame { x, w: WIDTH, ..area } })
+        let (grid, menu) = (grid && out && !boxed, menu.is_some() && out && !boxed);
+        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, frame: Frame { x, w: WIDTH, ..area } })
     }
 
     /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
@@ -337,12 +451,13 @@ impl Model {
 
     /// Whether the pointer is on the rail (out), or at its edge (in).
     fn side_rail_at(&self, rail: Shown, x: f64, y: f64) -> bool {
-        // The grid, and the way to it.
-        let grid = self.side_rail_grid_frame().is_some_and(|grid| {
-            let from = grid.x.min(rail.frame.x);
-            Frame { x: from, w: (grid.x + grid.w).max(rail.frame.x) - from, ..grid }.contains(x, y)
+        // The grid or a menu, and the way to it.
+        let mut open = [self.side_rail_grid_frame(), self.side_rail_menu_frame()].into_iter().flatten();
+        let on = open.any(|open| {
+            let from = open.x.min(rail.frame.x);
+            Frame { x: from, w: (open.x + open.w).max(rail.frame.x) - from, ..open }.contains(x, y)
         });
-        grid || self.side_rail_zone(rail).contains(x, y)
+        on || self.side_rail_zone(rail).contains(x, y)
     }
 
     /// Where the rail goes if dropped at a point; none on its own display, or off them all.
@@ -359,6 +474,11 @@ impl Model {
             | Act::Code
             | Act::Box { .. }
             | Act::App { .. }
+            | Act::Snap { .. }
+            | Act::Menu { .. }
+            | Act::Keep { .. }
+            | Act::Back { .. }
+            | Act::Forget { .. }
             | Act::Grid { .. }
             | Act::PinApp { .. }
             | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
@@ -378,7 +498,7 @@ impl Model {
                 if now.saturating_sub(since) >= if rail.out { LEAVE_MS } else { DWELL_MS } {
                     // The grid closes with it; under one, a pinned rail stays.
                     (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned, None);
-                    self.side_rail.grid = false;
+                    self.side_rail.shut();
                 }
             }
             Act::Pin => {
@@ -391,13 +511,70 @@ impl Model {
             Act::Code => {
                 if self.side_rail().is_some() {
                     self.side_rail.code = !self.side_rail.code;
-                    (self.side_rail.grid, self.side_rail.out, self.side_rail.since) = (false, true, None);
+                    self.side_rail.shut();
+                    (self.side_rail.out, self.side_rail.since) = (true, None);
                 }
             }
             Act::App { app, bundle } => {
                 if self.side_rail().is_some() && super::desktop::app_named(&app) {
-                    self.side_rail.grid = false;
+                    self.side_rail.shut();
                     self.app_to_rail(app, bundle, effects);
+                }
+            }
+            Act::Snap { app, bundle, look } => {
+                if self.side_rail().is_none() || !super::desktop::app_named(&app) {
+                    return;
+                }
+                self.side_rail.shut();
+                let to = self.side_rail_given(&app, bundle.as_deref(), &look);
+                // No window of it yet, or no layout by now: opened, its first fills the display. One the window
+                // rules leave alone stays where it is.
+                let none = self.desktop_window(&app, bundle.as_deref()).is_none();
+                if to.is_empty() && (none || !self.side_rail_layout(&app, bundle.as_deref())) {
+                    self.app_to_rail(app, bundle, effects);
+                } else {
+                    self.desktop_unhides(&look, &to.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+                    self.app_snapped(app, bundle, to, effects);
+                }
+            }
+            Act::Menu { app, bundle, y, look } => {
+                let Some(rail) = self.side_rail().filter(|rail| !rail.boxed) else { return };
+                let again = rail.menu && self.side_rail.menu.as_ref().is_some_and(|menu| menu.app == app);
+                self.side_rail.shut();
+                if !again {
+                    let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
+                    self.side_rail.menu = Some(Menu { app, bundle, y, windows, saved: false });
+                }
+                (self.side_rail.out, self.side_rail.since) = (true, None);
+            }
+            Act::Keep { app, bundle, look } => {
+                let Some(rail) = self.side_rail() else { return };
+                let all = self.side_rail_windows(&look);
+                let lying: Vec<&Seen> = all.iter().filter(|seen| self.side_rail_lies(seen)).copied().collect();
+                let layout = window_layout::take(&lying, &all, self.side_rail_area(rail.display));
+                if layout.places.is_empty() || !super::desktop::app_named(&app) {
+                    return;
+                }
+                if let Some(menu) = self.side_rail.menu.as_mut().filter(|menu| menu.app == app) {
+                    (menu.windows, menu.saved) = (layout.places.len(), true);
+                }
+                let key = self.side_rail_layout_key(&app, bundle.as_deref()).or(bundle).unwrap_or(app);
+                let layouts = self.side_rail.layouts.entry(key.clone()).or_default();
+                window_layout::keep(layouts, layout);
+                effects.push(Effect::SaveWindowLayouts { app: key, layouts: layouts.clone() });
+            }
+            Act::Back { app, bundle } => {
+                // Its row goes with it: a second click is not the next row's.
+                self.side_rail.shut();
+                if self.app_unsnaps(&app, bundle.as_deref()) {
+                    self.desktop_act(Action::LayoutUndo, Origin::User, effects);
+                }
+            }
+            Act::Forget { app, bundle } => {
+                self.side_rail.shut();
+                if let Some(app) = self.side_rail_layout_key(&app, bundle.as_deref()) {
+                    self.side_rail.layouts.remove(&app);
+                    effects.push(Effect::SaveWindowLayouts { app, layouts: Vec::new() });
                 }
             }
             Act::Grid { recent } => {
@@ -406,10 +583,12 @@ impl Model {
                         self.side_rail.recent.0 = recent;
                         self.side_rail_list();
                     }
+                    self.side_rail.shut();
                     (self.side_rail.grid, self.side_rail.out, self.side_rail.since) = (!rail.grid, true, None);
                 }
             }
             Act::PinApp { app } => {
+                self.side_rail.menu = None;
                 let mut apps = self.side_rail.apps.clone();
                 let pinned = apps.len();
                 apps.retain(|pin| !pin.eq_ignore_ascii_case(&app));
@@ -428,7 +607,7 @@ impl Model {
             Act::Box { beside: true } => {
                 if self.side_rail().is_some() && self.compose_modal() {
                     (self.side_rail.boxed, self.side_rail.out, self.side_rail.since) = (true, true, None);
-                    self.side_rail.grid = false;
+                    self.side_rail.shut();
                 }
             }
             Act::Drop { x, y, window } => {
@@ -467,7 +646,8 @@ impl Model {
             if self.side_rail_display().is_none() {
                 let was = std::mem::take(&mut self.side_rail);
                 let (display, side, since) = (None, Side::default(), None);
-                self.side_rail = SideRail { display, side, since, out: false, boxed: false, grid: false, ..was };
+                self.side_rail = SideRail { display, side, since, out: false, boxed: false, ..was };
+                self.side_rail.shut();
             }
             return;
         };
@@ -478,7 +658,8 @@ impl Model {
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
             self.side_rail.out = self.side_rail.pinned && to.is_some();
-            (self.side_rail.display, self.side_rail.since, self.side_rail.grid) = (to, None, false);
+            (self.side_rail.display, self.side_rail.since) = (to, None);
+            self.side_rail.shut();
         }
         self.side_rail_side();
     }
@@ -776,6 +957,121 @@ mod tests {
         user(&mut m, Act::Grid { recent: Vec::new() });
         user(&mut m, Act::Grid { recent: ["F", "E", "D", "C", "B", "A"].map(path).to_vec() });
         assert_eq!((names(&m), m.side_rail_recent()), ("FEDCBGA".into(), 5));
+    }
+
+    fn look(at: &[(u32, &str, [f64; 4])]) -> Look {
+        let seen = |(window, title, [x, y, w, h]): &(u32, &str, [f64; 4])| Seen {
+            pid: 7,
+            window: *window,
+            title: title.to_string(),
+            subrole: "AXStandardWindow".into(),
+            frame: Frame::new(*x, *y, *w, *h),
+            ..Seen::default()
+        };
+        Look { name: "Zoom".into(), running: true, windows: at.iter().map(seen).collect(), ..Look::default() }
+    }
+
+    #[test]
+    fn a_layout_is_the_windows_as_they_lie_and_a_click_puts_them_back_there() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Zoom".into()]);
+        let (app, bundle) = (|| "Zoom".to_string(), None::<String>);
+        let left = Frame::new(-1920., 30., 1280., 1050.);
+        let right = Frame::new(-640., 30., 640., 1050.);
+        let frame = |f: Frame| [f.x, f.y, f.w, f.h];
+        // The third is on ottospace's display: not of the layout.
+        let lies =
+            look(&[(1, "Meeting", frame(left)), (2, "Chat", frame(right)), (3, "Home", [100., 100., 600., 400.])]);
+        windows(&mut m, (1..=3).map(|id| window(id, "Zoom")).collect());
+        user(&mut m, Act::Menu { app: app(), bundle: bundle.clone(), y: 100., look: lies.clone() });
+        let rows = |m: &Model| m.side_rail_menu().map(|(menu, rows)| (menu.windows, menu.saved, rows)).unwrap();
+        assert_eq!(rows(&m), (2, false, vec![MenuRow::Keep, MenuRow::Unpin]));
+        assert_eq!(m.side_rail_menu_frame().map(|f| (f.x, f.y)), Some((-1920. + WIDTH + GRID_OFF, 130.)));
+        let saved = user(&mut m, Act::Keep { app: app(), bundle: bundle.clone(), look: lies });
+        let [Effect::SaveWindowLayouts { app: of, layouts }] = &saved[..] else { panic!("{saved:?}") };
+        assert_eq!(
+            layouts[0].places.iter().map(|p| p.at).collect::<Vec<_>>(),
+            [[0., 0., 0.6667, 1.], [0.6667, 0., 0.3333, 1.]]
+        );
+        assert_eq!(rows(&m), (2, true, vec![MenuRow::Keep, MenuRow::Forget, MenuRow::Unpin]));
+        // Both moved away since; the click puts each back, Undo where it was.
+        let away = [[200., 200., 500., 500.], [900., 200., 500., 500.]];
+        let at = |id, [x, y, w, h]: [f64; 4]| crate::model::desktop::Window {
+            frame: Frame::new(x, y, w, h),
+            ..window(id, "Zoom")
+        };
+        windows(&mut m, vec![at(1, away[0]), at(2, away[1])]);
+        let now = look(&[(2, "Chat", away[1]), (1, "Meeting", away[0])]);
+        let snap = |look: &Look| Act::Snap { app: "Zoom".into(), bundle: None, look: look.clone() };
+        assert_eq!(moved(&user(&mut m, snap(&now))), [(1, left), (2, right)]);
+        assert_eq!(m.side_rail_menu(), None, "a click closes it");
+        user(&mut m, Act::Menu { app: app(), bundle: bundle.clone(), y: 100., look: Look::default() });
+        assert_eq!(rows(&m).2, [MenuRow::Back, MenuRow::Forget, MenuRow::Unpin]);
+        let back = user(&mut m, Act::Back { app: app(), bundle: bundle.clone() });
+        assert_eq!(m.side_rail_menu(), None, "a second click is no other row's");
+        assert_eq!(moved(&back), [(1, at(1, away[0]).frame), (2, at(2, away[1]).frame)]);
+        user(&mut m, Act::Menu { app: app(), bundle: bundle.clone(), y: 100., look: Look::default() });
+        assert!(!rows(&m).2.contains(&MenuRow::Back));
+        assert_eq!(moved(&user(&mut m, Act::Back { app: app(), bundle: bundle.clone() })), []);
+        // Hidden, none is on the desktop: placed all the same. One narrowed since: both go back.
+        windows(&mut m, Vec::new());
+        assert_eq!(moved(&user(&mut m, snap(&now))), [(1, left), (2, right)]);
+        windows(&mut m, vec![at(1, frame(left)), at(2, [right.x, right.y, 300., right.h])]);
+        assert_eq!(moved(&user(&mut m, snap(&now))), [(2, right)]);
+        assert_eq!(moved(&user(&mut m, Act::Back { app: app(), bundle: bundle.clone() })).len(), 2);
+        // Forgotten: a click fills the display.
+        user(&mut m, Act::Forget { app: app(), bundle });
+        assert!(!m.side_rail_layout("Zoom", None));
+        assert_eq!(moved(&user(&mut m, snap(&now))).len(), 1);
+        assert_eq!(of, "Zoom");
+    }
+
+    #[test]
+    fn a_snap_adds_a_window_to_undo_and_ends_the_wait_of_one_opened() {
+        let (mut m, _) = two();
+        let place = |x| window_layout::Place { at: [x, 0., 0.5, 1.], ..Default::default() };
+        let layout = |windows: usize| window_layout::Layout {
+            windows,
+            places: [0., 0.5].into_iter().take(windows).map(place).collect(),
+        };
+        m.side_rail.layouts = [("Zoom".to_string(), vec![layout(1), layout(2)])].into();
+        let snap = |look: &Look| Act::Snap { app: "Zoom".into(), bundle: None, look: look.clone() };
+        // Not running: opened, and followed until a snap.
+        assert_eq!(moved(&user(&mut m, snap(&Look::default()))), []);
+        assert!(m.desktop().waits());
+        let of = |id, frame| crate::model::desktop::Window { frame, ..window(id, "Zoom") };
+        let seen = |id, f: Frame| (id, "", [f.x, f.y, f.w, f.h]);
+        let (left, right) = (Frame::new(-1920., 30., 960., 1050.), Frame::new(-960., 30., 960., 1050.));
+        let was = window(1, "Zoom").frame;
+        m.desktop.windows = vec![of(1, was)];
+        assert_eq!(moved(&user(&mut m, snap(&look(&[seen(1, was)])))), [(1, left)]);
+        assert!(!m.desktop().waits());
+        // A second comes, at its place but small: Undo has both.
+        let small = Frame { h: 400., ..right };
+        windows(&mut m, vec![of(1, left), of(2, small)]);
+        assert_eq!(moved(&user(&mut m, snap(&look(&[seen(1, left), seen(2, small)])))), [(2, right)]);
+        let back = user(&mut m, Act::Back { app: "Zoom".into(), bundle: None });
+        assert_eq!(moved(&back), [(1, was), (2, small)]);
+        // Only one a window rule leaves alone: to the front, not moved.
+        m.window_rules = vec![serde_json::from_str(r#"{"app": "Zoom", "do": "ignore"}"#).unwrap()];
+        assert_eq!(moved(&user(&mut m, snap(&look(&[seen(1, was)])))), []);
+    }
+
+    #[test]
+    fn the_menu_goes_with_the_pointer_a_client_opens_none_and_no_window_there_saves_nothing() {
+        let (mut m, _) = two();
+        m.side_rail.pin_apps(&["Zoom".into()]);
+        let menu = || Act::Menu { app: "Zoom".into(), bundle: None, y: 100., look: Look::default() };
+        assert_eq!(m.refusal(&Action::SideRail(menu()), Origin::Socket), Some(USERS_ALONE));
+        user(&mut m, menu());
+        assert_eq!(m.side_rail_menu().unwrap().1, [MenuRow::Unpin]);
+        assert_eq!(user(&mut m, Act::Keep { app: "Zoom".into(), bundle: None, look: Look::default() }), []);
+        assert!(at(&mut m, -500., 0) && !at(&mut m, -500., LEAVE_MS));
+        assert_eq!(m.side_rail_menu(), None);
+        // Again: closed.
+        user(&mut m, menu());
+        user(&mut m, menu());
+        assert_eq!(m.side_rail_menu(), None);
     }
 
     #[test]

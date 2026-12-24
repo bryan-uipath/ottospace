@@ -72,11 +72,10 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is**: `layout::Node` (the panes' split tree: ids and ratios, already pure) over
-  places, each a `Selector`. No pane, header, parking or slot.
-- **At a snap**: a place with no window gives its room to its neighbours; a window with no place is
-  left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
-- **One tree per set of open windows**: with a share and without are two arrangements, each
+- **What a layout is** (as built, `window_layout.rs`): each window's share of the display and which window it
+  is, as a window rule says it. No split tree, pane, header, parking or slot.
+- **At a snap**: a place with no window stays empty; a window with no place is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
+- **One arrangement per number of open windows**: with a share and without are two arrangements, each
   starting from the default. No variants or conditions to configure.
 - **Editing** is in a map in the rail's flyout (right click): drag a gap; drop a place on another's
   middle to swap, on its edge to split (`layout::Zone`, as panes). Each edit snaps.
@@ -130,7 +129,9 @@ Each a pull request of its own.
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
 2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, snapshot and the map, for any app.
+3. **Layouts.** Snap, unsnap, snapshot and the map, for any app. Built first: a pinned app's right-click menu
+   (Save layout, Put windows back, Forget layout), and a click that snaps. Not yet: the key, the map, changing a filter by hand (but in
+   `window_layouts`), mixed apps.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
