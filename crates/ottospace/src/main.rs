@@ -12023,7 +12023,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 Some(MarkInput::Design { .. }) => {
-                    ("DESIGN", "↵ send · ⌘Z undo · ⌘↵ keep · esc leaves, the draft waits")
+                    ("DESIGN", "↵ send · ⇥ point · ⌘Z undo · ⌘↵ keep · esc leaves, the draft waits")
                 }
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },

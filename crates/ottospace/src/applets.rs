@@ -76,7 +76,7 @@ impl Reader {
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready | Call::Broke { .. } => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Picked { .. } => Ok("null".into()),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -150,6 +150,7 @@ impl Workspace {
                 self.applets.ready.insert(pane);
                 // The theme may have changed as it loaded.
                 self.web.applet_run(pane, &web::theme_script());
+                self.design_drew(pane);
             }
             // A version loaded in Design: it drew, or why not.
             match (&ask.call, ask.load) {
@@ -157,6 +158,7 @@ impl Workspace {
                 (Ok(Call::Broke { why }), Some(n)) => {
                     self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
                 }
+                (Ok(Call::Picked { spot }), _) => self.design_picked(pane, spot.clone(), window, cx),
                 _ => {}
             }
             if let Some(dir) = config::applet_data(&id) {

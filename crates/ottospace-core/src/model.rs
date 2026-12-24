@@ -11928,8 +11928,9 @@ impl Model {
             Action::MarkBackspace => self.mark_backspace(),
             Action::MarkSubmit => self.mark_submit(effects),
             Action::MarkCancel => {
-                self.design_escape(effects);
-                self.mark_input = None;
+                if !self.design_escape(effects) {
+                    self.mark_input = None;
+                }
             }
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {

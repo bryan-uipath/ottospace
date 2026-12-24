@@ -21,7 +21,7 @@
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (op !== "ready" && op !== "broke" && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (!["ready", "broke", "picked"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
     waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
@@ -67,6 +67,80 @@
   }, true);
   // Nothing taken up here yet (it broke, or another edit came first): what was held stays.
   let drew = false;
+  // Pointing, in Design: what is under the pointer is outlined, a click picks it and reaches nothing else.
+  let pointing = false, over = null, deep = null, spot = [0, 0], ring = null;
+  const outline = () => {
+    ring?.remove();
+    ring = null;
+    if (!over?.isConnected) return;
+    const { left, top, width, height } = over.getBoundingClientRect();
+    ring = document.createElement("div");
+    // A popover: over the app's own dialogs too.
+    ring.popover = "manual";
+    ring.style.cssText = `all:initial;position:fixed;pointer-events:none;box-sizing:border-box;margin:0;inset:auto;
+      left:${left - 2}px;top:${top - 2}px;width:${width + 4}px;height:${height + 4}px;background:none;border:2px solid var(--otto-accent);border-radius:4px;box-shadow:0 0 0 1px #0008,inset 0 0 0 1px #0008`;
+    document.documentElement.append(ring);
+    ring.showPopover();
+  };
+  const crosshair = document.createElement("style");
+  crosshair.textContent = "*{cursor:crosshair!important}";
+  const pick = () => {
+    const tag = over.tagName.toLowerCase(), box = over.getBoundingClientRect(), steps = [];
+    const words = (over.getAttribute("aria-label") || over.innerText || (over.matches("[type=button],[type=submit]") && over.value) || over.placeholder || over.alt || "").trim().replace(/\s+/g, " ");
+    for (let at = over; at && at !== document.documentElement; at = at.parentElement) {
+      const same = at.parentElement ? [...at.parentElement.children].filter(of => of.tagName === at.tagName) : [at];
+      const nth = same.length > 1 && !at.id ? `:nth-of-type(${same.indexOf(at) + 1})` : "";
+      steps.unshift(at.tagName.toLowerCase() + (at.id && "#" + at.id) + [...at.classList].map(name => "." + name).join("") + nth);
+    }
+    // A picture has no parts to name: where in it.
+    const part = (n, from, size) => Math.round(100 * (n - from) / size) + "%";
+    const drawn = over.matches("canvas,img,svg,video");
+    const at = drawn ? `${part(spot[0], box.left, box.width)} across, ${part(spot[1], box.top, box.height)} down` : "";
+    const cut = [...words].slice(0, 30).join("") + ([...words].length > 30 ? "…" : "");
+    const said = { label: cut ? `${tag} “${cut}”` : tag, html: over.outerHTML.slice(0, 1500), path: steps.join(" > "), at };
+    // Half an emoji where it was cut is no JSON the app reads.
+    for (const name in said) said[name] = said[name].toWellFormed();
+    ask("picked", undefined, JSON.stringify(said)).catch(() => {});
+  };
+  const point = to => {
+    pointing = to;
+    to ? document.documentElement.append(crosshair) : crosshair.remove();
+  };
+  addEventListener("pointermove", e => {
+    if (!pointing) return;
+    e.stopImmediatePropagation();
+    [over, spot] = [e.target, [e.clientX, e.clientY]];
+    deep = over;
+    outline();
+  }, true);
+  for (const name of ["pointerdown", "pointerup", "mousedown", "mouseup", "mousemove", "click", "dblclick", "auxclick", "contextmenu"]) {
+    addEventListener(name, e => {
+      if (!pointing || !e.isTrusted) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (name !== "click") return;
+      // As outlined: ↑ may have taken what holds it.
+      if (deep !== e.target) [over, deep] = [e.target, e.target];
+      spot = [e.clientX, e.clientY];
+      point(false);
+      outline();
+      pick();
+    }, true);
+  }
+  for (const name of ["scroll", "resize"]) addEventListener(name, () => over && outline(), true);
+  fixed("__ottoPoint", to => {
+    if (to === "on" || to === "off") {
+      point(to === "on");
+      over = deep = null;
+      return outline();
+    }
+    if (!over?.isConnected) return;
+    if (to === "wider" && over !== document.body) over = over.parentElement ?? over;
+    // Down towards what was under the pointer.
+    if (to === "narrower" && over !== deep) over = [...over.children].find(of => of.contains(deep)) ?? over;
+    outline();
+    if (!pointing) pick();
+  });
   // Before another version loads: what is scrolled, typed and open here.
   fixed("__ottoHold", () => {
     if (!drew && sessionStorage.getItem(view)) return;

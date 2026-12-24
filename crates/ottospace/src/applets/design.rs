@@ -19,8 +19,9 @@ use gpui::{
     AnyElement, Context, IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, div, prelude::*, px,
 };
 use ottospace_agents::build::{self, Heard};
+use ottospace_core::applets::Spot;
 use ottospace_core::marks::MarkInput;
-use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews};
+use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews, PointTo};
 use ottospace_core::model::web::Page;
 use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
@@ -35,7 +36,7 @@ const DRAFT: &str = "refs/ottospace/draft";
 /// The builder's model: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
 const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
-const BAR: [&str; 5] = ["line", "undo", "before", "discard", "keep"];
+const BAR: [&str; 7] = ["point", "unpoint", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
 const WITHIN: Duration = Duration::from_secs(20);
 /// How long a version may take to draw (`otto.ready`).
@@ -287,6 +288,16 @@ impl Files {
     }
 }
 
+/// Has an app's page (`otto.js`) outline what is pointed at, or stop.
+fn point_script(to: PointTo) -> &'static str {
+    match to {
+        PointTo::On => "window.__ottoPoint?.('on')",
+        PointTo::Off => "window.__ottoPoint?.('off')",
+        PointTo::Wider => "window.__ottoPoint?.('wider')",
+        PointTo::Narrower => "window.__ottoPoint?.('narrower')",
+    }
+}
+
 /// The draft's builder: its process, whether its output ended, and whether it owes an answer.
 struct Builder {
     process: Lined,
@@ -381,7 +392,7 @@ impl Bench {
         let anew = |at: &mut Bench| at.files.open().map(|(kept, draft, steps)| told(Told::Open { kept, draft, steps }));
         let back = |at: &Bench| at.files.back().map(|bytes| told(Told::Back(bytes)));
         let done = match job {
-            DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
+            DesignJob::Open { .. } | DesignJob::Show { .. } | DesignJob::Point { .. } => Ok(()),
             DesignJob::Ask { words } => {
                 if at.builder.as_ref().is_none_or(|builder| builder.gone.load(SeqCst)) {
                     match Builder::start(&at.files.draft, id, turn, tell) {
@@ -429,6 +440,11 @@ impl Workspace {
                 if let Some(shown) = &self.applets.designs.shown {
                     let bytes = if *kept { shown.kept.clone() } else { shown.draft.clone() };
                     self.design_load(shown.pane, bytes, false, false, window, cx);
+                }
+            }
+            DesignJob::Point { to } => {
+                if let Some(shown) = &self.applets.designs.shown {
+                    self.web.applet_run(shown.pane, point_script(*to));
                 }
             }
             DesignJob::Stop => {
@@ -579,6 +595,20 @@ impl Workspace {
         }
     }
 
+    /// Pane `pane`'s page drew: one loaded while the user points outlines too.
+    pub(super) fn design_drew(&self, pane: PaneId) {
+        if self.model.design.as_ref().is_some_and(|design| design.pane == pane && design.pointing) {
+            self.web.applet_run(pane, point_script(PointTo::On));
+        }
+    }
+
+    /// Pane `pane`'s page says the user pointed at `spot`.
+    pub(super) fn design_picked(&mut self, pane: PaneId, spot: Spot, window: &Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.model.design.as_ref().filter(|design| design.pane == pane).map(|design| design.id) {
+            self.dispatch(Action::DesignSaid { id, news: DesignNews::Picked { spot } }, Origin::System, window, cx);
+        }
+    }
+
     /// ⌘↵ (Keep) or ⌘Z (Undo) in Design's line. `false`: it is not Design's; ⌘Z over typed words is the field's.
     pub(crate) fn design_key(&mut self, act: DesignAct, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(MarkInput::Design { pane, text }) = &self.model.mark_input else { return false };
@@ -626,6 +656,18 @@ impl Workspace {
                 cx.notify();
             }
         };
+        let hint = match (&design.spot, design.pointing) {
+            (Some(_), _) => "Say what to change about it",
+            (None, true) => "Say what to change about what you click",
+            (None, false) => "Say what to change",
+        };
+        // What the comment is about, taken off by a click.
+        let about = design.spot.as_ref().map(|spot| {
+            let tip = "What the comment is about · ↑ ↓ wider or narrower · click: the whole app again";
+            let chip = self.word(format!("design-unpoint:{pane}"), ("", tip), send(DesignAct::Unpoint), cx);
+            let label = div().min_w_0().truncate().child(spot.label.clone());
+            chip.flex().flex_none().gap_1().max_w(px(220.)).bg(rgb(theme::SELECTED)).child(label).child("×")
+        });
         let typing = self.model.open_field().is_some_and(|(of, _)| of == "design");
         let typed = send(DesignAct::Type);
         let line = div()
@@ -642,10 +684,10 @@ impl Workspace {
             .bg(rgb(theme::BACKGROUND))
             .child(self.controls.mark(format!("design-line:{pane}")))
             .map(|d| match typing {
-                true => d.child(self.render_field_of("design", "Say what to change", cx)),
+                true => d.child(self.render_field_of("design", hint, cx)),
                 false => d
                     .text_color(rgb(theme::MUTED))
-                    .child("Say what to change")
+                    .child(hint)
                     .on_click(cx.listener(move |this, _, window, cx| typed(this, window, cx))),
             });
         let word = |name: &str, label: &'static str, tip: &'static str, act: DesignAct| {
@@ -659,6 +701,11 @@ impl Workspace {
             .flex_wrap()
             .items_center()
             .gap_1()
+            .child(
+                word("point", "Point", "Point at the part to change · ⇥", DesignAct::Point)
+                    .when(design.pointing, |d| d.text_color(rgb(theme::PRIMARY)).bg(rgb(theme::SELECTED))),
+            )
+            .children(about)
             .child(line)
             .child(word("undo", "Undo", "Take back the last comment · ⌘Z", DesignAct::Undo))
             .child(word(
@@ -699,7 +746,7 @@ impl Workspace {
         Some(serde_json::json!({
             "rects": rects,
             "pane": design.pane, "open": design.open, "steps": design.steps, "making": design.is_making(),
-            "waiting": design.waits(), "before": design.before, "loading": self.applets.designs.loading.contains_key(&design.pane),
+            "waiting": design.waits(), "before": design.before, "pointing": design.pointing, "pointed": design.spot.is_some(), "loading": self.applets.designs.loading.contains_key(&design.pane),
         }))
     }
 }

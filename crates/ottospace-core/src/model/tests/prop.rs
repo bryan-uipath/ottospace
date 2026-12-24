@@ -1841,8 +1841,13 @@ const MAKERS: &[Make] = &[
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
-        use crate::model::design::DesignAct::{Before, Discard, Keep, Toggle, Type, Undo};
-        Action::Design { pane: g.pane(), design: g.rng.pick(&[Toggle, Type, Before, Undo, Keep, Discard]) }
+        use crate::model::design::DesignAct::{
+            Before, Discard, Keep, Narrower, Point, Toggle, Type, Undo, Unpoint, Wider,
+        };
+        Action::Design {
+            pane: g.pane(),
+            design: g.rng.pick(&[Toggle, Type, Point, Wider, Narrower, Unpoint, Before, Undo, Keep, Discard]),
+        }
     },
     |g| {
         use crate::model::design::DesignNews;
@@ -1854,6 +1859,10 @@ const MAKERS: &[Make] = &[
             3 => DesignNews::Tried { n, broke: g.rng.coin().then(|| g.text()) },
             4 => DesignNews::Ended { said: if g.rng.coin() { Ok(g.text()) } else { Err(g.text()) } },
             5 => DesignNews::Kept,
+            6 => {
+                let spot = crate::applets::Spot { label: g.text(), html: g.text(), path: g.text(), at: g.text() };
+                DesignNews::Picked { spot }
+            }
             _ => DesignNews::Failed { steps: g.rng.below(3), why: g.text() },
         };
         Action::DesignSaid { id: 1 + g.rng.below(3) as u64, news }
@@ -10579,6 +10588,7 @@ fn code(sent: &Envelope) -> String {
         "Made",
         "Ref",
         "PageStop",
+        "Spot",
         "Anchored",
         "Placed",
         "Thread",

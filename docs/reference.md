@@ -2188,6 +2188,7 @@ typed and opened as it was. The next change can be sent meanwhile: it waits its 
 
 | | |
 |---|---|
+| ⇥, Point | Point at the part to change: it is outlined, a click picks it (the app hears nothing of it), and the next comment is about it. ↑ what holds it, ↓ less again; Esc or its × not after all |
 | ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
 | Before | The kept version; again (Draft), the draft |
 | ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments |
@@ -2197,7 +2198,8 @@ typed and opened as it was. The next change can be sent meanwhile: it waits its 
 A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
 call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
 changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
-`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
+`claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`). A part you point at goes with your comment: its HTML and its
+place in the page.
 **A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
 `apps_bar.design` gives counts and yes or no alone, never your words.
 

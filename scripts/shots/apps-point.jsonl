@@ -1,0 +1,27 @@
+# Pointing in Design (`apps` flag): ⇥, the part under the pointer outlined, a click picks it, and the change
+# said about it (the builder a stand-in, `apps/bin/builder`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
+{"section":"apps"}
+{"until":"apps_bar.rows","len":2}
+{"cmd":"key","keys":"down","as":"user"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.ready","len":1}
+{"click":"design:1"}
+{"until":"apps_bar.design.open","is":true}
+{"cmd":"key","keys":"tab","as":"user"}
+{"until":"apps_bar.design.pointing","is":true}
+{"settle":1000}
+{"cmd":"mouse","action":"move","x":715,"y":400,"as":"user"}
+{"cmd":"mouse","action":"move","x":720,"y":405,"as":"user"}
+{"settle":500}
+{"shot":"outlined"}
+{"cmd":"mouse","action":"down","x":720,"y":405,"as":"user"}
+{"cmd":"mouse","action":"up","x":720,"y":405,"as":"user"}
+{"until":"apps_bar.design.pointed","is":true}
+{"keys_typed":"make this square"}
+{"settle":500}
+{"shot":"picked"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"until":"apps_bar.design.steps","is":1}
+{"settle":1000}
+{"shot":"changed"}

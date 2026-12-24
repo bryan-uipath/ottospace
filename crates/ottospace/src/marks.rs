@@ -325,6 +325,21 @@ impl Workspace {
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }
+        // Design's ⇥ points at a part of the app; ↑ ↓ then take what holds it, or less.
+        if let Some(MarkInput::Design { pane, .. }) = self.model.mark_input {
+            use ottospace_core::model::design::DesignAct;
+            let act = match key.key.as_str() {
+                "tab" if !event.is_held => Some(DesignAct::Point),
+                "up" => Some(DesignAct::Wider),
+                "down" => Some(DesignAct::Narrower),
+                _ => None,
+            };
+            if let Some(act) = act.filter(|_| !key.modifiers.modified()) {
+                cx.stop_propagation();
+                self.dispatch(Action::Design { pane, design: act }, self.input, window, cx);
+                return cx.notify();
+            }
+        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {

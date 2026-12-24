@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
@@ -86,6 +87,28 @@ impl Refused {
     }
 }
 
+/// A part of an app the user pointed at in Design. The page's words: content, cut.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    /// What the user reads, e.g. `button "Spin"`.
+    pub label: String,
+    /// Its own HTML as it is now, its place from the body down, and in a picture where: `40% across, 30% down`.
+    pub html: String,
+    pub path: String,
+    pub at: String,
+}
+
+impl Spot {
+    /// A page's: JSON text. None: no label, or not that.
+    fn read(text: &str) -> Option<Self> {
+        let of: Self = serde_json::from_str(text).ok()?;
+        let line = |text: &str, most| crate::ax::truncate(crate::spoken::one_line(text).trim(), most);
+        let label = line(&of.label, 60);
+        let html = crate::ax::truncate(&of.html, 1500);
+        (!label.is_empty()).then(|| Self { label, html, path: line(&of.path, 400), at: line(&of.at, 40) })
+    }
+}
+
 /// What a page may ask of ottospace: a closed set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Call {
@@ -94,6 +117,10 @@ pub enum Call {
     /// An error of its own, or a load refused: `why`, in its words.
     Broke {
         why: String,
+    },
+    /// The user pointed at this in it (Design).
+    Picked {
+        spot: Spot,
     },
     Get {
         key: String,
@@ -132,6 +159,9 @@ pub fn ask(line: &str) -> Option<Ask> {
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
+        Some("picked") => {
+            line["value"].as_str().and_then(Spot::read).map(|spot| Call::Picked { spot }).ok_or(Refused::BadInput)
+        }
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
@@ -231,6 +261,8 @@ mod tests {
             r#""op":"run""#,
             r#""op":"get""#,
             r#""op":"broke""#,
+            r#""op":"picked","value":"{}""#,
+            r#""op":"picked","value":"{\"label\":\" \",\"html\":\"\",\"path\":\"\",\"at\":\"\"}""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
@@ -245,6 +277,12 @@ mod tests {
             (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
             (None, Some(3))
         );
+        let spot = serde_json::json!({ "label": "b\n\"Go\"", "html": "x".repeat(9000), "path": "body > b", "at": "" });
+        let line =
+            serde_json::json!({ "token": "0123456789abcdef", "id": 7, "op": "picked", "value": spot.to_string() });
+        let Some(Ok(Call::Picked { spot })) = ask(&line.to_string()).map(|ask| ask.call) else { panic!("{line}") };
+        assert_eq!((spot.label.as_str(), spot.path.as_str()), ("b \"Go\"", "body > b"));
+        assert!(spot.html.len() < 1600, "cut");
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {
