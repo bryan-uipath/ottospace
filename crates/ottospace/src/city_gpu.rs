@@ -344,7 +344,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// A bar's colour by what its lines say: the app's own green and red, a slate between.
+/// A bar's colour by what its lines say: green and red as far-off lights, a slate between.
 pub(crate) fn tone(tone: Tone) -> u32 {
     match tone {
         Tone::Grew => 0x3ecf96,
@@ -384,11 +384,10 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
     quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
     quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(rgb(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
     // Last: the mark is what to see, faint.
-    if !wall.mark {
-        return quads;
+    if wall.mark {
+        let half = wall.square(aspect) * 0.5;
+        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], rgb(0xa77bea), 0.32 * quiet, 2.));
     }
-    let half = wall.square(aspect) * 0.5;
-    quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], rgb(0xa77bea), 0.32 * quiet, 2.));
     quads
 }
 
@@ -1188,14 +1187,14 @@ impl Gpu {
             kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
-        let standing = standing(scene, synthwave, width as f32 / height as f32).concat();
+        let standing = standing(scene, synthwave, width as f32 / height as f32);
         if !standing.is_empty() {
             if kept.standing.as_ref().is_none_or(|b| b.size() < size_of_val(&standing[..]) as u64) {
-                kept.standing =
-                    Some(buffer(device, &standing, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
+                let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+                kept.standing = Some(buffer(device, standing.as_flattened(), usage));
             }
             if let Some(quads) = &kept.standing {
-                self.queue.write_buffer(quads, 0, bytes(&standing));
+                self.queue.write_buffer(quads, 0, bytes(standing.as_flattened()));
             }
         }
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
@@ -1240,7 +1239,7 @@ impl Gpu {
             if let Some(quads) = kept.standing.as_ref().filter(|_| !standing.is_empty()) {
                 pass.set_pipeline(&self.ranges);
                 pass.set_vertex_buffer(0, quads.slice(..));
-                pass.draw(0..6, 0..(standing.len() / size_of::<Standing>().div_ceil(4)) as u32);
+                pass.draw(0..6, 0..standing.len() as u32);
             }
             let glass = solid_count..solid_count + clear.len() as u32;
             // Text over the solid boxes, under the glass.

@@ -60,7 +60,8 @@ impl Workspace {
             let button = self.icon_button(format!("city:follow:{id}"), tip, icon, click, cx);
             button.size(px(24.)).when(following, |d| d.bg(rgb(theme::SELECTED)))
         });
-        let layers = {
+        // Not on the side rail (a window of its own, no menus) nor under a tab's panes.
+        let layers = self.city_ranges_fit(at).then(|| {
             let menu = MenuOf::CityLayers(at);
             let open = self.model.row_menu().is_some_and(|(of, _)| of.row == menu);
             let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
@@ -68,7 +69,7 @@ impl Workspace {
             };
             let icon = icon("icons/stack.svg", open);
             self.icon_button(format!("city:layers:{id}"), "Layers", icon, click, cx).size(px(24.))
-        };
+        });
         div()
             .absolute()
             .bottom(px(8.))
@@ -83,7 +84,7 @@ impl Workspace {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(reset)
-            .child(layers)
+            .children(layers)
             .children(follow)
             .into_any_element()
     }

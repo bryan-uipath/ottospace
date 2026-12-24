@@ -868,11 +868,7 @@ impl Workspace {
         if let Some(lines) = selected {
             bar = bar.child(SharedString::from(format!("  L{}–{}", lines.first, lines.last)));
         }
-        let id = match floor {
-            Floor::Main => "tab".to_string(),
-            Floor::Rail => "rail".to_string(),
-            Floor::Pane(id) => id.to_string(),
-        };
+        let id = place_id(at);
         let read = button("Read →".into()).relative().child(self.controls.mark(format!("city:read:{id}")));
         bar = bar.child(read.on_mouse_down(
             MouseButton::Left,

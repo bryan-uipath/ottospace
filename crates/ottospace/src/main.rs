@@ -3531,7 +3531,7 @@ impl Workspace {
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
-                    agents.extend((layers != self.model.city_layers).then_some(Action::CityLayers { layers }));
+                    agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
                 }
                 // The text read at ⌘V, into the pane it was read for.

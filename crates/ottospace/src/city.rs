@@ -810,7 +810,7 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
-/// An empty place in its controls' names: `tab`, or its pane's id.
+/// An empty place in its controls' names: `tab`, `rail`, or its pane's id.
 pub(crate) fn place_id(at: At) -> String {
     match at {
         At::Tab(_) => "tab".into(),
@@ -854,7 +854,7 @@ struct Place {
     hovered: Option<usize>,
     pointer: Option<Point<Pixels>>,
     beacon: Option<Beacon>,
-    /// The front bar of its commits under the pointer.
+    /// The bar of its commits under the pointer.
     bar: Option<ottospace_core::ranges::At>,
     /// The box whose beam fades in, and since when.
     fading: Option<(usize, Instant)>,
@@ -1945,9 +1945,6 @@ impl Workspace {
             let Some(city) = self.city_for(at) else { continue };
             let floor = self.floor_of(at);
             floors.insert(floor);
-            if self.city_ranged(at) {
-                ranged.insert(city.dir.to_string());
-            }
             // Read only for a place a frame laid out large enough for a city; a place not laid
             // out yet (a tab that became a pane) keeps its folder's read, not asked again.
             let drawn = self.city_drawn.borrow();
@@ -1957,6 +1954,9 @@ impl Workspace {
                 continue;
             }
             drop(drawn);
+            if self.city_ranged(at) {
+                ranged.insert(city.dir.to_string());
+            }
             let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
             let exclude = exclude.clone();
             let lit = &mut on_show.entry(city.dir.to_string()).or_insert_with(|| (roots, exclude, Vec::new())).2;
@@ -1971,7 +1971,6 @@ impl Workspace {
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {
             self.city_painter.warm();
         }
-        let on_screen: Vec<String> = on_show.keys().cloned().collect();
         // A checkout whose city a remote device follows is read too, on show or not, and again
         // when a file is lit anew there; no picture is made of it.
         for dir in self.model.remote_city_dirs() {
@@ -1989,12 +1988,8 @@ impl Workspace {
         self.refresh_roofs(&floors, &read, cx);
         let mut redraw = !read.is_empty();
         // The commits behind each city on show, once its files are: they never hold it up.
-        if self.model.city_layers.commits {
-            let seen = on_screen.iter().filter(|dir| ranged.contains(*dir) && self.city.held.contains_key(*dir));
-            self.city.commits.ask(seen, &read, &self.model.checkout_roots());
-        } else {
-            self.city.commits.rest();
-        }
+        ranged.retain(|dir| self.city.held.contains_key(dir));
+        self.city.commits.ask(ranged, &read, roots.as_deref().unwrap_or_default());
         redraw |= self.city.commits.take();
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
@@ -2557,7 +2552,8 @@ impl Workspace {
         let moved = self.model.city_view(at) != View::default();
         let own = self.model.dedicated_city(at);
         let small = self.city_drawn.borrow().places.get(&floor).is_none_or(|place| place.small);
-        let tools = (own || moved || !(small || at == At::Rail)).then(|| self.city_tools(at, &id, own, moved, cx));
+        let tools =
+            (own || moved || !small && self.city_ranges_fit(at)).then(|| self.city_tools(at, &id, own, moved, cx));
         let tour = if own { self.city_tour(at, &id, trail, cx) } else { None };
         div()
             .id(SharedString::from(format!("city-{floor:?}")))
@@ -3551,10 +3547,15 @@ impl Workspace {
         places
     }
 
-    /// Whether the commits stand behind the city at `at`: not one behind panes, nor the side rail's small one.
-    fn city_ranged(&self, at: At) -> bool {
+    /// Whether commits may stand behind the city at `at`, and its layers menu open: not one behind panes, nor
+    /// the side rail's small one.
+    pub(super) fn city_ranges_fit(&self, at: At) -> bool {
         let behind = matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab));
-        self.model.city_layers.commits && !behind && at != At::Rail
+        !behind && at != At::Rail
+    }
+
+    fn city_ranged(&self, at: At) -> bool {
+        self.model.city_layers.commits && self.city_ranges_fit(at)
     }
 
     /// The city `at` draws: an empty place's, or the one under a test run's pane.

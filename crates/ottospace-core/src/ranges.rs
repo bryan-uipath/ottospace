@@ -1,6 +1,6 @@
 //! The commit ranges behind the code city: a repository's newest commits over equal steps of time, the
 //! newest on the right, as two rows of bars. The front is as tall as the lines changed, the back as the
-//! number of commits. Design: `docs/ai/code-city/meta-ui.md`, "Commit history behind the city".
+//! number of commits.
 
 use crate::scene::{Camera, Fit, View, cross, dot, sub, unit};
 

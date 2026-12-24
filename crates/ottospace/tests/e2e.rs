@@ -31107,7 +31107,6 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
             ])
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_COMMITTER_DATE", &date)
-            .env("GIT_AUTHOR_DATE", &date)
             .current_dir(&app)
             .status();
         assert!(commit.unwrap().success());

@@ -7342,6 +7342,7 @@ pub struct Model {
     #[serde(skip)]
     pub awake: crate::awake::Awake,
     /// What the code city shows (`city_layers`).
+    #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
     /// The conversation whose usage limits were on show at the last `LimitsAsk`.
     pub(crate) limits_seen: Option<Subject>,

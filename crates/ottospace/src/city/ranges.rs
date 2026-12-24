@@ -25,8 +25,7 @@ impl Commits {
     }
 
     /// Asks for the commits of each of `dirs` (its files on show), as it comes and when it is in `again`.
-    pub(crate) fn ask<'a>(&mut self, dirs: impl Iterator<Item = &'a String>, again: &[String], roots: &[String]) {
-        let dirs: HashSet<String> = dirs.cloned().collect();
+    pub(crate) fn ask(&mut self, dirs: HashSet<String>, again: &[String], roots: &[String]) {
         for dir in &dirs {
             if !self.asked.contains(dir) || again.contains(dir) {
                 let _ = self.jobs.send((dir.clone(), roots.to_vec()));
@@ -37,11 +36,6 @@ impl Commits {
             self.held.retain(|dir, _| dirs.contains(dir));
         }
         self.asked = dirs;
-    }
-
-    /// The layer is off: on again, each is asked anew.
-    pub(crate) fn rest(&mut self) {
-        self.asked.clear();
     }
 
     /// Takes the reads that came: whether one changed what is drawn.
@@ -69,56 +63,76 @@ impl Commits {
 
 /// What the reads before found: each commit's lines, by its hash and the folder of the repository
 /// they were counted in. Worktrees share them: a commit is counted once.
-#[derive(Default)]
-struct Known {
-    lines: HashMap<(String, String), (u64, u64)>,
-}
+type Known = HashMap<(String, String), (u64, u64)>;
 
-/// The most commits' lines kept, and how long a read may take.
+/// The most commits' lines kept, how many git counts at once, and how long a read may take.
 const MOST_KNOWN: usize = 20_000;
+const BATCH: usize = 50;
 const LIMIT: Duration = Duration::from_secs(20);
 
 /// The ranges of the checkout at `dir`: its newest commits of the past year. Only those not known yet
 /// have their lines counted (the slow part: git reads each of their files).
 fn read(dir: &Path, roots: &[String], known: &mut Known) -> Option<Ranges> {
-    let top =
-        dir.canonicalize().ok().filter(|top| top.to_str().is_some_and(|top| status_bar::reads_changes(top, roots)))?;
+    let top = crate::explorer_pane::listed_top(dir.to_str()?, roots)?;
     let git = |args: &[&str]| {
         let mut git = crate::child::git_read(&top);
-        // A partial clone's missing files are never fetched: such a commit has no lines.
+        // A partial clone's missing files are never fetched.
         git.args(args).env("GIT_NO_LAZY_FETCH", "1");
         git
     };
     let whole = |args: &[&str]| crate::child::run(git(args), LIMIT, LOG_BYTES).ok().filter(|s| s.ok).map(|s| s.out);
-    let prefix = whole(&["rev-parse", "--show-prefix"])?;
+    let about = whole(&["rev-parse", "--is-shallow-repository", "--show-prefix"])?;
+    let (shallow, prefix) = about.split_once('\n').map(|(is, prefix)| (is == "true", prefix.to_string()))?;
     let most = COMMITS.to_string();
-    let list = ["log", "--since=12.months", "-n", &most, "--no-merges", "--no-show-signature", "--format=%H %ct"];
+    let list = ["log", "--since=12.months", "-n", &most, "--no-merges", "--no-show-signature", "--format=%H %ct %P"];
     // A folder of a larger repository: the commits that touch it. A whole one: all, empty ones too.
-    let within: &[&str] = if prefix.trim().is_empty() { &["HEAD"] } else { &["HEAD", "--", "."] };
+    let within: &[&str] = if prefix.trim().is_empty() { &["HEAD", "--"] } else { &["HEAD", "--", "."] };
     let list = whole(&[&list[..], within].concat())?;
-    let list: Vec<(String, u64)> = (list.lines())
-        .filter_map(|line| line.split_once(' ').and_then(|(hash, at)| Some((hash.to_string(), at.parse().ok()?))))
+    // Each one's hash and time, and whether a shallow clone ends there: git counts its whole tree as added.
+    let list: Vec<(String, u64, bool)> = (list.lines())
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            Some((words.next()?.to_string(), words.next()?.parse().ok()?, shallow && words.next().is_none()))
+        })
         .collect();
+    if known.len() > MOST_KNOWN {
+        known.clear();
+    }
     let key = |hash: &str| (prefix.clone(), hash.to_string());
-    let new: Vec<&str> =
-        list.iter().map(|(hash, _)| hash.as_str()).filter(|h| !known.lines.contains_key(&key(h))).collect();
-    if !new.is_empty() {
+    let mut new: Vec<&str> = list
+        .iter()
+        .filter(|(hash, _, end)| !end && !known.contains_key(&key(hash)))
+        .map(|(h, ..)| h.as_str())
+        .collect();
+    // A partial clone lacks most files: git would search long, count none and say so.
+    if whole(&["config", "--get-regexp", r"^remote\..*\.promisor$"]).is_some() {
+        new.clear();
+    }
+    let until = Instant::now() + LIMIT;
+    // A few at a time, each kept: one read too long or cut short leaves the next less to count.
+    while !new.is_empty() && Instant::now() < until {
+        let batch = &new[..new.len().min(BATCH)];
         let count = ["log", "--no-walk=unsorted", "--stdin", "--numstat", "--no-renames", "--format=%x01%H"];
         let plain = ["--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color", "--", "."];
-        let said = crate::child::run_with(git(&[&count[..], &plain].concat()), new.join("\n") + "\n", LIMIT, LOG_BYTES);
+        let left = until.saturating_duration_since(Instant::now());
+        let said =
+            crate::child::run_with(git(&[&count[..], &plain].concat()), batch.join("\n") + "\n", left, LOG_BYTES);
         let mut counted = said.as_ref().map(|said| ranges::numstat(&said.out)).unwrap_or_default();
+        let ok = said.is_ok_and(|said| said.ok);
         // Cut short: its last commit's lines may be cut too.
-        if !said.is_ok_and(|said| said.ok) {
+        if !ok {
             counted.pop();
         }
-        if known.lines.len() + counted.len() > MOST_KNOWN {
-            known.lines.clear();
-        }
-        known.lines.extend(counted.into_iter().map(|(hash, added, removed)| (key(&hash), (added, removed))));
+        known.extend(counted.into_iter().map(|(hash, added, removed)| (key(&hash), (added, removed))));
+        // One git cannot count (a file missing, too long) has no lines: never asked again.
+        let failed = batch.iter().filter(|hash| !known.contains_key(&key(hash))).take(if ok { BATCH } else { 1 });
+        let failed: Vec<_> = failed.map(|hash| (key(hash), (0, 0))).collect();
+        known.extend(failed);
+        new.retain(|hash| !known.contains_key(&key(hash)));
     }
     let commits: Vec<Commit> = (list.iter())
-        .map(|(hash, at)| {
-            let (added, removed) = known.lines.get(&key(hash)).copied().unwrap_or_default();
+        .map(|(hash, at, _)| {
+            let (added, removed) = known.get(&key(hash)).copied().unwrap_or_default();
             Commit { at: *at, added, removed }
         })
         .collect();
@@ -205,12 +219,13 @@ pub(super) fn name_bar(
     Some(hit)
 }
 
-/// `3 commits  +120 −8`; no lines for none.
+/// `3 commits  +120 −8`; no lines for none, or where they are not known.
 fn said(commits: u32, added: u64, removed: u64) -> String {
+    let lines = if (added, removed) == (0, 0) { String::new() } else { format!("  +{added} −{removed}") };
     match commits {
         0 => "no commits".into(),
-        1 => format!("1 commit  +{added} −{removed}"),
-        n => format!("{n} commits  +{added} −{removed}"),
+        1 => format!("1 commit{lines}"),
+        n => format!("{n} commits{lines}"),
     }
 }
 
@@ -222,7 +237,7 @@ fn when(from: u64, to: u64) -> String {
         let (_, month, day) = ottospace_core::ics::civil((at / 86_400) as i64);
         format!("{} {day}", MONTHS[(month as usize).clamp(1, 12) - 1])
     };
-    let hour = |at: u64| format!("{:02}:{:02}", at / 3600 % 24, at / 60 % 60);
+    let hour = |at: u64| ottospace_core::calendar::clock(at * 1000, 0);
     // Before the clocks' change: set back, a bar may end at an earlier hour than it began.
     let long = to.saturating_sub(from);
     let (from, to) = (local(from), local(to));
@@ -255,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_empty_commit_counts_and_a_layer_off_forgets_what_it_asked() {
+    fn a_repositorys_empty_commit_counts_and_one_no_longer_drawn_is_asked_again() {
         let dir = std::env::temp_dir().join(format!("ottospace-ranges-{}", std::process::id()));
         let _folder = Folder(dir.clone());
         std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -278,11 +293,23 @@ mod tests {
                 .map(|r| r.lines.iter().map(|b| (b.commits, b.added)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)))
         };
         assert_eq!(count(&dir), Some((2, 2)));
+        // A file named as the commit is, and a shallow clone's last commit, whose parent is not there.
+        std::fs::write(dir.join("HEAD"), "1\n").unwrap();
+        assert_eq!(count(&dir), Some((2, 2)));
+        std::fs::write(dir.join("sub/b"), "1\n2\n3\n").unwrap();
+        git(0, &["add", "sub"]);
+        git(0, &["commit", "-qm", "three"]);
+        let edge =
+            std::process::Command::new("git").arg("-C").arg(&dir).args(["rev-parse", "HEAD~2"]).output().unwrap();
+        std::fs::write(dir.join(".git/shallow"), edge.stdout).unwrap();
+        assert_eq!(count(&dir), Some((3, 3)));
+        git(0, &["config", "remote.origin.promisor", "true"]);
+        assert_eq!(count(&dir), Some((3, 0)), "a partial clone's lines are not counted");
 
         let mut commits = Commits::new();
-        commits.ask([roots[0].clone()].iter(), &[], &roots);
+        commits.ask(HashSet::from([roots[0].clone()]), &[], &roots);
         assert!(commits.asked.contains(&roots[0]));
-        commits.rest();
+        commits.ask(HashSet::new(), &[], &roots);
         assert!(commits.asked.is_empty());
     }
 }
