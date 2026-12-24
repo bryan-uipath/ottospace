@@ -2392,9 +2392,11 @@ pub enum Action {
     },
     /// File ▸ Start Fresh: the next start begins empty. The layout is not kept this run.
     StartFresh,
-    /// Open Settings: a tab titled "Settings" whose terminal runs the user's editor on
-    /// `settings.json`, or the one opened so that is still there. Only the user's.
-    EditSettings,
+    /// Open Settings: a tab titled "Settings" with `file` (`settings.json`) in the editor, or the one
+    /// opened so that is still there. Only the user's.
+    EditSettings {
+        file: String,
+    },
     /// The toast's "Dispatch to worker": a new task, in a space of its own, whose agent (the default one)
     /// fixes what is wrong in `file` (`settings.json`, absolute), told each problem. Only the user's.
     SettingsDispatch {
@@ -4207,7 +4209,7 @@ impl Action {
                 | Action::CloseSidebar
                 | Action::NewTab
                 | Action::NewEmptyTab
-                | Action::EditSettings
+                | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
@@ -4600,7 +4602,7 @@ impl Action {
             | Action::CaptureDiscard { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
-            | Action::EditSettings
+            | Action::EditSettings { .. }
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
@@ -5565,7 +5567,7 @@ impl Action {
             | Action::CalendarFetched { .. }
             | Action::CalendarRetry
             | Action::CopyPath { .. }
-            | Action::EditSettings
+            | Action::EditSettings { .. }
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
@@ -5763,7 +5765,7 @@ pub enum Effect {
         host: crate::hosts::Host,
     },
     /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
-    /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditSettings`.
+    /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditFile`.
     HostSignIn {
         pane: PaneId,
         host: crate::hosts::HostId,
@@ -6130,13 +6132,8 @@ pub enum Effect {
         /// A new branch starts from this checkout, its uncommitted tracked work included: not the repository's HEAD.
         from: Option<String>,
     },
-    /// Pane `pane` was just opened (`Opened`) for the user's editor on `settings.json`: its
-    /// terminal runs that, not a shell. Carried out with the pane's `Opened`.
-    EditSettings {
-        pane: PaneId,
-    },
     /// Pane `pane` was just opened for the user's editor on `path`, a viewer's file. Carried out
-    /// with the pane's `Opened`, as `EditSettings`.
+    /// with the pane's `Opened`: its terminal runs that, not a shell.
     EditFile {
         pane: PaneId,
         path: String,
@@ -8542,7 +8539,7 @@ impl Model {
                 Some(crate::layout_file::USERS_ALONE)
             }
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
-            Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
+            Action::EditSettings { .. } | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
             Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
@@ -9338,7 +9335,7 @@ impl Model {
             | Action::PaneDrop { .. }
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
-            | Action::EditSettings
+            | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
             | Action::SettingsDispatch { .. } => Some(true),
             _ => None,
@@ -9787,7 +9784,7 @@ impl Model {
                 | Action::Enter { .. }
                 | Action::NewTab
                 | Action::NewEmptyTab
-                | Action::EditSettings
+                | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
@@ -12003,7 +12000,7 @@ impl Model {
                 self.layout_kept = false;
                 effects.push(Effect::ForgetLayout);
             }
-            Action::EditSettings => self.edit_settings(effects),
+            Action::EditSettings { file } => self.edit_settings(file, effects),
             Action::SettingsDispatch { file } => self.settings_dispatch(&file, effects),
             Action::OpenFile { path, axis, beside, at, owner: Some(owner), tab, .. } => {
                 self.open_file_owned(path, axis, beside, at, owner, tab, effects)
@@ -17164,24 +17161,23 @@ impl Model {
         Some(format!("pane {id} cannot be fitted: {}", stuck.why()))
     }
 
-    /// Open Settings: the pane opened for it, if its terminal is still there, else a new tab,
-    /// "Settings", whose terminal runs the editor: the selected workspace's (`settle_home`).
-    fn edit_settings(&mut self, effects: &mut Vec<Effect>) {
-        let open = self.settings_pane.filter(|id| self.pane(*id).is_some_and(|p| p.kind == Kind::Terminal));
+    /// Open Settings: the pane opened for it, if it still shows the file, else a new tab, "Settings",
+    /// with it in the editor: the selected workspace's (`settle_home`).
+    fn edit_settings(&mut self, file: String, effects: &mut Vec<Effect>) {
+        let kind = Kind::File { path: file };
+        let open = self.settings_pane.filter(|id| self.pane(*id).is_some_and(|p| p.kind == kind));
         if let Some(id) = open {
             return self.focus(id, effects);
         }
-        let id = self.home_terminal("Settings", effects);
-        self.settings_pane = Some(id);
-        effects.push(Effect::EditSettings { pane: id });
+        self.settings_pane = Some(self.home_tab("Settings", kind, effects));
     }
 
-    /// A new tab `title` with a terminal, for a program of ours to run in.
-    pub(crate) fn home_terminal(&mut self, title: &str, effects: &mut Vec<Effect>) -> PaneId {
+    /// A new tab `title` with a pane of `kind`: a terminal for a program of ours, a file.
+    pub(crate) fn home_tab(&mut self, title: &str, kind: Kind, effects: &mut Vec<Effect>) -> PaneId {
         self.leave(effects);
         self.park_active();
         self.push_tab_of(Owner::Home);
-        let id = self.open(Kind::Terminal, Axis::Right, None, effects);
+        let id = self.open(kind, Axis::Right, None, effects);
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.title = title.into();
         }
@@ -18602,7 +18598,7 @@ mod tests {
         Action::CaptureBack,
         Action::RestoreLayout { .. },
         Action::StartFresh,
-        Action::EditSettings,
+        Action::EditSettings { .. },
         Action::OpenFile { .. },
         Action::OpenDiff { .. },
         Action::OpenPage { .. },
@@ -19320,7 +19316,7 @@ mod tests {
                 launch: false,
             },
             Action::StartFresh,
-            Action::EditSettings,
+            Action::EditSettings { file: "/o/settings.json".into() },
             Action::SettingsDispatch { file: "/o/settings.json".into() },
             Action::OpenFile {
                 path: "/w/a.md".into(),
@@ -20643,7 +20639,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
+                    Action::EditSettings { .. } | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }
@@ -21388,26 +21384,28 @@ mod tests {
 
     #[test]
     fn open_settings_opens_one_settings_tab_for_the_user_alone() {
+        let settings = || Action::EditSettings { file: "/o/settings.json".into() };
         let mut m = Model::default();
         m.update(Action::Split { axis: Right, kind: Kind::Terminal });
         // A client's, or nobody's: nothing opens.
         for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(m.refusal(&Action::EditSettings, origin), Some(SETTINGS_USERS));
-            assert_eq!(m.update(Action::EditSettings.sent_by(origin)), []);
+            assert_eq!(m.refusal(&settings(), origin), Some(SETTINGS_USERS));
+            assert_eq!(m.update(settings().sent_by(origin)), []);
         }
         assert_eq!(m.tabs.len(), 2);
-        // The user's: a tab of the focused pane in the selected workspace, its terminal running the editor.
-        assert_eq!(m.update(Action::EditSettings), [Effect::Opened(2), Effect::EditSettings { pane: 2 }]);
+        // The user's: a tab of the focused pane in the selected workspace, the file in the editor.
+        assert_eq!(m.update(settings()), [Effect::Opened(2), Effect::ViewFile { pane: 2 }]);
+        assert_eq!(m.pane(2).map(|p| p.kind.clone()), Some(Kind::File { path: "/o/settings.json".into() }));
         assert_eq!((m.tabs.len(), m.space(), m.focused), (2, &WORKSPACE, Some(2)));
         assert_eq!(m.stacks, [stacks::Stack { tabs: vec![2, 1], shown: 2 }]);
         // Again, from another tab: that tab comes forward, nothing opens.
         m.update(Action::Focus { pane: 1 });
-        assert_eq!(m.update(Action::EditSettings), []);
+        assert_eq!(m.update(settings()), []);
         assert_eq!((m.tabs.len(), m.focused), (2, Some(2)));
-        // Its editor quit and the pane closed: the next opens another.
+        // Its pane closed: the next opens another.
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
-        let effects = m.update(Action::EditSettings);
-        assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
+        let effects = m.update(settings());
+        assert_eq!(effects, [Effect::Opened(3), Effect::ViewFile { pane: 3 }]);
     }
 
     #[test]
@@ -21527,10 +21525,17 @@ mod tests {
         assert_eq!((m.settings_line(), m.tasks_view), (None, TasksView::Project));
         // Only the Settings pane's header flags it.
         assert_eq!(m.settings_flag(1), None);
-        m.update(Action::EditSettings);
+        m.update(Action::EditSettings { file: "/o/settings.json".into() });
         let pane = m.settings_pane.expect("the Settings pane");
         assert!(m.settings_flag(pane).is_some_and(|flag| flag.contains("paste_confirm")));
         assert_eq!(m.settings_flag(pane + 1), None);
+        // Another file in that pane: not flagged, and ⌘, opens a tab of its own.
+        let (path, beside) = ("/o/notes.md".into(), Some(pane));
+        m.update(Action::OpenFile { path, axis: Right, beside, reuse: true, at: None, owner: None, tab: false });
+        assert_eq!((m.settings_flag(pane), m.settings_pane), (None, None));
+        m.update(Action::EditSettings { file: "/o/settings.json".into() });
+        let pane = m.settings_pane.expect("another Settings pane");
+        assert!(m.settings_flag(pane).is_some());
         // Removed: the flag goes.
         m.update(Action::SettingsRead { text: "{}".into(), written: false }.sent_by(Origin::System));
         assert_eq!(m.settings_flag(pane), None);
@@ -23619,8 +23624,8 @@ mod tests {
         assert_eq!(m.waits_for(&dismiss, Origin::User), None);
         assert_eq!(m.update(dismiss).len(), 1);
         assert_eq!((m.notice_hidden.len(), line(&m), cursor(&m), m.mode()), (1, "mine", Some(3), Mode::Compose));
-        assert_eq!(m.waits_for(&Action::EditSettings, Origin::User), None);
-        m.update(Action::EditSettings);
+        assert_eq!(m.waits_for(&Action::EditSettings { file: "/o/settings.json".into() }, Origin::User), None);
+        m.update(Action::EditSettings { file: "/o/settings.json".into() });
         assert_eq!((m.tabs.len(), m.settings_pane.is_some(), line(&m), m.mode()), (2, true, "<closed>", Mode::Normal));
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!((line(&m), cursor(&m)), ("mine", Some(3)));
@@ -31757,7 +31762,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
+                    Action::EditSettings { .. } | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }

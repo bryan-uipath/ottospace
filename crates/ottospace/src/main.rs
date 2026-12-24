@@ -2319,7 +2319,8 @@ impl Workspace {
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
         // An older build's drafts a crash left are deleted, not restored.
         editor::sweep();
-        // Open Settings' editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        // For the user's own editor (a file no viewer takes): the login shell's environment read ahead, so it
+        // opens without the profile's wait.
         terminal::warm_env();
         // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
         if std::env::var_os("OTTOSPACE_E2E").is_none()
@@ -3127,15 +3128,12 @@ impl Workspace {
                             _ => None,
                         });
                         let spawned = Instant::now();
-                        // Open Settings, or ⌃G in a viewer: the editor on the file, not a shell.
+                        // ⌃G on a file no viewer takes: the user's editor on it, not a shell.
                         let edits = effects.iter().find_map(|effect| match effect {
                             Effect::EditFile { pane, path } if pane == id => Some(path),
                             _ => None,
                         });
-                        let started = if effects.contains(&Effect::EditSettings { pane: *id }) {
-                            let file = config::settings_file().map_err(std::io::Error::other);
-                            file.and_then(|file| Terminal::edit(&file.to_string_lossy(), &vars))
-                        } else if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
+                        let started = if let Some((host, login)) = effects.iter().find_map(|effect| match effect {
                             Effect::HostSignIn { pane, host, login } if pane == id => Some((host, *login)),
                             _ => None,
                         }) {
@@ -3534,10 +3532,7 @@ impl Workspace {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());
                     }
                 }
-                Effect::History { .. }
-                | Effect::HostSignIn { .. }
-                | Effect::EditSettings { .. }
-                | Effect::EditFile { .. } => {}
+                Effect::History { .. } | Effect::HostSignIn { .. } | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => {
                     self.diffs_held.remove(pane);
@@ -3847,11 +3842,13 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open Settings: the user's editor on `settings.json` in a tab of its own, made `{}` first
-    /// if there is none.
+    /// Open Settings: `settings.json` in the editor in a tab of its own, made `{}` first if there is none.
     pub(crate) fn edit_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
         match config::settings_file() {
-            Ok(_) => drop(self.dispatch(Action::EditSettings, self.input, window, cx)),
+            Ok(file) => {
+                let file = file.to_string_lossy().into_owned();
+                self.dispatch(Action::EditSettings { file }, self.input, window, cx);
+            }
             Err(why) => self.error = Some(why),
         }
         cx.notify();
