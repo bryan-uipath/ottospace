@@ -187,16 +187,95 @@ const LOOK_MS: u64 = 1_000;
 /// A live notice, and which saying of it this is: the same words said again are a new one.
 pub type Said = (Notice, u64);
 
+/// Whether `a` and `b` are one saying. A meeting's line ages: it is one while it is that meeting's.
+fn one(a: &Said, b: &Said) -> bool {
+    a == b || (a.0.kind == Kind::Meeting && b.0.kind == Kind::Meeting && a.1 == b.1)
+}
+
+/// Most notices the log keeps, and most characters of one its menu says.
+pub const LOG_MOST: usize = 50;
+const LOG_LINE: usize = 90;
+/// Why a client may not read the log: it holds paths and meetings' titles.
+pub const LOG_USERS: &str = "the notices said before are the user's to read";
+/// Why only the shell adds to it.
+pub const LOG_SHELLS: &str = "only ottospace says what its toast showed";
+
+/// A notice the toast had, and when (ms since 1970). `n`: its own number, never used again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Past {
+    pub n: u32,
+    pub at: u64,
+    pub notice: Notice,
+}
+
+/// The notices the toast had, dismissed and replaced ones too, until ottospace quits. Never in the state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Log {
+    past: std::collections::VecDeque<Past>,
+    said: u32,
+    /// What the open menu lists, kept whole: a notice that comes meanwhile moves no row and drops none.
+    listed: Vec<Past>,
+}
+
+impl Log {
+    pub(crate) fn add(&mut self, notice: Notice, at: u64) {
+        // Said again and again (a key held down): one entry, at its last time. Two Undos are two things done.
+        let again = |last: &&mut Past| last.notice == notice && notice.kind != Kind::Undo;
+        if let Some(last) = self.past.front_mut().filter(again) {
+            last.at = at;
+            return;
+        }
+        self.said += 1;
+        self.past.push_front(Past { n: self.said, at, notice });
+        self.past.truncate(LOG_MOST);
+    }
+
+    /// Newest first.
+    pub fn past(&self) -> impl Iterator<Item = &Past> {
+        self.past.iter()
+    }
+
+    pub fn get(&self, n: u32) -> Option<&Past> {
+        self.listed.iter().chain(&self.past).find(|past| past.n == n)
+    }
+
+    /// The menu opens: it lists what there is now.
+    pub(crate) fn list(&mut self) {
+        self.listed = self.past.iter().cloned().collect();
+    }
+
+    pub(crate) fn listed(&self) -> impl Iterator<Item = u32> {
+        self.listed.iter().map(|past| past.n)
+    }
+}
+
+impl Past {
+    /// Its row: `09:41  No repository in /tmp`, cut; a click copies all of it.
+    pub(crate) fn line(&self, zone: &crate::later::Zone) -> String {
+        let at = crate::calendar::clock(self.at, zone.at(self.at));
+        format!("{at}  {}", crate::ax::truncate(&self.notice.text, LOG_LINE))
+    }
+}
+
 /// The time each card has left. It runs only while the card can be read: on show, not pointed
 /// at, ottospace in front.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clocks {
+    seen: Vec<Said>,
     /// Each with the time left, and whether it ran at the last look.
     left: Vec<(Said, u64, bool)>,
     at: u64,
 }
 
 impl Clocks {
+    /// Those of `live` that came since this was last asked, to be logged.
+    pub fn came(&mut self, live: &[Said]) -> Vec<Notice> {
+        let new = live.iter().filter(|said| !self.seen.iter().any(|seen| one(seen, said)));
+        let came = new.map(|said| said.0.clone()).collect();
+        self.seen = live.to_vec();
+        came
+    }
+
     /// A look at `now` (a clock that only goes on): `live` are the notices there are, `runs` whether
     /// a card's time runs. Those whose time is up, to be taken off.
     pub fn look(&mut self, live: &[Said], runs: impl Fn(&Notice) -> bool, now: u64) -> Vec<Notice> {
@@ -504,6 +583,50 @@ mod tests {
         assert_eq!(clocks.left(&said(1)[0].0), Some(29. / 30.));
         clocks.look(&said(2), |_| true, 3_600_250);
         assert_eq!(clocks.left(&said(2)[0].0), Some(1.));
+    }
+
+    #[test]
+    fn each_saying_comes_once_and_an_ageing_meeting_is_one() {
+        let said = |kind, text: &str, n| (Notice { kind, text: text.into() }, n);
+        let mut clocks = Clocks::default();
+        let mut came = |live: &[Said]| clocks.came(live).len();
+        let error = said(Kind::Failed, "no shell", 1);
+        assert_eq!((came(&[error.clone()]), came(&[error])), (1, 0));
+        assert_eq!(came(&[said(Kind::Failed, "no shell", 2)]), 1, "said again");
+        // The same meeting a minute on; then another.
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · just started", 7)]), 1);
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · started 1m ago", 7)]), 0);
+        assert_eq!(came(&[said(Kind::Meeting, "Meeting: Sync · just started", 8)]), 1);
+    }
+
+    #[test]
+    fn the_log_keeps_the_last_newest_first_and_an_open_menu_keeps_its_rows() {
+        let mut log = Log::default();
+        for n in 0..LOG_MOST as u64 + 5 {
+            log.add(Notice { kind: Kind::Told, text: format!("step {n}") }, n);
+        }
+        assert_eq!((log.past().count(), log.past().next().map(|past| past.at)), (LOG_MOST, Some(LOG_MOST as u64 + 4)));
+        log.list();
+        let listed: Vec<u32> = log.listed().collect();
+        log.add(Notice { kind: Kind::Told, text: "one more".into() }, 100);
+        // The oldest went for it; no other row moved.
+        assert_eq!(log.listed().collect::<Vec<_>>(), listed);
+        // The row the log dropped meanwhile is still whole in the menu.
+        let oldest = log.get(listed[LOG_MOST - 1]).map(|past| past.notice.text.clone());
+        assert_eq!(oldest.as_deref(), Some("step 5"));
+    }
+
+    #[test]
+    fn the_log_keeps_a_held_keys_line_once_and_two_undos_apart() {
+        let mut log = Log::default();
+        for at in 0..60 {
+            log.add(Notice { kind: Kind::Refused, text: "Not found".into() }, at);
+        }
+        assert_eq!(log.past().map(|past| past.at).collect::<Vec<_>>(), [59]);
+        for at in [100, 200] {
+            log.add(Notice { kind: Kind::Undo, text: "Workspace closed".into() }, at);
+        }
+        assert_eq!(log.past().map(|past| past.at).collect::<Vec<_>>(), [200, 100, 59]);
     }
 
     #[test]

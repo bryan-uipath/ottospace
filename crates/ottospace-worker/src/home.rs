@@ -80,14 +80,19 @@ impl Home {
         })
     }
 
+    /// The lock `name`, waited for: one change of a file at a time. Released when dropped.
+    pub(crate) fn hold(&self, name: &str) -> Result<fs::File, String> {
+        let file = private().create(true).truncate(false).write(true).open(self.path(name));
+        let file = file.map_err(|e| e.to_string())?;
+        file.lock().map_err(|e| format!("{name}: {e}"))?;
+        Ok(file)
+    }
+
     /// `mains.json` read, changed and written under its own lock (`mains.lock`): `pair` and a
     /// running worker never write over each other (a revocation undone by a pairing's stale copy).
     /// Not written if `edit` refuses.
     pub(crate) fn edit_mains<R>(&self, edit: impl FnOnce(&mut Vec<Main>) -> Result<R, String>) -> Result<R, String> {
-        let file = private().create(true).truncate(false).write(true).open(self.path("mains.lock"));
-        let file = file.map_err(|e| e.to_string())?;
-        // Released when `file` drops.
-        file.lock().map_err(|e| format!("mains.lock: {e}"))?;
+        let _held = self.hold("mains.lock")?;
         let mut mains = self.mains()?;
         let out = edit(&mut mains)?;
         write_json(&self.path("mains.json"), &mains)?;
@@ -168,6 +173,15 @@ pub(crate) fn private() -> fs::OpenOptions {
     #[cfg(unix)]
     options.mode(0o600);
     options
+}
+
+/// What `path` holds, if it is there.
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

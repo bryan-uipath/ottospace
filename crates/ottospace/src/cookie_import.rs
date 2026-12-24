@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::look::rgb;
 use crate::web::CookieOut;
-use crate::{Workspace, ui};
+use crate::{Workspace, keychain, ui};
 
 /// A copy's folder in the browser's (`<home>/web`): `cookie-import-<pid>-<id>`.
 const FOLDER: &str = "cookie-import-";
@@ -159,11 +159,14 @@ fn browser_root(browser: &Browser) -> Option<PathBuf> {
 /// The browser's key: its Safe Storage password through PBKDF2. In a test run only the made-up
 /// password `OTTOSPACE_CHROME_KEY` gives, never the Keychain.
 fn key(browser: &Browser) -> Option<[u8; 16]> {
-    let password = if std::env::var_os("OTTOSPACE_E2E").is_some() {
-        std::env::var("OTTOSPACE_CHROME_KEY").ok()?.into_bytes()
-    } else {
-        ottospace_mac::safe_storage::password(browser.keychain_service, browser.keychain_account).ok()?
-    };
+    let (service, account) = (browser.keychain_service, browser.keychain_account);
+    let password = keychain::call("read", service, "cookie_import", || {
+        if std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return std::env::var("OTTOSPACE_CHROME_KEY").map(String::into_bytes).map_err(|_| keychain::NOT_FOUND);
+        }
+        ottospace_mac::safe_storage::password(service, account)
+    })
+    .ok()?;
     ottospace_mac::safe_storage::pbkdf2_sha1(&password, b"saltysalt", 1003)
 }
 

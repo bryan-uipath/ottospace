@@ -107,6 +107,9 @@ pub struct Hello {
     /// The policy's offline limit (ms): a job runs this long with the main gone. 0: not said.
     #[serde(default)]
     pub offline_limit: u64,
+    /// Agents there may do anything its user can, in its home folder too (`HOME_ALIAS`).
+    #[serde(default)]
+    pub full: bool,
 }
 
 /// A user's answer to a pending approval. Bound to the request: a stale one is refused.

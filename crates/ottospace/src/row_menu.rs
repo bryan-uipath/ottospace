@@ -45,6 +45,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
+        MenuOf::Notices => Some("status:notices".into()),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
         MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
         MenuOf::Back => Some("top:back".into()),
@@ -319,7 +320,12 @@ impl Workspace {
         let icons = items.iter().any(|item| {
             matches!(
                 item,
-                Item::Tool(_) | Item::TranscriptShow | Item::Task(_) | Item::AgentColour(_) | Item::Persona(_)
+                Item::Tool(_)
+                    | Item::TranscriptShow
+                    | Item::Task(_)
+                    | Item::AgentColour(_)
+                    | Item::Persona(_)
+                    | Item::Notice(_)
             )
         });
         let longest = longest + if icons { 26. } else { 0. };
@@ -352,6 +358,12 @@ impl Workspace {
                 Item::AgentColour(colour) => {
                     Some(crate::home::dot(theme::identity(Some(colour))).size(px(10.)).into_any_element())
                 }
+                // A past notice: its level's glyph.
+                Item::Notice(n) => self.model.notice_log.get(n).map(|past| {
+                    let level = past.notice.level();
+                    let mark = crate::ui::notice_mark(level, past.notice.glyph());
+                    div().flex_none().w(px(16.)).flex().justify_center().child(mark).into_any_element()
+                }),
                 // An agent to go on with: its own colour.
                 Item::Persona(at) => self
                     .persona_colour(&menu.row, at)
@@ -414,6 +426,10 @@ impl Workspace {
     /// each item with where it was drawn.
     pub(crate) fn row_menu_json(&self) -> serde_json::Value {
         let Some((menu, items)) = self.model.row_menu() else { return serde_json::Value::Null };
+        // The past notices are the user's: no client is told of them.
+        if menu.row == MenuOf::Notices && std::env::var_os("OTTOSPACE_E2E").is_none() {
+            return serde_json::Value::Null;
+        }
         let workbook = match menu.row {
             MenuOf::Space(id) => Some(id),
             _ => None,
@@ -422,6 +438,7 @@ impl Workspace {
         let rail_tools = menu.row == MenuOf::RailTools;
         let space_tasks = matches!(menu.row, MenuOf::SpaceTasks(_));
         let back = menu.row == MenuOf::Back;
+        let notices = menu.row == MenuOf::Notices;
         let apps = matches!(menu.row, MenuOf::DesktopApps | MenuOf::DesktopApp(_));
         let open_tab = match menu.row {
             MenuOf::Tab(id) => Some(id),
@@ -475,7 +492,7 @@ impl Workspace {
         serde_json::json!({
             "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
             "open_tab": open_tab, "explorer": explorer, "title": title, "crumb": crumb, "rail_tools": rail_tools,
-            "space_tasks": space_tasks, "back": back, "apps": apps,
+            "space_tasks": space_tasks, "back": back, "apps": apps, "notices": notices,
             "selected": menu.selected, "items": items
         })
     }
