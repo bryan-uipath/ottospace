@@ -2,7 +2,7 @@
 //! show, which folder each is the map of, and which files are lit. The shell reads the folders'
 //! files and draws.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::PaneId;
 use crate::activity::{FileAct, Pulse, Station};
@@ -140,6 +140,10 @@ pub struct City<'a> {
     /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
     pub goto: GotoLit<'a>,
 }
+
+/// How far the review of a change's files is, by path: whether the user ticked it, its change the same since,
+/// and its open comments. Of those read or commented on alone.
+pub type Reviewed = HashMap<String, (bool, usize)>;
 
 /// The files go-to lights, best first (`GOTO_LIT` at most), and its highlighted row's, brighter.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1280,6 +1284,32 @@ impl Model {
             _ => None,
         });
         (changes, cursor)
+    }
+
+    /// How far the review of `changes`, those of the checkout at `dir`, is. Comments: its pull request's
+    /// threads not resolved, and the user's own not sent.
+    pub fn city_reviewed(&self, dir: &str, changes: &[crate::review::File]) -> Reviewed {
+        use crate::changes::Area;
+        let done = self.done.iter().filter(|(root, area, ..)| root == dir && *area == Area::Branch);
+        let done: HashSet<(&str, &str)> = done.map(|(_, _, path, seen)| (path.as_str(), seen.as_str())).collect();
+        let pr = self.review_pr(dir);
+        let own = self.diff_comments.iter().filter(|c| c.unsent() && c.on_checkout(pr.as_ref()));
+        let own = own.filter_map(|c| c.path.strip_prefix(dir.trim_end_matches('/'))?.strip_prefix('/'));
+        let threads = self.review_brief(dir).into_iter().flat_map(|read| &read.threads);
+        let mut comments: HashMap<&str, usize> = HashMap::new();
+        for path in threads.filter(|t| !t.resolved).map(|t| t.path.as_str()).chain(own) {
+            *comments.entry(path).or_default() += 1;
+        }
+        // Most cities, each frame: no walk of the change.
+        if done.is_empty() && comments.is_empty() {
+            return Reviewed::new();
+        }
+        let of = |file: &crate::review::File| {
+            let read = done.contains(&(file.path.as_str(), file.seen.as_str()));
+            let comments = comments.get(file.path.as_str()).copied().unwrap_or(0);
+            (read || comments > 0).then(|| (file.path.clone(), (read, comments)))
+        };
+        changes.iter().filter_map(of).collect()
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
