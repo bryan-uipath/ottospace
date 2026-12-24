@@ -2547,7 +2547,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   picked, else the `agent_mode` setting's; See in the app's blue, See and act in amber; the pane's
   header line in the level's colour. Any task's agent (its pass), in any workspace, may `app_read` its tree or
   `app_look` at its picture (a PNG at most 1600 px, 0600, in `materials/agent-<pid>-<task>-<word>/`,
-  the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second; `ax_tree` is
+  the last 10 kept, gone when the level goes below See and at the next start; none while the pane is live), at See or more, one read and one look a second (one too soon waits its turn, at most 3 a pane); `ax_tree` is
   `app_read`'s older name. `pane_snapshot` is a picture of a pane of the asking task's own workspace,
   in the same folder: a terminal drawn from its rows (on show or not, nothing drawn over it, a live
   pass hidden, no row, as `capture`), an app or web pane as `app_look`. `pane_record_start` and

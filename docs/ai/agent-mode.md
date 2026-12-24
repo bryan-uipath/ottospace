@@ -192,7 +192,7 @@ A small script printed the variable and tried to connect.
   a new pane is above Off only if the user filled it.
 - **Who may read.** `Model::app_access(pane, Caller, AppUse, now)`: the flag on, a pass (none: refused;
   a made-up or dead one: refused), the pane an app pane granted to the caller's task, See or more,
-  one read and one look a second. The shell asks before it reads and again before it delivers (Off
+  one read and one look a second (`Model::app_turn`: one too soon waits). The shell asks before it reads and again before it delivers (Off
   since, or the asker's pass gone: dropped; a look whose folder was swept meanwhile: removed). `app_read {pane}` (tree, `captured` and labelled untrusted, every string cleaned,
   no value in a secure text field, nor its children), `app_look {pane}` (the last frame, PNG at most 1600 px, 0600 in
   `materials/agent-<pid>-<task>-<word>/`, removed when the pane is no longer seen by that task), and
@@ -431,7 +431,9 @@ anything.
   reason. Against: a picture holds everything the window shows, and a capture is user-started for
   that reason. The level is per pane and the user's own act, which is the start a capture needs.
   Owner's call; lean yes.
-- **Limits.** One read in flight per pane; a read and a look at most once a second each per pane;
+- **Limits.** One read in flight per pane; a read and a look at most once a second each per pane
+  (one too soon waits what is left of the second, then is checked again and runs: `Model::app_turn`;
+  at most 3 of a kind wait per pane, a second apart in the order asked, one more is refused);
   a reply over 4 MB is cut (`truncated`). ottospace never writes `AXManualAccessibility` or
   `AXEnhancedUserInterface` (capture.md, sneak-apps.md): See shows what the app exposes.
 - **Redacted.** A node whose role or subrole is `AXSecureTextField` has no `value`, whatever the

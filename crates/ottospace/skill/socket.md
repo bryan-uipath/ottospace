@@ -911,7 +911,8 @@ from that node. Read one panel, not the whole page.
 Electron and Chrome apps expose little more than their window buttons: `app_look` gives a
 picture instead, `{"ok":true,"pane":4,"task":7,"captured":{"untrusted":true,"warning":"..","path":"/…/look-1.png"}}`
 (a PNG at most 1600 pixels on its long side, readable by the user alone; it goes when agent mode
-goes off). One read and one look a second per pane. `ax_tree` is `app_read`'s older name (default:
+goes off). One read and one look a second per pane: one too soon waits its turn, and a fourth
+waiting is refused. `ax_tree` is `app_read`'s older name (default:
 the focused pane), on the same terms. Every read, and every refusal, is a row in your task's
 conversation the user sees. `ax_overlay` toggles a debug overlay that labels the focused app
 pane's controls; `refresh` reads again. It fails on a pane that is not an app.

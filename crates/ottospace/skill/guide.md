@@ -213,7 +213,8 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - **Read** (See or more): `app_read` gives an app's or a page's accessibility tree. Read one panel, not
   all of it: `query` is the subtree of the first node whose `title` has it, `root` a web node's
   `ref`. Any `truncated` flag: the tree is partial. Electron and Chrome apps show little there:
-  `app_look` gives the picture. One read and one look a second per pane. "no page open": a page
+  `app_look` gives the picture. One read and one look a second per pane: a second
+  one waits its turn (up to 3 do), so never sleep between them. "no page open": a page
   opens once its pane is on show; after that your use keeps it live behind, so never ask the user to
   come back to it for that.
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
