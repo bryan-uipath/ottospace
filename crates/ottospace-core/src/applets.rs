@@ -299,9 +299,18 @@ mod tests {
 
     #[test]
     fn only_the_user_opens_an_app() {
-        let m = Model::default();
+        let mut m = Model::default();
         let open = Action::PageOpen { page: Page::App { id: "wheel".into() } };
         assert_eq!(m.refusal(&open, Origin::Socket), Some(USERS_ALONE));
+        // Nor by ↵ on its row; the user's opens it.
+        m.update(Action::SetApplets { on: true, listed: vec![app("wheel", "Wheel")] }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        let choose = Action::ListChoose { axis: crate::layout::Axis::Right };
+        assert_eq!(m.refusal(&choose, Origin::Socket), Some(USERS_ALONE));
+        m.update(choose.clone().sent_by(Origin::Socket));
+        assert!(m.panes.iter().all(|p| !matches!(p.kind, Kind::Page { .. })));
+        m.update(choose.sent_by(Origin::User));
+        assert!(m.panes.iter().any(|p| matches!(p.kind, Kind::Page { .. })));
         assert_eq!(open.feature(), Some(crate::features::Feature::Apps));
     }
 }

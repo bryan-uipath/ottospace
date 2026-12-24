@@ -8444,6 +8444,10 @@ impl Model {
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
+            // ↵ on an app opens it, as its click does.
+            Action::ListChoose { .. } if self.sidebar() == Some(Section::Apps) && self.rail_focus.is_none() => {
+                Some(crate::applets::USERS_ALONE)
+            }
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Projects) && self.rail_focus.is_none() => {
                 Some(crate::projects::USERS_ALONE)
             }
