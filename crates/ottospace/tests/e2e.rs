@@ -18977,6 +18977,9 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
         }
     }
     let held = Held(network);
+    // Run by launchd, as CI's runner is, this group gets SIGHUP from the kernel when a helper outlives the
+    // app: orphaned, with a stopped process in it.
+    unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
     let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
