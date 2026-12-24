@@ -541,10 +541,10 @@ impl Workspace {
             }
             ("repo-terminal", _) => Some(Action::OpenRepo { path: name.into(), axis: Axis::Right }),
             // The one verb, as a click: the user's starts the conversation, a client's shows the tabs.
-            ("task" | "home-row" | "home-node", _) if self.input == ottospace_core::Origin::User => {
+            ("task" | "home-row" | "home-node" | "project-task", _) if self.input == ottospace_core::Origin::User => {
                 number.map(|id| Action::TaskTalk { id })
             }
-            ("task" | "home-row" | "home-node", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
+            ("task" | "home-row" | "home-node" | "project-task", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
             ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {
@@ -634,19 +634,14 @@ impl Workspace {
                 let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
                 match (kind, path) {
                     ("projects-row", Some(path)) => Some(Action::ProjectUnfold { path }),
-                    ("project-new", Some(path)) => Some(Action::ProjectNewTask { path }),
+                    ("project-note", Some(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     (_, Some(path)) => {
-                        self.open_project(path, false, window, cx);
+                        self.project_new_task(path, window, cx);
                         None
                     }
                     _ => None,
                 }
             }
-            // As its click (`open_task`).
-            ("project-task", _) => name.parse().ok().map(|id| match self.input {
-                Origin::User => Action::TaskTalk { id },
-                _ => Action::TaskGo { id: Some(id) },
-            }),
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());

@@ -28,3 +28,11 @@
 {"click":"project-group:areas"}
 {"settle":500}
 {"shot":"folded"}
+# A task's own menu: Set project…, then its projects, its own checked.
+{"section":"tasks"}
+{"settle":500}
+{"click":"task:1","button":"right"}
+{"settle":300}
+{"click":"row-menu:1"}
+{"settle":300}
+{"shot":"set-project"}

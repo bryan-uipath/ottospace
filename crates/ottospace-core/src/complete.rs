@@ -61,6 +61,16 @@ pub struct Dropdown {
     pub stale: bool,
 }
 
+impl Dropdown {
+    /// As the socket's state gives it: a project no task is in yet with no name, the user's notes'.
+    pub fn told(mut self) -> Self {
+        for row in self.rows.iter_mut().filter(|r| r.kind == "project" && r.detail == crate::projects::NO_TASKS) {
+            row.name.clear();
+        }
+        self
+    }
+}
+
 /// How well `name` matches `typed`, without regard to case, and where. 0: it starts with it.
 /// 1: a word of it does (`flow-app` for `ap`). 2: its letters are there in order (`fa`).
 /// `None`: no match. Nothing typed matches everything.

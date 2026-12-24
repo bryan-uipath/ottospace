@@ -2068,7 +2068,7 @@ order and the open times are kept in `~/.ottospace/projects.json`, never in your
 
 ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
 there. It reads only while the section, the week's focus editor or the new-task box is open (on opening, then every
-10 s), and once as Tasks first shows: no link is followed, hidden names
+10 s), and once each time Tasks shows: no link is followed, hidden names
 are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
 pane has its path, as any viewer's.

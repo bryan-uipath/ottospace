@@ -34665,6 +34665,11 @@ fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_task
     let row = &reply["projects_bar"]["rows"][0];
     assert_eq!((&row["open"], &row["tasks"]), (&json!(true), &json!(1)));
     otto.control("project-task:1");
+    // The `#` picker's list, asked for by a client: no name of the notes'.
+    let menu = otto.call(json!({"cmd": "compose", "text": "#"}))["compose_menu"].to_string();
+    assert!(menu.contains("no tasks") && !menu.contains("launch") && !menu.contains("hiring"), "{menu}");
+    otto.user_key("escape");
+    otto.user_key("escape");
     assert_eq!(panes(&otto.click(at(otto.control("project-note:0"), 0.5, 0.5), 1)), count);
     let reply = otto.user_click(at(otto.control("project-note:0"), 0.5, 0.5));
     let path = dir.join("spike.md").to_string_lossy().into_owned();

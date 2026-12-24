@@ -498,13 +498,12 @@ impl Model {
                     .collect();
             }
             // None first, then each.
-            MenuOf::TaskProject(id) if self.tasks.get(*id).is_some() => {
+            MenuOf::TaskProject(_) => {
                 let picks = self.project_picks();
                 let keys = picks.iter().map(|name| pick_key(name));
                 let rows = std::iter::once(0).filter(|_| !picks.is_empty()).chain(keys);
                 return (0..=u16::MAX).zip(rows).map(|(at, key)| Item::Project(at, key)).collect();
             }
-            MenuOf::TaskProject(_) => &[],
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
             // On the top row: Rename.
@@ -912,7 +911,7 @@ impl Model {
 
     /// The projects a task may be given, as the new-task box lists them.
     fn project_picks(&self) -> Vec<String> {
-        self.candidates('#').into_iter().map(|c| c.name).collect()
+        self.project_names().into_iter().map(|c| c.name).collect()
     }
 
     fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {

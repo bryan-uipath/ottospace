@@ -8438,7 +8438,7 @@ impl Model {
             }
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
-            Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -11889,18 +11889,11 @@ impl Model {
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
             Action::ListUndo if self.sidebar() == Some(Section::Marks) => self.mark_undo(),
-            // Nothing in Projects or Routines to take back: not the tasks' last move either.
+            // Nothing in Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(
-                        Section::Projects
-                            | Section::Routines
-                            | Section::Skills
-                            | Section::Changes
-                            | Section::History
-                            | Section::Machines
-                    )
+                    Some(Section::Routines | Section::Skills | Section::Changes | Section::History | Section::Machines)
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -12542,8 +12535,11 @@ impl Model {
             Action::SetProjects { on, listed, areas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
+                // A read reorders rows: list mode stays on its own, as SetHistory's.
+                let kept = self.list_row();
                 self.projects.on = on;
                 self.projects.set(listed, areas);
+                self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
@@ -14355,34 +14351,38 @@ impl Model {
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
+    /// Every project a task may be given: a picker's rows take a name no `#` tag can carry (`Q4 plans`).
+    pub(crate) fn project_names(&self) -> Vec<Candidate> {
+        // The project with the most tasks first.
+        let mut projects: Vec<(usize, &str)> = Vec::new();
+        for name in self.tasks.list.iter().filter_map(|task| task.project.as_deref()) {
+            match projects.iter_mut().find(|(_, seen)| *seen == name) {
+                Some((count, _)) => *count += 1,
+                None => projects.push((1, name)),
+            }
+        }
+        projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
+        // Then the notes' own with no task yet, in the section's order.
+        for project in self.project_headings().into_iter().flat_map(|(_, rows)| rows) {
+            let name = crate::focus::project_name(&project.path);
+            if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
+                projects.push((0, name));
+            }
+        }
+        let detail = |n: usize| match n {
+            0 => crate::projects::NO_TASKS.to_string(),
+            n => format!("{n} task{}", if n == 1 { "" } else { "s" }),
+        };
+        let of = |(count, name): (usize, &str)| Candidate { name: name.into(), kind: "project", detail: detail(count) };
+        projects.into_iter().map(of).collect()
+    }
+
     /// The names a tag other than a path may take, the likelier first. Only names that read back
     /// as the tag when they are in the line.
-    pub(crate) fn candidates(&self, mark: char) -> Vec<Candidate> {
+    fn candidates(&self, mark: char) -> Vec<Candidate> {
         let of = |kind: &'static str, name: &str, detail: String| Candidate { name: name.to_string(), kind, detail };
         let list: Vec<Candidate> = match mark {
-            '#' => {
-                // The project with the most tasks first.
-                let mut projects: Vec<(usize, &str)> = Vec::new();
-                for name in self.tasks.list.iter().filter_map(|task| task.project.as_deref()) {
-                    match projects.iter_mut().find(|(_, seen)| *seen == name) {
-                        Some((count, _)) => *count += 1,
-                        None => projects.push((1, name)),
-                    }
-                }
-                projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-                // Then the notes' own with no task yet, in the section's order.
-                for project in self.project_headings().into_iter().flat_map(|(_, rows)| rows) {
-                    let name = crate::focus::project_name(&project.path);
-                    if !projects.iter().any(|(_, seen)| seen.eq_ignore_ascii_case(name)) {
-                        projects.push((0, name));
-                    }
-                }
-                let detail = |n: usize| match n {
-                    0 => "no tasks".to_string(),
-                    n => format!("{n} task{}", if n == 1 { "" } else { "s" }),
-                };
-                projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
-            }
+            '#' => self.project_names(),
             '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
             // On a worker: the folders it shares.
             '>' if let Some(worker) = self.compose_draft().as_ref().and_then(|draft| self.box_machine(draft)) => {
@@ -20449,7 +20449,7 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -31563,7 +31563,7 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }

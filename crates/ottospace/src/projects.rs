@@ -1,5 +1,5 @@
 //! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
-//! its own while the section is open, and its rows drawn. The one thing written is the folders the
+//! its own while their names show (`tick_projects`), and the section's rows drawn. The one thing written is the folders the
 //! notes must have (`set_up`); no link in `projects` or `areas` is followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
@@ -44,6 +44,8 @@ pub struct Reader {
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
+    /// Tasks was on show: its Set project… lists them, read once as it opens.
+    tasks: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
     /// Why the last read found no notes, for the section to say.
@@ -71,12 +73,12 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, dir: None, trouble: None }
+        Self { asks, reads, last: None, open: false, tasks: false, dir: None, trouble: None }
     }
 }
 
 impl Workspace {
-    /// The notes folder to the core, set up once named, and a read of it while the section is open
+    /// The notes folder to the core, set up once named, and a read of it while its names show
     /// (`projects::due`).
     pub(crate) fn tick_projects(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let notes = config::notes_dir();
@@ -89,16 +91,15 @@ impl Workspace {
                 let _ = self.projects.asks.send(Ask { dir, own, read: false });
             }
         }
-        // The week's focus editor and the new-task box list the projects too: read while any shows, and
-        // once with Tasks, for a task's Set project….
+        // The week's focus editor and the new-task box list the projects too.
         let open = self.model.sidebar() == Some(Section::Projects)
             || self.model.focus_edit.is_some()
-            || self.model.compose_line().is_some()
-            || (self.projects.last.is_none() && self.model.sidebar() == Some(Section::Tasks));
-        let opened = open && !self.projects.open;
-        self.projects.open = open;
+            || self.model.compose_line().is_some();
+        let tasks = self.model.sidebar() == Some(Section::Tasks);
+        let opened = (open && !self.projects.open) || (tasks && !self.projects.tasks);
+        (self.projects.open, self.projects.tasks) = (open, tasks);
         let now = now_ms();
-        if let Some((dir, own)) = notes.filter(|_| projects::due(open, opened, self.projects.last, now)) {
+        if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
             let _ = self.projects.asks.send(Ask { dir, own, read: true });
         }
@@ -125,6 +126,8 @@ impl Workspace {
     /// it to its note and open tasks; a drag places it.
     pub(crate) fn render_projects_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let headings = self.model.project_headings();
+        // By place, as `at`.
+        let counts = self.model.project_rows();
         let hint = match (&self.projects.trouble, headings.is_empty()) {
             (Some(why), _) => Some((why.clone(), theme::ERROR)),
             (None, true) => Some(("No projects yet".into(), theme::MUTED)),
@@ -172,10 +175,10 @@ impl Workspace {
                 }
                 if drawn(&project.path) {
                     let bar = before.as_ref() == Some(&Some(project.path.clone()));
-                    rows.push(self.project_row(project, at, listed, bar, cx));
+                    rows.push(self.project_row(project, &counts[at], at, listed, bar, cx));
                 }
                 (at, listed) = (at + 1, listed + 1);
-                if !self.model.projects.open.contains(&project.path) {
+                if !counts[at - 1].open {
                     continue;
                 }
                 if project.note.is_some() {
@@ -183,7 +186,11 @@ impl Workspace {
                     listed += 1;
                 }
                 for (_, task) in self.model.project_tasks(&project.path) {
-                    rows.push(self.project_task(task.id, listed, cx));
+                    let id = task.id;
+                    rows.push(self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
+                        this.task_under("project-task", id, listed, UNDER, cx)
+                            .child(this.controls.mark(format!("project-task:{id}")))
+                    }));
                     listed += 1;
                 }
             }
@@ -222,19 +229,19 @@ impl Workspace {
     fn project_row(
         &self,
         project: &Project,
+        counts: &projects::Row,
         at: usize,
         listed: usize,
         bar: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let project = project.clone();
+        let (needs, tasks, open) = (counts.needs_you, counts.tasks, counts.open);
         self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
             // What needs the user, else what is open, else how long ago it was used.
-            let tasks = this.model.project_tasks(&path);
-            let needs = tasks.iter().filter(|(group, _)| *group == State::NeedsYou).count();
-            let meta = match (needs, tasks.len(), &project.note) {
+            let meta = match (needs, tasks, &project.note) {
                 (0, 0, Some(_)) => row_meta(ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms())),
                 (0, 0, None) => row_meta("no note"),
                 (0, open, _) => row_meta(format!("{open} open")),
@@ -243,14 +250,13 @@ impl Workspace {
                     row_meta(format!("{needs} need{} you", if needs == 1 { "s" } else { "" })).text_color(rgb(color))
                 }
             };
-            let open = this.model.projects.open.contains(&path);
             let fold = div().flex_none().w(px(10.)).flex().items_center();
             let fold = fold.child(ui::fold_mark(open).text_color(rgb(theme::MUTED)));
             let selected = this.model.list == Some(listed);
             let add = {
                 let path = path.clone();
                 let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
-                    this.dispatch(Action::ProjectNewTask { path: path.clone() }, this.input, window, cx);
+                    this.project_new_task(path.clone(), window, cx);
                 };
                 this.icon_word(format!("project-new:{at}"), ("icons/plus.svg", "New task in it"), click, cx)
             };
@@ -293,19 +299,23 @@ impl Workspace {
         })
     }
 
-    /// An open task of an unfolded project, as Agents draws one: a click goes to it.
-    fn project_task(&self, id: TaskId, listed: usize, cx: &mut Context<Self>) -> AnyElement {
-        self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
-            let task = this.model.tasks.get(id).expect("task listed this frame");
-            let dot = div().flex_none().size(px(6.)).rounded_full();
-            let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
-            sidebar_row(("project-task", id as usize), this.model.list == Some(listed))
-                .pl(px(UNDER))
-                .child(dot)
-                .children(crate::task_title_cells(task, this.model.briefing().names))
-                .child(this.controls.mark(format!("project-task:{id}")))
-                .on_click(crate::open_task(id, cx))
-        })
+    /// An open task under what it belongs to, an agent or a project: a click goes to it.
+    pub(crate) fn task_under(
+        &self,
+        kind: &'static str,
+        id: TaskId,
+        listed: usize,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let task = self.model.tasks.get(id).expect("task listed this frame");
+        let dot = div().flex_none().size(px(6.)).rounded_full();
+        let dot = dot.bg(rgb(task.group().map_or(theme::MUTED, theme::task)));
+        sidebar_row((kind, id as usize), self.model.list == Some(listed))
+            .pl(px(indent))
+            .child(dot)
+            .children(crate::task_title_cells(task, self.model.briefing().names))
+            .on_click(crate::open_task(id, cx))
     }
 
     /// A click on a project's note (or ↵): it opens beside the focused pane; ⇧ below.
