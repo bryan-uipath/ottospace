@@ -30347,6 +30347,14 @@ fn a_viewers_vim_keys_move_select_search_and_type() {
         view(&reply, 2)["cursor"],
         numbered(3000, true).find("fn section_1400() { let made_up = 1499;").unwrap()
     );
+    // `zt` scrolls its line to the top, a row clear; `L` goes to the last on show, nothing scrolled.
+    let reply = otto.user_key("z t");
+    assert_eq!(view(&reply, 2)["top"], 1498);
+    caret_shows(&otto, "zt");
+    let below = otto.user_key("L");
+    assert_eq!(view(&below, 2)["top"], 1498);
+    assert!(view(&below, 2)["cursor"].as_u64() > view(&reply, 2)["cursor"].as_u64());
+    caret_shows(&otto, "L");
     otto.user_key("g g");
     caret_shows(&otto, "gg");
     // `A` types at the line's end behind a bar; Esc, a block again on its last character.
@@ -32406,7 +32414,7 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
     otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
     otto.wait_for("a bar named", |o| Some(city(o)["ranges"]["hovered"].clone()).filter(|h| !h.is_null()));
-    // The menu is the user's; its last row turns them off, and is saved.
+    // The menu is the user's; its last row but one turns them off, and is saved.
     let button = otto.control("city:layers:tab");
     let press = |user: bool| {
         for action in ["down", "up"] {
@@ -32420,8 +32428,8 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
         otto.call(json!({"cmd": "state"}))["row_menu"].clone()
     };
     assert_eq!(press(false), Value::Null, "a client's click opens no menu");
-    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(4));
-    otto.call(json!({"cmd": "key", "keys": "up", "as": "user"}));
+    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(5));
+    otto.call(json!({"cmd": "key", "keys": "up up", "as": "user"}));
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     otto.wait_for("no commits", |o| Some(city(o)).filter(|c| c["ranges"].is_null() && !c["picture"].is_null()));
     let saved = std::fs::read_to_string(home.join("settings.json")).unwrap();
@@ -34479,6 +34487,74 @@ fn a_repositorys_city_shows_the_agents_of_its_worktrees() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A repository's own city shows its open pull requests over their files, read by a call of their own;
+/// pointed at, one is tied to its files; only the user's click opens it. A worktree's city shows none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_repositorys_city_shows_its_open_pull_requests() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-city-prs-{}", std::process::id()));
+    let app = root.join("repos/app");
+    for folder in ["src", "docs", "lib"] {
+        std::fs::create_dir_all(app.join(folder)).unwrap();
+        std::fs::write(app.join(folder).join("a.rs"), "x\n".repeat(900)).unwrap();
+    }
+    git(&app, &["init", "-q"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "files"]);
+    git(&app, &["worktree", "add", "-q", "-b", "fix", "../app-fix"]);
+    let (app, fix) = (app.canonicalize().unwrap(), root.join("repos/app-fix").canonicalize().unwrap());
+    let pr = |n: u32, draft: bool| json!({"number": n, "title": "Secret title", "isDraft": draft, "url": format!("https://github.com/o/app/pull/{n}")});
+    let files = json!([
+        {"number": 7, "author": {"login": "ada-l"}, "files": [{"path": "src/a.rs", "additions": 9}, {"path": "docs/a.rs"}]},
+        {"number": 8, "author": {"login": "sam"}, "files": [{"path": "lib/new.rs", "additions": 1}]}
+    ]);
+    std::fs::write(root.join("open.json"), json!([pr(7, false), pr(8, true), pr(9, false)]).to_string()).unwrap();
+    std::fs::write(root.join("files.json"), files.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in auth*) ;; *--head*) echo '[]' ;; *number,files,author) cat '{0}/files.json' ;; *) cat '{0}/open.json' ;; esac\n",
+        root.display()
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = user_folder("city-prs", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("city-prs", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    // Its own pane: an empty tab's keys lie over so small a city and take the pointer.
+    otto.user_key("cmd-shift-p c o d e space c i t y enter");
+    let prs = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["prs"].as_array().cloned().unwrap_or_default();
+    // #9's files are not known: it stands nowhere.
+    let two = otto.wait_for("both discs", |o| Some(prs(o)).filter(|prs| prs.len() == 2));
+    let open = two.iter().find(|pr| pr["look"] == "open").unwrap();
+    assert!(two.iter().any(|pr| pr["look"] == "draft") && two.iter().all(|pr| pr["hovered"] == false), "{two:?}");
+    let [x, y] = at(rect(&open["rect"]), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    let named = otto.wait_for("it pointed at", |o| prs(o).into_iter().find(|pr| pr["hovered"] == true));
+    assert_eq!((&named["look"], &named["ties"]), (&json!("open"), &json!(2)));
+    let said = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!said.contains("Secret title"), "its title is on the socket");
+    let opens = |state: Value| state["counts"]["pr_opens"].clone();
+    assert_eq!(opens(click_with(&otto, [x, y], &["cmd"], false)), 0, "a client's click opens none");
+    assert_eq!(opens(click_with(&otto, [x, y], &["cmd"], true)), 1);
+    // The worktree's own city: none.
+    otto.call(json!({"cmd": "close"}));
+    otto.call(json!({"cmd": "open_repo", "path": fix}));
+    otto.call(json!({"cmd": "new_tab"}));
+    let city = otto.wait_for("the worktree's city", |o| {
+        let city = o.call(json!({"cmd": "state"}))["city"].clone();
+        (city["prs"] == json!([]) && !city["picture"].is_null()).then_some(city)
+    });
+    assert_eq!(city["agents"], json!([]));
+}
+
 /// The user's ⌘T from a tab that keeps a checkout (a client's `open_repo` made it, so its
 /// workspace has no default) carries that checkout: the new tab draws its city, and a terminal
 /// opened there starts in it.
@@ -34878,7 +34954,7 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
+fn a_project_dragged_up_stays_placed_and_a_click_unfolds_it_to_its_note_and_tasks() {
     use std::time::SystemTime;
     // Made-up projects: a folder with no note, and two notes of set ages.
     let notes = support::temp(&format!("ottospace-e2e-projects-open-{}", std::process::id()));
@@ -34912,14 +34988,24 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
     assert_eq!((&after[0]["placed"], &after[0]["modified"]), (&json!(true), &spike));
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("projects.json")).unwrap()).unwrap();
     assert_eq!(kept["placed"].as_array().map(Vec::len), Some(1));
-    // A client's click opens nothing (the note's path would be in the state); the user's opens
-    // its note in a viewer; the folder with no note opens nothing.
-    let none = after.iter().position(|row| row["note"] == false).unwrap();
+    // A client's click unfolds nothing. The user's does: its open task under it, and its note, which a
+    // client's click does not open (its path would be in the state) and the user's does, in a viewer.
+    otto.call(json!({"cmd": "task_new", "line": "Try it #Spike"}));
     let panes = |reply: &Value| reply["state"]["panes"].as_array().unwrap().len();
     let count = panes(&otto.call(json!({"cmd": "state"})));
-    assert_eq!(panes(&otto.click(at(rect(&after[0]["row"]), 0.5, 0.5), 1)), count);
-    assert_eq!(panes(&otto.user_click(at(rect(&after[none]["row"]), 0.5, 0.5))), count);
-    let reply = otto.user_click(at(rect(&after[0]["row"]), 0.5, 0.5));
+    let reply = otto.click(at(rect(&rows(&otto)[0]["row"]), 0.5, 0.5), 1);
+    assert_eq!(reply["projects_bar"]["rows"][0]["open"], false);
+    let reply = otto.user_click(at(rect(&rows(&otto)[0]["row"]), 0.5, 0.5));
+    let row = &reply["projects_bar"]["rows"][0];
+    assert_eq!((&row["open"], &row["tasks"]), (&json!(true), &json!(1)));
+    otto.control("project-task:1");
+    // The `#` picker's list, asked for by a client: no name of the notes'.
+    let reply = otto.call(json!({"cmd": "compose", "text": "#"})).to_string();
+    assert!(reply.contains("Spike") && !reply.contains("launch") && !reply.contains("hiring"), "{reply}");
+    otto.user_key("escape");
+    otto.user_key("escape");
+    assert_eq!(panes(&otto.click(at(otto.control("project-note:0"), 0.5, 0.5), 1)), count);
+    let reply = otto.user_click(at(otto.control("project-note:0"), 0.5, 0.5));
     let path = dir.join("spike.md").to_string_lossy().into_owned();
     assert!(
         reply["state"]["panes"].as_array().unwrap().iter().any(|p| p["kind"] == json!({"type": "file", "path": path}))
@@ -38237,6 +38323,31 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
 }
 
+/// In a light terminal a dark program's near-white text is darkened, and our text on its black fill
+/// lightened; a block it draws keeps its colour. Under ours, in dark, all are as printed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_light_terminal_makes_a_dark_programs_text_readable() {
+    let home = user_folder("theme-terminal", r#"{"features": {"themes": true}, "theme": "ottospace light"}"#);
+    let otto = Otto::launch_with("theme-terminal", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    let print = r"clear; printf '\033[38;2;245;245;245mpale\033[0m \033[48;2;0;0;0mfill\033[0m \033[38;2;245;245;245m█\033[0m\n'; echo done";
+    otto.call(json!({"cmd": "type", "text": format!("{print}\r")}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^done$"}));
+    let ink = |text: &str| {
+        otto.wait_for("the text drawn", |o| {
+            let styled = o.call(json!({"cmd": "state"}))["terminals"]["1"]["styled"].clone();
+            styled.as_array()?.iter().find(|s| s["text"] == text)?["fg"].as_u64()
+        })
+    };
+    let (pale, fill) = (ink("pale"), ink("fill"));
+    assert!(pale < 0x808080, "dark on white: {pale:06x}");
+    assert!(fill > 0x6f6f6f, "light on black: {fill:06x}");
+    assert_eq!(ink("█"), 0xf5f5f5);
+    std::fs::write(home.join("settings.json"), r#"{"features": {"themes": true}}"#).unwrap();
+    otto.wait_for("as printed", |_| (ink("pale") == 0xf5f5f5).then_some(()));
+}
+
 /// Color Theme… lists the themes of the installed VS Code extensions (made-up ones): one is drawn as it is
 /// highlighted, one that cannot be read says so, and the chosen one is kept by its id.
 #[test]
@@ -38251,18 +38362,20 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     otto.user_key("enter");
     let rows = otto.wait_for("the installed themes", |o| {
         let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
-        (rows.as_array()?.len() == 6).then_some(rows)
+        (rows.as_array()?.len() == 8).then_some(rows)
     });
     let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
-    assert_eq!(row(&rows, 4), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
-    assert_eq!(row(&rows, 5), (json!("Harbor Night"), json!("made-up.harbor")));
-    // Up from the first is the last.
+    assert_eq!(row(&rows, 5), (json!("Broken Buoy"), json!("made-up.harbor")));
+    assert_eq!(row(&rows, 6), (json!("Harbor Night"), json!("made-up.harbor")));
+    // Up from the first is the last, a light one.
+    let light = otto.user_key("up");
+    assert_eq!(light["theme"], json!({"name": "ottospace", "background": "fdf6e3"}));
     let shown = otto.user_key("up");
     assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
     let broken = otto.user_key("up");
-    assert_eq!(row(&broken["palette_rows"], 4).1, "cannot be used");
+    assert_eq!(row(&broken["palette_rows"], 5).1, "cannot be used");
     assert_eq!(broken["theme"]["background"], "09090b");
-    assert_eq!(otto.user_key("enter")["palette_rows"][4]["key"], "cannot be used", "not chosen: the list stays");
+    assert_eq!(otto.user_key("enter")["palette_rows"][5]["key"], "cannot be used", "not chosen: the list stays");
     otto.user_key("down");
     otto.user_key("enter");
     let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
@@ -38284,7 +38397,7 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
     std::fs::write(home.join("base.json"), base).unwrap();
     std::fs::write(home.join("mine.json"), r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"},}"##)
         .unwrap();
-    std::fs::write(home.join("white.json"), r##"{"colors": {"editor.background": "#ffffff"}}"##).unwrap();
+    std::fs::write(home.join("grey.json"), r##"{"colors": {"editor.background": "#707070"}}"##).unwrap();
     let save = |theme: Value| {
         let settings = json!({"features": {"themes": true}, "theme": theme});
         std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
@@ -38299,16 +38412,17 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
             (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())
         });
     }
-    save(json!({"file": "white.json"}));
+    save(json!({"file": "grey.json"}));
     let said = otto.wait_for("why it is not used", |o| {
         let reply = o.drawn();
         top_card(&reply)["text"].as_str().map(|text| (text.to_string(), reply["theme"]["name"].clone()))
     });
-    assert_eq!(said, ("settings.json: theme: light themes are not supported yet".into(), json!("mine.json")));
+    assert!(said.0.starts_with("settings.json: theme: its background is too close to mid-grey"), "{said:?}");
+    assert_eq!(said.1, "mine.json");
     // The file mended, the settings saved again: it is read again. Named no more: ours.
-    std::fs::write(home.join("white.json"), base).unwrap();
+    std::fs::write(home.join("grey.json"), base).unwrap();
     for (theme, name, ground) in
-        [(json!({"file": "white.json"}), "white.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
+        [(json!({"file": "grey.json"}), "grey.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
     {
         save(theme);
         otto.wait_for("the theme, nothing said", |o| {

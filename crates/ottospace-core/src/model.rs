@@ -1239,6 +1239,10 @@ pub enum Action {
         path: String,
         axis: Axis,
     },
+    /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
+    ProjectNewTask {
+        path: String,
+    },
     /// Fold a repository's rows under its name, or a group's repositories under its folder's
     /// (`fold`: `None` toggles what is shown).
     RepoFold {
@@ -1280,6 +1284,12 @@ pub enum Action {
     /// the browser.
     PrOpen {
         path: String,
+        browser: bool,
+    },
+    /// The user's click on open pull request `number` over `repo`'s city: opens as `PrOpen`.
+    CityPrOpen {
+        repo: String,
+        number: u32,
         browser: bool,
     },
     /// Task `task`'s agent opens `url` (checked by the shell: `ax_web::agent_address`) in a web pane of
@@ -3498,6 +3508,10 @@ pub enum Action {
     ProjectGroupFold {
         group: crate::projects::Group,
     },
+    /// Unfold a project or area of the Projects section (its note, its open tasks), or fold it.
+    ProjectUnfold {
+        path: String,
+    },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
@@ -4169,6 +4183,7 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { .. }
+                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -4416,6 +4431,7 @@ impl Action {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
             | Action::AgentOpen { .. }
@@ -4425,6 +4441,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
+            | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
@@ -4495,6 +4512,7 @@ impl Action {
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
+            | Action::ProjectUnfold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -5136,6 +5154,7 @@ impl Action {
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
+            | Action::ProjectUnfold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
@@ -5348,6 +5367,7 @@ impl Action {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -5356,6 +5376,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
+            | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
@@ -5916,7 +5937,7 @@ pub enum Effect {
         app: String,
         level: crate::agent_mode::Level,
     },
-    /// The user's pick of a city's layers: write `city_layer` and `city_commits` in the settings file.
+    /// The user's pick of a city's layers: write `city_layer`, `city_commits` and `city_prs` in the settings file.
     SaveCityLayers {
         layers: crate::city_layers::Layers,
     },
@@ -8455,7 +8476,7 @@ impl Model {
             }
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
-            Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+            Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -8698,7 +8719,7 @@ impl Model {
                 Some(repos::USERS_ALONE)
             }
             // A link opens in the user's browser; only ottospace tells what gh said.
-            Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+            Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
             Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
@@ -8863,7 +8884,7 @@ impl Model {
             | Action::DoneUndo
             | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-            Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+            Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -10027,6 +10048,15 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
+    /// The user's click on a pull request, its link `url`: a web pane, with `browser` the browser.
+    fn pr_open(&mut self, url: Option<String>, browser: bool, effects: &mut Vec<Effect>) {
+        match url {
+            Some(url) if browser => effects.push(Effect::OpenPr { url }),
+            Some(url) => self.link_open(url, None, false, effects),
+            None => {}
+        }
+    }
+
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
     /// A local HTML file a chat named (`url` its path, `links::page`) opens in a pane, never the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
@@ -10134,11 +10164,12 @@ impl Model {
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
-                match pr.and_then(crate::prs::Pr::link).map(str::to_string) {
-                    Some(url) if browser => effects.push(Effect::OpenPr { url }),
-                    Some(url) => self.link_open(url, None, false, effects),
-                    None => {}
-                }
+                self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
+            }
+            Action::CityPrOpen { repo, number, browser } => {
+                let open = self.prs.iter().find(|(of, ..)| *of == repo);
+                let pr = open.and_then(|(_, open, _)| open.iter().find(|pr| pr.number == number));
+                self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
@@ -10374,6 +10405,7 @@ impl Model {
             }
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
             Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
+            Action::ProjectNewTask { path } => self.project_new_task(&path, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -11149,6 +11181,7 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
                 }
             }
+            Action::ProjectUnfold { path } => self.project_unfold(&path),
             Action::ProjectGroupFold { group } => {
                 let selected = self.list_row();
                 self.projects.fold(group);
@@ -11273,7 +11306,9 @@ impl Model {
                 Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
-                Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
+                // The selection stays on the project: the same key folds it again.
+                Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectUnfold { path }, effects),
+                Some(ListRow::ProjectNote(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -11901,18 +11936,11 @@ impl Model {
             Action::Unfilled { pane, why } => self.unfilled(pane, why),
             Action::MarkUndo => self.mark_undo(),
             Action::ListUndo if self.sidebar() == Some(Section::Marks) => self.mark_undo(),
-            // Nothing in Projects or Routines to take back: not the tasks' last move either.
+            // Nothing in Routines to take back: not the tasks' last move either.
             Action::ListUndo
                 if matches!(
                     self.sidebar(),
-                    Some(
-                        Section::Projects
-                            | Section::Routines
-                            | Section::Skills
-                            | Section::Changes
-                            | Section::History
-                            | Section::Machines
-                    )
+                    Some(Section::Routines | Section::Skills | Section::Changes | Section::History | Section::Machines)
                 ) => {}
             Action::ListUndo => self.later_undo(),
             Action::MarkRemove { mark } => {
@@ -12555,8 +12583,11 @@ impl Model {
             Action::SetProjects { on, listed, areas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
+                // A read reorders rows: list mode stays on its own, as SetHistory's.
+                let kept = self.list_row();
                 self.projects.on = on;
                 self.projects.set(listed, areas);
+                self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
                 }
@@ -14094,7 +14125,7 @@ impl Model {
 
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
-    fn compose_pick(&mut self, mark: char, name: Option<String>) {
+    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
@@ -14104,9 +14135,10 @@ impl Model {
         }
         // Only a name its picker lists.
         let listed = |name: &String| {
-            self.picker_rows(mark)
-                .iter()
-                .any(|row| row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE))
+            self.picker_rows(mark).iter().any(|row| {
+                let theirs = !self.by_user && self.notes_alone(row);
+                row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE) && !theirs
+            })
         };
         if name.as_ref().is_some_and(|name| !listed(name)) {
             return;
@@ -14262,6 +14294,16 @@ impl Model {
         Some(Plan { agent, starts, dir, branch })
     }
 
+    /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`notes_alone`).
+    pub fn compose_status_told(&self) -> Option<String> {
+        let menu = self.picker_menu().or_else(|| self.dropdown());
+        let on = menu.as_ref().and_then(|menu| menu.rows.get(menu.selected?));
+        match on.is_some_and(|row| self.notes_alone(row)) {
+            true => Some("↵ takes it · Esc closes the list".into()),
+            false => self.compose_status(),
+        }
+    }
+
     /// The one line under the box: what ↵ does with the line as it is, then the other keys. `None`:
     /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
@@ -14379,24 +14421,40 @@ impl Model {
         Some((compose::completion(before, "").0.start, mark, typed))
     }
 
+    /// Every project a task may be given: a picker's rows take a name no `#` tag can carry (`Q4 plans`).
+    pub(crate) fn project_names(&self) -> Vec<Candidate> {
+        // The project with the most tasks first.
+        let mut projects: Vec<(usize, &str)> = Vec::new();
+        for name in self.tasks.list.iter().filter_map(|task| task.project.as_deref()) {
+            match projects.iter_mut().find(|(_, seen)| *seen == name) {
+                Some((count, _)) => *count += 1,
+                None => projects.push((1, name)),
+            }
+        }
+        projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
+        // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
+        // which would find their names by typing.
+        let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
+        for project in self.project_headings().into_iter().filter(|_| notes).flat_map(|(_, rows)| rows) {
+            let name = crate::focus::project_name(&project.path);
+            if !projects.iter().any(|(_, seen)| seen.to_lowercase() == name.to_lowercase()) {
+                projects.push((0, name));
+            }
+        }
+        let detail = |n: usize| match n {
+            0 => crate::projects::NO_TASKS.to_string(),
+            n => format!("{n} task{}", if n == 1 { "" } else { "s" }),
+        };
+        let of = |(count, name): (usize, &str)| Candidate { name: name.into(), kind: "project", detail: detail(count) };
+        projects.into_iter().map(of).collect()
+    }
+
     /// The names a tag other than a path may take, the likelier first. Only names that read back
     /// as the tag when they are in the line.
     fn candidates(&self, mark: char) -> Vec<Candidate> {
         let of = |kind: &'static str, name: &str, detail: String| Candidate { name: name.to_string(), kind, detail };
         let list: Vec<Candidate> = match mark {
-            '#' => {
-                // The project with the most tasks first.
-                let mut projects: Vec<(usize, &str)> = Vec::new();
-                for name in self.tasks.list.iter().filter_map(|task| task.project.as_deref()) {
-                    match projects.iter_mut().find(|(_, seen)| *seen == name) {
-                        Some((count, _)) => *count += 1,
-                        None => projects.push((1, name)),
-                    }
-                }
-                projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-                let detail = |n: usize| format!("{n} task{}", if n == 1 { "" } else { "s" });
-                projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
-            }
+            '#' => self.project_names(),
             '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
             // On a worker: the folders it shares.
             '>' if let Some(worker) = self.compose_draft().as_ref().and_then(|draft| self.box_machine(draft)) => {
@@ -14560,7 +14618,7 @@ impl Model {
             return self.picker_take(index, effects);
         }
         let Some(menu) = self.dropdown().filter(|menu| !menu.stale) else { return };
-        let Some(row) = menu.rows.get(index) else { return };
+        let Some(row) = menu.rows.get(index).filter(|row| self.by_user || !self.notes_alone(row)) else { return };
         let Some((word, text)) = self.taking(index) else {
             self.compose_note = Some("no room in the line for that name".into());
             return;
@@ -14660,6 +14718,10 @@ impl Model {
         let own = known.is_none() && self.compose_line().map(String::as_str) == Some(line);
         if own {
             self.with_picks(&mut draft);
+            // The user's pick, filed by a client: the task would tell it.
+            if !self.by_user {
+                draft.project = self.project_told(draft.project.take());
+            }
         }
         if (own || cut) && !made_up {
             compose::cut_title(&mut draft, MAX_TITLE);
@@ -16342,13 +16404,13 @@ impl Model {
     }
 
     /// The list row selected now, by what it is.
-    fn list_row(&self) -> Option<ListRow> {
+    pub(crate) fn list_row(&self) -> Option<ListRow> {
         self.list.and_then(|at| self.list_rows().into_iter().nth(at))
     }
 
     /// Keeps list mode on the row it was on when rows came or went above it (a card, a session
     /// read): an index alone would land on another task, and `x` would dismiss that one.
-    fn list_back(&mut self, row: Option<ListRow>) {
+    pub(crate) fn list_back(&mut self, row: Option<ListRow>) {
         if let Some(row) = row
             && let Some(at) = self.list_rows().iter().position(|r| *r == row)
         {
@@ -18303,6 +18365,7 @@ mod tests {
         Action::OpenRepo { .. },
         Action::RepoClick { .. },
         Action::RepoNewTask { .. },
+        Action::ProjectNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
         Action::AgentOpen { .. },
@@ -18313,6 +18376,7 @@ mod tests {
         Action::SetHeads { .. },
         Action::CitySmall { .. },
         Action::PrOpen { .. },
+        Action::CityPrOpen { .. },
         Action::WebOpen { .. },
         Action::TerminalOpen { .. },
         Action::WebProfile { .. },
@@ -18656,6 +18720,7 @@ mod tests {
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
         Action::ProjectGroupFold { .. },
+        Action::ProjectUnfold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -18999,6 +19064,7 @@ mod tests {
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
             Action::RepoNewTask { path: text(), axis: Right },
+            Action::ProjectNewTask { path: text() },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
             Action::AgentOpen { name: text(), memory: false },
@@ -19009,6 +19075,7 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text(), browser: false },
+            Action::CityPrOpen { repo: text(), number: 7, browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
             Action::TerminalOpen { task: 1 },
             Action::WebProfile { pane: 1, profile: Some(text()) },
@@ -19419,6 +19486,7 @@ mod tests {
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
+            Action::ProjectUnfold { path: "/p/a".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
@@ -20465,7 +20533,7 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -20619,7 +20687,7 @@ mod tests {
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
                     }
-                    Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+                    Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
@@ -20717,7 +20785,7 @@ mod tests {
                     | Action::DoneUndo
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -31582,7 +31650,7 @@ mod tests {
                         Some(rail::RAIL_USERS)
                     }
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
-                    Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+                    Action::ProjectOpen { .. } | Action::ProjectUnfold { .. } => Some(crate::projects::USERS_ALONE),
                     Action::RoutineRun { .. }
                     | Action::RoutineRunOpen { .. }
                     | Action::RoutineDiscuss { .. }
@@ -31736,7 +31804,7 @@ mod tests {
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
                     }
-                    Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+                    Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
@@ -31834,7 +31902,7 @@ mod tests {
                     | Action::DoneUndo
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

@@ -73,10 +73,11 @@ read and posted, with back-and-forth navigation.
 
 - **Vim audit, 2026-12-24** (the owner's ask): each key, and 4000 made-up runs of the keys we have, through vim 9.1
   and through the model. Of the runs 3899 end with the same text and caret.
-  - Missing, most used first: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge`, `_` `-` `g_`; ⌃O / ⌃I and `''` (jumps back), `gv`,
+  - Added since: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge` `gE`, `_` `-` `g_`, ⌃D / ⌃U / ⌃F / ⌃B where the view cannot go. `d*`: not yet.
+  - Missing, most used first: ⌃O / ⌃I and `''` (jumps back), `gv`,
     `gu` `gU` `g~` and Visual's `u` `U`, a count before `i a o`, `R`, `gi`; marks (`ma`), `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
     `gJ`, Visual's `I` `A`; ⌃V (with several cursors), named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
-  - Not as vim: ⌃D / ⌃U / ⌃F move nothing where the whole text is on show (a message); after `o`, Esc, `u` the caret is at
+  - Not as vim: ⌃F keeps the caret's row; after `o`, Esc, `u` the caret is at
     the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
     change that did nothing (`X` at a line's start) still becomes `.`'s. `v$` never takes the break: ours by choice.
 

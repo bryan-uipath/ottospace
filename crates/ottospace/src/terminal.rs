@@ -290,6 +290,8 @@ pub struct Screen {
     rows: Vec<Vec<Span>>,
     /// Row, column and the shape the program asked for (DECSCUSR): block, underline or beam.
     cursor: Option<(usize, usize, CursorShape)>,
+    /// The theme's ground its colours were picked for: a picture made later keeps it.
+    ground: u32,
     /// The output it shows (`Shared::seq`), and its terminal while a key is timed: painting it stamps.
     seq: u64,
     timed: Option<Arc<Shared>>,
@@ -1079,6 +1081,9 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
     let mut lines: Vec<Vec<Span>> = (0..rows).map(|_| Vec::new()).collect();
     let offset = content.display_offset as i32;
     let selection = content.selection;
+    // Text made to read in light, once for each pair of colours on show.
+    let (light, page) = (crate::look::theme().is_light(), crate::look::hex(theme::BACKGROUND));
+    let mut read = std::collections::HashMap::new();
     for cell in content.display_iter {
         let Some(row) = usize::try_from(cell.point.line.0 + offset).ok().and_then(|r| lines.get_mut(r)) else {
             continue;
@@ -1096,6 +1101,11 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         let plain = ground == Color::Named(NamedColor::Background)
             || matches!(ground, Color::Spec(_)) && bg == crate::look::hex(theme::BACKGROUND);
         let bg = if selected { Some(crate::look::hex(theme::SELECTION)) } else { (!plain).then_some(bg) };
+        let concealed = cell.flags.contains(Flags::HIDDEN);
+        if light && !concealed && !palette::is_drawing(cell.c) {
+            let pair = (fg, bg.unwrap_or(page), cell.flags.contains(Flags::DIM));
+            fg = *read.entry(pair).or_insert_with(|| palette::readable(pair.0, pair.1, pair.2));
+        }
         let bold = cell.flags.contains(Flags::BOLD);
         let italic = cell.flags.contains(Flags::ITALIC);
         let strike = cell.flags.contains(Flags::STRIKEOUT);
@@ -1103,7 +1113,7 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
             curly: cell.flags.contains(Flags::UNDERCURL),
             color: cell.underline_color().map(colour),
         });
-        let hidden = cell.c == '\t' || cell.flags.contains(Flags::HIDDEN);
+        let hidden = cell.c == '\t' || concealed;
         let c = if hidden { ' ' } else { cell.c };
         // Its zero-width characters: a combining accent, an emoji's joiner or presentation selector.
         // A cell with an underline colour has an empty list: none.
@@ -1137,7 +1147,7 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         .then(|| usize::try_from(at.line.0 + offset).ok().map(|row| (row, at.column.0, shape)))
         .flatten()
         .filter(|(row, ..)| *row < rows); // scrolled back past it
-    Screen { rows: lines, cursor, seq: 0, timed: None }
+    Screen { rows: lines, cursor, ground: page, seq: 0, timed: None }
 }
 
 impl Screen {
@@ -1181,7 +1191,7 @@ impl Screen {
         };
         let rows: Vec<Vec<Run>> = self.rows.iter().map(runs).collect();
         let font = terminal_font();
-        let (font_size, background) = (f64::from(font.font_size), crate::look::hex(theme::BACKGROUND));
+        let (font_size, background) = (f64::from(font.font_size), self.ground);
         draw(&Grid { rows: &rows, size, cell, font: &font.font, font_size, background, scale })
     }
 }

@@ -545,10 +545,10 @@ impl Workspace {
             }
             ("repo-terminal", _) => Some(Action::OpenRepo { path: name.into(), axis: Axis::Right }),
             // The one verb, as a click: the user's starts the conversation, a client's shows the tabs.
-            ("task" | "home-row" | "home-node", _) if self.input == ottospace_core::Origin::User => {
+            ("task" | "home-row" | "home-node" | "project-task", _) if self.input == ottospace_core::Origin::User => {
                 number.map(|id| Action::TaskTalk { id })
             }
-            ("task" | "home-row" | "home-node", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
+            ("task" | "home-row" | "home-node" | "project-task", _) => number.map(|id| Action::TaskGo { id: Some(id) }),
             ("space", _) => name.parse().ok().map(|index| Action::SpaceClick { index }),
             ("agent-chip", _) => self.model.agent_chip().map(|chip| chip.click()),
             ("space-hide", _) => {
@@ -633,13 +633,18 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
-            // A Projects row, by its place: its note opens.
-            ("projects-row", _) => {
-                let path = name.parse::<usize>().ok().and_then(|at| self.project_at(at).map(|p| p.path.clone()));
-                if let Some(path) = path {
-                    self.open_project(path, false, window, cx);
+            // A Projects row, by its place: it unfolds; its note opens; its + is the new-task box.
+            ("projects-row" | "project-note" | "project-new", _) => {
+                let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
+                match (kind, path) {
+                    ("projects-row", Some(path)) => Some(Action::ProjectUnfold { path }),
+                    ("project-note", Some(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
+                    (_, Some(path)) => {
+                        self.project_new_task(path, window, cx);
+                        None
+                    }
+                    _ => None,
                 }
-                None
             }
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {

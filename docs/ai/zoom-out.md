@@ -24,7 +24,8 @@ view, never the work. One key in, one key back.
    zoom in and out and pan and stuff".
 3. **Things on the canvas**: dropped files (linked by path), pasted images, notes, text, shapes,
    arrows, ink (A5, A6); the code city as the ground (A4.1). The capture annotator's pen and
-   shapes are the likely base for ink and shapes. Not built.
+   shapes are the likely base for ink and shapes. Not built. What fills it first, a project's files:
+   [beyond-repos/plan.md](beyond-repos/plan.md), "The canvas".
 
 ## Slice 2: the canvas
 

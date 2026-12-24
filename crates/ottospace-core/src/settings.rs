@@ -105,9 +105,10 @@ pub struct Settings {
     #[serde(default)]
     pub tasks: Option<String>,
     /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
-    /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, or
+    /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
+    /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
-    /// `"publisher.extension/theme"`. Of VS Code's, dark ones only.
+    /// `"publisher.extension/theme"`. No high-contrast ones.
     /// What a colour means (needs you, running, done, an error, whose task) stays the same.
     #[serde(default)]
     pub theme: Option<crate::model::themes::Choice>,
@@ -335,6 +336,9 @@ pub struct Settings {
     /// `false`: no commits behind the city. On by default.
     #[serde(default)]
     pub city_commits: Option<bool>,
+    /// `false`: no open pull requests over a repository's own city. On by default.
+    #[serde(default)]
+    pub city_prs: Option<bool>,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -1355,6 +1359,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read (`city_layers`).
         city_layer: _,
         city_commits: _,
+        city_prs: _,
         city_synthwave: _,
         // Read at each Done.
         done_style: _,
