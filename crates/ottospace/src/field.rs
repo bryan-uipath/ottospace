@@ -353,10 +353,6 @@ impl Workspace {
                     if of == "compose" && this.model.bar_draft().is_some() && !this.model.compose_keys() {
                         this.dispatch(Action::CaptureTitle, this.input, window, cx);
                     }
-                    // A card's answer takes it from the user's editor the same way, before the press places the caret.
-                    if of == "talk" && this.model.editor_keys() {
-                        this.editor_click(false, window, cx);
-                    }
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
                     // A mark's name sits in its row: the row's click would go to the mark, and

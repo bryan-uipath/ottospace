@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(m.update(Action::EditorOpen), []);
         assert!(m.editor_keys());
         assert_eq!(m.editing.as_ref().map(|e| e.target.clone()), Some(Target::Chat(one.clone())));
-        // A question with no options types its answer: only once the user moves to it, never in the draft.
+        // A question with no options types its answer: only once the editor closed, never in the draft.
         let question = Event::Permission {
             ticket: 2,
             tool: "AskUserQuestion".into(),
@@ -384,13 +384,12 @@ mod tests {
         events(&mut m, &one, vec![question]);
         assert!(m.editor_keys() && m.field().is_none());
         let draft = m.chat(&one).map(|chat| chat.draft.text().to_string());
-        m.update(Action::EditorKeys { on: false });
+        finished(&mut m, None, false);
+        m.update(Action::TalkAnswer { allow: false, ticket: 1 });
         assert_eq!(m.field().map(|(of, _)| of), Some("talk"));
         crate::model::chat::tests::typed(&mut m, "that one");
         assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("that one"));
         assert_eq!(m.chat(&one).map(|chat| chat.draft.text().to_string()), draft);
-        m.update(Action::EditorOpen);
-        assert!(m.editor_keys() && m.field().is_none());
     }
 
     /// The new-task box: its line in the editor, back with its lines, the last break dropped.
