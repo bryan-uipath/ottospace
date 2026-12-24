@@ -1239,6 +1239,10 @@ pub enum Action {
         path: String,
         axis: Axis,
     },
+    /// A project's + in Projects: the new-task box, that project picked in it. Only the user's.
+    ProjectNewTask {
+        path: String,
+    },
     /// Fold a repository's rows under its name, or a group's repositories under its folder's
     /// (`fold`: `None` toggles what is shown).
     RepoFold {
@@ -3488,6 +3492,10 @@ pub enum Action {
     ProjectGroupFold {
         group: crate::projects::Group,
     },
+    /// Unfold a project or area of the Projects section (its note, its open tasks), or fold it.
+    ProjectUnfold {
+        path: String,
+    },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
     PageOpen {
@@ -4159,6 +4167,7 @@ impl Action {
                 | Action::OpenRepo { .. }
                 | Action::RepoClick { .. }
                 | Action::RepoNewTask { .. }
+                | Action::ProjectNewTask { .. }
                 | Action::TaskGo { .. }
                 | Action::FocusList
                 | Action::ListSection { .. }
@@ -4406,6 +4415,7 @@ impl Action {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::RepoFold { .. }
             | Action::AgentFold { .. }
             | Action::AgentOpen { .. }
@@ -4485,6 +4495,7 @@ impl Action {
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
+            | Action::ProjectUnfold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -5114,6 +5125,7 @@ impl Action {
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
+            | Action::ProjectUnfold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
@@ -5326,6 +5338,7 @@ impl Action {
             | Action::OpenRepo { .. }
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
+            | Action::ProjectNewTask { .. }
             | Action::RepoFold { .. }
             | Action::WorktreeEdit { .. }
             | Action::WorktreeAdded { .. }
@@ -8833,7 +8846,7 @@ impl Model {
             | Action::DoneUndo
             | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
             Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-            Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+            Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
             Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
             Action::ComposeDefault => Some(pickers::DEFAULT_USERS),
             Action::ComposePen => Some(capture::USERS_ALONE),
@@ -10345,6 +10358,7 @@ impl Model {
             }
             Action::RepoClick { path, axis } => self.repo_click(path, axis, self.by_user, effects),
             Action::RepoNewTask { path, axis } => self.repo_new_task(path, axis, effects),
+            Action::ProjectNewTask { path } => self.project_new_task(&path, effects),
             Action::OpenRepo { path, axis } => {
                 // Only a listed path: the list is what the user sees and can choose from. Its
                 // terminal is in the tab on show if it is empty or its focused pane is, else in
@@ -11120,6 +11134,7 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
                 }
             }
+            Action::ProjectUnfold { path } => self.project_unfold(&path),
             Action::ProjectGroupFold { group } => {
                 let selected = self.list_row();
                 self.projects.fold(group);
@@ -11244,7 +11259,9 @@ impl Model {
                 Some(ListRow::Mark(id)) => self.mark_go(id, axis, effects),
                 // ↵ on a meeting is its Join: the user's alone (`refusal`).
                 Some(ListRow::Meeting(id)) => self.act(Action::CalendarJoin { id }, effects),
-                Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
+                // The selection stays on the project: the same key folds it again.
+                Some(ListRow::ProjectEntry(path)) => self.act(Action::ProjectUnfold { path }, effects),
+                Some(ListRow::ProjectNote(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -14053,7 +14070,7 @@ impl Model {
 
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
-    fn compose_pick(&mut self, mark: char, name: Option<String>) {
+    pub(crate) fn compose_pick(&mut self, mark: char, name: Option<String>) {
         if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
@@ -14340,7 +14357,7 @@ impl Model {
 
     /// The names a tag other than a path may take, the likelier first. Only names that read back
     /// as the tag when they are in the line.
-    fn candidates(&self, mark: char) -> Vec<Candidate> {
+    pub(crate) fn candidates(&self, mark: char) -> Vec<Candidate> {
         let of = |kind: &'static str, name: &str, detail: String| Candidate { name: name.to_string(), kind, detail };
         let list: Vec<Candidate> = match mark {
             '#' => {
@@ -14353,7 +14370,17 @@ impl Model {
                     }
                 }
                 projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
-                let detail = |n: usize| format!("{n} task{}", if n == 1 { "" } else { "s" });
+                // Then the notes' own with no task yet, in the section's order.
+                for project in self.project_headings().into_iter().flat_map(|(_, rows)| rows) {
+                    let name = crate::focus::project_name(&project.path);
+                    if !projects.iter().any(|(_, seen)| seen.eq_ignore_ascii_case(name)) {
+                        projects.push((0, name));
+                    }
+                }
+                let detail = |n: usize| match n {
+                    0 => "no tasks".to_string(),
+                    n => format!("{n} task{}", if n == 1 { "" } else { "s" }),
+                };
                 projects.into_iter().map(|(count, name)| of("project", name, detail(count))).collect()
             }
             '%' => self.machine_rows().map(|(name, detail)| of("machine", name, detail)).collect(),
@@ -16301,13 +16328,13 @@ impl Model {
     }
 
     /// The list row selected now, by what it is.
-    fn list_row(&self) -> Option<ListRow> {
+    pub(crate) fn list_row(&self) -> Option<ListRow> {
         self.list.and_then(|at| self.list_rows().into_iter().nth(at))
     }
 
     /// Keeps list mode on the row it was on when rows came or went above it (a card, a session
     /// read): an index alone would land on another task, and `x` would dismiss that one.
-    fn list_back(&mut self, row: Option<ListRow>) {
+    pub(crate) fn list_back(&mut self, row: Option<ListRow>) {
         if let Some(row) = row
             && let Some(at) = self.list_rows().iter().position(|r| *r == row)
         {
@@ -18262,6 +18289,7 @@ mod tests {
         Action::OpenRepo { .. },
         Action::RepoClick { .. },
         Action::RepoNewTask { .. },
+        Action::ProjectNewTask { .. },
         Action::RepoFold { .. },
         Action::AgentFold { .. },
         Action::AgentOpen { .. },
@@ -18613,6 +18641,7 @@ mod tests {
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
         Action::ProjectGroupFold { .. },
+        Action::ProjectUnfold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -18953,6 +18982,7 @@ mod tests {
             Action::OpenRepo { path: text(), axis: Right },
             Action::RepoClick { path: text(), axis: Right },
             Action::RepoNewTask { path: text(), axis: Right },
+            Action::ProjectNewTask { path: text() },
             Action::RepoFold { path: text(), fold: None },
             Action::AgentFold { name: text(), fold: None },
             Action::AgentOpen { name: text(), memory: false },
@@ -19371,6 +19401,7 @@ mod tests {
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
+            Action::ProjectUnfold { path: "/p/a".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
@@ -20667,7 +20698,7 @@ mod tests {
                     | Action::DoneUndo
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),
@@ -31781,7 +31812,7 @@ mod tests {
                     | Action::DoneUndo
                     | Action::DoneBack { .. } => Some(finish::USERS_ALONE),
                     Action::DoneNewTask => Some(finish::NEW_TASK_USERS),
-                    Action::RepoNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
+                    Action::RepoNewTask { .. } | Action::ProjectNewTask { .. } => Some(worktrees::NEW_TASK_USERS),
                     Action::StrayStop { .. } => Some(sessions::STRAY_USERS),
                     Action::QuickOpen { .. } | Action::QuickPill { .. } => Some(quick::QUICK_USERS),
                     Action::TalkWide => Some(overlay::WIDE_USERS),

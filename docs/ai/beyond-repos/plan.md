@@ -150,6 +150,36 @@ Projects                                         ↑↓ move · ↵ go · / filt
   `archives/`, with Undo; its links follow. Both write to the notes, on your act alone (to confirm: an
   earlier decision allowed only your typed words there).
 
+## An idea, then a project
+
+Asked (owner): a new idea is jotted down at once, perhaps by a key, and later promoted to a project. "Make sure we
+nail" it. The test: from anywhere in ottospace to the first word typed, one key and no question.
+
+**Today** ⌘⇧N files a line as a task for later. An idea is no to-do: it lands among them, has no page to grow on,
+and becomes nothing else.
+
+1. **Start: ⌘⇧I.** A blank page opens beside what you are in, the cursor in it. No title, place or project is asked.
+   It is saved as you type; Esc leaves it and gives the keyboard back. An empty one is never kept.
+2. **It is a file**: `raw/<date>-<first words>.md` in the notes, so a terminal, a phone's sync or an agent can read it.
+   Its first line is its title. Images pasted in are kept beside it. `raw/` is made at the first idea.
+3. **Find it again**: an **Ideas** heading in the Projects section, the newest first, those untouched for 30 days
+   folded. ⌘P finds them. No reminder, ever: an idea may just sit.
+4. **Think with an agent** (⌘↵ on the page): a conversation beside it, told the idea's path. It runs in a
+   scratch folder. It changes the page only if asked, under its normal permissions.
+5. **Make it a project** (the page's header, the row's ⋯, ⌘P): one act, nothing asked.
+   - `raw/<it>.md` becomes `projects/<title>/README.md`, its images with it.
+   - Its conversations and tasks get the project. Their sessions stay where they are.
+   - The project is at the top of Active, unfolded, its + ready for the first task. The page stays open, the
+     cursor where it was: you go on writing.
+   - Undo puts all of it back. A name taken gets a number; the title is the first line, still yours to change.
+6. **Or not a project**: Make it an area; Add to a project… (it moves into that folder as one more note); Archive.
+
+- ⌘⇧N stays for a to-do. In its box ⌘⇧I takes the words typed so far to a page: the wrong key costs nothing.
+- The other way in: "idea: …" said to Ask (⌘⌘, from another app) files one, with a toast that opens it.
+- On the canvas, a note typed on an empty board is an idea as well; Make it a project keeps the board.
+- ottospace writes only the user's typed words, and moves files on the user's act alone. That settles New project's
+  question above: it is an empty idea, promoted.
+
 ## The canvas
 
 Asked (owner): zooming out (⌘⇧\\) shows the files around the project too, on a 2D canvas (images, videos,
@@ -258,19 +288,20 @@ Decided (owner): the dispatcher associates tasks with projects when needed. The 
 
 ## Pull requests
 
-The owner's priority: 1, 2 and 4.
+The owner's priority: 1, 2, 4 and 5.
 
 1. **The section**: the default notes folder, `notes_dir`, Projects and Areas headings, active and quiet.
    Read-only.
 2. **Tasks in it**: real projects in the picker, start from a row, Set project…, a project unfolded: its note,
    tasks and work.
 3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
-4. **The dispatcher files them**, and File Tasks into Projects.
-5. **The canvas**: the project's files on it. Thinking on it is a pull request of its own after.
-6. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.
-7. **Scratch folders**: own folder, read, resumable, in History. Independent: may go at any point.
-8. **Linked repositories**: links, `also` for Claude; Codex after a probe.
-9. **Moves and resources**: Continue in repository…, Save to notes…, linked resources, archive search.
+4. **Ideas**: ⌘⇧I, the page, the Ideas heading, Make it a project. New project comes with it.
+5. **The dispatcher files them**, and File Tasks into Projects.
+6. **The canvas**: the project's files on it. Thinking on it is a pull request of its own after.
+7. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.
+8. **Scratch folders**: own folder, read, resumable, in History. Independent: may go at any point.
+9. **Linked repositories**: links, `also` for Claude; Codex after a probe.
+10. **Moves and resources**: Continue in repository…, Save to notes…, linked resources, archive search.
 
 Not built: a notes editor, status fields, progress percentages, projects the dispatcher makes up, syncing or
 merging two notes folders, worktrees across repositories, an MCP server for projects.
@@ -278,7 +309,7 @@ merging two notes folders, worktrees across repositories, an MCP server for proj
 ## When to stop
 
 A notes repository and its agents already answer "what are my active projects?". A weekly routine could write that
-page with no code. Two weeks after 4: if you correct more than one guess in five, drop the background filing and
+page with no code. Two weeks after 5: if you correct more than one guess in five, drop the background filing and
 keep the picker; if you do not open the section, stop there and keep Scratch.
 
 ## Where the five differed

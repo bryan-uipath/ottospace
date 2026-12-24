@@ -86,6 +86,8 @@ pub struct Projects {
     pub areas: Vec<Project>,
     /// The headings the user folded or unfolded: Quiet starts folded, the others open.
     pub turned: BTreeSet<Group>,
+    /// The projects and areas unfolded, by path: their note and open tasks show under them.
+    pub open: BTreeSet<String>,
     /// Paths the user dragged into place, in their order.
     pub placed: Vec<String>,
     /// When ottospace last opened each, ms since 1970, by path.
@@ -116,6 +118,11 @@ pub struct Row {
     pub modified: u64,
     /// When ottospace last opened it, if it did.
     pub used: Option<u64>,
+    /// Its note and tasks show under it.
+    pub open: bool,
+    /// Its open tasks, and how many of them need the user.
+    pub tasks: usize,
+    pub needs_you: usize,
 }
 
 impl Projects {
@@ -156,6 +163,13 @@ impl Projects {
     pub fn fold(&mut self, group: Group) {
         if !self.turned.remove(&group) {
             self.turned.insert(group);
+        }
+    }
+
+    /// Unfolds the project or area at `path`, or folds it.
+    pub fn unfold(&mut self, path: &str) {
+        if !self.open.remove(path) && self.entry(path).is_some() {
+            self.open.insert(path.to_string());
         }
     }
 
@@ -218,20 +232,6 @@ impl Projects {
         self.used = used.into_iter().take(MAX_USED).collect();
     }
 
-    /// The rows the state gives, in the section's order.
-    pub fn rows(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<Row> {
-        let row = |group: Group, p: &Project| Row {
-            placed: self.placed.contains(&p.path),
-            group,
-            file: p.note.as_deref() == Some(p.path.as_str()),
-            note: p.note.is_some(),
-            modified: p.modified,
-            used: self.used.get(&p.path).copied(),
-        };
-        let groups = self.groups(now, focused);
-        groups.into_iter().flat_map(|(group, rows)| rows.into_iter().map(move |p| row(group, p))).collect()
-    }
-
     /// A read of the notes: at most `MAX_PROJECTS` of each kind, each path once.
     pub fn set(&mut self, mut listed: Vec<Project>, mut areas: Vec<Project>) {
         let mut seen = BTreeSet::new();
@@ -243,29 +243,108 @@ impl Projects {
     }
 }
 
+/// A task open under a project, and the group it is in.
+type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
+
 impl crate::model::Model {
-    /// The Projects section's headings and the rows under each (`Projects::groups`).
+    /// The Projects section's headings and the rows under each (`Projects::groups`). One with an open
+    /// task is active.
     pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
-        self.projects.groups(self.now, |p| self.project_focused(p))
+        let open = self.open_projects();
+        let busy = |p: &Project| open.contains_key(&crate::focus::project_name(&p.path).to_lowercase());
+        self.projects.groups(self.now, |p| busy(p) || self.project_focused(p))
+    }
+
+    /// Each project's open tasks by its name in lower case, as the inbox orders them: what needs the
+    /// user first.
+    fn open_projects(&self) -> BTreeMap<String, Vec<Open<'_>>> {
+        let mut open: BTreeMap<String, Vec<Open>> = BTreeMap::new();
+        for (group, task) in self.tasks.inbox() {
+            if let Some(project) = task.project.as_deref().filter(|_| group != crate::tasks::Group::Done) {
+                open.entry(project.to_lowercase()).or_default().push((group, task));
+            }
+        }
+        open
+    }
+
+    /// The open tasks of the project or area at `path`: those tagged with its name.
+    pub fn project_tasks(&self, path: &str) -> Vec<Open<'_>> {
+        self.open_projects().remove(&crate::focus::project_name(path).to_lowercase()).unwrap_or_default()
     }
 
     /// The rows the state gives, in the section's order.
     pub fn project_rows(&self) -> Vec<Row> {
-        self.projects.rows(self.now, |p| self.project_focused(p))
+        let open = self.open_projects();
+        let row = |group: Group, p: &Project| {
+            let tasks = open.get(&crate::focus::project_name(&p.path).to_lowercase()).map_or(&[][..], Vec::as_slice);
+            Row {
+                placed: self.projects.placed.contains(&p.path),
+                group,
+                file: p.note.as_deref() == Some(p.path.as_str()),
+                note: p.note.is_some(),
+                modified: p.modified,
+                used: self.projects.used.get(&p.path).copied(),
+                open: self.projects.open.contains(&p.path),
+                tasks: tasks.len(),
+                needs_you: tasks.iter().filter(|(group, _)| *group == crate::tasks::Group::NeedsYou).count(),
+            }
+        };
+        let headings = self.project_headings();
+        headings
+            .into_iter()
+            .flat_map(|(group, rows)| rows.into_iter().map(move |p| (group, p)))
+            .map(|(g, p)| row(g, p))
+            .collect()
     }
 
     fn project_focused(&self, project: &Project) -> bool {
         self.focus.area_of(Some(crate::focus::project_name(&project.path)), None).is_some()
     }
 
-    /// List mode's rows: each heading, then its rows unless it is folded.
+    /// Unfolds a project, or folds it: list mode stays on its row, or goes to the project's when it is folded away.
+    pub(crate) fn project_unfold(&mut self, path: &str) {
+        let selected = self.list_row();
+        self.projects.unfold(path);
+        if selected.is_some() {
+            self.list_back(Some(crate::list::ListRow::ProjectEntry(path.to_string())));
+            self.list_back(selected);
+        }
+    }
+
+    /// A project's +: the box as ⌘N opens it, with that project picked unless a line kept in it names one.
+    pub(crate) fn project_new_task(&mut self, path: &str, effects: &mut Vec<crate::Effect>) {
+        let Some(name) = self.projects.entry(path).map(|p| crate::focus::project_name(&p.path).to_string()) else {
+            return;
+        };
+        let open = crate::Action::OpenCompose { text: String::new() };
+        if self.capture.is_some() || self.waits(&open).is_some() {
+            return;
+        }
+        self.act(open, effects);
+        if self.compose_line().is_some_and(|line| line.is_empty()) {
+            // As its picker spells it: a task's `Atlas` stands for the folder `atlas`.
+            let rows = self.candidates('#');
+            let listed = rows.into_iter().map(|row| row.name).find(|row| row.to_lowercase() == name.to_lowercase());
+            self.compose_pick('#', listed);
+        }
+    }
+
+    /// List mode's rows: each heading, then its rows unless it is folded; under an unfolded one its
+    /// note, then its open tasks.
     pub(crate) fn project_list_rows(&self) -> Vec<crate::list::ListRow> {
         use crate::list::ListRow;
+        let open = self.open_projects();
         let mut rows = Vec::new();
         for (group, projects) in self.project_headings() {
             rows.push(ListRow::ProjectGroup(group));
-            if !self.projects.is_folded(group) {
-                rows.extend(projects.into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())));
+            for project in projects.into_iter().filter(|_| !self.projects.is_folded(group)) {
+                rows.push(ListRow::ProjectEntry(project.path.clone()));
+                if !self.projects.open.contains(&project.path) {
+                    continue;
+                }
+                rows.extend(project.note.iter().map(|_| ListRow::ProjectNote(project.path.clone())));
+                let tasks = open.get(&crate::focus::project_name(&project.path).to_lowercase());
+                rows.extend(tasks.into_iter().flatten().map(|(_, task)| ListRow::Task(task.id)));
             }
         }
         rows
@@ -368,8 +447,6 @@ mod tests {
         // Placed, an old one leads; one placed that is gone is skipped.
         projects.placed = vec!["/p/d".into(), "/p/gone".into(), "/p/a".into()];
         assert_eq!(order(&projects), ["/p/d", "/p/a", "/p/b", "/p/c"]);
-        let rows = projects.rows(40, |_| false);
-        assert_eq!(rows.iter().map(|r| r.placed).collect::<Vec<_>>(), [true, true, false, false]);
     }
 
     #[test]
@@ -552,6 +629,62 @@ mod tests {
         let groups = projects.groups(0, |_| false);
         let paths = |at: usize| groups[at].1.iter().map(|p| p.path.as_str()).collect::<Vec<_>>();
         assert_eq!((paths(0), paths(1)), (vec!["/n/projects/a", "/n/projects/b"], vec!["/n/areas/y", "/n/areas/x"]));
+    }
+
+    #[test]
+    fn the_new_task_boxs_picker_lists_the_notes_projects_before_any_task_has_one() {
+        use crate::model::{Action, Model, Origin};
+        let mut m = Model::default();
+        m.update(Action::OpenCompose { text: String::new() });
+        assert!(!m.compose_offers_project());
+        let listed =
+            vec![project("/n/projects/atlas", "Atlas launch", 2), project("/n/projects/beacon.md", "Beacon", 1)];
+        let areas = vec![project("/n/areas/ci.md", "CI", 1)];
+        m.update(Action::SetProjects { on: true, listed, areas }.sent_by(Origin::System));
+        assert!(m.compose_offers_project());
+        m.update(Action::ComposePicker { mark: Some('#') });
+        let names: Vec<String> = m.picker_menu().unwrap().rows.into_iter().map(|row| row.name).collect();
+        assert_eq!(names, ["no project", "atlas", "beacon", "ci"]);
+    }
+
+    #[test]
+    fn a_project_unfolds_to_its_note_and_open_tasks_and_one_with_a_task_is_active() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Model, Origin, Section};
+        use crate::tasks::State;
+        let mut m = Model::default();
+        m.update(Action::Tick { now: 2 * QUIET_AFTER_MS }.sent_by(Origin::System));
+        let mut atlas = project("/n/projects/atlas", "Atlas launch", 1);
+        atlas.note = Some("/n/projects/atlas/README.md".into());
+        let listed = vec![atlas, project("/n/projects/beacon.md", "Beacon", 1)];
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
+        for (title, state) in [("build", State::Running), ("question", State::NeedsYou), ("shipped", State::Done)] {
+            m.tasks.add(title.into(), 2, state);
+        }
+        let ids: Vec<_> = m.tasks.list.iter().map(|task| task.id).collect();
+        // Whatever the case of its letters.
+        ids.iter().for_each(|id| m.tasks.tag(*id, Some("Atlas".into()), None));
+        m.update(Action::ToggleSection { section: Section::Projects });
+        let (path, entry) = ("/n/projects/atlas".to_string(), ListRow::ProjectEntry("/n/projects/atlas".into()));
+        let head = ListRow::ProjectGroup;
+        assert_eq!(m.list_rows(), [head(Group::Active), entry.clone(), head(Group::Quiet)]);
+        let row = &m.project_rows()[0];
+        assert_eq!((row.tasks, row.needs_you, row.open), (2, 1, false));
+        // The user's ↵ unfolds it: the note, then what needs them, then what runs. Done is not listed.
+        m.list = Some(1);
+        m.update(Action::ListChoose { axis: crate::Axis::Right });
+        let under = [ListRow::ProjectNote(path.clone()), ListRow::Task(ids[1]), ListRow::Task(ids[0])];
+        assert_eq!(m.list_rows()[2..5], under);
+        // Its +: the box, the project picked. The user's alone.
+        m.update(Action::ProjectNewTask { path: path.clone() }.sent_by(Origin::Socket));
+        assert!(m.compose_choices().is_none());
+        m.update(Action::ProjectNewTask { path: path.clone() });
+        assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Atlas"));
+        m.update(Action::CloseCompose);
+        // Folded with a task under it selected: the project is.
+        m.list = Some(3);
+        m.update(Action::ProjectUnfold { path });
+        assert_eq!((m.list, m.list_rows()[1].clone()), (Some(1), entry));
     }
 
     #[test]

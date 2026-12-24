@@ -629,14 +629,24 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
-            // A Projects row, by its place: its note opens.
-            ("projects-row", _) => {
-                let path = name.parse::<usize>().ok().and_then(|at| self.project_at(at).map(|p| p.path.clone()));
-                if let Some(path) = path {
-                    self.open_project(path, false, window, cx);
+            // A Projects row, by its place: it unfolds; its note opens; its + is the new-task box.
+            ("projects-row" | "project-note" | "project-new", _) => {
+                let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
+                match (kind, path) {
+                    ("projects-row", Some(path)) => Some(Action::ProjectUnfold { path }),
+                    ("project-new", Some(path)) => Some(Action::ProjectNewTask { path }),
+                    (_, Some(path)) => {
+                        self.open_project(path, false, window, cx);
+                        None
+                    }
+                    _ => None,
                 }
-                None
             }
+            // As its click (`open_task`).
+            ("project-task", _) => name.parse().ok().map(|id| match self.input {
+                Origin::User => Action::TaskTalk { id },
+                _ => Action::TaskGo { id: Some(id) },
+            }),
             // `project:` with no name is the group of no project.
             ("project" | "project-done", _) => {
                 let project = Some(name.to_string()).filter(|name| !name.is_empty());
