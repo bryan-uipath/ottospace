@@ -354,6 +354,8 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `local_access`: web pages asking to load from this Mac or the local network (`asks`: `pane`,
     `site`, `target` `this_mac` or `network`) and the panes whose site has an answer kept (`kept`). Null outside a
     test run: a site is the user's data. Controls: `local-allow:<pane>`, `local-block:<pane>`, `local-later:<pane>` (its ×).
+  - State field `drawer.page.card_drawn`: whether the page painted the shown conversation's waiting card, so a key
+    may answer it. Null outside a test run.
   - State fields `drawer.native.chats[k].transcript.entries[n].images` and `images_read`: how many
     images a user's message (or an `app_look`'s row) carries, and of them how many are read (drawn as thumbnails,
     `chat-image:<key>:<id>:<n>`); never their names or bytes. Absent outside a test run.
