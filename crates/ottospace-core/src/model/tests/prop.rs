@@ -3357,7 +3357,37 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(18) {
+        Action::SideRail(match g.rng.below(24) {
+            18..=21 => {
+                use crate::model::rail_review::{Line, Step};
+                let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
+                let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
+                let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
+                let at = g.rng.below(40) as u32;
+                Act::Review(match g.rng.below(8) {
+                    0 => Step::City { on: g.rng.coin() },
+                    1 => Step::Tree { on: g.rng.coin() },
+                    2 => Step::Expand,
+                    3 => Step::Folder { path },
+                    4 => Step::Done { path, folder: g.rng.coin() },
+                    7 => Step::DoneShown,
+                    5 => Step::Fold { at },
+                    _ => Step::Moved { at },
+                })
+            }
+            22 => {
+                use crate::model::rail_review::Reads;
+                use crate::viewer::Read as R;
+                let (hunks, ends, folds) = (vec![12], vec![14], vec![[0, 8], [18, 30]]);
+                let (added, removed, cut, gone, moved) = (2, 1, false, false, Vec::new());
+                let diff = R::Diff { rows: 40, hunks, ends, added, removed, cut, gone, folds, moved };
+                let of = g.m.rail_reads().unwrap_or(Reads {
+                    path: "/x".into(),
+                    base: Default::default(),
+                    seen: String::new(),
+                });
+                Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
+            }
             15 => Act::Covered,
             17 => Act::Seen { look: g.look() },
             16 => {
@@ -4779,6 +4809,8 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+        let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
+        ensure!(read <= m.rail_done(), "more files drawn read than are");
     }
     check_run_folds(m)?;
     check_asleep(m)?;
@@ -9659,6 +9691,12 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
+                Effect::RailScroll { row } => ensure!(
+                    m.rail_diff().is_some_and(|(_, view)| *row < view.rows()),
+                    "{action:?} scrolled the rail's diff to {row}, past it"
+                ),
+                Effect::RailShift { .. } => ensure!(m.rail_diff().is_some(), "{action:?} moved no diff"),
+                Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
                 Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
@@ -10815,6 +10853,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);

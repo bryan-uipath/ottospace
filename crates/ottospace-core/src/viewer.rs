@@ -418,6 +418,13 @@ pub fn zoomed(zoom: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
     Some(next.clamp(MIN_ZOOM.min(now), MAX_ZOOM.max(now)))
 }
 
+/// Fold `n` turned.
+pub(crate) fn turn(folded: &mut BTreeSet<usize>, n: usize) {
+    if !folded.remove(&n) {
+        folded.insert(n);
+    }
+}
+
 impl Viewer {
     pub fn new(path: &str, top: u32, opener: Option<PaneId>) -> Self {
         Viewer { shows: shows(path), top, opener, ..Viewer::default() }
@@ -504,6 +511,43 @@ impl Viewer {
     /// Its moved blocks as they are at first: those that left from there folded.
     pub(crate) fn moved_at_first(&self) -> BTreeSet<usize> {
         self.moved().iter().enumerate().filter(|(_, half)| half.away).map(|(n, _)| n).collect()
+    }
+
+    /// Its diff is between a clicked strip's commits, at its change; `false`: they are no commits.
+    pub(crate) fn pin(&mut self, hunk: crate::model::city::Hunk) -> bool {
+        let sound = crate::review::commit_id(&hunk.head) && crate::review::commit_id(&hunk.base);
+        let Some(base) = self.base.as_mut().filter(|_| sound) else { return false };
+        (base.base, base.head, self.start_hunk) = (hunk.base, Some(hunk.head), Some(hunk.row));
+        true
+    }
+
+    /// `read` taken. Its stretches by place, as many as before; else all folded still, or none. Its moved
+    /// blocks too, else as at first. Gives what it read before, and whether a diff's rows became a file's
+    /// or back.
+    pub(crate) fn take_read(&mut self, read: Read) -> (Read, bool) {
+        let fresh = matches!(self.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. });
+        let (all, stretches, blocks) = (self.only_changes(), self.stretches().len(), self.moved().len());
+        let was = std::mem::replace(&mut self.read, read);
+        if fresh || self.stretches().len() != stretches {
+            self.folded = (0..self.stretches().len()).filter(|_| all && !fresh).collect();
+        }
+        if fresh || self.moved().len() != blocks {
+            self.moved_folded = self.moved_at_first();
+        }
+        (was, fresh)
+    }
+
+    /// Its unchanged stretch or moved block at row `at`, folded or open again; `false`: none there.
+    pub(crate) fn fold_at(&mut self, at: u32) -> bool {
+        let holds = |&[first, last]: &[u32; 2]| first <= at && at <= last;
+        if let Some(n) = self.stretches().iter().position(holds) {
+            turn(&mut self.folded, n);
+        } else if let Some(n) = self.moved().iter().position(|half| holds(&half.rows)) {
+            turn(&mut self.moved_folded, n);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// Every unchanged stretch of its diff is folded.

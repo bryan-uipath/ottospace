@@ -23792,7 +23792,7 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
 }
 
 /// The rail's Code button opens the front workspace's city beside it, its panes as they were, over the
-/// files of its change; a click on one opens its diff, and the city follows to another checkout.
+/// files of its change; a click on one opens its diff beside them, and the city follows to another checkout.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_files() {
@@ -23854,14 +23854,35 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     lit(1, 0);
     assert_eq!(panes(&otto), before, "no pane is taken");
-    press("side-rail:file-0");
-    let path = app.join("src/a.rs").to_string_lossy().into_owned();
-    otto.wait_for("a.rs's diff", |o| {
-        let s = o.call(json!({"cmd": "state"}));
-        let kind = json!({"type": "file", "path": path});
-        let pane = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == kind)?["id"].as_u64()?;
-        (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(())
+    // Its file opens there, under its folder, the city a map; ottospace's window as it was.
+    let review = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            is(&s["rail_review"]).then_some(s["city"].clone())
+        })
+    };
+    press("side-rail:file-1");
+    let city = review("a.rs's diff there", &|r| {
+        (&r["page"], &r["open"], &r["diff"]["status"], &r["drawn"])
+            == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
+    assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
+    // Hidden, the city gives the files its room; shown again, over the whole display.
+    press("side-rail:city-hide");
+    review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
+    press("side-rail:list");
+    review("a list", &|r| r["tree"] == false && r["lines"] == 1);
+    press("side-rail:done-0");
+    review("a.rs read", &|r| r["read"] == 1);
+    press("side-rail:tree");
+    press("side-rail:file-0");
+    review("its folder closed", &|r| r["tree"] == true && r["lines"] == 1);
+    press("side-rail:city-show");
+    review("the map again", &|r| r["page"] == "map");
+    press("side-rail:city-expand");
+    review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
     git(&web, &["add", "-A"]);
     git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
     otto.call(json!({"cmd": "open_repo", "path": web}));
