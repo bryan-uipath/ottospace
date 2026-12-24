@@ -34173,7 +34173,7 @@ fn a_repositorys_city_shows_the_agents_of_its_worktrees() {
     otto.call(json!({"cmd": "new_tab"}));
     otto.wait_for("its icon in its own city", |o| one(o, false));
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    otto.call(json!({"cmd": "close"}));
+    otto.call(json!({"cmd": "new_tab"}));
     otto.wait_for("its icon in the repository's", |o| one(o, true));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -38543,7 +38543,7 @@ fn the_brief_shows_the_agents_proof_and_the_users_click_opens_a_piece_beside() {
     otto.wait_for("the log beside", |o| Some(viewers(o)).filter(|v| v[..] == [json!("text")]));
 }
 
-/// Proof of older code is named on the brief, a chip each; the user's click opens the copy kept then.
+/// Proof of older code is one line on the brief; the user's click unfolds a chip each, and a chip's opens the copy kept then.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
@@ -38587,6 +38587,10 @@ fn the_briefs_proof_of_older_code_is_named_and_the_users_click_opens_it() {
         let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
         viewers.values().map(|v| v["shows"].clone()).collect()
     };
+    // Folded to one line until the user's click.
+    let line = otto.control("talk:old-proof");
+    assert!(otto.control_opt("talk:proof:1").is_none(), "folded");
+    otto.user_click([line[0] + line[2] / 2., line[1] + line[3] / 2.]);
     let r = otto.control("talk:proof:1");
     otto.click([r[0] + r[2] / 2., r[1] + r[3] / 2.], 1);
     assert!(viewers(&otto).is_empty(), "a client's click");
