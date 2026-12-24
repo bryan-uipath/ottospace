@@ -183,6 +183,8 @@ pub enum Command {
     },
     /// Visual's `o`: its other end moves next.
     OtherEnd,
+    /// `gv`: Visual's last selection again.
+    Reselect,
     /// `gm`: a comment on the caret's line, or Visual's.
     Comment,
     /// `gs`: the file's breadcrumbs, by keys.
@@ -245,6 +247,17 @@ pub struct Vim {
     typing: Option<(bool, String)>,
     /// The last search, whether of a whole word, and its way, for `n` and `N`.
     last: Option<(String, bool, bool)>,
+    /// Visual's last selection, for `gv`.
+    pub(crate) selected: Option<Selected>,
+}
+
+/// A selection by the line and byte in it of each end (anchor, head), as vim's marks: an edit moves its
+/// lines alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Selected {
+    pub(crate) mode: Mode,
+    pub(crate) ends: [[usize; 2]; 2],
+    pub(crate) goal: Option<usize>,
 }
 
 /// In the state: its `mode`, whether a search is being typed (never its words), and whether an
@@ -288,6 +301,24 @@ impl Vim {
             self.object = key.chars().next();
             return Command::Pending;
         }
+        // `gu`, `gU`, `g~`: over what follows, as `d`; `gugu` and `guu` the line.
+        if let Some(case) = Op::case(key).filter(|_| self.g && self.typing.is_none()) {
+            self.g = false;
+            let count = self.count.take();
+            return match self.op.take() {
+                None if self.mode.visual() => {
+                    Command::Operate { op: case, over: Over::Selection { lines: false }, count }
+                }
+                None => {
+                    self.op = Some((case, count));
+                    Command::Pending
+                }
+                Some((op, before)) if op == case => {
+                    Command::Operate { op, over: Over::Lines, count: product(before, count) }
+                }
+                Some(_) => Command::Unbound,
+            };
+        }
         if self.op.is_none() && free {
             if let Some(command) = self.operates(key) {
                 return command;
@@ -295,7 +326,7 @@ impl Vim {
         }
         let Some((op, before)) = self.op else { return self.keyed(key) };
         let times = |after| product(before, after);
-        if free && Op::of(key) == Some(op) {
+        if free && Op::of(key).or(Op::case(key)) == Some(op) {
             self.op = None;
             return Command::Operate { op, over: Over::Lines, count: times(self.count.take()) };
         }
@@ -334,6 +365,8 @@ impl Vim {
                 ">" => selection(Op::Right, true),
                 "<" => selection(Op::Left, true),
                 "~" => small(Small::Toggle),
+                "u" => selection(Op::Lower, false),
+                "U" => selection(Op::Upper, false),
                 "J" => small(Small::Join),
                 "o" => Command::OtherEnd,
                 "p" | "P" => Command::Put { before: key == "P", count },
@@ -484,6 +517,7 @@ impl Vim {
             "_" if g => Motion::LastNonBlank,
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
+            "v" if g => return Command::Reselect,
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,

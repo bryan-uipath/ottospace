@@ -155,6 +155,19 @@ pub struct Buffer {
     splices: Vec<Splice>,
 }
 
+impl Splice {
+    /// Where the text of line `line` is after it: a line taken out, where it was.
+    pub(crate) fn line_after(&self, line: usize) -> usize {
+        let (at, cut, added) = (self.line as usize, self.cut as usize, self.added as usize);
+        match line {
+            line if line > at + cut => line - cut + added,
+            // Put in before that line's own text.
+            line if line == at && cut == 0 && !self.head => line + added,
+            line => line.min(at),
+        }
+    }
+}
+
 impl Buffer {
     /// A file's text as read, saved as it is.
     pub fn new(text: &str) -> Self {

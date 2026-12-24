@@ -7,7 +7,7 @@ use super::{Effect, Model, PaneId};
 use crate::caret::{self, Caret};
 use crate::viewer::Viewer;
 use crate::vim_change::{self, Small};
-use crate::vim_edit::{self, Command, Enter, Mode};
+use crate::vim_edit::{self, Command, Enter, Mode, Selected};
 use crate::vim_object;
 use crate::vim_op::{self, Op, Over, Region};
 
@@ -228,6 +228,15 @@ impl Model {
                 vim_edit::inclusive(buffer, &Caret::span(range.start, range.end, None))
             }
             Command::OtherEnd => Caret::span(was.head, was.anchor, None),
+            Command::Reselect => {
+                let Some(last) = vim.selected else { return };
+                let [anchor, head] = last.ends.map(|[line, column]| {
+                    let line = line.min(vim_edit::last_line(buffer));
+                    vim_edit::normal_at(buffer, buffer.line_start(line) + column.min(buffer.line(line).len()))
+                });
+                vim.mode = last.mode;
+                Caret::span(anchor, head, last.goal)
+            }
             Command::Operate { op, over, count } => {
                 self.vim_operate(id, op, &over, count, effects);
                 return;
@@ -329,13 +338,28 @@ impl Model {
             }
             return self.viewer_changes(id, changes, effects);
         }
+        if matches!(op, Op::Lower | Op::Upper | Op::Swap) {
+            let to = match over {
+                // No further right than its first letter; of several lines, where it was.
+                Over::Lines if count.unwrap_or(1) > 1 => at,
+                Over::Lines => at.min(vim_edit::first_non_blank(buffer, buffer.line_of(at))),
+                Over::Motion(motion) => vim_edit::moved(buffer, at, None, *motion, count).0.min(at),
+                Over::Selection { .. } => view.caret.as_ref().map_or(at, |c| c.anchor.min(c.head)),
+                _ => region.range.start,
+            };
+            let changes = vim_change::case(buffer, region.range, op, to);
+            if changes.edits.is_empty() {
+                return self.vim_put(id, Caret::at(changes.caret), effects);
+            }
+            return self.viewer_changes(id, changes, effects);
+        }
         let register = vim_op::taken(buffer, &region);
         if region.range.is_empty() && op != Op::Change {
             return;
         }
         let first = buffer.line_of(region.range.start);
         match op {
-            Op::Right | Op::Left => {}
+            Op::Right | Op::Left | Op::Lower | Op::Upper | Op::Swap => {}
             Op::Yank => {
                 let to = match over {
                     Over::Motion(motion) => vim_edit::moved(buffer, at, None, *motion, count).0.min(at),
@@ -426,7 +450,11 @@ impl Model {
             caret.head = vim_edit::normal_at(buffer, caret.head);
             if vim.mode == Mode::Normal {
                 caret.anchor = caret.head;
+                continue;
             }
+            let end = |at: usize| [buffer.line_of(at), at - buffer.line_start(buffer.line_of(at))];
+            vim.selected =
+                Some(Selected { mode: vim.mode, ends: [end(caret.anchor), end(caret.head)], goal: caret.goal });
         }
     }
 }
@@ -1180,6 +1208,52 @@ mod tests {
         assert_eq!(line(&m, id), 2);
         keys(&mut m, &["pagedown"]);
         assert_eq!(line(&m, id), 2);
+    }
+
+    #[test]
+    fn case_operators_take_motions_objects_lines_and_visual() {
+        let (mut m, id) = opened("let Foo = bAr(one);\n  ab Cd\nß é\n", true);
+        let text = |m: &Model| m.viewer_buffer(id).map(|b| b.text().to_string()).unwrap_or_default();
+        let at = |m: &Model| m.viewer(id).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        for (press, line, caret) in [
+            ("w g U i w", "let FOO = bAr(one);", 4),
+            ("u g ~ w", "let fOO = bAr(one);", 4),
+            (".", "let Foo = bAr(one);", 4),
+            ("$ h g U i (", "let Foo = bAr(ONE);", 14),
+            ("g u u", "let foo = bar(one);", 0),
+            ("g U g U", "LET FOO = BAR(ONE);", 0),
+            ("v e u", "let FOO = BAR(ONE);", 0),
+            ("v w U", "LET FOO = BAR(ONE);", 0),
+        ] {
+            press.split(' ').for_each(|key| drop(keys(&mut m, &[key])));
+            assert_eq!((text(&m).lines().next(), at(&m)), (Some(line), Some(caret)), "{press}");
+        }
+        // Two lines; what has no other case of one character is left. `p` still puts what `y` took.
+        keys(&mut m, &["y", "l", "j", "2", "g", "U", "U"]);
+        assert!(text(&m).ends_with("\n  AB CD\nß É\n"), "{}", text(&m));
+        assert_eq!(m.register.text, "L");
+        // Another's `g` drops the operator.
+        let was = text(&m);
+        keys(&mut m, &["d", "g", "u"]);
+        assert_eq!((text(&m), m.viewer(id).and_then(|v| v.vim.as_ref()).and_then(|v| v.pending())), (was, None));
+    }
+
+    #[test]
+    fn gv_selects_again_what_visual_last_did() {
+        let (mut m, id) = opened("one two\nthree\nfour\n", true);
+        keys(&mut m, &["g", "v"]);
+        assert_eq!(m.viewer_mode(id), Some(Mode::Normal), "none yet");
+        keys(&mut m, &["w", "v", "e", "escape", "g", "g", "g", "v"]);
+        assert_eq!(m.viewer_visual(id), Some((4..7, false)));
+        // A line put in over it: it moves with its text.
+        keys(&mut m, &["escape", "O", "escape", "g", "v"]);
+        assert_eq!(m.viewer_visual(id), Some((5..8, false)));
+        keys(&mut m, &["escape", "j", "V", "j", "escape", "g", "g", "d", "d", "g", "v"]);
+        assert_eq!(m.viewer_visual(id), Some((8..19, true)));
+        keys(&mut m, &["g", "u", "g", "v", "d"]);
+        assert_eq!(m.viewer_buffer(id).map(|b| b.text()), Some("one two\n"));
+        keys(&mut m, &["g", "v"]);
+        assert!(m.viewer_visual(id).is_some(), "its lines gone: the last left");
     }
 
     /// A line over several rows is one to `M`, and `zt` and `zb` show it whole.

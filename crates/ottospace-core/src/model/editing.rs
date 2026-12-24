@@ -416,6 +416,11 @@ impl Model {
             if !splices.is_empty() {
                 view.wraps.edited();
             }
+            if let Some(last) = view.vim.as_mut().and_then(|vim| vim.selected.as_mut()) {
+                last.ends
+                    .iter_mut()
+                    .for_each(|[line, _]| *line = splices.iter().fold(*line, |line, s| s.line_after(line)));
+            }
             view.dirty = buffer.dirty();
             if *pane != id {
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));

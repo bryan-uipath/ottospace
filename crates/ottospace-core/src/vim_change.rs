@@ -7,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::buffer::Buffer;
 use crate::caret;
 use crate::vim_edit::{blanks, last_line};
-use crate::vim_op::line_end;
+use crate::vim_op::{Op, line_end};
 
 /// `r` and its character, `~`, `J`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,33 @@ pub fn small(buffer: &Buffer, at: usize, small: Small, count: u32, selected: Opt
             (!edits.is_empty()).then_some(Changes { edits, caret: over.start })
         }
     }
+}
+
+/// `over` in `op`'s case, line by line, what has it already left alone; the caret stays with `at`.
+pub fn case(buffer: &Buffer, over: Range<usize>, op: Op, at: usize) -> Changes {
+    let mut changes = Changes { edits: Vec::new(), caret: at };
+    for line in buffer.line_of(over.start)..=buffer.line_of(over.end) {
+        let part = over.start.max(buffer.line_start(line))..over.end.min(line_end(buffer, line));
+        let was = buffer.text().get(part.clone()).unwrap_or_default();
+        let cased = |c: char| match op {
+            Op::Lower if !c.is_uppercase() => c,
+            Op::Upper if c.is_uppercase() => c,
+            _ => toggled(c),
+        };
+        let now: String = was.chars().map(cased).collect();
+        if now != was {
+            // A letter's other case may be of more bytes, or fewer.
+            if part.end <= at {
+                changes.caret = changes.caret + now.len() - was.len();
+            } else if part.start < at {
+                changes.caret = changes.caret
+                    + was[..at - part.start].chars().map(|c| cased(c).len_utf8()).sum::<usize>()
+                    - (at - part.start);
+            }
+            changes.edits.push((part, now));
+        }
+    }
+    changes
 }
 
 /// `count` characters from `at` on its line; fewer are left: those, or none if it needs `all`.
