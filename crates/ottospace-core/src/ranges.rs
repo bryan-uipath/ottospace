@@ -2,19 +2,35 @@
 //! newest on the right, as two rows of bars. The front is as tall as the lines changed, the back as the
 //! number of commits.
 
+use std::collections::HashSet;
+
 use crate::scene::{Camera, Fit, View, cross, dot, sub, unit};
 
 /// The most commits read, and the bars they are shared over.
 pub const COMMITS: usize = 400;
 pub const BARS: usize = 168;
 
-/// A commit: when (seconds since 1970), and the lines it added and removed.
+/// A commit: when (seconds since 1970), the lines it added and removed, and whether it touched the
+/// change on show (`touching`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Commit {
     pub at: u64,
     pub added: u64,
     pub removed: u64,
+    pub related: bool,
 }
+
+/// A commit's lines and files, as git counts them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Counted {
+    pub added: u64,
+    pub removed: u64,
+    /// Its paths; none kept past `MOST_FILES`.
+    pub files: Vec<String>,
+}
+
+/// A commit of more files than this is a sweep (a rename, a format): it says nothing of any one of them.
+pub const MOST_FILES: usize = 100;
 
 /// A bar's time: its commits, their lines, and how tall it stands (0 to 1).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -23,6 +39,8 @@ pub struct Bar {
     pub added: u64,
     pub removed: u64,
     pub height: f32,
+    /// Those of its commits that touched the change on show.
+    pub related: u32,
 }
 
 /// A bar of the front row, or of the back one.
@@ -46,6 +64,8 @@ pub struct Ranges {
     /// Oldest first: `BARS` by lines, and half as many by commits.
     pub lines: Vec<Bar>,
     pub commits: Vec<Bar>,
+    /// Commits touched the change on show: their bars are lit, the rest dim.
+    pub lit: bool,
     /// The first and last commit's time.
     pub span: (u64, u64),
 }
@@ -62,6 +82,22 @@ impl Bar {
     }
 }
 
+/// Which of `commits` (their files) touched one of the files of `change`; where none did (new files alone), one of
+/// their folders. A file at the top has no folder: all are in it.
+pub fn touching(commits: &[&[String]], change: &[&str]) -> Vec<bool> {
+    let any = |of: &dyn Fn(&str) -> bool| -> Vec<bool> {
+        commits.iter().map(|files| files.iter().any(|file| of(file))).collect()
+    };
+    let files: HashSet<&str> = change.iter().copied().collect();
+    let same = any(&|file| files.contains(file));
+    if change.is_empty() || same.contains(&true) {
+        return same;
+    }
+    let folder = |file: &str| file.rsplit_once('/').map(|(folder, _)| folder.to_string());
+    let folders: HashSet<String> = change.iter().filter_map(|file| folder(file)).collect();
+    any(&|file| folder(file).is_some_and(|folder| folders.contains(&folder)))
+}
+
 /// The ranges of `commits`, in any order. None for fewer than two times: no range to draw.
 pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
     let from = commits.iter().map(|c| c.at).min()?;
@@ -72,6 +108,7 @@ pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
             let share = (commit.at - from) as f64 / (to - from) as f64;
             let bar = &mut row[((share * bars as f64) as usize).min(bars - 1)];
             bar.commits += 1;
+            bar.related += u32::from(commit.related);
             bar.added = bar.added.saturating_add(commit.added);
             bar.removed = bar.removed.saturating_add(commit.removed);
         }
@@ -81,6 +118,7 @@ pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
     Some(Ranges {
         lines: row(BARS, &|bar| bar.added.saturating_add(bar.removed) as f32),
         commits: row(BARS / 2, &|bar| bar.commits as f32),
+        lit: commits.iter().any(|commit| commit.related),
         span: (from, to),
     })
 }
@@ -214,18 +252,26 @@ fn stand(row: &mut [Bar], size: &dyn Fn(&Bar) -> f32) {
     }
 }
 
-/// From `git log --numstat --format=%x01%H`: each commit's hash and the lines it added and removed. A
-/// binary file (`-`) has none.
-pub fn numstat(log: &str) -> Vec<(String, u64, u64)> {
-    let mut all: Vec<(String, u64, u64)> = Vec::new();
+/// From `git log --numstat --format=%x01%H`: each commit's hash, the lines it added and removed and its
+/// files. A binary file (`-`) has no lines.
+pub fn numstat(log: &str) -> Vec<(String, Counted)> {
+    let mut all: Vec<(String, Counted)> = Vec::new();
     for line in log.lines() {
         if let Some(hash) = line.strip_prefix('\x01') {
-            all.push((hash.to_string(), 0, 0));
-        } else if let Some((_, added, removed)) = all.last_mut() {
-            let mut counts = line.split('\t').map(|n| n.parse::<u64>().unwrap_or(0));
-            *added = added.saturating_add(counts.next().unwrap_or(0));
-            *removed = removed.saturating_add(counts.next().unwrap_or(0));
+            all.push((hash.to_string(), Counted::default()));
+        } else if let Some((_, commit)) = all.last_mut() {
+            let mut words = line.splitn(3, '\t');
+            let mut count = || words.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+            commit.added = commit.added.saturating_add(count());
+            commit.removed = commit.removed.saturating_add(count());
+            // One past the most says it is over it.
+            if let Some(file) = words.next().filter(|_| commit.files.len() <= MOST_FILES) {
+                commit.files.push(file.to_string());
+            }
         }
+    }
+    for (_, commit) in all.iter_mut().filter(|(_, commit)| commit.files.len() > MOST_FILES) {
+        commit.files = Vec::new();
     }
     all
 }
@@ -235,7 +281,7 @@ mod tests {
     use super::*;
 
     fn commit(at: u64, added: u64, removed: u64) -> Commit {
-        Commit { at, added, removed }
+        Commit { at, added, removed, related: false }
     }
 
     #[test]
@@ -319,6 +365,36 @@ mod tests {
     #[test]
     fn numstat_adds_up_a_commits_files() {
         let log = "\x01aa\n\n3\t1\tsrc/a.rs\n-\t-\tlogo.png\n2\t0\t\"odd\\tname\"\n\x01bb\n\x01cc\n\n0\t7\tb\n";
-        assert_eq!(numstat(log), [("aa".into(), 5, 1), ("bb".into(), 0, 0), ("cc".into(), 0, 7)]);
+        let of = |added, removed, files: &[&str]| Counted {
+            added,
+            removed,
+            files: files.iter().map(|file| file.to_string()).collect(),
+        };
+        let first = of(5, 1, &["src/a.rs", "logo.png", "\"odd\\tname\""]);
+        assert_eq!(numstat(log), [("aa".into(), first), ("bb".into(), of(0, 0, &[])), ("cc".into(), of(0, 7, &["b"]))]);
+        // A sweep keeps its lines, no file.
+        let sweep = |n: usize| "\x01aa\n\n".to_string() + &"1\t0\tf\n".repeat(n);
+        let kept = |n| numstat(&sweep(n)).remove(0).1;
+        assert_eq!((kept(MOST_FILES).files.len(), kept(MOST_FILES + 1)), (MOST_FILES, of(101, 0, &[])));
+    }
+
+    /// A commit is related by a file of the change, by a folder only where no commit has one of its files.
+    #[test]
+    fn commits_that_touched_the_change_are_related() {
+        let commits: Vec<Vec<String>> = [&["src/a.rs", "x"][..], &["src/b.rs"], &["docs/c.md"], &[]]
+            .map(|files| files.iter().map(|f| f.to_string()).collect())
+            .to_vec();
+        let commits: Vec<&[String]> = commits.iter().map(|files| &files[..]).collect();
+        let related = |change: &[&str]| touching(&commits, change);
+        assert_eq!(related(&["src/a.rs", "src/new.rs"]), [true, false, false, false]);
+        assert_eq!(related(&["src/new.rs"]), [true, true, false, false], "a new file: its folder's");
+        assert_eq!((related(&["new.rs"]), related(&[])), (vec![false; 4], vec![false; 4]));
+
+        let mut all = vec![commit(0, 3, 0), commit(840, 5, 5), commit(1680, 9, 1)];
+        assert!(!ranges(&all).unwrap().lit);
+        all[1].related = true;
+        let r = ranges(&all).unwrap();
+        assert_eq!((r.lit, r.lines[84].related, r.lines[0].related), (true, 1, 0));
+        assert_eq!(r.commits.iter().map(|bar| bar.related).sum::<u32>(), 1);
     }
 }

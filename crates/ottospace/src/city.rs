@@ -1873,10 +1873,11 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
-            // The commits behind it: the front row's bars and how much they show; the one under the pointer.
+            // The commits behind it: the front row's bars, those that touched the change and how much they show; the one under the pointer.
             "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, wall)| serde_json::json!({
                 "bars": ranges.lines.len(),
                 "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
+                "related": ranges.lines.iter().map(|bar| bar.related).sum::<u32>(),
                 "shown": wall.shown,
                 "hovered": place.and_then(|place| place.bar),
             })),
@@ -2360,8 +2361,8 @@ impl Workspace {
         let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         // None behind panes, as no names are.
-        let ranges = self.city.commits.of(city.dir).filter(|_| self.city_ranged(at));
-        let ranges = ranges.cloned().map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
+        let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
+        let ranges = ranges.map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
