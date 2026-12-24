@@ -736,7 +736,7 @@ pub enum Section {
     Marks,
     /// Today's meetings. Only while a calendar feed is set (`Model::sections`).
     Calendar,
-    /// The projects folder's projects. Only while `projects_dir` is set.
+    /// The notes folder's projects and areas. Only while there is a home.
     Projects,
     /// The agents: the worker, the dispatcher, the briefer and the saved ones, each with its tasks.
     Agents,
@@ -2465,6 +2465,14 @@ pub enum Action {
         pane: PaneId,
         insets: Vec<crate::insets::Inset>,
     },
+    /// Where the lines too long for the editor on a message break, at its size: then `most` and `page` as
+    /// `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
+    ViewerWraps {
+        wraps: Vec<crate::wraps::Wrap>,
+        most: u32,
+        page: u32,
+        edited: bool,
+    },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
     ViewerRead {
         pane: PaneId,
@@ -3100,15 +3108,9 @@ pub enum Action {
     },
     /// × on the btw column: its thread ends. Only the user's.
     BtwClose,
-    /// ⌃G in a composer or the new-task box: its text in the user's editor, in the drawer; while
-    /// that runs, the keyboard back to it. Only the user's.
+    /// ⌃G in a composer or the new-task box: its text in the editor, in the drawer; there, its text
+    /// back; while it is open elsewhere, the keyboard back to it. Only the user's.
     EditorOpen,
-    /// The editor exited: `saved` is what its file held, if it exited 0 and the file could be
-    /// read; `more`: the file held more than that. Only the shell's.
-    EditorDone {
-        saved: Option<String>,
-        more: bool,
-    },
     /// A click or ↵ on a task: its conversation opens in the right drawer, with the keyboard.
     /// Its agent is started if it never ran, or its session gone on with if no terminal of it
     /// is live. The workspace stays as it is. Only the user's.
@@ -3379,11 +3381,12 @@ pub enum Action {
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
     TalkStart,
-    /// The settings name a projects folder (`on`), and its projects as last read (none until a
+    /// There is a notes folder (`on`), and its projects and areas as last read (none until a
     /// read). The shell's alone.
     SetProjects {
         on: bool,
         listed: Vec<crate::projects::Project>,
+        areas: Vec<crate::projects::Project>,
     },
     /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
     /// read (none until a read): those that read, and those that did not. The shell's alone.
@@ -3482,6 +3485,10 @@ pub enum Action {
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
         scope: crate::skills::Scope,
+    },
+    /// Fold a heading of the Projects section, or unfold it.
+    ProjectGroupFold {
+        group: crate::projects::Group,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
@@ -4490,6 +4497,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::ProjectGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -4750,7 +4758,6 @@ impl Action {
             | Action::BtwUse { .. }
             | Action::BtwClose
             | Action::EditorOpen
-            | Action::EditorDone { .. }
             | Action::SetFeatures { .. }
             | Action::ListenStart { .. }
             | Action::ListenToggle { .. }
@@ -4828,6 +4835,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
@@ -5119,6 +5127,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::ProjectGroupFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
@@ -5550,12 +5559,12 @@ impl Action {
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
             | Action::EditorOpen
-            | Action::EditorDone { .. }
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
@@ -6422,13 +6431,12 @@ pub enum Effect {
         focus: bool,
     },
     /// Read whether `pid`'s mode is on already: the attribute reads on, or (with `count`) a
-    /// window's tree has `full_nodes` or more. No `count` for an app ottospace wrote off this run:
+    /// window's tree has its page (`ax_mode::built`). No `count` for an app ottospace wrote off this run:
     /// its tree may stay full after. Answer with `Action::AxModeChecked` and `check`; nothing is written.
     AxModeCheck {
         pid: i32,
         check: u64,
         attribute: crate::ax_mode::Attribute,
-        full_nodes: usize,
         count: bool,
     },
     /// Write `pid`'s mode on or off. On: record it for the crash path (`ax_mode::Entry`), watch
@@ -6642,12 +6650,7 @@ pub enum Effect {
         task: Subject,
         mode: agents::Permission,
     },
-    /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
-    /// it, and answer `EditorDone` once it exits.
-    OpenEditor {
-        text: String,
-    },
-    /// Put `text` on the clipboard: what the editor saved, whose draft is gone.
+    /// Put `text` on the clipboard: the editor's, whose draft is gone.
     Clip {
         text: String,
     },
@@ -8232,6 +8235,9 @@ impl Model {
             // A tick is what the user has read.
             Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
             Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
+            // The editor on a message: what ↵ will send is the user's words.
+            Action::ViewerKey { .. } | Action::ViewerInput { .. } if self.editor_keys() => Some(editor::TYPES_ALONE),
+            Action::ViewerPoint { pane, .. } if *pane == editor::DRAFT => Some(editor::TYPES_ALONE),
             Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
@@ -8280,6 +8286,7 @@ impl Model {
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
@@ -8473,7 +8480,11 @@ impl Model {
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
-            Action::ListChoose { .. } if self.sidebar() == Some(Section::Projects) && self.rail_focus.is_none() => {
+            Action::ListChoose { .. }
+                if self.sidebar() == Some(Section::Projects)
+                    && self.rail_focus.is_none()
+                    && !matches!(self.list_row(), Some(ListRow::ProjectGroup(_))) =>
+            {
                 Some(crate::projects::USERS_ALONE)
             }
             // ↵ on a past session opens it, as its click does: the user's alone.
@@ -8975,10 +8986,9 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
-            // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
-            // moves to it; only the shell says what it saved.
+            // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
+            // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
-            Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "btw") => Some(btw::USERS_ALONE),
@@ -9390,10 +9400,7 @@ impl Model {
             return vec![Effect::NoticeDismissed { kind: *kind }];
         }
         let sneak_was = self.sneak.is_some();
-        // What the user's editor saved (⌃G) is theirs, as dictated words are, unless it was given a client's.
-        let edited = self.editing.as_ref().is_some_and(|editing| !editing.untrusted);
-        let dictated = matches!(sent.action, Action::DictateClosed { .. })
-            || (edited && matches!(sent.action, Action::EditorDone { .. }));
+        let dictated = matches!(sent.action, Action::DictateClosed { .. });
         let ticked = matches!(sent.action, Action::Tick { .. });
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
@@ -11127,6 +11134,15 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
                 }
             }
+            Action::ProjectGroupFold { group } => {
+                let selected = self.list_row();
+                self.projects.fold(group);
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::ProjectGroup(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -11247,6 +11263,7 @@ impl Model {
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
+                Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -11505,15 +11522,15 @@ impl Model {
                     }
                     return;
                 }
-                // Listing flags: the chosen one turns the other way, in the settings.
+                // Listing flags: the chosen one turns the other way, in the settings. It stays open,
+                // for the next one; the row says On once it is (`set_features`).
                 if palette.features.is_some() {
-                    match palette.feature_matches().get(at).map(|choice| (choice.feature, !choice.on)) {
-                        Some((feature, on)) => {
-                            self.palette_closed(effects);
-                            effects.push(Effect::SaveFeature { feature, on });
-                        }
-                        None => self.palette = Some(palette),
+                    if let Some(choice) = palette.feature_matches().get(at) {
+                        effects.push(Effect::SaveFeature { feature: choice.feature, on: !choice.on });
+                        // A clicked row is the one space turns next.
+                        palette.selected = at;
                     }
+                    self.palette = Some(palette);
                     return;
                 }
                 // Listing themes: the chosen one is written in the settings.
@@ -11949,6 +11966,9 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerWraps { wraps, most, page, edited } => {
+                self.viewer_wraps(wraps, [most, page], edited, effects)
+            }
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
@@ -12209,9 +12229,6 @@ impl Model {
             | Action::BtwUse { .. }
             | Action::BtwClose) => self.btw_act(action, effects),
             Action::EditorOpen => self.editor_open(effects),
-            // The shell's report alone: a key or click of the user's is none.
-            Action::EditorDone { .. } if self.by_user => {}
-            Action::EditorDone { saved, more } => self.editor_done(saved, more, effects),
             Action::TaskTalk { id } => self.talk_to(Subject::Task(id), false, effects),
             Action::TaskCard { id, ticket } => {
                 self.card_first(&Subject::Task(id), ticket);
@@ -12519,9 +12536,14 @@ impl Model {
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
-            Action::SetProjects { on, listed } => {
+            Action::SetProjects { on, listed, areas } => {
+                // Open on an empty list, list mode starts past the first read's heading, as on opening.
+                let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
                 self.projects.on = on;
-                self.projects.set(listed);
+                self.projects.set(listed, areas);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Projects);
                 }
@@ -15140,7 +15162,7 @@ impl Model {
 
     /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
     fn project_open(&mut self, path: &str, axis: Axis, effects: &mut Vec<Effect>) {
-        let note = self.projects.listed.iter().find(|p| p.path == path).and_then(|p| p.note.clone());
+        let note = self.projects.entry(path).and_then(|p| p.note.clone());
         // One the viewer would refuse is no use either.
         let Some(note) = note.filter(|note| crate::viewer::sound(note)) else { return };
         // The row selected stays selected where its use moves it.
@@ -15297,6 +15319,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::ProjectGroup(_)
             )
         };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
@@ -16680,9 +16703,7 @@ impl Model {
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
             Some(Section::Marks) => self.marks.list.iter().map(|mark| ListRow::Mark(mark.id)).collect(),
             Some(Section::Calendar) => self.calendar.agenda(),
-            Some(Section::Projects) => {
-                self.projects.ordered().into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())).collect()
-            }
+            Some(Section::Projects) => self.project_list_rows(),
             // Each group's heading, then its routines unless it is folded.
             Some(Section::Routines) => {
                 let row = |entry| match entry {
@@ -18473,6 +18494,7 @@ mod tests {
         Action::ViewerRested { .. },
         Action::DiffChange { .. },
         Action::ViewerInsets { .. },
+        Action::ViewerWraps { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
         Action::DiffMoved { .. },
@@ -18607,6 +18629,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::ProjectGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -18739,7 +18762,6 @@ mod tests {
         Action::BtwUse { .. },
         Action::BtwClose,
         Action::EditorOpen,
-        Action::EditorDone { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
         Action::RowMenuMove { .. },
@@ -19196,6 +19218,7 @@ mod tests {
             Action::ViewerRested { pane: 1 },
             Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::ViewerWraps { wraps: Vec::new(), most: 0, page: 0, edited: false },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffMoved { pane: 1, at: 0 },
@@ -19342,7 +19365,7 @@ mod tests {
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new() },
+            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
@@ -19365,6 +19388,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
@@ -19524,7 +19548,6 @@ mod tests {
             Action::BtwUse { id: 1 },
             Action::BtwClose,
             Action::EditorOpen,
-            Action::EditorDone { saved: None, more: false },
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
             Action::SessionWork { work: progress::Work::default(), cwd: None },
@@ -20539,11 +20562,11 @@ mod tests {
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
-                    Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerWraps { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
@@ -31653,11 +31676,11 @@ mod tests {
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
                     Action::EditorOpen => Some(editor::USERS_ALONE),
-                    Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerWraps { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>

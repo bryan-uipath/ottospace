@@ -425,7 +425,7 @@ pub(crate) fn readable(colour: u32, grounds: &[u32], least: f32) -> Option<u32> 
 }
 
 /// The colour of that lightness and hue, as strong as sRGB has it.
-fn in_gamut(l: f32, a: f32, b: f32) -> u32 {
+pub(crate) fn in_gamut(l: f32, a: f32, b: f32) -> u32 {
     let strengths = (0..20).map(|n| 1. - n as f32 / 20.);
     let linear = |s: f32| from_oklab([l, a * s, b * s]);
     let fits = |rgb: &[f32; 3]| rgb.iter().all(|c| (-0.001..=1.001).contains(c));
@@ -462,7 +462,7 @@ fn distance(a: u32, b: u32) -> f32 {
 }
 
 /// Björn Ottosson's OKLab: lightness 0 to 1, and two axes of hue and strength.
-fn oklab(hex: u32) -> [f32; 3] {
+pub(crate) fn oklab(hex: u32) -> [f32; 3] {
     let [r, g, b] = linear(hex);
     let l = (0.41222147 * r + 0.53633254 * g + 0.051445995 * b).cbrt();
     let m = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt();

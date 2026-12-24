@@ -520,7 +520,17 @@ mod tests {
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("whisper".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
             assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: true }]);
-            assert!(m.palette.is_none());
+            // It stays open on its row, which says On once the shell has written it; again: off.
+            m.update(set(Features::default().with(Feature::Whisper, true)));
+            let row = |m: &Model| m.palette.as_ref().and_then(|p| Some(p.feature_matches().get(p.selected)?.on));
+            assert_eq!(row(&m), Some(true));
+            let effects = m.update(Action::PaletteChoose { index: None });
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: false }]);
+            // A click highlights the row it turns: space after it turns that one again.
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Delete { to: crate::edit::Motion::Start } });
+            let clicked = m.update(Action::PaletteChoose { index: Some(3) });
+            assert_eq!(clicked, m.update(Action::PaletteChoose { index: None }));
         }
     }
 

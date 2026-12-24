@@ -68,7 +68,17 @@ read and posted, with back-and-forth navigation.
   way, and takes a lock file's lines for a move.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
-  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: done (`model::editor::DRAFT`, a view of no pane
+  and no file), their long lines wrapped (`wraps.rs`: a line's next rows are held as an inset). Later: `dgj`, `⌘←` by row.
+
+- **Vim audit, 2026-12-24** (the owner's ask): each key, and 4000 made-up runs of the keys we have, through vim 9.1
+  and through the model. Of the runs 3899 end with the same text and caret.
+  - Missing, most used first: `*` `#`, `zz` `zt` `zb`, `H M L`, `ge`, `_` `-` `g_`; ⌃O / ⌃I and `''` (jumps back), `gv`,
+    `gu` `gU` `g~` and Visual's `u` `U`, a count before `i a o`, `R`, `gi`; marks (`ma`), `( )`, `[{` `]}`, ⌃E / ⌃Y, ⌃A / ⌃X,
+    `gJ`, Visual's `I` `A`; ⌃V (with several cursors), named registers, macros, `:` (`:w`, `:s`), `is` `it`, `=` `gq`.
+  - Not as vim: ⌃D / ⌃U / ⌃F move nothing where the whole text is on show (a message); after `o`, Esc, `u` the caret is at
+    the line's end; `di(` in `()` leaves the caret before it; `>` guesses the indent from the text (one odd line can change it); a
+    change that did nothing (`X` at a line's start) still becomes `.`'s. `v$` never takes the break: ours by choice.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it

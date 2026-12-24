@@ -77,7 +77,11 @@ impl Model {
             self.vim_typed_ends();
             return true;
         }
-        let command = vim.press(key);
+        // In a message ↑ ↓ go by the rows shown, as in Insert; `j` `k` by lines.
+        let command = match (id == super::editor::DRAFT, key) {
+            (true, "up" | "down") => vim.press_row(key),
+            _ => vim.press(key),
+        };
         self.vim_run(id, command, effects);
         true
     }
@@ -115,7 +119,16 @@ impl Model {
         let now = match command {
             Command::Pending | Command::Cleared | Command::Unbound | Command::Repeat { .. } => return,
             Command::Move { motion, count } => {
-                let (head, goal) = vim_edit::moved(buffer, was.head, was.goal, motion, count);
+                let row = |by: i64| {
+                    let (by, last) = (by * count.unwrap_or(1).max(1) as i64, vim_edit::last_line(buffer));
+                    let to = view.wraps.stepped(buffer, was.head, was.goal, by, last);
+                    to.map_or((was.head, was.goal), |(head, goal)| (vim_edit::normal_at(buffer, head), Some(goal)))
+                };
+                let (head, goal) = match motion {
+                    vim_edit::Motion::RowDown => row(1),
+                    vim_edit::Motion::RowUp => row(-1),
+                    _ => vim_edit::moved(buffer, was.head, was.goal, motion, count),
+                };
                 Caret::span(if visual { was.anchor } else { head }, head, goal)
             }
             Command::Search { text, forward, count } => {
@@ -342,9 +355,8 @@ impl Model {
         let clear = self.viewer_clear(id);
         let Some((view, doc)) = self.view_doc(id) else { return };
         doc.after = None;
-        let line = doc.buffer.line_of(now.head) as u32;
         (view.caret, view.pending) = (Some(now), Default::default());
-        if let Some(top) = view.follow_to_end(line, doc.buffer.lines() as u32 - 1, clear) {
+        if let Some(top) = view.follow_caret(&doc.buffer, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
     }

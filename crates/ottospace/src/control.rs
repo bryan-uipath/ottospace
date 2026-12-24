@@ -1065,7 +1065,7 @@ pub enum Request {
         #[serde(default)]
         shift: bool,
     },
-    /// For tests (`test_refusal`): the input method's words in the field with the keyboard, as
+    /// For tests (`test_refusal`): the input method's words in the field or editor with the keyboard, as
     /// macOS hands them over: `mark` composing (marked; `selected` the caret in it, UTF-16), else
     /// `commit` final. The reply: where the candidate window goes (`candidate`, the window's
     /// points), not the state. Refused outside a test run: only the user's input method types.
