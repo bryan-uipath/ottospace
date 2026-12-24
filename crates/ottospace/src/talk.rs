@@ -1726,6 +1726,12 @@ impl Workspace {
             })
             .collect();
         let shown = self.model.talk.as_ref().is_some_and(|talk| talk.open);
+        let at = self.drawer.body.get().origin;
+        let origin = [f32::from(at.x), f32::from(at.y)];
+        let mut page = crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), origin);
+        // A key may answer the shown conversation's card: a test waits for it.
+        let talk = self.model.talk.as_ref().filter(|_| std::env::var_os("OTTOSPACE_E2E").is_some());
+        page["card_drawn"] = serde_json::json!(talk.map(|talk| self.chat_card_drawn(&talk.task)));
         serde_json::json!({
             "body": shown.then(|| crate::rect(self.drawer.body.get())),
             "width": self.drawer.width,
@@ -1736,10 +1742,7 @@ impl Workspace {
             "agents": agents,
             "native": self.chats_snapshot(),
             // The transcript as a page (the web build): on, loaded, its rows' counts. No word.
-            "page": crate::chat_page::snapshot(self.chat_page_on(), &self.drawer.page.borrow(), {
-                let at = self.drawer.body.get().origin;
-                [f32::from(at.x), f32::from(at.y)]
-            }),
+            "page": page,
             // The other conversation panes' pages, each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
             // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.

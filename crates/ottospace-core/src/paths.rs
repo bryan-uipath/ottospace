@@ -1,6 +1,21 @@
 //! Whether a path is inside a folder, by its text alone: no file is read, links are not followed
 //! (the caller resolves them first). Fails closed.
 
+/// A file or folder a runner loads by itself in a checkout, its settings, hooks and instructions, by its name:
+/// what a job rewrites there widens what its next run may do. Folded as a case-insensitive disk may: `ſ` is `s`
+/// (APFS, NTFS), `ı` is `i` (NTFS), so `.mcp.jſon` is `.mcp.json`.
+pub fn runner_config(name: &str) -> bool {
+    let fold = |c: char| match c {
+        'ſ' => 's',
+        'ı' => 'i',
+        '\u{212A}' => 'k',
+        c => c.to_ascii_lowercase(),
+    };
+    let name: String = name.chars().map(fold).collect();
+    let named = [".claude", ".codex", ".agents", ".git", ".mcp.json", "agents.md", "agents.override.md"];
+    named.contains(&name.as_str()) || name.starts_with("claude.") && name.ends_with(".md")
+}
+
 /// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
 /// anywhere counts as outside.
 #[cfg(unix)]
