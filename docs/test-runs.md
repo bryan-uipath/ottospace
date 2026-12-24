@@ -125,6 +125,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
 - `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page is not opened while
   it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
+- `OTTOSPACE_E2E_FRAMES_LOST` (`once` or `always`, read only under `OTTOSPACE_E2E`): a conversation's page paints no
+  more once laid out, as when Chromium stops painting it; `once`: but one opened again. Such a page opens
+  again by itself after 2 s, once (`counts.page_reopens`, test runs only; the event log's `page_lost`), then stops as `silent`.
 - `OTTOSPACE_REDUCE_MOTION` (read only under `OTTOSPACE_E2E`) stands for the system's Reduce Motion
   in Done's seal. `counts.seal_frames` and `counts.seal_confetti_frames` count the frames of Done's
   seal and of its confetti (`seal.rs`), and `counts.repo_pulse_frames` for a Repos
