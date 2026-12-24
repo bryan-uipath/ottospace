@@ -4955,15 +4955,9 @@ impl Workspace {
                         let _ = reply.send(control::error("no repository or no session reading: nothing to search"));
                         continue;
                     };
-                    // Its own sessions (adopted, and each its agents ran): never a hit of its own words.
-                    let own = task.into_iter().flat_map(|t| {
-                        let work = t.work.iter().map(|w| (w.runner.as_str(), w.session.as_str()));
-                        t.session.iter().map(|link| (link.runner.as_str(), link.id.as_str())).chain(work)
-                    });
-                    let skip: Vec<_> = own
-                        .filter_map(|(runner, id)| {
-                            Some((ottospace_core::runner::RunnerId::named(runner)?, id.to_string()))
-                        })
+                    let skip = self.model.sessions_unsearched(id).into_iter();
+                    let skip: Vec<_> = skip
+                        .filter_map(|(runner, id)| Some((ottospace_core::runner::RunnerId::named(&runner)?, id)))
                         .collect();
                     // One at a time, off the UI thread: a search may read hundreds of megabytes.
                     static SEARCHING: AtomicBool = AtomicBool::new(false);

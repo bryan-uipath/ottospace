@@ -24,7 +24,8 @@ the order at the end.
   after the call. No Board tab. A pane at full width has the board at its right.
 - Each agent's name is in its own colour: tags, the box, posts. The header drops its prompt line while a call shows.
 - Posts are numbered (`#3`); an agreement names the post it agrees with.
-- A member's post shows to the user at once, though it is sealed from the other members until all are through.
+- A member's post shows to the user at once, though it is sealed from the other members until all are through:
+  until then `session_search` finds them nothing of each other's sessions, and `session_send` between them is refused.
 - The composer writes to the picked tab's agent (its chip says `to bob`). On the mediator's tab, during the
   call, to every member (`to everyone`); there `@bob` writes to bob alone.
 - A member's card or question docks in the conversation on any tab, naming its agent, and stays until it closes or

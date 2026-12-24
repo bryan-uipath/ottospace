@@ -716,6 +716,36 @@ mod tests {
     }
 
     #[test]
+    fn members_apart_find_nothing_of_each_others_sessions() {
+        let (mut m, _) = working();
+        let ran = |session: &str| crate::progress::Work {
+            runner: "claude".into(),
+            session: session.into(),
+            ..Default::default()
+        };
+        m.tasks.get_mut(3).expect("alice").work.push(ran("alice-before"));
+        let events = |id: &str| vec![Event::Started { session: Some(id.into()), model: None, mode: None }];
+        for (of, id) in [(BOB, "bob-now"), (ALICE, "alice-now")] {
+            system(&mut m, Action::AgentEvents { task: of, events: events(id), at: 1_200 });
+        }
+        let kept = |m: &Model, of| {
+            let mut ids: Vec<_> = m.sessions_unsearched(of).into_iter().map(|(_, id)| id).collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        assert_eq!(kept(&m, 2), ["alice-before", "alice-now", "bob-now"]);
+        for of in [BOB, ALICE] {
+            says(&mut m, of.clone(), "done");
+            gone(&mut m, of);
+        }
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        assert_eq!(kept(&m, 2), ["bob-now"], "apart no more: its own alone");
+        assert!(kept(&m, 1).is_empty(), "the mediator reads them");
+    }
+
+    #[test]
     fn a_denys_words_stay_with_their_agent_while_another_asks() {
         let (mut m, _) = working();
         show(&mut m, 3);

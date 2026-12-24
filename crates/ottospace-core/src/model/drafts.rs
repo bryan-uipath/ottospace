@@ -69,6 +69,24 @@ impl Model {
                 && self.runner_of(&of).is_some_and(|of| of.name() == runner)
     }
 
+    /// The sessions (runner, id) task `of`'s agent finds nothing in (`session_search`): its own words,
+    /// and while its call's members work apart, every agent's of the call.
+    pub fn sessions_unsearched(&self, of: TaskId) -> Vec<(String, String)> {
+        let sealed = self.call_waits(self.tasks.host(of));
+        let call = if sealed { self.call_agents(&Subject::Task(of)) } else { Vec::new() };
+        let tasks = std::iter::once(of).chain(call.iter().filter_map(Subject::task).filter(|id| *id != of));
+        let ids = tasks.flat_map(|id| {
+            let subject = Subject::Task(id);
+            let ran = self.tasks.get(id).into_iter().flat_map(|t| &t.work);
+            let ran = ran.map(|w| (w.runner.clone(), w.session.clone()));
+            // One just started: known from its agent before its file is linked.
+            let live = self.chat(&subject).and_then(|chat| chat.transcript.session.clone());
+            let live = self.runner_of(&subject).zip(live).map(|(runner, id)| (runner.name().to_string(), id));
+            self.session_of(&subject).into_iter().chain(ran).chain(live).collect::<Vec<_>>()
+        });
+        ids.collect()
+    }
+
     /// The task, not dismissed, whose session `id` is or was.
     pub fn session_task(&self, runner: &str, id: &str) -> Option<TaskId> {
         let there = |task: &&crate::tasks::Task| self.tasks.there(task.id).is_some();
