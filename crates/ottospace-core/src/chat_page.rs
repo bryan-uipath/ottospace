@@ -2604,6 +2604,7 @@ impl Ask {
             | Ask::Row(_)
             | Ask::Proof(_)
             | Ask::Link { .. }
+            | Ask::QuestionLink { .. }
             | Ask::CallFile(_)
             | Ask::Picture { .. }
             | Ask::DiffPath { .. }
@@ -2632,7 +2633,6 @@ impl Ask {
             | Ask::Pr { .. }
             | Ask::Card { .. }
             | Ask::Question { .. }
-            | Ask::QuestionLink { .. }
             | Ask::Menu(_)
             | Ask::Mention(_)
             | Ask::Open
@@ -3137,6 +3137,9 @@ fn ask_control(ask: &AskView, name: &str) -> bool {
     match name {
         "chat-ask" | "chat-ask-context" | "chat-ask-send" | "chat-ask-decline" => true,
         "ask-other" => ask.rows.last().is_some_and(|row| row.other.is_some()),
+        _ if let Some(n) = name.strip_prefix("card-proof:") => {
+            n.parse().is_ok_and(|n| ask.proof.as_ref().is_some_and(|proof| proof.opens(n)))
+        }
         _ => match (at("chat-ask:"), at("chat-ask-tab:")) {
             (Some(Ok(at)), _) => matches!(at[..], [tab, row] if tab == ask.tab && row < ask.rows.len()),
             (_, Some(Ok(at))) => matches!(at[..], [tab] if !ask.tabs.is_empty() && tab <= ask.tabs.len()),
@@ -3291,7 +3294,8 @@ mod tests {
             assert_eq!(reach(told.clone()), Reach::Told, "{told:?}");
         }
         let link = Ask::Link { id: 1, n: 0, rev: 2, cmd: false, menu: false };
-        for read in [Ask::Group(1), Ask::Row(2), link, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
+        let asked = Ask::QuestionLink { ticket: 1, tab: 0, n: 0, cmd: false, menu: true };
+        for read in [Ask::Group(1), Ask::Row(2), link, asked, Ask::DiffPath { id: 1, file: 0, cmd: true }] {
             assert_eq!(reach(read.clone()), Reach::Read, "{read:?}");
         }
         let press = Ask::Press { at: 0, count: 1, shift: false };

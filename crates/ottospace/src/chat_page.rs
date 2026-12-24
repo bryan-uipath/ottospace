@@ -74,7 +74,7 @@ pub(crate) fn url() -> &'static str {
 
 /// The parts the page reports for the drawer and tests, never controls (no sneak label): the
 /// header, the matrix, the open hover, the room for the native strip; a card, its request, a Deny's words.
-const PARTS: [&str; 8] = [
+const PARTS: [&str; 9] = [
     "talk:head",
     "talk:matrix",
     "talk:spent",
@@ -83,6 +83,7 @@ const PARTS: [&str; 8] = [
     "talk:chat-card-payload",
     "talk:deny-note",
     "talk:chat-ask",
+    "talk:chat-ask-context",
 ];
 
 /// How long a conversation's page has to paint it before its cover says it is loading.
@@ -2410,6 +2411,7 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "submit": ask.submit,
             "more": ask.more,
             "rect": if test { rect("talk:chat-ask") } else { None },
+            "context": if test { rect("talk:chat-ask-context") } else { None },
         })
     });
     // The model menu it draws: how many rows, which is on, picked for next, the keys' row; never a name.

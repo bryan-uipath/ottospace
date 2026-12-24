@@ -11661,7 +11661,7 @@ fn a_repos_arrow_goes_to_its_own_folders_workspace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The user's ⌘; over the new-task box: labels on its controls alone, a label flips the worktree,
+/// The user's ⌘; over the new-task box: labels on its controls alone, a label opens a dropdown,
 /// and Esc gives the line back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -11689,14 +11689,16 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     otto.call(json!({"cmd": "section", "section": "repos"}));
     otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
     otto.user_key("cmd-n");
-    let new = otto.user_key("F i x")["compose_worktree"]["new"].as_bool().expect("a worktree offered");
+    otto.user_key("F i x");
 
     // ⌘;: labels on the box's controls alone, none on the rail or the panes behind it.
+    otto.wait_for("the box drawn", |o| o.drawn()["compose_rects"]["picker:>"].is_array().then_some(()));
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert!(labels.keys().all(|id| ottospace_core::sneak::in_compose(id)), "{labels:?}");
-    // The worktree's label flips this checkout and a new worktree, as its click does.
-    let chosen = otto.user_key(&letters(&labels["pick:worktree"]));
-    assert_eq!((&chosen["mode"], &chosen["compose_worktree"]["new"]), (&json!("compose"), &json!(!new)), "{chosen}");
+    // Where it runs: its label opens that dropdown, as its click does; Esc closes it.
+    let chosen = otto.user_key(&letters(&labels["picker:>"]));
+    assert!(chosen["mode"] == "compose" && !chosen["compose_picker"].is_null(), "{chosen}");
+    otto.user_key("escape");
 
     // Esc: the line has the keys again, its words as they were.
     sneak_labels(&otto.user_key("cmd-;"));
@@ -16061,16 +16063,17 @@ fn a_long_question_scrolls_its_context_and_keeps_the_cursor_in_view() {
     assert_eq!(ask(&otto)["cursor"], json!([0, 8]));
     // In view: under the context, above the foot; the first option scrolled out of view.
     let (context, other, send) = otto.wait_for("the cursor's row in view", |o| {
-        let [context, other, send] =
-            ["talk:chat-ask-context", "talk:chat-ask:0:8", "talk:chat-ask-send"].map(|id| o.control_opt(id));
-        Some((context?, other?, send?))
+        let context = o.call(json!({"cmd": "state"}))["drawer"]["page"]["ask"]["context"].clone();
+        let (other, send) = (o.control_opt("talk:chat-ask:0:8")?, o.control_opt("talk:chat-ask-send")?);
+        context.is_array().then(|| (rect(&context), other, send))
     });
     assert!(
         other[1] >= context[1] + context[3] && other[1] + other[3] <= send[1] + 0.5,
         "{context:?} {other:?} {send:?}"
     );
     otto.wait_for("the options scrolled", |o| o.control_opt("talk:chat-ask:0:0").is_none().then_some(()));
-    let (head, card) = (otto.control("talk:talk-done"), otto.control("talk:chat-ask"));
+    let card = rect(&otto.call(json!({"cmd": "state"}))["drawer"]["page"]["ask"]["rect"]);
+    let head = otto.control("talk:talk-done");
     assert!(head[1] + head[3] <= card[1], "the header stays: {head:?} above {card:?}");
     let composer = otto.control("talk:composer");
     assert!(send[1] + send[3] <= composer[1], "{send:?} above {composer:?}");
@@ -18896,6 +18899,7 @@ fn the_page_draws_the_question_card_and_answers_it_as_the_user_does() {
         "cursor": 1, "picked": [], "rec": 1, "missing": 0, "other": null, "submit": "Next", "more": 0});
     let mut drawn = first.clone();
     assert!(drawn.as_object_mut().unwrap().remove("rect").is_some_and(|r| r.is_array()), "{first}");
+    drawn.as_object_mut().unwrap().remove("context");
     drawn.as_object_mut().unwrap().remove("ticket");
     assert_eq!(drawn, shape);
     assert_eq!(page(&otto)["foot"]["draft"], true, "the composer stays the page's");
@@ -21495,6 +21499,12 @@ fn finish(o: &Otto) -> Value {
     o.call(json!({"cmd": "state"}))["drawer"]["finish"].clone()
 }
 
+/// The middle of the header's Done, once the page draws it.
+fn done_at(o: &Otto) -> [f64; 2] {
+    let done = o.wait_for("Done drawn", |o| Some(finish(o)["rects"]["done"].clone()).filter(Value::is_array));
+    at(rect(&done), 0.5, 0.5)
+}
+
 /// The state and the chat of the conversation on show (`state.talk.task`).
 fn shown_chat(o: &Otto) -> (Value, Value) {
     let state = o.call(json!({"cmd": "state"}));
@@ -21588,7 +21598,7 @@ fn a_done_task_leaves_its_repo_row_and_its_workspaces_item_until_undo() {
     };
     otto.wait_for("its repository row drawn", |o| marked(o).0.then_some(()));
     assert_eq!(marked(&otto), (true, Some(json!("tasks"))));
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     otto.wait_for("done", |o| (task_state(o) == "done").then_some(()));
     assert_eq!(marked(&otto), (false, Some(json!("name"))), "the workspace stays, with no task's badge");
     let bar = top_card(&otto.call(json!({"cmd": "state"}))).clone();
@@ -21770,7 +21780,7 @@ fn done_mid_turn_stops_it_and_the_composers_stop_stops_only_the_turn() {
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     otto.user_key("a g a i n enter");
     otto.wait_for("at work again", |o| (task_state(o) == "running").then_some(()));
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     otto.wait_for("done", |o| (task_state(o) == "done").then_some(()));
     // ⌘W closes the focused pane, as ever.
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -21870,7 +21880,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     assert_eq!(finish(&otto)["tip"], tip);
     // Dirty: kept, said, and "Remove this worktree?" asked. A client's answer is refused; Esc keeps it.
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     let asked = otto.wait_for("the question", |o| {
         let discard = o.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].clone();
         (!discard.is_null()).then_some(discard)
@@ -21911,7 +21921,7 @@ fn done_removes_its_clean_worktree_keeps_a_dirty_one_and_its_workspace_leaves_th
     otto.wait_for("its agent again", |o| (finish(o)["done"] == true).then_some(()));
     let seals = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["seal_confetti_frames"].as_u64().unwrap_or(0);
     let sealed = seals(&otto);
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     // Its workspace closes with it: the seal plays all the same, over what is next.
     otto.wait_for("the seal's confetti", |o| (seals(o) > sealed).then_some(()));
     otto.wait_for("the worktree removed", |o| {
@@ -21945,7 +21955,7 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
     otto.call(json!({"cmd": "type", "pane": pane, "text": format!("cd '{made}' && echo IN''SIDE && sleep 30\r")}));
     otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^INSIDE$"}));
     std::thread::sleep(Duration::from_millis(300));
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     let asked = otto.wait_for("Done's question", |o| {
         Some(o.call(json!({"cmd": "state"}))["state"]["confirm"].clone()).filter(Value::is_object)
     });
@@ -21955,7 +21965,7 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
     // Idle again: Done closes the pane with its workspace, and the worktree goes.
     otto.call(json!({"cmd": "type", "pane": pane, "text": "\u{3}"}));
     std::thread::sleep(Duration::from_millis(300));
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     otto.wait_for("the worktree removed", |o| {
         let state = o.call(json!({"cmd": "state"}));
         let gone = state["state"]["panes"].as_array().is_some_and(|p| !p.iter().any(|p| p["id"] == pane));
@@ -21968,8 +21978,10 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
     otto.user_key("enter");
     otto.wait_for("its first reply", |o| answered(o).then_some(()));
     let space = selected_space(&otto);
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
-    let bar = top_card(&otto.call(json!({"cmd": "state"}))).clone();
+    otto.user_click(done_at(&otto));
+    let bar = otto.wait_for("the toast's New task", |o| {
+        Some(top_card(&o.call(json!({"cmd": "state"}))).clone()).filter(|bar| bar["new_task"].is_array())
+    });
     assert_eq!(selected_space(&otto)["of"], space["of"], "its workspace stays");
     // A client's click or label on New task here opens no box: the notice is the user's.
     for theirs in [otto.click(at(rect(&bar["new_task"]), 0.5, 0.5), 1), sneak_to(&otto, "toast:0:new-task")] {
@@ -21992,7 +22004,7 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
 fn done_on_a_dirty_worktree_removes_it_with_its_changes_once_the_user_says_so() {
     let (root, home, app, made, otto) = made_launch("done-worktree-discard");
     std::fs::write(Path::new(&made).join("notes.md"), "made-up").unwrap();
-    otto.user_click(at(rect(&finish(&otto)["rects"]["done"]), 0.5, 0.5));
+    otto.user_click(done_at(&otto));
     otto.wait_for("the question", |o| {
         (!o.call(json!({"cmd": "state"}))["state"]["confirm"]["discard"].is_null()).then_some(())
     });
@@ -23408,10 +23420,10 @@ fn a_task_decision_carries_the_proof_it_names_and_the_users_click_opens_it() {
     assert!(!state.to_string().contains("made-up words of the agent"), "the agent's words in the state");
     // A client's click opens nothing; the user's opens the page beside.
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
+    // Its HTML, in a page.
     let viewers = |o: &Otto| -> Vec<Value> {
-        let state = o.call(json!({"cmd": "state"}));
-        let viewers = state["state"]["viewers"].as_object().cloned().unwrap_or_default();
-        viewers.values().map(|v| v["shows"].clone()).collect()
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().cloned().unwrap_or_default();
+        panes.into_iter().filter(|pane| pane["kind"]["type"] == "web").collect()
     };
     let tile = otto.wait_for("its tile", |o| o.control_opt("talk:card-proof:3"));
     otto.click(middle(tile), 1);
