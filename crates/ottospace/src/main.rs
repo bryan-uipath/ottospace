@@ -3187,8 +3187,8 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
-                Effect::SaveWindowLayouts { app, layouts } => {
-                    self.side_rail.saved = self.save_list(|| config::save_window_layouts(app, layouts));
+                Effect::SaveWindowLayout { app, layout } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
                 }
                 Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
                 // The save it is of failed, and said so.
