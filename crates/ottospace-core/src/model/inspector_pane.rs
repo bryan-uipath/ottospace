@@ -6,7 +6,7 @@ use super::{Axis, Effect, Kind, Model, PaneId};
 impl Model {
     /// After every step: while the inspector is open, one pane shows it, beside its pane; closed,
     /// none does. Closing that pane closes the inspector (`close_pane`).
-    pub(crate) fn settle_inspector_pane(&mut self, effects: &mut Vec<Effect>) {
+    pub(crate) fn settle_inspector_pane(&mut self, zooms: bool, effects: &mut Vec<Effect>) {
         let of = self.inspector.as_ref().map(|inspector| inspector.pane);
         let shown: Vec<(PaneId, PaneId)> = self
             .panes
@@ -29,7 +29,9 @@ impl Model {
         // Nor while the user types in the chat, e.g. a client's focus put its pane on show: it would take
         // their keys (seed 135). Opened from there, the chat has given them up by now.
         let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
-        let Some(of) = new.filter(on_show).filter(|_| !typing) else { return };
+        // Nor in the overview or on the way in or out, which make no pane: at the first step after (seed 65).
+        let zoomed = zooms || self.zoom.is_some();
+        let Some(of) = new.filter(on_show).filter(|_| !typing && !zoomed) else { return };
         // As any new pane: a live app gives the keyboard back (`open`).
         let id = self.open(Kind::Inspector { of }, Axis::Right, Some(of), effects);
         // Focused, its rows take the keys, as the drawer's did.
@@ -160,5 +162,26 @@ mod tests {
         assert!(m.panes.iter().any(|p| matches!(p.kind, Kind::Inspector { of } if of == terminal)));
         assert!(inspectors(&m).is_empty(), "its pane is on show");
         assert!(m.inspector.as_ref().is_some_and(|i| !i.filtering));
+    }
+
+    /// Zooming out ends the typing the inspector waited for: it opens once back, not in the overview (seed 65).
+    #[test]
+    fn an_inspector_that_waits_opens_after_the_overview() {
+        let mut m = Model::default();
+        let assign = crate::tasks::Assign::default();
+        let user = |action: Action| action.sent_by(crate::model::Origin::User);
+        m.update(user(Action::TaskAdd { title: "a".into(), priority: 1, state: State::Triaged, tab: None, assign }));
+        m.update(user(Action::TaskTalk { id: 1 }));
+        m.update(user(Action::TalkStart));
+        let pane = m.focused.unwrap_or_default();
+        m.update(user(Action::SpaceOpen { space: crate::model::Owner::Home }));
+        m.update(user(Action::InspectorOpen { pane, app: "Chat".into() }));
+        m.update(user(Action::TaskTalk { id: 1 }));
+        for zoomed in [true, false] {
+            m.update(user(Action::ZoomOut));
+            assert_eq!((m.zoom.is_some(), inspectors(&m).len()), (zoomed, 0));
+        }
+        m.update(Action::Tick { now: 1 }.sent_by(crate::model::Origin::System));
+        assert_eq!(inspectors(&m).len(), 1);
     }
 }

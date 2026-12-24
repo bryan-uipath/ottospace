@@ -9761,7 +9761,7 @@ impl Model {
             inspector.filtering = false;
         }
         let shown = self.layout.as_ref().map(Node::leaves);
-        self.settle_inspector_pane(&mut effects);
+        self.settle_inspector_pane(zooms, &mut effects);
         // Its pane closed over a slot's, now on show: once more (seed 1510).
         if self.layout.as_ref().map(Node::leaves) != shown {
             self.settle_slots(&mut effects);
