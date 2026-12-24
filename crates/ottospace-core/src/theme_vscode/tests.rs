@@ -29,14 +29,15 @@ fn holds(made: &Theme) {
         assert!(contrast(hex(theme::SELECTED), hex(ground)) >= SEEN, "a selected row on {ground:?}");
     }
     let mut ours: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).collect();
-    if !told_apart(&ours, hex(theme::BACKGROUND)) {
+    let own = if made.is_light() { Theme::LIGHT } else { Theme::DARK };
+    if !told_apart(&own, &ours, hex(theme::BACKGROUND)) {
         ours.truncate(STATES.len());
     }
     for (n, a) in ours.iter().enumerate() {
         for b in &ours[n + 1..] {
-            let was = distance(Theme::DARK.hex(*a), Theme::DARK.hex(*b));
-            // A hair less: the grounds are judged one by one.
-            assert!(distance(hex(*a), hex(*b)) >= KEPT * was - 0.005, "{a:?} {b:?}");
+            let was = distance(own.hex(*a), own.hex(*b));
+            // A step of lightness less: the grounds are judged one by one.
+            assert!(distance(hex(*a), hex(*b)) >= KEPT * was - 0.01, "{a:?} {b:?}");
         }
     }
 }
@@ -162,12 +163,8 @@ fn what_is_not_read_says_why() {
     assert_eq!(why("{\n\"colors\": {]}", None), "not JSON: line 2");
     assert_eq!(why("{}", None), "it has no editor.background");
     assert_eq!(why(r##"{ "colors": { "editor.background": "#10101080" } }"##, None), "it has no editor.background");
-    assert_eq!(why(r##"{ "colors": { "editor.background": "#fff" } }"##, None), "light themes are not supported yet");
-    let white = r##"{ "colors": { "editor.background": "#fff", "foreground": "#000" } }"##;
-    assert_eq!(why(white, Some(Kind::Dark)), "light themes are not supported yet", "whatever it says it is");
     assert_eq!(why("<?xml version=\"1.0\"?><plist/>", None), "a .tmTheme file is not read");
     assert_eq!(why("{} /* no end", None), "not JSON: a comment has no end");
-    assert_eq!(why(dark, Kind::named("vs")), "light themes are not supported yet");
     assert_eq!(why(dark, Kind::named("hc-black")), "high-contrast themes are not supported");
     assert_eq!(
         why(r#"{ "tokenColors": "./a.tmTheme" }"#, None),
@@ -178,7 +175,25 @@ fn what_is_not_read_says_why() {
     let rules = vec!["{}"; MAX_RULES + 1].join(",");
     assert_eq!(why(&format!(r#"{{ "tokenColors": [{rules}] }}"#), None), "over 2,000 tokenColors");
     let grey = r##"{ "colors": { "editor.background": "#707070" } }"##;
-    assert_eq!(why(grey, Some(Kind::Dark)), "its background is too light for a dark theme");
+    let mid = "its background is too close to mid-grey: our colours are not told apart on it";
+    assert_eq!(why(grey, Some(Kind::Dark)), mid);
+}
+
+/// Light by its ground, whatever its extension says, on our light theme and VS Code's light terminal colours.
+#[test]
+fn a_light_theme_is_made_on_ours() {
+    let text = r##"{ "colors": { "editor.background": "#fdf6e3", "terminal.ansiRed": "#dc322f" } }"##;
+    let [made, said_dark] = [None, Some(Kind::Dark)].map(|kind| File::parse(text).unwrap().theme(kind).unwrap());
+    assert_eq!(made, said_dark);
+    assert!(made.is_light());
+    holds(&made);
+    assert_eq!(made.hex(theme::BACKGROUND), 0xfdf6e3);
+    assert_eq!((made.ansi[1], made.ansi[2]), (0xdc322f, 0x107c10));
+    let hue = |c: u32| oklab(c)[2].atan2(oklab(c)[1]);
+    let amber = [made.hex(theme::NEEDS_YOU), Theme::LIGHT.hex(theme::NEEDS_YOU)].map(hue);
+    assert!((amber[0] - amber[1]).abs() < 0.1, "amber stays needs you");
+    let dark = read(r##"{ "colors": { "editor.background": "#101010" } }"##);
+    assert!(!dark.is_light());
 }
 
 #[test]
@@ -193,7 +208,7 @@ fn comments_and_trailing_commas_are_json_no_more() {
 
 /// Any colours at all: every word is read on what it is drawn on and the states are told apart, or it is refused.
 #[test]
-fn any_dark_theme_holds_or_is_refused() {
+fn any_theme_holds_or_is_refused() {
     let keys = [
         "foreground",
         "editor.foreground",
@@ -213,10 +228,11 @@ fn any_dark_theme_holds_or_is_refused() {
         "button.background",
     ];
     let mut rng = Rng::new(5);
-    let mut made = 0;
-    for _ in 0..400 {
-        // Grounds of all lightnesses a dark theme may have, and some it may not.
-        let ground = [0; 3].map(|_| rng.below(0x60)).iter().fold(0, |hex, c| hex << 8 | c);
+    let mut made = [0; 2];
+    for n in 0..800 {
+        // Grounds of all lightnesses a dark theme may have, or a light one, and some they may not.
+        let light = n % 2;
+        let ground = [0; 3].map(|_| light * 0xa0 + rng.below(0x60)).iter().fold(0, |hex, c| hex << 8 | c);
         let mut colors = serde_json::json!({ "editor.background": format!("#{ground:06x}") });
         for key in keys {
             if rng.below(3) > 0 {
@@ -230,10 +246,10 @@ fn any_dark_theme_holds_or_is_refused() {
         let text = serde_json::json!({ "colors": colors, "tokenColors": scopes }).to_string();
         if let Ok(theme) = File::parse(&text).unwrap().theme(Some(Kind::Dark)) {
             holds(&theme);
-            made += 1;
+            made[light] += 1;
         }
     }
-    assert!(made > 200, "{made} of 400");
+    assert!(made.iter().all(|made| *made > 200), "dark and light, of 400 each: {made:?}");
 }
 
 #[test]
@@ -317,4 +333,13 @@ fn our_light_theme_is_read_on_its_grounds_and_its_colours_are_told_apart() {
     ] {
         apart(a, b, 0.07);
     }
+}
+/// Solarized Light's: at the least contrast its text leaves no row's fill that is seen beside its sidebar.
+#[test]
+fn a_pale_text_is_made_stronger_where_a_row_needs_it() {
+    let text = r##"{"colors": {"editor.background": "#fdf6e3", "editor.foreground": "#657b83",
+        "sideBar.background": "#eee8d5"}}"##;
+    let theme = File::parse(text).unwrap().theme(None).unwrap();
+    assert_eq!((theme.hex(theme::BACKGROUND), theme.hex(theme::RAISED)), (0xfdf6e3, 0xeee8d5));
+    holds(&theme);
 }

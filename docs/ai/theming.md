@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 8c (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 9a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -109,7 +109,7 @@ each new token starting at today's value, so nothing changes on screen:
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: kept as its own token, `Seal`: ours in every theme |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
-| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill. On a light theme (slice 9) the text, black or white where it is not |
+| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill, in light too |
 | `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. As built (8b): `look::veil()`, black at 0.35 of its strength under a light theme, and `look::sheen()`; no tokens |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
@@ -142,7 +142,7 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 | Token | Keys, in order | Rule | Else |
 |---|---|---|---|
 | `BACKGROUND` | `editor.background` | opaque | the theme is refused |
-| `TEXT` | `foreground`, `editor.foreground` | 5.5:1 on the ground, so a selected row has room | ours for its kind |
+| `TEXT` | `foreground`, `editor.foreground` | 5.5:1 on the ground, so a selected row has room (up to 7:1 where that leaves none: Solarized Light) | ours for its kind |
 | `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it; our colours hold on it (section 4) | mix 5 % |
 | `WELL` | none: halfway from `RAISED` to `BACKGROUND`, as now | | |
 | `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED`; our colours hold on it | mix 12 %, else the nearest that passes |
@@ -354,11 +354,12 @@ Each is one PR and works alone.
 | 6a | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
 | 6b | The city's ground, an inspected roof, reports. Done's seal stays ours: it says done | these follow too | city and report pictures |
 | 7a | Color Theme…, with preview: ours, those bundled, the file the settings name | the list | e2e: highlight, Esc, choose |
-| 7b | Installed VS Code themes in it, light ones left out | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |
+| 7b | Installed VS Code themes in it, light ones left out until 9a | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |
 | 8a | `Theme::LIGHT`'s values. Not wired | nothing | `cargo test` |
 | 8b | It in Color Theme…; shadows and tints; `NSAppearance`; the city pinned to dark | light | the whole gallery in light |
 | 8c | Least contrast in light terminals | words of programs set to dark, on their own fills and a selection too | a program's near-white text, before and after |
-| 9 | Light VS Code themes; follow the system | | |
+| 9a | Light VS Code themes, made on `Theme::LIGHT` by their ground, whatever their extension says; GitHub Light bundled | light ones in the list | property test on light grounds; a picture |
+| 9b | Follow the system: a theme for dark, one for light | | |
 | 10 | The city in light | | city pictures |
 | Later | `Variable`, `Operator`, `fontStyle`, selectors with a space | | |
 
