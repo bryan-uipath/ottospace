@@ -393,7 +393,7 @@ ottospace ctl '{"cmd":"task_handoff","summary":"Retry fix done; docs left","open
 ottospace ctl '{"cmd":"handoff","id":1}'
 ottospace ctl '{"cmd":"agent_memory","note":"The user wants terse PR bodies","key":"terse"}'
 ottospace ctl '{"cmd":"comment_reply","comment":12,"text":"Renamed; the test covers it."}'   # answers a review comment sent to your task
-ottospace ctl '{"cmd":"review_tour","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"A caller that passed one more now tries once too often."}]}'   # a tour of the review open in your task's workspace; the user starts it
+ottospace ctl '{"cmd":"review_tour","checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"A caller that passed one more now tries once too often."}]}'   # a tour of the review open in your task's workspace; the user starts it
 ottospace ctl '{"cmd":"session_search","query":"login token refresh","limit":5}'
 ottospace ctl '{"cmd":"session_send","to":{"task":7},"text":"The loop is a retry on 401.","why":"Task 7 is adding that retry"}'
 ottospace ctl '{"cmd":"session_drafts"}'

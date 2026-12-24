@@ -124,7 +124,7 @@ task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
 comment_reply {"comment":12,"text":"Renamed; the test covers it."}
-review_tour {"stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"`<` became `<=`: a caller that passed one more now tries once too often."}]}
+review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"`<` became `<=`: a caller that passed one more now tries once too often."}]}
 ```
 
 - `task_brief`: `ask` is the user's own words (`title_generated` true: nobody typed the title). Each of
@@ -143,10 +143,10 @@ review_tour {"stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
 - `comment_reply` answers a review comment the user sent you (`[comment 12]` in the message), in its
   thread beside the code: what you did, or your question. Only the user closes one.
-- `review_tour`: the tour of a review the user asked for. 1 to 12 `stops`, in the order to read them:
+- `review_tour`: the tour of a review the user asked for, of the `checkout` they named. 1 to 12 `stops`, in the order to read them:
   `file` from the checkout's top, one the change has; `line` of it as the change leaves it (a deleted
   file's: as it was); `title` up to 120 characters, `text` up to 2000. Kept until the user starts it;
-  they answer a stop as a comment. A new tour replaces the one before.
+  they answer a stop as a comment. A new tour replaces the one before, refused while they are on it.
 - `agent_memory`: `key` up to 40 of `a-z 0-9 - _`, `note` one line of up to 500 characters.
 
 ### Other tasks, sessions, the user's day

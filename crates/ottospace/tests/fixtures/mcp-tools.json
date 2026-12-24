@@ -1167,6 +1167,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "checkout": {
+            "type": "string",
+            "description": "the checkout reviewed, its full path"
+          },
           "stops": {
             "type": "array",
             "minItems": 1,
@@ -1197,11 +1201,11 @@
                   "description": "what, why, what could go wrong"
                 }
               }
-            },
-            "description": "1 to 12"
+            }
           }
         },
         "required": [
+          "checkout",
           "stops"
         ],
         "additionalProperties": false

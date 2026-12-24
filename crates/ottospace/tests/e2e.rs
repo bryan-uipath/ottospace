@@ -29276,10 +29276,19 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     otto.start_task(1);
     let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
     let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
-    let tour = |stops: Value| otto.raw(&json!({"cmd": "review_tour", "stops": stops, "pass": pass}).to_string());
+    // Asked, the message says which checkout; before, any.
+    let checkout = || {
+        let said = read("stdin").unwrap_or_default();
+        said.split("the checkout ").nth(1).and_then(|on| on.split(" (").next()).unwrap_or("/none").to_string()
+    };
+    let tour = |stops: Value| {
+        otto.raw(&json!({"cmd": "review_tour", "checkout": checkout(), "stops": stops, "pass": pass}).to_string())
+    };
     let stop =
         |file: &str, line: u32| json!({"file": file, "line": line, "title": "SECRET title", "text": "SECRET why"});
-    assert!(tour(json!([stop("a.rs", 60)]))["error"].as_str().is_some_and(|why| why.contains("no review is open")));
+    assert!(
+        tour(json!([stop("a.rs", 60)]))["error"].as_str().is_some_and(|why| why.contains("no review of that checkout"))
+    );
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
     let list = otto.wait_for("the review", |o| {
         let s = o.call(json!({"cmd": "state"}));
@@ -29288,14 +29297,11 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     });
     let state = || otto.call(json!({"cmd": "state"}));
     otto.user_key("enter");
-    let diff = |rows: &str| {
-        otto.wait_for(rows, |o| {
-            let s = o.call(json!({"cmd": "state"}));
-            let pane = s["state"]["focused"].as_u64()?;
-            (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(pane)
-        })
-    };
-    let pane = diff("the first file's diff");
+    let pane = otto.wait_for("the first file's diff", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let pane = s["state"]["focused"].as_u64()?;
+        (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(pane)
+    });
     otto.user_key("g t");
     otto.wait_for("the agent asked", |_| read("stdin").filter(|said| said.contains("review_tour")));
     assert_eq!(state()["reviews"][&list]["tour"], json!({"asked": true, "stops": 0, "at": null}));
@@ -29312,9 +29318,8 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
             let placed = c["rows"][0].as_u64()? < 200 && c["tour"] == true && c["outdated"] == false;
             let on = s["reviews"][&list]["tour"]["at"] == stop;
             let reply = o.drawn()["viewers"][pane.to_string()]["threads"]["reply"].is_array();
-            (placed && on && reply).then(|| (c["rows"][0].as_u64().unwrap(), s))
-        })
-        .0 >= u64::from(row)
+            (placed && on && reply).then(|| c["rows"][0].as_u64())?
+        }) >= u64::from(row)
     };
     otto.user_key("g t");
     assert!(at(1, 59));

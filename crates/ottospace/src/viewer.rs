@@ -991,7 +991,8 @@ fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&r
     // A tour's stop, not placed yet: by its line, the old side's in a file the change deletes.
     if let (true, Some([line, _]), Some(patch)) = (c.tour && c.quote.is_empty(), c.lines, patch) {
         let on = |side| ottospace_core::pr_threads::rows_of([(side, line); 2], &patch.rows);
-        return on(Side::Right).or_else(|| on(Side::Left));
+        let gone = !patch.rows.iter().any(|row| matches!(row, review::Row::Line { new: Some(_), .. }));
+        return on(if gone { Side::Left } else { Side::Right });
     }
     if !c.for_pr() {
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
@@ -2516,15 +2517,7 @@ impl Workspace {
         folded.sort_by_key(|c| c.rows[1]);
         let chips = folded
             .into_iter()
-            .map(|c| {
-                (
-                    c.id,
-                    c.rows[1],
-                    c.said.len(),
-                    Label::of(c, self.model.resolving(c), self.model.tour_stop(c.id)),
-                    colour(c.to),
-                )
-            })
+            .map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c, &self.model), colour(c.to)))
             .collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
@@ -3453,7 +3446,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c), model.tour_stop(c.id)), colour(to), Some(c))
+        open(c.id, c.rows, &c.said, Label::of(c, model), colour(to), Some(c))
     });
     threads.chain(new).collect()
 }
@@ -3488,13 +3481,13 @@ struct Label {
 }
 
 impl Label {
-    /// `stop`: the tour's it is, from 1, and of how many.
-    fn of(c: &DiffComment, resolving: bool, stop: Option<(usize, usize)>) -> Self {
-        if let Some((at, of)) = stop {
-            return Label { to: format!("Tour {at} of {of}").into(), state: "".into() };
+    fn of(c: &DiffComment, model: &ottospace_core::model::Model) -> Self {
+        if let Some((at, of)) = model.tour_stop(c.id) {
+            let state = if c.outdated { "outdated" } else { "" };
+            return Label { to: format!("Tour {at} of {of}").into(), state: state.into() };
         }
         let state = match c.to {
-            _ if resolving => {
+            _ if model.resolving(c) => {
                 if c.github.as_ref().is_some_and(|on| on.resolved) {
                     "reopening…"
                 } else {

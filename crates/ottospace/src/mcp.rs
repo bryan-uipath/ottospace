@@ -368,7 +368,7 @@ const TOOLS: [Tool; 51] = [
         name: "review_tour",
         about: "The tour of a review the user asked for: the changes that matter most, in reading order.",
         cmd: Some("review_tour"),
-        args: &[("stops", "stops", "1 to 12", true)],
+        args: &[("checkout", "string", "the checkout reviewed, its full path", true), ("stops", "stops", "", true)],
     },
     Tool {
         name: "task_evidence",
@@ -525,7 +525,7 @@ fn tools() -> Vec<Value> {
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
                     }}}),
                     // `ottospace_core::model::tour::Stop`.
-                    "stops" => json!({"type":"array", "minItems":1, "maxItems":12, "items":{"type":"object",
+                    "stops" => json!({"type":"array", "minItems":1, "maxItems":ottospace_core::model::tour::MAX_STOPS, "items":{"type":"object",
                         "required":["file", "line", "title", "text"], "additionalProperties":false, "properties":{
                         "file":{"type":"string", "description":"from the checkout's top"},
                         "line":{"type":"integer", "description":"after the change"},
@@ -631,6 +631,11 @@ fn where_is(task: &Value) -> Value {
 
 /// The request line a tool sends: its `cmd` and the arguments given, of their names and types
 /// only. None: a tool answered here (`guide`).
+/// `true`: `value` is a list of `T`.
+fn parses<T: serde::de::DeserializeOwned>(value: &Value) -> serde_json::Result<bool> {
+    serde_json::from_value::<Vec<T>>(value.clone()).map(|_| true)
+}
+
 fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
     let given = match args {
         Value::Object(given) => given.clone(),
@@ -641,6 +646,7 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
         let Some((_, kind, _, _)) = tool.args.iter().find(|arg| arg.0 == key.as_str()) else {
             return Err(format!("{}: no argument {key}", tool.name));
         };
+        let own = |why: serde_json::Error| format!("{}: {key}: {why}", tool.name);
         // A null is no pane: to the socket it would be the focused one.
         let typed = match *kind {
             "integer" => value.is_u64(),
@@ -650,14 +656,8 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "rect" => value.as_array().is_some_and(|items| items.len() == 4 && items.iter().all(Value::is_number)),
             "any" => true,
             // Its own words say which step is wrong and how.
-            "steps" => match serde_json::from_value::<Vec<ottospace_core::web_steps::Step>>(value.clone()) {
-                Ok(_) => true,
-                Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
-            },
-            "stops" => match serde_json::from_value::<Vec<ottospace_core::model::tour::Stop>>(value.clone()) {
-                Ok(_) => true,
-                Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
-            },
+            "steps" => parses::<ottospace_core::web_steps::Step>(value).map_err(own)?,
+            "stops" => parses::<ottospace_core::model::tour::Stop>(value).map_err(own)?,
             "whom" => value.is_object() && serde_json::from_value::<crate::control::SendTo>(value.clone()).is_ok(),
             _ => value.is_string(),
         };

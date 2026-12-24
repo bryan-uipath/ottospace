@@ -1976,17 +1976,18 @@ const MAKERS: &[Make] = &[
         text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
     },
     |g| {
-        let files = |g: &Gen| -> Vec<String> {
-            g.m.reviews.values().flat_map(|review| review.files()).map(|file| file.path.clone()).collect()
-        };
-        let files = files(g);
+        let files: Vec<String> = g.m.reviews.values().flat_map(|r| r.files()).map(|f| f.path.clone()).collect();
+        let roots =
+            g.m.panes.iter().filter_map(|p| if let Kind::Review { root } = &p.kind { Some(root) } else { None });
+        let roots: Vec<String> = roots.cloned().collect();
+        let checkout = if roots.is_empty() { "/code/app".into() } else { roots[g.rng.below(roots.len())].clone() };
         let stop = |g: &mut Gen| crate::model::tour::Stop {
             file: if files.is_empty() { "a.rs".into() } else { files[g.rng.below(files.len())].clone() },
             line: g.rng.below(40) as u32,
             title: g.rng.pick(&["", "The limit"]).into(),
             text: "why".into(),
         };
-        Action::TourOffered { task: g.task(), stops: (0..g.rng.below(4)).map(|_| stop(g)).collect() }
+        Action::TourOffered { task: g.task(), checkout, stops: (0..g.rng.below(4)).map(|_| stop(g)).collect() }
     },
     |g| Action::AgentMemory {
         id: g.task(),

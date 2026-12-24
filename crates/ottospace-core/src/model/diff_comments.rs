@@ -217,6 +217,11 @@ impl DiffComment {
         self.to == Audience::Agent && self.sent < self.said.len()
     }
 
+    /// A tour's stop the user has not answered: gone once left, never kept.
+    pub(super) fn passing(&self) -> bool {
+        self.tour && self.said.len() == self.agents.len()
+    }
+
     /// Its last words are the agent's.
     pub fn answered_by_agent(&self) -> bool {
         self.agents.last().is_some_and(|at| at + 1 == self.said.len())
@@ -695,7 +700,7 @@ impl Model {
         });
         if start < view.top || last >= view.top.saturating_add(clear) {
             // A stop's is one line, also in a view just opened, not measured yet.
-            let to = if caret || tour || line - start + 1 < clear { start } else { line };
+            let to = if caret || tour || line - first + 1 < clear { start } else { line };
             view.top = view.most.map_or(to, |most| to.min(most));
             return Some(Effect::ViewerScroll { pane: id, top: view.top });
         }
@@ -711,6 +716,11 @@ impl Model {
         };
         let writable = self.chat(&subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
         (writable && self.talk_live(&subject)).then_some(subject)
+    }
+
+    /// `to` has ottospace's task tools: not a session's agent, nor a worker's.
+    pub(super) fn has_tools(&self, to: &Subject) -> bool {
+        to.task().is_some() && !self.on_worker(to)
     }
 
     /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments.
@@ -734,8 +744,7 @@ impl Model {
         // On one agent's file (its ✎, `AgentOpen`): the box for its draft, the comments its line.
         let draft = self.comments_agent_file(&comments);
         // A session's agent, and a worker's, has no `comment_reply`.
-        let has = |to: &Subject| to.task().is_some() && !self.on_worker(to);
-        let answers = draft.is_some() || agent.as_ref().is_none_or(has);
+        let answers = draft.is_some() || agent.as_ref().is_none_or(|to| self.has_tools(to));
         let (text, n) = (message(&comments, answers), comments.len());
         let space = self.space().clone();
         let asked = agent.as_ref().and_then(Subject::task);
@@ -772,7 +781,8 @@ impl Model {
 
     /// `comment_reply` from task `task`'s agent: why comment `id` takes no `words` of its, if it does not.
     pub fn comment_unanswerable(&self, task: TaskId, id: u32, words: &str) -> Option<&'static str> {
-        let on = self.diff_comments.iter().any(|c| c.id == id && c.asked == Some(task) && c.sent > 0);
+        // The user's words among those sent: a tour's stop has the agent's alone.
+        let on = self.diff_comments.iter().any(|c| c.id == id && c.asked == Some(task) && c.sent > c.agents.len());
         match clean(words).trim() {
             _ if !on => Some(NOT_ASKED),
             "" => Some("a reply needs its text"),

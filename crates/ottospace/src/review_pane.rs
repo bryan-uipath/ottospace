@@ -334,20 +334,19 @@ impl Workspace {
     /// What Space does in the focused diff of a review, for the status bar.
     pub(crate) fn review_hint(&self) -> Option<String> {
         let id = self.model.keyboard_viewer()?;
-        let (_, page, next) = self.model.review_page(id)?;
-        let (_, touring) = self.model.diff_tour(id)?;
-        if let Touring::At(at, of) = touring {
-            let next = if at == of { "ends it" } else { "next" };
-            return Some(format!("tour {at} of {of} · ]t {next} · r asks · esc ends"));
-        }
+        let (list, page, next) = self.model.review_page(id)?;
+        let tour = match self.model.review(list)?.tour.touring() {
+            Touring::At(at, of) => {
+                let next = if at == of { "ends it" } else { "next" };
+                return Some(format!("tour {at} of {of} · ]t {next} · r asks · esc ends"));
+            }
+            Touring::None => "gt asks for a tour".into(),
+            Touring::Asked => "the tour is on its way".into(),
+            Touring::Ready(n) => format!("gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" }),
+        };
         let to = next.map(|next| file_name(next.name()).to_string());
         Some(match (page.done, to) {
-            (true, None) => match touring {
-                Touring::None => "all read · gt asks for a tour".into(),
-                Touring::Asked => "all read · the tour is on its way".into(),
-                Touring::Ready(n) => format!("all read · gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" }),
-                Touring::At(..) => String::new(),
-            },
+            (true, None) => format!("all read · {tour}"),
             (true, Some(to)) => format!("space goes on to {to}"),
             (false, to) => {
                 let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
@@ -364,32 +363,30 @@ impl Workspace {
     /// The tour of review `id`: a click asks the agent for it, starts it, or goes on to its next stop.
     fn tour_button(&self, id: PaneId, cx: &Context<Self>) -> Option<impl IntoElement> {
         let review = self.model.review(id).filter(|review| !review.files().is_empty())?;
-        let (said, tip) = match review.tour.touring() {
-            Touring::None => ("Tour".to_string(), "Ask the agent for a tour of the changes that matter most (gt)"),
+        let (said, tip): (gpui::SharedString, _) = match review.tour.touring() {
+            Touring::None => ("Tour".into(), "Ask the agent for a tour of the changes that matter most (gt)"),
             Touring::Asked => ("Tour asked".into(), "The agent is making the tour"),
-            Touring::Ready(n) => (format!("Tour · {n}"), "Take the tour (gt)"),
-            Touring::At(at, of) => (format!("Tour {at} of {of} ›"), "The next stop (]t); past the last, it ends"),
+            Touring::Ready(n) => (format!("Tour · {n}").into(), "Take the tour (gt)"),
+            Touring::At(at, of) => {
+                (format!("Tour {at} of {of} ›").into(), "The next stop (]t); past the last, it ends")
+            }
         };
         let lit = matches!(review.tour.touring(), Touring::Ready(_) | Touring::At(..));
         let control = format!("review-tour:{id}");
         Some(
-            div()
-                .id(ElementId::Name(control.clone().into()))
-                .relative()
-                .flex_none()
-                .ml_2()
-                .px_1()
-                .rounded_sm()
-                .cursor_pointer()
-                .text_color(rgb(if lit { theme::PRIMARY } else { theme::MUTED }))
-                .hover(|s| s.bg(rgb(theme::RAISED)))
-                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
-                .child(self.controls.mark(control))
-                .child(said)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ReviewTour { pane: id }, this.input, window, cx);
-                    cx.notify();
-                })),
+            crate::ui::button(
+                ElementId::Name(control.clone().into()),
+                crate::ui::Button::Ghost(crate::ui::Face::Label(said)),
+                crate::ui::State::Rest,
+            )
+            .ml_2()
+            .when(lit, |d| d.text_color(rgb(theme::PRIMARY)))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+            .child(self.controls.mark(control))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ReviewTour { pane: id }, this.input, window, cx);
+                cx.notify();
+            })),
         )
     }
 
@@ -595,12 +592,9 @@ impl Workspace {
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
                 "done": done.len(),
-                "tour": match review.tour.touring() {
-                    Touring::None => serde_json::Value::Null,
-                    Touring::Asked => serde_json::json!({ "asked": true, "stops": 0, "at": null }),
-                    Touring::Ready(stops) => serde_json::json!({ "asked": false, "stops": stops, "at": null }),
-                    Touring::At(at, stops) => serde_json::json!({ "asked": false, "stops": stops, "at": at }),
-                },
+                "tour": (review.tour.touring() != Touring::None).then(|| serde_json::json!({
+                    "asked": review.tour.asked, "stops": review.tour.stops.len(), "at": review.tour.at.map(|at| at + 1),
+                })),
             })
         };
         let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())

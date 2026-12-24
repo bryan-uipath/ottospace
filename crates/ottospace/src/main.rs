@@ -4965,14 +4965,14 @@ impl Workspace {
                     let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
                     continue;
                 }
-                Request::ReviewTour { stops } => {
+                Request::ReviewTour { checkout, stops } => {
                     let Caller::Task(task) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("review_tour requires a live task pass"));
                         continue;
                     };
-                    let why = self.model.tour_refused(task, &stops);
+                    let why = self.model.tour_refused(task, &checkout, &stops);
                     if why.is_none() {
-                        self.dispatch(Action::TourOffered { task, stops }, Origin::Socket, window, cx);
+                        self.dispatch(Action::TourOffered { task, checkout, stops }, Origin::Socket, window, cx);
                     }
                     let ok = serde_json::json!({ "ok": true }).to_string();
                     let _ = reply.send(why.map_or(ok, |why| control::error(&why)));

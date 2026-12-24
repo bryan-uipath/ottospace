@@ -671,6 +671,8 @@ pub struct Review {
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
+    /// `g` typed, waiting for `t`.
+    pub after_g: bool,
     /// By path, what was on show of each file's changes.
     pub seen: std::collections::BTreeMap<String, Seen>,
     /// Its checkout has a pull request: its description is the first row.
