@@ -225,11 +225,11 @@ pub enum CameraStep {
         up: f32,
         lower: f32,
     },
-    /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
-    /// 1: out, back to that middle).
+    /// Nearer by `factor` (under 1: in, keeping `about`, a point in plan units from the city's middle,
+    /// its height second; over 1: out, back to that middle).
     Zoom {
         factor: f32,
-        about: [f32; 2],
+        about: [f32; 3],
     },
     /// A drag began: Esc puts the camera back to here (`Cancel`).
     Grab,
@@ -2429,7 +2429,7 @@ src/main.rs:9:loop
         assert_eq!(step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 0. }, Origin::Socket), Some(View::default()));
         let turned = step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 90. }, Origin::User).unwrap();
         assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
-        let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0., 0.] }, Origin::User).unwrap();
+        let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0.; 3] }, Origin::User).unwrap();
         assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
         let moved =
             step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
