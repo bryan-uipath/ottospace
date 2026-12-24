@@ -111,8 +111,8 @@ const MAX_RUNNING: usize = 64;
 pub const HOLD_MS: u64 = 1_500;
 /// The most ended file calls kept for their hold.
 const MAX_HELD: usize = 16;
-/// The most files kept as those its agent was last at.
-const MAX_LAST: usize = 4;
+/// The most files kept as those its agent was last at: its trail over the city.
+const MAX_LAST: usize = 12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Use {
@@ -135,6 +135,15 @@ pub enum FileAct {
 }
 
 impl FileAct {
+    /// As a line says it: `edits dialog.rs`.
+    pub fn verb(self) -> &'static str {
+        match self {
+            Self::Read => "reads",
+            Self::Edit => "edits",
+            Self::Search => "searches",
+        }
+    }
+
     /// By the tool's name, e.g. `Grep` → `Search`; none for one that is not on files.
     pub fn of(tool: &str) -> Option<Self> {
         match tool {
@@ -187,7 +196,7 @@ pub struct Activity {
     /// When a message was last sent to it as it happened (`messaged_at`).
     sent: Option<u64>,
     /// The labels of its agent's own last calls on one file, the newest last, each once, kept past its turn:
-    /// where it stays. A few: the newest may be of no file of the city's (`/tmp/x`).
+    /// where it stays, and its trail. More than one: the newest may be of no file of the city's (`/tmp/x`).
     last_files: Vec<String>,
     /// Its agent's own last search and when it ended, until its next own call: a quick one is seen.
     searched: Option<(String, u64)>,
@@ -451,6 +460,11 @@ impl Activity {
     pub fn files_last(&self, is: &Is) -> Vec<&str> {
         let known = is.live || is.watched;
         self.last_files.iter().rev().filter(|_| known).map(String::as_str).collect()
+    }
+
+    /// As `files_last`, its agent running or not: where one whose work is over stays.
+    pub fn files_left(&self) -> Vec<&str> {
+        self.last_files.iter().rev().map(String::as_str).collect()
     }
 
     /// The one file its agent is at now, of `files`: its newest call's if a file's, else its

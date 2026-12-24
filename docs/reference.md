@@ -2404,7 +2404,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   them are both lit.
 - Each agent at work in the checkout floats over its city as a disc: a task's letters
   ringed in its colour, or a session's runner glyph for a `claude` or `codex` you started in a terminal.
-  It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and only while the agent works: a task's turn runs, or its session is active
+  It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
   it working in that checkout; elsewhere every task whose checkout it is. Everywhere, every
   session at work there that no task has. A task whose agent
@@ -2415,7 +2415,9 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   A search stands it over the folder it covers, edged in its colour. At a shell line, thinking, or while its
   sub-agents work, it stays over the file it was last at, its light low; never at one, or its name matching
   two buildings, it hovers at the picture's top edge. On its way to another file a thin line leads it there,
-  and its cone opens as it comes. A shell line that names a path in the checkout (after
+  and its cone opens as it comes. Beside its disc its call in a few words, with an edit's lines (`edits dialog.rs +9 −2`),
+  where there is room. A faint line runs from it to each file it touched, the last 12. Its turn over and nothing
+  asked of you, it stays, dimmed, with its lines (the 4 newest tasks', unless another works on its file; on hold, not). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it

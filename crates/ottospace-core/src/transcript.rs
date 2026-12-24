@@ -1595,6 +1595,11 @@ impl Transcript {
         self.activity.at(&self.is())
     }
 
+    /// The files its agent was last at, it running or not (`Activity::files_left`).
+    pub fn files_left(&self) -> Vec<&str> {
+        self.activity.files_left()
+    }
+
     /// The file its agent was last at (`Activity::files_last`).
     pub fn files_last(&self) -> Vec<&str> {
         self.activity.files_last(&self.is())
