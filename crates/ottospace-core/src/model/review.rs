@@ -99,6 +99,7 @@ impl Model {
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
         let Some(review) = self.reviews.get_mut(&id) else { return };
+        review.touched = true;
         match (review.bracket.take(), key) {
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
@@ -140,7 +141,8 @@ impl Model {
         if !shown.contains(&pane) && !shown.iter().any(|id| self.review_shown(*id).is_some_and(|(of, _)| of == pane)) {
             return;
         }
-        let Some(review) = self.reviews.get(&pane) else { return };
+        let Some(review) = self.reviews.get_mut(&pane) else { return };
+        review.touched = true;
         if let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) {
             self.review_turn_done(pane, &pick);
         }
@@ -351,6 +353,7 @@ impl Model {
     fn review_choose(&mut self, pane: PaneId, pick: Pick, effects: &mut Vec<Effect>) {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
         let Some(review) = self.reviews.get_mut(&pane) else { return };
+        review.touched = true;
         let path = match pick {
             Pick::Generated => {
                 review.open = !review.open;
@@ -455,14 +458,11 @@ impl Model {
                 None => Default::default(),
             };
             if !std::sync::Arc::ptr_eq(&review.change, &change) || review.brief != brief {
-                // The brief came later: the cursor goes to it from the first file, none opened yet.
-                let first = !review.brief && review.selected == review.step_from(None, true, false);
-                if brief && first && !self.viewers.values().any(|view| view.opener == Some(id)) {
-                    review.selected = Some(Pick::Brief);
-                }
+                // The brief came later: a list not touched yet starts at it.
+                let starts = brief && !review.brief && !review.touched;
                 (review.change, review.brief) = (change, brief);
                 // The cursor stays on its file, else the first.
-                if review.selected_at(&review.rows()).is_none() {
+                if starts || review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
                 }
@@ -970,10 +970,17 @@ mod tests {
         assert_eq!(m.prs_viewed().iter().map(|of| of.number).collect::<Vec<_>>(), [7], "read with the list alone open");
         assert_eq!(m.review(id).unwrap().rows()[0], Entry::Brief);
         assert_eq!(selected(&m, id), Some(Pick::Brief), "nothing opened: it starts there");
-        let (mut moved, list) = opened();
-        moved.update(Action::ReviewKey { key: "down".into() });
-        with_pr(&mut moved);
-        assert_eq!(selected(&moved, list), Some(Pick::File("src/store.rs".into())), "moved to a file: it stays");
+        for (keys, to) in [(&["down"][..], "src/store.rs"), (&["enter"], "README.md"), (&["down", "up"], "README.md")] {
+            let (mut touched, list) = opened();
+            for key in keys {
+                touched.update(Action::ReviewKey { key: (*key).into() });
+            }
+            if let Some(pane) = touched.focused.filter(|pane| *pane != list) {
+                touched.update(Action::Close { pane: Some(pane) });
+            }
+            with_pr(&mut touched);
+            assert_eq!(selected(&touched, list), Some(Pick::File(to.into())), "the user's: {keys:?}");
+        }
         m.update(Action::ReviewClick { pane: id, row: 0 });
         let page = m.focused.unwrap();
         let read = |m: &Model| m.review_page(page).map(|(_, page, next)| (page.pick, page.done, next.map(|n| n.pick)));

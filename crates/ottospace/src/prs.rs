@@ -40,6 +40,8 @@ pub struct Reader {
     open: bool,
     /// The open chat's repository at the last look: a chat newly on one reads it as an opening.
     chat: Option<String>,
+    /// The repositories with a review list on show at the last look: as `chat`.
+    reviewed: Vec<String>,
 }
 
 impl Reader {
@@ -63,16 +65,27 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, last: HashMap::new(), seen: HashMap::new(), open: false, chat: None }
+        Self { jobs, reads, last: HashMap::new(), seen: HashMap::new(), open: false, chat: None, reviewed: Vec::new() }
     }
 
     /// Asks for each repository of `repos` (path, checkouts) that is due (`prs::due`) and on github.com.
-    /// `listed`: the Repos section is open; `chat`: the open chat's repository.
-    pub fn ask(&mut self, listed: bool, chat: Option<&str>, repos: Vec<(String, Vec<(String, String)>)>, now: u64) {
+    /// `listed`: the Repos section is open; `chat`: the open chat's repository; `reviewed`: those with
+    /// a review list on show.
+    pub fn ask(
+        &mut self,
+        listed: bool,
+        chat: Option<&str>,
+        reviewed: Vec<String>,
+        repos: Vec<(String, Vec<(String, String)>)>,
+        now: u64,
+    ) {
         let (was_listed, was_chat) = (self.open, self.chat.take());
+        let was_reviewed = std::mem::replace(&mut self.reviewed, reviewed);
         (self.open, self.chat) = (listed, chat.map(String::from));
         for (repo, checkouts) in repos {
-            let opened = (listed && !was_listed) || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat);
+            let opened = (listed && !was_listed)
+                || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat)
+                || (self.reviewed.contains(&repo) && !was_reviewed.contains(&repo));
             let changed = self.seen.get(&repo).is_some_and(|seen| *seen != checkouts);
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
