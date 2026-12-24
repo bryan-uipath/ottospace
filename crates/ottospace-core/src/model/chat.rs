@@ -131,9 +131,9 @@ pub struct Chat {
     /// A call's mediator, started anew, that has said and done nothing yet: what others than ottospace sent
     /// it since its first message (their ids 0), for the next one if it ends so (`requeue_unheard`).
     pub unheard: Option<Vec<Queued>>,
-    /// Its process was sent a message of a device without `control` (`Queued::device`): one whose write
-    /// fails is queued again as such, whoever wrote it, so none goes unasked.
-    pub device: bool,
+    /// The last message of a device without `control` its process was sent (`Queued::device`): queued again
+    /// as such if its write fails (`AgentSendFailed`, in the same step as the send).
+    pub device: Option<String>,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
     /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
@@ -143,7 +143,9 @@ pub struct Chat {
 impl Chat {
     /// Its agent is sent `text`, not ottospace's own: kept while the agent has said nothing (`unheard`).
     fn sending(&mut self, text: &str, images: &[Pasted], device: bool, draft: Option<u64>) {
-        self.device |= device;
+        if device {
+            self.device = Some(text.into());
+        }
         if let Some(sent) = &mut self.unheard {
             sent.push(Queued { id: 0, text: text.into(), images: images.to_vec(), device, draft });
         }
@@ -250,7 +252,7 @@ impl Chat {
             run: 0,
             unasked: false,
             unheard: None,
-            device: false,
+            device: None,
             commenting: 0,
             resume_at: None,
         }
@@ -1140,7 +1142,7 @@ impl Model {
         if let Some(chat) = self.chat_mut(subject) {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
-            (chat.mode_asked, chat.unheard, chat.device) = (None, None, false);
+            (chat.mode_asked, chat.unheard, chat.device) = (None, None, None);
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
@@ -1594,7 +1596,7 @@ impl Model {
     /// `text`, just sent to `subject`'s agent, holds words of a device without `control`: so do they queued again.
     pub(super) fn device_sent(&mut self, subject: &Subject, text: &str) {
         let Some(chat) = self.chat_mut(subject) else { return };
-        chat.device = true;
+        chat.device = Some(text.into());
         let sent = chat.unheard.iter_mut().flatten().rfind(|sent| sent.text == text);
         if let Some(sent) = sent {
             sent.device = true;
@@ -2334,7 +2336,7 @@ impl Model {
                     sent.remove(at);
                 }
                 if subject.task().is_some() {
-                    let device = self.chat(&subject).is_some_and(|chat| chat.device);
+                    let device = self.chat(&subject).is_some_and(|chat| chat.device.as_ref() == Some(&text));
                     let queued = Queued { draft, device, ..self.queued(text, images) };
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.insert(0, queued);

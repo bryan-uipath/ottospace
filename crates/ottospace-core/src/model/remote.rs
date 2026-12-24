@@ -1445,6 +1445,10 @@ mod tests {
             let failed = Action::AgentSendFailed { task: subject.clone(), text: "push it".into(), images: vec![] };
             m.update(failed.sent_by(Origin::System));
             assert_eq!(m.queue_of(&subject)[0].device, !control);
+            // The user's own, not written either, stays theirs.
+            let own = Action::AgentSendFailed { task: subject.clone(), text: "mine".into(), images: vec![] };
+            m.update(own.sent_by(Origin::System));
+            assert!(!m.queue_mut(&subject).unwrap().remove(0).device);
             let mode = Event::Started { session: None, model: None, mode: Some(crate::routines::BYPASS.into()) };
             events(&mut m, vec![mode, done]);
             let mut effects = Vec::new();
