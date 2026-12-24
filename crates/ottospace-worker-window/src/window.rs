@@ -607,7 +607,7 @@ impl Panel {
                 .child(look::muted("Grants has edits not saved: save or discard them there, then add a folder."))
                 .child(look::actions(None, vec![done(Kind::Primary)])),
             None => card.child(look::muted("Starting the worker…")).child(look::actions(None, vec![done(Kind::Ghost)])),
-            Some(f) if f.is_empty() => card
+            Some(f) if f.is_empty() && self.policy().is_none_or(|p| p.full.is_none()) => card
                 .child(look::muted(format!("Next: a folder {mac}'s tasks may work in. Change it any time.")))
                 .child(look::actions(
                     Some(done(Kind::Ghost)),
@@ -672,7 +672,16 @@ impl Panel {
         let editing = self.draft.is_some();
         let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
         let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
-        if p.folders.is_empty() {
+        let full = p.full.is_some();
+        if full {
+            out =
+                out.child(row().child(div().flex_1().min_w(px(0.)).child(ottospace_worker_core::policy::FULL)).child(
+                    button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
+                        this.edit(|p| p.full = None);
+                        cx.notify();
+                    })),
+                ));
+        } else if p.folders.is_empty() {
             out = out.child("No folders: the Mac can start nothing.");
         }
         for f in &p.folders {
@@ -683,8 +692,8 @@ impl Panel {
                 row()
                     .child(div().w(px(90.)).child(f.alias.clone()))
                     .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_sm().child(f.path.clone()))
-                    // Windows: nothing holds a read-only folder, so none is offered.
-                    .child(if cfg!(windows) {
+                    // Windows, full access: nothing holds a read-only folder, so none is offered.
+                    .child(if cfg!(windows) || full {
                         div().child(access)
                     } else {
                         div().child(button(format!("w-{}", f.alias), access).on_click(cx.listener(
@@ -707,49 +716,52 @@ impl Panel {
         // In a row: its own width, not the column's.
         let add = row()
             .child(button("add", "Add folder…").on_click(cx.listener(|this, _, w, cx| this.add_folder(false, w, cx))));
-        out.child(add)
-            .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
-                this.edit(|p| {
-                    // Unasked needs a sandbox: not offered.
-                    p.shell = match p.shell {
-                        Shell::Off => Shell::Ask,
-                        Shell::Ask | Shell::Allowed => Shell::Off,
-                    }
-                });
-                cx.notify();
-            }))))
-            .child(row().child("The Mac approves commands (they run as you):").child(
-                button("by-main", by_main).on_click(cx.listener(|this, _, _, cx| {
-                    this.edit(|p| p.main_approves_shell = !p.main_approves_shell);
-                    cx.notify();
-                })),
-            ))
-            .child(row().child("Offline limit:").child(button("limit", minutes(p.offline_limit)).on_click(
-                cx.listener(|this, _, _, cx| {
+        out = out.child(add);
+        // Full access asks for no command.
+        if !full {
+            out = out
+                .child(row().child("Shell:").child(button("shell", shell).on_click(cx.listener(|this, _, _, cx| {
                     this.edit(|p| {
-                        let at =
-                            LIMITS.iter().position(|l| *l == p.offline_limit).map_or(0, |i| (i + 1) % LIMITS.len());
-                        p.offline_limit = LIMITS[at];
+                        // Unasked needs a sandbox: not offered.
+                        p.shell = match p.shell {
+                            Shell::Off => Shell::Ask,
+                            Shell::Ask | Shell::Allowed => Shell::Off,
+                        }
                     });
                     cx.notify();
-                }),
-            )))
-            .child(div().text_sm().child(format!(
-                "Apps: {}. Network: {}. Bypass and network off need a sandbox (not yet).",
-                if p.apps.is_empty() { "none".to_string() } else { p.apps.join(", ") },
-                if p.network { "on" } else { "off" }
-            )))
-            .children(editing.then(|| {
-                row()
-                    .child(button("save", "Save").on_click(cx.listener(|this, _, _, cx| {
-                        this.save(cx);
+                }))))
+                .child(row().child("The Mac approves commands (they run as you):").child(
+                    button("by-main", by_main).on_click(cx.listener(|this, _, _, cx| {
+                        this.edit(|p| p.main_approves_shell = !p.main_approves_shell);
                         cx.notify();
-                    })))
-                    .child(button("discard", "Discard").on_click(cx.listener(|this, _, _, cx| {
-                        this.draft = None;
-                        cx.notify();
-                    })))
-            }))
+                    })),
+                ));
+        }
+        out.child(row().child("Offline limit:").child(button("limit", minutes(p.offline_limit)).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.edit(|p| {
+                    let at = LIMITS.iter().position(|l| *l == p.offline_limit).map_or(0, |i| (i + 1) % LIMITS.len());
+                    p.offline_limit = LIMITS[at];
+                });
+                cx.notify();
+            },
+        ))))
+        .child(div().text_sm().child(format!(
+            "Apps: {}. Network: {}. Bypass and network off need a sandbox (not yet).",
+            if p.apps.is_empty() { "none".to_string() } else { p.apps.join(", ") },
+            if p.network { "on" } else { "off" }
+        )))
+        .children(editing.then(|| {
+            row()
+                .child(button("save", "Save").on_click(cx.listener(|this, _, _, cx| {
+                    this.save(cx);
+                    cx.notify();
+                })))
+                .child(button("discard", "Discard").on_click(cx.listener(|this, _, _, cx| {
+                    this.draft = None;
+                    cx.notify();
+                })))
+        }))
     }
 }
 
@@ -814,7 +826,7 @@ impl Render for Panel {
         let Some(state) = state else { return root };
         // Paired, nothing granted yet: the Mac can start nothing until a folder is.
         let policy = self.policy().cloned().unwrap_or_default();
-        if !state.mains.is_empty() && policy.folders.is_empty() && self.draft.is_none() {
+        if !state.mains.is_empty() && policy.folders.is_empty() && policy.full.is_none() && self.draft.is_none() {
             root = root.child(
                 section("Next: a folder for the Mac's tasks")
                     .child("Its tasks work only in folders granted here; change them any time under Grants.")

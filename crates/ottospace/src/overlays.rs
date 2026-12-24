@@ -123,7 +123,7 @@ impl Workspace {
         let drawer = drawer.or_else(|| {
             let kept = last.filter(|_| right_moves)?;
             self.slides.ghost = Some(kept);
-            let body = self.drawer_body(self.slides.inner, cx);
+            let body = self.render_drawer(self.slides.inner, cx);
             self.slides.ghost = None;
             body
         });

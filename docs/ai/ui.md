@@ -34,6 +34,7 @@ the same today may not under another theme.
 | `ADDED`, `REMOVED`, `MODIFIED` | a change's lines and files |
 | `Token::Syntax*` | code alone |
 | `Token::Skyline*` | the commits behind a city: lines grown, shrunk or even, the wall's old and new ends, the commits' row, the mark |
+| `Token::CityTenanted` | the dark a city's building is tinted from while an agent is at it |
 | `SNEAK`, `PICK`, `APP` and the other modes' | that mode's accent, and its marks (an annotation is `SNEAK`). Never a state |
 
 A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
@@ -47,8 +48,7 @@ counts them by file, and the counts only go down.
 | `pill` | a short label in a fill | `Key { lit, small }`: a key cap, lit while held. `Mode(accent)`: the status bar's mode |
 | `lifted` | a dialog over the panes (the new-task box) | none: a faint ring, a close and a deep shadow, a light along its top |
 | `well` | a field set into a `lifted` dialog | none: a quiet edge, as a dialog's `text_box` |
-| `picker` | a choice in the new-task box's edge (project, repository, agent) | its accent; `open` while its list shows; one line, cut with … |
-| `chip` | an attachment in the new-task box: a meeting, the workspace in front, a folder | an accent for its text, or none; the caller adds its × |
+| `chip` | a small label, as a transcript's | an accent for its text, or none |
 | `list_row` | a row of a list | `Normal`: a sidebar row, full colour. `Dim`: a row under a heading (a checkout), muted until hover or the keys |
 | `section_heading` | a group's heading in a list | open (▾) or folded (▸), its name and count; a click folds it |
 | `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
@@ -114,8 +114,7 @@ action row.
 - **Backdrop**: one dim, 0.45 (`DIM`), under every centred dialog and panel (the palette, the
   key reference, the clone dialog); 0.2 (`DIM_ANCHORED`) under a list anchored to its place (⌘E).
 
-The new-task box (`lifted`, `well`, `picker`, `chip`) is its own design (#394–#401) and not yet on
-this system: its keys line and legend stay.
+The new-task box is the page's (`docs/ai/web-new-task.md`), not on this system.
 
 ## Rules
 

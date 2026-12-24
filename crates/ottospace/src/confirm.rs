@@ -32,6 +32,14 @@ impl Workspace {
         if self.input != Origin::User {
             return;
         }
+        // From the side rail's box: asked in ottospace's window, whose answer says whether it opens again.
+        if self.side_rail_box_window(window) {
+            let (main, ws) = (self.main_window, cx.entity());
+            cx.defer(move |cx| {
+                let _ = main.update(cx, |_, window, cx| ws.update(cx, |ws, cx| ws.relaunch(window, cx)));
+            });
+            return;
+        }
         self.reopens = self.ask_quit(window, cx);
         self.relaunch = !self.reopens;
     }

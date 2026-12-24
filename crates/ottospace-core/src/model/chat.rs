@@ -241,7 +241,7 @@ fn first_message(task: &crate::tasks::Task) -> (String, Vec<Pasted>, Vec<crate::
 }
 
 /// A message that waited on a start back in the composer, unless the user wrote another since.
-pub(super) fn unqueue(chat: &mut Chat) {
+fn unqueue(chat: &mut Chat) {
     if let Some(text) = chat.queued.take().filter(|_| chat.draft.text().is_empty()) {
         chat.draft = Field::lines(MAX_DRAFT);
         chat.draft.apply(crate::edit::Edit::Paste(text));
@@ -473,7 +473,9 @@ impl Model {
     /// its session is not at work or held elsewhere. One writer at a time.
     fn handoff_ready(&self, id: crate::tasks::TaskId) -> bool {
         // A done task is gone on with by nobody.
-        let saved = self.tasks.get(id).is_some_and(|task| task.undone() && task.handoff.is_some());
+        // A worker's goes on there, or is brought back.
+        let here = |task: &crate::tasks::Task| task.undone() && task.machine.is_none();
+        let saved = self.tasks.get(id).is_some_and(|task| here(task) && task.handoff.is_some());
         saved && !self.ending.contains(&Subject::Task(id)) && !self.session_away(id)
     }
 
@@ -535,6 +537,14 @@ impl Model {
     pub fn handover_own(&self, id: crate::tasks::TaskId, key: &str) -> bool {
         let key = if key == WORKER { self.agent_key(Some(self.default_agent())) } else { key.to_string() };
         self.task_agent_key(id) == Some(key)
+    }
+
+    /// Its messages wait for the user's ↵, the one written meanwhile back in the composer.
+    pub(super) fn hold_queue(&mut self, subject: &Subject) {
+        if let Some(chat) = self.chat_mut(subject) {
+            chat.held = true;
+            unqueue(chat);
+        }
     }
 
     /// The handover task `id` waits on, picked in its model menu: done at the user's next message.
@@ -1089,7 +1099,7 @@ impl Model {
         fresh
             && self.talk_view(subject) == View::Native
             && !self.agent_runs(subject)
-            && matches!(self.agent_start(subject), Some((agents::Start::New(_), _)))
+            && matches!(self.agent_would(subject), Some((agents::Start::New(_), _)))
     }
 
     /// The shown task not started yet gets a chat that previews it (`Transcript::preview`): its
@@ -2030,7 +2040,7 @@ impl Model {
                 if steers && subject.task().is_none() && !self.send_now_stops(&subject) {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
-                let handing = subject.task().is_some_and(|id| self.handing(id).is_some());
+                let handing = subject.task().is_some_and(|id| self.handing(id).is_some() || self.move_holds(id));
                 if busy || handing || !self.queue_of(&subject).is_empty() {
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.handover_arm(&subject);
@@ -2048,9 +2058,12 @@ impl Model {
                 self.chat_state(&subject);
             }
             Action::TalkSendNow if shown.as_ref().is_some_and(|subject| self.edits(subject)) => {}
-            // A handover waits: ⌘↵ as ↵, the message held for it, never sent to the outgoing agent.
+            // A handover waits, or a move: ⌘↵ as ↵, the message held for it, never sent to the outgoing agent.
             Action::TalkSendNow
-                if shown.as_ref().and_then(Subject::task).is_some_and(|id| self.handing(id).is_some()) =>
+                if shown
+                    .as_ref()
+                    .and_then(Subject::task)
+                    .is_some_and(|id| self.handing(id).is_some() || self.move_holds(id)) =>
             {
                 self.chat_act(Action::TalkSend, effects)
             }
@@ -2221,6 +2234,7 @@ impl Model {
                     let subject = chat.subject.clone();
                     if let Some(id) = subject.task() {
                         self.move_drop(id);
+                        self.back_drop(id, effects);
                     }
                     // A handover picked ends with it: the messages wait for the user's ↵.
                     self.handing.retain(|handing| Some(handing.task) != subject.task());
@@ -2420,8 +2434,6 @@ pub const IMAGES_NOT_HERE: &str =
 /// Why: the message has as many as it may.
 pub const COMMENT_PENDING: &str = "A comment's picture is still being kept: send once its chip shows";
 pub const TOO_MANY_IMAGES: &str = "At most 5 images in a message: nothing was attached";
-/// Why: a capture's title in the bar is one line, with no attachments.
-pub const NO_IMAGES_BAR: &str = "A capture's title takes no image: attach it in the new-task box (⌘N)";
 
 impl Model {
     /// A pasted image, for the message being written: the new-task box's while it has the keys,
@@ -2436,7 +2448,6 @@ impl Model {
         let why = if self.composing() {
             let takes = self.box_takes_images();
             match () {
-                _ if self.bar_draft().is_some() => Some(NO_IMAGES_BAR),
                 _ if !takes => Some(IMAGES_NOT_HERE),
                 _ if self.compose_images.len() >= MAX_IMAGES => Some(TOO_MANY_IMAGES),
                 _ => return self.compose_images.push(image),
@@ -2526,7 +2537,7 @@ const WAKE: &str = "Go on now: do not wait for your scheduled wake-up.";
 /// A resume waits this long past the window's reset: the server's clock may trail.
 pub const RESUME_MARGIN_MS: u64 = 60_000;
 
-fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
+pub(super) fn sent(task: &Subject, text: String, images: Vec<Pasted>) -> Effect {
     match images.is_empty() {
         true => Effect::AgentSend { task: task.clone(), text },
         false => Effect::AgentSendWith { task: task.clone(), text, images },
@@ -5259,7 +5270,9 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
+            full: false,
             moves: false,
+            gives: true,
             os: atlas.os,
             arch: atlas.arch,
             runners: atlas.runners,

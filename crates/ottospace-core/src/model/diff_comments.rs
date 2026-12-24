@@ -303,14 +303,15 @@ impl Model {
         caret.or(view.selected().map(|[first, _]| first))
     }
 
-    /// The comment viewer `pane`'s selection is on: the one on its rows exactly, else the first it
+    /// The comment viewer `pane`'s selection is on: the thread in focus, else the one on its rows exactly, else the first it
     /// overlaps; the user's own before a pull request's. What the foot shows, `c` writes again and
     /// `dc` deletes.
     pub fn selected_comment(&self, pane: PaneId) -> Option<&DiffComment> {
         let rows = self.viewers.get(&pane)?.selected()?;
         let comments = self.drawn_comments(pane);
         let on = comments.iter().filter(|c| overlaps(c.rows, rows));
-        on.min_by_key(|c| (c.github.is_some(), c.rows != rows)).copied()
+        let focused = self.focused_thread(pane).map(|c| c.id);
+        on.min_by_key(|c| (c.github.is_some(), Some(c.id) != focused, c.rows != rows)).copied()
     }
 
     /// The workspace of the tab that holds `pane`.
@@ -345,7 +346,13 @@ impl Model {
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => effects = self.comment_open(id, false),
-            // `gb`, `gw` and `gs` leave the thread in focus: not yet known.
+            ("c", None) if let Some(rows) = view.change_rows() => {
+                (view.select, view.pending) = (Some(rows), vim::Keys::default());
+                // One on a part of it stays as it is.
+                let old = self.selected_comment(id).filter(|c| c.rows == rows).map(|c| c.id);
+                effects = self.comment_write(id, false, old);
+            }
+            // `gb`, `gw`, `gs` and `gp` leave the thread in focus: not yet known.
             ("g", Some(_)) if view.thread.is_some() && !view.pending.after_g() => return None,
             // A thread in focus is left by a move, never extended from.
             (_, Some(_)) if view.thread.is_some() => {
@@ -384,15 +391,21 @@ impl Model {
     pub(super) fn viewer_comment_takes(view: &Viewer, key: &str) -> bool {
         view.selectable()
             && match view.select {
-                None => key == "V",
+                None => key == "V" || (key == "c" && view.change_rows().is_some()),
                 Some(_) => matches!(key, "V" | "escape" | "c" | "d" | "o") || view.pending.takes(key),
             }
     }
 
-    /// `c` over a selection: a field for its comment, the last words of the one it overlaps written
+    /// `c` over a selection, or at the change gone to: a field for its comment, the last words of the one it overlaps written
     /// again, or answered once those are sent. By `line`, `gm`'s and the bubble's: on its rows.
     pub(super) fn comment_open(&mut self, id: PaneId, line: bool) -> Vec<Effect> {
-        let mut old = self.selected_comment(id);
+        let old = self.selected_comment(id).map(|c| c.id);
+        self.comment_write(id, line, old)
+    }
+
+    /// As `comment_open`: `old` written again or answered, else a new one.
+    fn comment_write(&mut self, id: PaneId, line: bool, old: Option<u32>) -> Vec<Effect> {
+        let mut old = self.diff_comments.iter().find(|c| Some(c.id) == old);
         // A pull request's: gone to; from there, or over picked rows, a comment of the user's own.
         if let Some(c) = old.filter(|c| c.github.is_some()) {
             if line && self.focused_thread(id).map(|on| on.id) != Some(c.id) {
@@ -445,9 +458,17 @@ impl Model {
             let quote = quote.iter().map(|row| quoted(row)).collect();
             let spot = self.comment_spot(pane, on);
             self.comment_quote = Some(Quote { pane, rows, quote, lines, spot });
-            let first = on.is_some() && self.posts_first(pane);
-            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut().filter(|_| first) {
+        }
+        let on = on.filter(|_| fits);
+        let first = on.is_some() && self.posts_first(pane);
+        if let Some(MarkInput::Comment { comment: None, to, .. }) =
+            self.mark_input.as_mut().filter(|_| writing && picked)
+        {
+            if first {
                 *to = Audience::Pr;
+            } else if on.is_none() && *to == Audience::Pr {
+                // Written up (`gp`), but its rows are not the pull request's alone.
+                *to = Audience::Me;
             }
         }
     }
@@ -986,6 +1007,58 @@ mod tests {
         assert_eq!(m.focused_thread(pane).map(|c| c.rows), Some([2, 5]), "kept, in focus");
         keys(&mut m, &["j"]);
         assert_eq!(m.viewers[&pane].select, None, "a move ends it");
+    }
+
+    /// `c` with none selected: on the change gone to whole, its first row alone when the page is too small.
+    #[test]
+    fn c_comments_on_the_change_gone_to() {
+        for (page, rows) in [(20, [10, 14]), (3, [10, 10])] {
+            let (mut m, pane) = diff();
+            let view = m.viewers.get_mut(&pane).unwrap();
+            (view.page, view.change) = (page, None);
+            if let Read::Diff { hunks, ends, .. } = &mut view.read {
+                (*hunks, *ends) = (vec![10], vec![14]);
+            }
+            assert!(!m.viewer_takes("c"), "none gone to");
+            keys(&mut m, &["c"]);
+            assert!(m.mark_input.is_none());
+            keys(&mut m, &["]", "c"]);
+            assert!(m.mark_input.is_none() && m.viewer_takes("c"), "`]c` only goes there");
+            assert!(m.thread_keyed("c"), "the user's alone");
+            keys(&mut m, &["]"]);
+            assert!(!m.thread_keyed("c"), "`]c` is anyone's");
+            keys(&mut m, &["c", "c"]);
+            write(&mut m, "why");
+            assert_eq!(m.viewer_comments(pane)[0].rows, rows);
+        }
+    }
+
+    /// On to the next change, `c` is on that one, kept or cancelled before; a comment on a part of it stays.
+    #[test]
+    fn each_change_gets_its_own_comment() {
+        let (mut m, pane) = diff();
+        let view = m.viewers.get_mut(&pane).unwrap();
+        if let Read::Diff { hunks, ends, .. } = &mut view.read {
+            (*hunks, *ends) = (vec![2, 10, 20], vec![3, 14, 21]);
+        }
+        view.change = Some(2);
+        keys(&mut m, &["c"]);
+        write(&mut m, "one");
+        keys(&mut m, &["]", "c", "V", "c"]);
+        write(&mut m, "part");
+        let part = m.viewer_comments(pane)[1].rows;
+        keys(&mut m, &["]", "c", "[", "c", "c"]);
+        write(&mut m, "whole");
+        keys(&mut m, &["]", "c", "c"]);
+        m.update(Action::MarkCancel);
+        keys(&mut m, &["[", "c", "c"]);
+        m.update(Action::MarkCancel);
+        let mut rows: Vec<_> = m.viewer_comments(pane).iter().map(|c| (c.rows, c.said.clone())).collect();
+        rows.sort();
+        let said = |rows, words: &str| (rows, vec![words.to_string()]);
+        let mut want = vec![said([2, 3], "one"), said(part, "part"), said([10, 14], "whole")];
+        want.sort();
+        assert_eq!(rows, want);
     }
 
     #[test]

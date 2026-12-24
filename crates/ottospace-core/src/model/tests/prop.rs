@@ -180,9 +180,9 @@ const CONTROLS: &[&str] = &[
     "c0",
     "c1",
     "compose-start",
-    "pick:worktree",
+    "compose-sheet",
     "snapshot:0",
-    "drawer:close",
+    "compose-folder-clear",
 ];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
@@ -564,7 +564,8 @@ impl Gen<'_> {
 
     fn job(&mut self) -> crate::workers::Job {
         use crate::workers::JobState;
-        let stage = self.rng.pick(&[JobState::Unsent, JobState::Sent, JobState::Running, JobState::Gone]);
+        let stage =
+            self.rng.pick(&[JobState::Unsent, JobState::Sent, JobState::Running, JobState::Ended, JobState::Gone]);
         let id = format!("j{}", self.rng.below(3));
         crate::workers::Job {
             id,
@@ -595,7 +596,18 @@ impl Gen<'_> {
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
             let moves = self.rng.coin();
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits: self.rng.coin() }
+            WorkerSays::Hello {
+                os,
+                arch,
+                runners,
+                aliases,
+                policy_rev,
+                offline_limit,
+                moves,
+                gives: self.rng.coin(),
+                limits: self.rng.coin(),
+                full: self.rng.coin(),
+            }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -628,8 +640,9 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(4) {
+        match self.rng.below(5) {
             0 => Ask::Connect(self.host_id()),
+            4 => Ask::Access(self.host_id(), self.rng.coin()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
@@ -675,13 +688,16 @@ impl Gen<'_> {
             limits: false,
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
+            gives: true,
+            full: false,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } = self.said()
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
+            self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            worker.limits = limits;
+            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
         }
         worker
     }
@@ -1177,6 +1193,8 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            loads: self.rng.one_in(8),
+            said: self.rng.one_in(8).then(|| "done there".into()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -1417,7 +1435,7 @@ impl Gen<'_> {
         [one(), one()]
     }
 
-    /// The number of a capture of the draft in the bar, half the time.
+    /// The number of a capture the box holds, half the time.
     fn material(&mut self) -> u32 {
         let numbers: Vec<u32> = self.m.capture.iter().flat_map(|draft| &draft.materials).map(|m| m.n).collect();
         self.one_of(&numbers, Gen::stray)
@@ -2009,6 +2027,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ComposeSubmit { open: g.rng.coin() },
     |_| Action::CloseCompose,
     |_| Action::ComposeEscape,
+    |_| Action::ComposeAside,
     |g| Action::ComposeMove { delta: g.delta() },
     |g| Action::ComposeAccept { index: g.index(4) },
     |_| Action::ComposeFolderClear,
@@ -2161,6 +2180,18 @@ const MAKERS: &[Make] = &[
         let work = crate::workers::Work { name: "fix".into(), commit: "a".repeat(40), head: "b".repeat(40) };
         let moved = crate::workers::Moved { job: "j".into(), work, commits: g.rng.below(3), files: g.rng.below(3) };
         Action::WorkSent { task: g.task(), sent: if g.rng.coin() { Ok(moved) } else { Err("gone".into()) } }
+    },
+    |g| Action::TaskBack { task: g.task() },
+    |g| {
+        let back = crate::workers::Back {
+            path: "/trees/app/fix".into(),
+            branch: "fix".into(),
+            root: "/trees".into(),
+            commits: g.rng.below(3),
+            files: g.rng.below(3),
+            loads: if g.rng.coin() { vec![".mcp.json".into()] } else { Vec::new() },
+        };
+        Action::WorkBack { task: g.task(), back: if g.rng.coin() { Ok(back) } else { Err("gone".into()) } }
     },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
@@ -2392,9 +2423,7 @@ const MAKERS: &[Make] = &[
     |_| Action::AnnotateRemove,
     |g| Action::AnnotateNote { keep: g.rng.coin() },
     |g| Action::AnnotateLeave { title: g.rng.coin() },
-    |g| Action::CaptureEdit { material: g.material() },
     |g| Action::CaptureRemove { material: g.material() },
-    |_| Action::CaptureCancel,
     |g| Action::CaptureDiscard { yes: g.rng.coin() },
     |_| Action::CaptureTitle,
     |_| Action::CaptureBack,
@@ -2875,6 +2904,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
             ThreadAct::Tall,
+            ThreadAct::WriteUp,
         ]);
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },
@@ -4123,7 +4153,7 @@ fn check_asleep(m: &Model) -> Result<(), String> {
     Ok(())
 }
 
-/// Comment mode is on only with no draft in the bar; its outline is of the window
+/// Comment mode is on only with no captures in the box; its outline is of the window
 /// under the pointer, and only once that window's tree is read.
 /// Within a heading (or project) a routine lists at most `OPEN_CAP` open runs unless unfolded; a run
 /// folded away has its routine's fold row there, and ⌘J lands on one in the view on show only if it asks.
@@ -4180,7 +4210,6 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
-    ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
         ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
@@ -5216,7 +5245,6 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(bounds.contains(&width), "the sidebar is {width} wide");
 
     // Who has the keyboard, and that what has it is there.
-    // The new-task line in the right bar is no box; its title or a picture may have the keyboard.
     let boxed = m.picker.is_some() || m.compose_modal() || m.compose_keys() || m.annotated().is_some();
     if let Some(live) = m.live {
         let app = m.pane(live).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
@@ -5361,7 +5389,6 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(m.compose.is_some() || !kept, "the box is closed and something of its line is kept");
     let offered: Vec<String> = m.ref_candidates().into_iter().map(|(r, _)| r.name).collect();
     ensure!(unique(&offered), "two things are offered by one name: {offered:?}");
-    ensure!(m.compose_host().is_some() == m.compose.is_some(), "the box is open nowhere, or closed somewhere");
     // One line under an open box says what ↵ does; the tags' sheet only while asked for.
     ensure!(m.compose_status().is_some() == m.compose.is_some(), "an open box with no status line, or the reverse");
     ensure!(m.compose_hint().is_none() || m.compose_sheet, "the tags' sheet shows unasked");
@@ -5400,7 +5427,6 @@ fn check(m: &Model) -> Result<(), String> {
     }
     if let Some((of, field)) = m.open_field() {
         let most = match of {
-            "compose" if m.bar_draft().is_some() => MAX_TITLE,
             "compose" => crate::tasks::MAX_PROMPT,
             "mark" | "workbook" | "tab" => marks::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
@@ -5412,7 +5438,7 @@ fn check(m: &Model) -> Result<(), String> {
         let text = field.text();
         ensure!(text.chars().count() <= most, "the {of} field holds {} characters", text.chars().count());
         // A field of several lines (the box, a composer) keeps its line breaks; no other control.
-        let breaks = matches!(of, "talk" | "btw") || (of == "compose" && m.bar_draft().is_none());
+        let breaks = matches!(of, "talk" | "btw" | "compose");
         let control = |c: &char| c.is_control() && !(breaks && *c == '\n');
         ensure!(!text.chars().any(|c| control(&c)), "the {of} field holds a control character: {text:?}");
         let (cursor, selection) = (field.cursor(), field.selection());
@@ -5578,8 +5604,8 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
 
-    // The draft in the right bar, and what it collected.
-    ensure!(m.capture.is_none() || m.compose.is_some(), "a draft is in the bar with no title");
+    // The captures' draft, and what it collected.
+    ensure!(m.capture.is_none() || m.compose.is_some(), "captures are held with no box");
     ensure!(
         (m.mode() == Mode::Annotate) <= (m.annotated().is_some() || m.bug.is_some()),
         "annotate mode with no picture"
@@ -6438,7 +6464,7 @@ struct Shell {
     visual: Option<PaneId>,
     /// Its window fills the display.
     filled: bool,
-    /// What it keeps of the draft in the bar: (the draft, the capture's number).
+    /// What it keeps of the box's captures: (the draft, the capture's number).
     kept: Vec<(String, u32)>,
     /// The bug report whose window picture it holds.
     bug: Option<String>,
@@ -6605,8 +6631,6 @@ impl Run {
         // Empty panes made in a folder of their own (`OpenOwned`), and that folder.
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
-        // A draft started now, tabs in panes: it is the box's, never the drawer's.
-        let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
         let owned_before: Vec<(PaneId, u32)> = m
             .panes
@@ -6631,7 +6655,7 @@ impl Run {
         };
         let taken = taken.filter(|(.., at)| m.taking(*at).is_some());
         // Esc or × on a draft with captures asks first: it never drops them at once.
-        let cancels = matches!(action, Action::ComposeEscape | Action::CloseCompose | Action::CaptureCancel);
+        let cancels = matches!(action, Action::ComposeEscape | Action::ComposeAside | Action::CloseCompose);
         let unasked =
             m.capture.as_ref().filter(|draft| cancels && !draft.asked).map(|draft| draft.materials.len()).unwrap_or(0);
         let drafted: Option<(Option<String>, Vec<Vec<crate::capture::Shape>>)> =
@@ -6736,8 +6760,9 @@ impl Run {
             m.workbooks.list.iter().map(|book| (book.uid.clone(), book.task)).collect()
         };
         let (bound_before, panes_before) = (bindings(m), (m.panes.clone(), tab_panes_by_id(m)));
-        let defaults = |m: &Model| -> Vec<(String, Option<String>)> {
-            m.workbooks.list.iter().map(|book| (book.uid.clone(), book.worktree.clone())).collect()
+        // By id: one made in the step another went can have its uid here (no names are passed in).
+        let defaults = |m: &Model| -> Vec<(WorkbookId, Option<String>)> {
+            m.workbooks.list.iter().map(|book| (book.id, book.worktree.clone())).collect()
         };
         let defaults_before = defaults(m);
         let task_worktrees = |m: &Model| -> Vec<(TaskId, Option<String>)> {
@@ -7551,8 +7576,8 @@ impl Run {
         }
         // A workspace's default worktree is set only by the user's act (a Repos click, a worktree
         // their + made), or the files read again; a new workspace of anyone else's has none.
-        let moved = |(uid, worktree): &(String, Option<String>)| {
-            let was = defaults_before.iter().find(|(known, _)| known == uid).map(|(_, was)| was);
+        let moved = |(id, worktree): &(WorkbookId, Option<String>)| {
+            let was = defaults_before.iter().find(|(known, _)| known == id).map(|(_, was)| was);
             was.map_or(worktree.is_some(), |was| was != worktree)
         };
         // Or its one task's agent moved (its session read, or the list read again for it).
@@ -7579,7 +7604,7 @@ impl Run {
                 _ => None,
             };
             if let Some((task, path)) = waited {
-                for book in m.workbooks.list.iter().filter(|book| moved(&(book.uid.clone(), book.worktree.clone()))) {
+                for book in m.workbooks.list.iter().filter(|book| moved(&(book.id, book.worktree.clone()))) {
                     let of = m.workbooks.space_of(&Owner::Workbook { id: book.id });
                     let ok = m.members(&of) == [task] && book.worktree.as_ref() == Some(&path);
                     ensure!(ok, "the worktree of task {task} moved the default of {:?}", book.name);
@@ -7587,14 +7612,13 @@ impl Run {
             }
             // Followed: only a workspace's whose one task moved, to where that task works now.
             if follows && !read && !made && origin != Origin::User {
-                for book in m.workbooks.list.iter().filter(|book| moved(&(book.uid.clone(), book.worktree.clone()))) {
+                for book in m.workbooks.list.iter().filter(|book| moved(&(book.id, book.worktree.clone()))) {
                     let of = m.workbooks.space_of(&Owner::Workbook { id: book.id });
                     let members = m.members(&of);
                     let one = members.len() == 1
                         && m.tasks.get(members[0]).and_then(|t| t.worktree.as_ref()) == book.worktree.as_ref();
                     // Or a Done's removal of its task's own worktree: from it to its repository.
-                    let was =
-                        defaults_before.iter().find(|(uid, _)| *uid == book.uid).and_then(|(_, was)| was.as_ref());
+                    let was = defaults_before.iter().find(|(id, _)| *id == book.id).and_then(|(_, was)| was.as_ref());
                     let fell = matches!(&action, Action::WorktreeRemoved { task: Some(task), path, kept: None, .. }
                         if was == Some(path)
                             && book.worktree.as_ref() == m.tasks.get(*task).and_then(|t| t.made.as_ref()).map(|made| &made.repo));
@@ -7824,7 +7848,10 @@ impl Run {
         let off = !m.features.on(Feature::Workers);
         let started_here =
             |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
-        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. });
+        let moves = matches!(
+            action,
+            Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. } | Action::WorkBack { .. }
+        );
         for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
@@ -8234,7 +8261,6 @@ impl Run {
                 | Action::NewEmptyTab
                 | Action::PickerChoose { .. }
         );
-        ensure!(!(undrafted && m.bar_draft().is_some()), "{origin:?}'s {action:?} put a draft in the drawer");
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;
@@ -8318,6 +8344,11 @@ impl Run {
                         "{origin:?}'s {action:?} deleted {host:?}"
                     )
                 }
+                Effect::HostAccess { host, .. } => {
+                    let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    let said = matches!(action, Action::HostDo { ask: crate::hosts::Ask::Access(..) });
+                    ensure!(user && said && there, "{origin:?}'s {action:?} changed what agents may do on {host:?}")
+                }
                 Effect::HostConnect { host, .. } => {
                     let at = m.hosts.connecting.as_ref().is_some_and(|(id, _)| *id == host.id);
                     let fit = host.ready && host.os == Os::Linux;
@@ -8336,6 +8367,14 @@ impl Run {
                     );
                     let ended = ended && origin == Origin::System;
                     ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
+                // And comes back only from its worker, once no agent there writes to it.
+                Effect::WorkFetch { task, worker, .. } => {
+                    let there = m.tasks.get(*task).is_some_and(|t| t.machine == Some(*worker));
+                    ensure!(
+                        there && !m.agents.contains(&Subject::Task(*task)),
+                        "{origin:?}'s {action:?} took task {task}'s work with its agent at it"
+                    );
                 }
                 // A task's work goes only from here, once no agent writes to it.
                 Effect::WorkSend { task, .. } => {
@@ -10772,8 +10811,8 @@ fn code(sent: &Envelope) -> String {
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
             }
-            // `Moved` alone is another type here.
-            _ if matches!(token.as_str(), "Moved" | "Work") && text.get(end + 1) == Some(&'{') => {
+            // `Moved` and `Back` alone are other types here.
+            _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
             // A worker's id: a tuple struct, never a variant.
@@ -16220,6 +16259,34 @@ fn seed_186_a_question_with_no_options_takes_no_keys_from_the_editor() {
             at: 5000,
         }
         .sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A workspace gone with its task and another made in one step, both of the made-up uid: the rule
+/// took them for one whose default moved (seed 257, once `CaptureEdit` went).
+#[test]
+fn a_workspace_made_as_another_goes_is_not_that_one() {
+    let app = Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees: vec![] };
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let task = r#"[{"id":1,"title":"host","state":"triaged","priority":2,"repo":"/code/app"}]"#;
+    let start = Action::CaptureStart {
+        pane: None,
+        draft: "d1".into(),
+        word: "k3f9a2c41b7d".into(),
+        facts: vec![],
+        images: true,
+    };
+    replay(&[
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![app] }.sent_by(Origin::User),
+        restore_tasks(task, 1).sent_by(Origin::System),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        start.sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::CloseTabAsked { index: None, running: vec![] }.sent_by(Origin::User),
+        Action::RestoreTasks { tasks: vec![], floor: 7 }.sent_by(Origin::System),
     ])
     .unwrap();
 }

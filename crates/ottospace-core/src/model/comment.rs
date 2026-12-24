@@ -117,7 +117,7 @@ impl Model {
         match action {
             // Under the Curtain nothing on screen is shown or picked.
             Action::CommentStart { .. } if self.curtain.is_some() => {}
-            Action::CommentStart { chat: true, .. } if self.comment.is_some() || self.bar_draft().is_some() => {}
+            Action::CommentStart { chat: true, .. } if self.comment.is_some() => {}
             // Its picture is the comment: none while pictures are not kept (`capture.keep_images`).
             Action::CommentStart { images: false, chat: true, .. } => {
                 effects.push(Effect::Notice { text: NO_PICTURES.into() })
@@ -133,10 +133,9 @@ impl Model {
             }
             Action::CommentPictured { chat, image } => self.comment_pictured(&chat, image, effects),
             Action::CommentStart { draft, word, images, chat: false } => {
-                // One draft at a time: the bar's is the capture key's; a ✎ round marks the box's;
-                // a full one takes no more.
+                // A ✎ round marks the box's draft; a full one takes no more.
                 let full = self.capture.as_ref().is_some_and(|bar| bar.materials.len() >= MAX_MATERIALS);
-                if self.comment.is_some() || self.bar_draft().is_some() || self.pen_marking() || full {
+                if self.comment.is_some() || self.pen_marking() || full {
                     return;
                 }
                 self.comment = Some(Comment { draft, word, images, ..Comment::default() });
@@ -271,10 +270,10 @@ impl Model {
         effects.push(Effect::CommentRead { window, pid, read: comment.read });
     }
 
-    /// With a draft in the bar, or under the Curtain (whose covers may go below the mode's
-    /// overlay while macOS asks), there is no comment mode.
+    /// Under the Curtain (whose covers may go below the mode's overlay while macOS asks) there is
+    /// no comment mode.
     pub(super) fn settle_comment(&mut self, effects: &mut Vec<Effect>) {
-        if (self.bar_draft().is_some() || self.curtain.is_some()) && self.comment.take().is_some() {
+        if self.curtain.is_some() && self.comment.take().is_some() {
             effects.push(Effect::CommentOverlay { on: false });
         }
     }
@@ -401,14 +400,13 @@ mod tests {
         assert!(effects.contains(&shot), "{effects:?}");
         assert!(m.comment.is_none() && m.compose_modal() && m.compose_keys());
         let bar = m.capture.as_ref().unwrap();
-        assert!(bar.boxed && bar.typing && bar.annotating.is_none());
+        assert!(bar.typing && bar.annotating.is_none());
         let material = &bar.materials[0];
         assert_eq!(material.pane, None);
         // The message's box in 0..1 of the window's picture.
         let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
         let want = [10. / 800., 10. / 600., 0.5, 40. / 600.];
         assert!(rect.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
-        assert_eq!(material.text_exposed(), Some(true));
     }
 
     #[test]
