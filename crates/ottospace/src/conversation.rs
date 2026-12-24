@@ -1766,9 +1766,9 @@ impl Workspace {
             Block::Quote { callout: Some(callout), blocks: inner } => {
                 let (word, colour) = match callout {
                     Callout::Note => ("Note", theme::MARK),
-                    Callout::Tip => ("Tip", theme::PICK),
+                    Callout::Tip => ("Tip", theme::DONE),
                     Callout::Important => ("Important", theme::VISUAL),
-                    Callout::Warning => ("Warning", theme::SNEAK),
+                    Callout::Warning => ("Warning", theme::WARNING),
                     Callout::Caution => ("Caution", theme::ERROR),
                 };
                 div()
@@ -2320,7 +2320,7 @@ impl Workspace {
                     let color = match (&t.verdict, t.failing) {
                         (None, _) => theme::TEXT,
                         (_, true) => theme::ERROR,
-                        _ => theme::PICK,
+                        _ => theme::DONE,
                     };
                     vec![face(
                         t.n,
@@ -2667,7 +2667,7 @@ impl Workspace {
                 .items_center()
                 .gap_2()
                 .text_xs()
-                .text_color(rgb(theme::SNEAK))
+                .text_color(rgb(theme::WARNING))
                 .child(format!("Cut: {} bytes in all. Allow opens once you have seen all of it.", card.len))
                 .child(show)
         });
@@ -2681,7 +2681,7 @@ impl Workspace {
         let allowable = card.allowable();
         let allow = self
             .talk_button("chat-allow", "Allow (a)", "Allow this one request, as shown")
-            .when(allowable, |b| b.text_color(rgb(theme::PICK)))
+            .when(allowable, |b| b.text_color(rgb(theme::DONE)))
             .when(!allowable, |b| b.opacity(0.4))
             .on_click(cx.listener(move |this, _, window, cx| {
                 drop(this.dispatch(Action::TalkAnswer { allow: true, ticket }, this.input, window, cx))
@@ -2703,7 +2703,7 @@ impl Workspace {
                 .p_2()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(theme::SNEAK))
+                .border_color(rgb(theme::NEEDS_YOU))
                 .bg(rgb(theme::RAISED))
                 .flex()
                 .flex_col()
@@ -2772,9 +2772,9 @@ impl Workspace {
         let bar = (form.tabs() > 0).then(|| {
             let segment = |q: usize| {
                 let (color, faint) = match () {
-                    _ if form.answered(q) => (theme::PICK, false),
+                    _ if form.answered(q) => (theme::DONE, false),
                     _ if q == tab => (theme::PRIMARY, true),
-                    _ if form.review() => (theme::SNEAK, false),
+                    _ if form.review() => (theme::NEEDS_YOU, false),
                     _ => (theme::BORDER_STRONG, false),
                 };
                 div().flex_1().h(px(3.)).rounded_sm().bg(rgb(color)).when(faint, |d| d.opacity(0.55))
@@ -2812,7 +2812,7 @@ impl Workspace {
         let primary = |label: &'static str, tip: &'static str, act: Act| {
             self.talk_button("chat-ask-send", label, tip)
                 .bg(rgb(theme::PRIMARY))
-                .text_color(rgb(theme::BACKGROUND))
+                .text_color(rgb(theme::ON_ACCENT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
@@ -2883,8 +2883,8 @@ impl Workspace {
         let shown = form.cursor.0 == at;
         let color = match () {
             _ if shown => theme::TEXT,
-            _ if answered => theme::PICK,
-            _ if form.review() && at < n => theme::SNEAK,
+            _ if answered => theme::DONE,
+            _ if form.review() && at < n => theme::NEEDS_YOU,
             _ => theme::MUTED,
         };
         div()
@@ -3002,7 +3002,7 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .text_sm()
-                .text_color(rgb(theme::SNEAK))
+                .text_color(rgb(theme::WARNING))
                 .child("Not answered · goes as “no answer”"),
         };
         let n = form.questions.len();
@@ -3096,7 +3096,7 @@ impl Workspace {
                     .flex_none()
                     .w(px(12.))
                     .text_sm()
-                    .text_color(rgb(if picked { theme::PICK } else { theme::MUTED }))
+                    .text_color(rgb(if picked { theme::DONE } else { theme::MUTED }))
                     .child(mark),
             )
             .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(number))
@@ -4226,7 +4226,7 @@ fn code_font(d: Div) -> Div {
 
 /// A task item's box, ticked when done; a reviewed file's.
 pub(crate) fn task_box(done: bool) -> Div {
-    let tick = div().text_size(px(9.)).text_color(rgb(theme::BACKGROUND)).child("✓");
+    let tick = div().text_size(px(9.)).text_color(rgb(theme::ON_ACCENT)).child("✓");
     div()
         .flex_none()
         .mt(px(4.))

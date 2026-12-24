@@ -23012,7 +23012,7 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
 /// files of its change; a click on one opens its diff, and the city follows to another checkout.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files() {
+fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_files() {
     let root = support::temp("side-rail-code");
     let repo = |name: &str| {
         let at = root.join(name);
@@ -23056,11 +23056,12 @@ fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files(
     let before = panes(&otto);
     press("side-rail:code");
     let lit = |modified: u64, added: u64| {
-        otto.wait_for("the city beside the rail, its change lit", |o| {
+        otto.wait_for("the city under the rail, its change lit", |o| {
             let s = o.call(json!({"cmd": "state"}));
             let (city, code) = (&s["city"], &s["side_rail"]["code"]);
             let lit = &city["changes"]["listed"];
             (code == true
+                && s["side_rail"]["code_front"] == true
                 && city["on"] == "rail"
                 && lit["modified"] == modified
                 && lit["added"] == added
@@ -23083,7 +23084,7 @@ fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files(
     otto.call(json!({"cmd": "open_repo", "path": web}));
     lit(1, 1);
     press("side-rail:code");
-    otto.wait_for("the panel closed", |o| {
+    otto.wait_for("the backdrop closed", |o| {
         (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
     });
 }
@@ -23162,6 +23163,115 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!([])).then_some(())
     });
+}
+
+/// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);
+/// a click on the icon puts them back there, and the menu where they were before.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
+    let root = support::temp("side-rail-layout");
+    let app = root.join("apps/Editor.app/Contents");
+    std::fs::create_dir_all(&app).unwrap();
+    let plist = r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.editor</string></dict></plist>"#;
+    std::fs::write(app.join("Info.plist"), plist).unwrap();
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    std::fs::write(root.join("home/settings.json"), r#"{"rail_apps": ["Editor"]}"#).unwrap();
+    let (home, apps) = (root.join("home"), root.join("apps"));
+    let env = [
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_APPS_DIRS", apps.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("side-rail-layout", &env);
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    let put = |frames: [[f64; 4]; 2]| {
+        let of = |[x, y, w, h]: [f64; 4]| json!({"x": x, "y": y, "w": w, "h": h});
+        let window = |id: usize| {
+            json!({"id": id, "pid": 20, "app": "com.example.editor", "name": "Editor", "frame": of(frames[id - 1]),
+                "title": "", "front": id == 1})
+        };
+        otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1), window(2)]}));
+        let seen = |id: usize, title: &str| {
+            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": "AXStandardWindow",
+                "frame": of(frames[id - 1])})
+        };
+        let look = json!({"bundle": "com.example.editor", "name": "Editor", "running": true, "displays": [],
+            "frontmost": null, "windows": [seen(1, "Text"), seen(2, "Preview")]});
+        otto.call(json!({"cmd": "slot_windows", "look": look}));
+    };
+    let arranged = [[1600., 0., 1280., 1080.], [2880., 0., 640., 1080.]];
+    put(arranged);
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let middle = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        [x + w / 2., y + h / 2.]
+    };
+    let press = |id: &str| click_with(&otto, middle(id), &[], true);
+    let menu = || {
+        let [x, y] = middle("side-rail:app-0");
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": x, "y": y, "as": "user"}));
+        }
+    };
+    let are = |what: &str, want: [[f64; 4]; 2]| {
+        otto.wait_for(what, |o| {
+            let listed = o.call(json!({"cmd": "windows"}));
+            let frame = |at: usize| {
+                let f = &listed["windows"][at]["frame"];
+                ["x", "y", "w", "h"].map(|k| f[k].as_f64().unwrap_or(-1.))
+            };
+            [0, 1].iter().all(|at| (0..4).all(|i| (frame(*at)[i] - want[*at][i]).abs() <= 1.)).then_some(())
+        })
+    };
+    menu();
+    press("side-rail:menu-keep");
+    otto.wait_for("the layout in the settings", |_| {
+        let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).ok()?;
+        (settings["window_layouts"]["com.example.editor"] == json!({"rank": ["main", "others"], "big": 0.6667}))
+            .then_some(())
+    });
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["surges"], 1, "a save shows");
+    let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
+    put(away);
+    press("side-rail:app-0");
+    are("both snapped", arranged);
+    menu();
+    press("side-rail:menu-back");
+    are("both back", away);
+    // Its panel: the second role dragged over the first, then the big area's edge to the left. No window moves
+    // until the click.
+    menu();
+    let drag = |from: [f64; 2], to: [f64; 2]| {
+        for (action, [x, y]) in [("down", from), ("move", to), ("up", to)] {
+            otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "as": "user"}));
+        }
+    };
+    let layout = |what: &str, want: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |_| {
+            let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
+            let settings: Value = serde_json::from_str(&text).ok()?;
+            want(&settings["window_layouts"]["com.example.editor"]).then_some(())
+        })
+    };
+    drag(middle("side-rail:role-others"), middle("side-rail:role-main"));
+    layout("the second role first", &|l| l["rank"] == json!(["others", "main"]));
+    let [x, y] = middle("side-rail:divider");
+    drag([x, y], [x - 400., y]);
+    layout("the big area at its least", &|l| l["big"] == 0.5);
+    are("none moved", away);
+    press("side-rail:menu-snap");
+    are("as ranked", [[2560., 0., 960., 1080.], [1600., 0., 960., 1080.]]);
+    menu();
+    press("side-rail:menu-forget");
+    press("side-rail:app-0");
+    are("the front one fills the display", [[1600., 0., 1920., 1080.], [1600., 0., 960., 1080.]]);
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
@@ -25953,6 +26063,42 @@ fn a_notice_is_a_toast_at_the_bottom_right_moves_no_pane_and_only_the_user_dismi
     let after = otto.drawn();
     assert_eq!((&after["notice"], &after["toast"]), (&failed["error"], &Value::Null));
     assert_eq!((rect(&after["frames"][&pane]), tab(&after)), (rect(&rest["frames"][&pane]), tab(&rest)));
+}
+
+/// Information shows its time as a bar that runs down, waits while pointed at, then goes by itself; an
+/// error has no bar and stays.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
+    let home = user_folder("notice-bar", r#"{"repos": []}"#);
+    let otto = Otto::launch_with("notice-bar", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let file = home.join("settings.json");
+    let left = |s: &Value| top_card(s)["left"].as_f64();
+    let until = |what: &str, met: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.drawn()).filter(|s| met(s)));
+    };
+    std::fs::write(&file, r#"{"repos": [], "terminal": {"font_size": 15}}"#).unwrap();
+    until("the bar to run down", &|s| top_card(s)["level"] == "info" && left(s).is_some_and(|l| l < 0.9));
+    // Pointed at, it waits: over a second, no further.
+    let card = at(rect(&top_card(&otto.drawn())["rect"]), 0.3, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": card[0], "y": card[1], "as": "user"}));
+    // Not `drawn`: it moves the pointer off the card.
+    let state = || otto.call(json!({"cmd": "state"}));
+    std::thread::sleep(Duration::from_millis(500));
+    let held = left(&state());
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!((held.is_some(), left(&state())), (true, held));
+    // The pointer gone, it runs on, and goes by itself.
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": 5.0, "y": 5.0, "as": "user"}));
+    let end = std::time::Instant::now() + Duration::from_secs(40);
+    while !otto.drawn()["toast"].is_null() {
+        assert!(std::time::Instant::now() < end, "still there: {}", otto.drawn()["toast"]);
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // An error stays: no bar.
+    std::fs::write(&file, "{ not json").unwrap();
+    until("the error", &|s| top_card(s)["level"] == "error");
+    assert_eq!(left(&otto.drawn()), None);
 }
 
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
@@ -35822,6 +35968,53 @@ fn routines_section_cell_has_a_dot_while_an_armed_routine_has_changed() {
     otto.call(json!({"cmd": "section", "section": "repos"}));
     let drawn = otto.drawn();
     assert!(drawn["routines_dot"].is_array() && drawn["tasks_dot"].is_null(), "on Repos");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn routines_section_opens_a_changed_routines_diff_from_its_armed_text() {
+    let home = user_folder("routine-diff", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let otto = Otto::launch_with("routine-diff", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let armed = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0]["armed"].clone();
+    otto.user_click(steady("routine-arm:0"));
+    // Its text as armed is kept at once, not at the folder's next read on its cadence.
+    let copy = otto.wait_for("the armed text kept", |_| {
+        std::fs::read_dir(home.join("routine-armed")).ok()?.flatten().map(|e| e.path()).find(|p| {
+            p.extension().is_some_and(|ext| ext == "md") && std::fs::read_to_string(p).is_ok_and(|text| text == file)
+        })
+    });
+    assert!(otto.control_opt("routine-diff:0").is_none(), "no diff while unchanged");
+    std::fs::write(dir.join("made-up-ci.md"), file.replace("Made-up instructions.", "Made-up edit.")).unwrap();
+    otto.wait_for("changed", |o| (armed(o) == "changed").then_some(()));
+    let diff = steady("routine-diff:0");
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": diff[0], "y": diff[1], "as": "user"}));
+    otto.user_click(diff);
+    let read = otto.wait_for("its diff read", |o| {
+        let viewers = o.call(json!({"cmd": "state"}))["state"]["viewers"].clone();
+        let read = viewers.as_object()?.values().next()?["read"].clone();
+        (read["status"] == "diff").then_some(read)
+    });
+    assert_eq!((&read["added"], &read["removed"]), (&json!(1), &json!(1)), "{read}");
+    // Disarmed (the overlay closed as the diff opened): nothing to diff from, and its copy goes.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    otto.user_click(steady("routine-arm:0"));
+    otto.wait_for("disarmed, its copy removed", |o| (armed(o) == "off" && !copy.exists()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }

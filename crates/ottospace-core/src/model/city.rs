@@ -358,7 +358,7 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 
 impl Model {
     /// The empty places on show: the tab if it has no pane, else its empty panes and city panes; then the
-    /// side rail's code panel.
+    /// side rail's code backdrop.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let mut places: Vec<At> = match &self.layout {

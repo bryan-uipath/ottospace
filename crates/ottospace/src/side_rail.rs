@@ -3,6 +3,8 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+mod panel;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -15,7 +17,9 @@ use gpui::{
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
 use ottospace_core::model::overlay::SLIDE_MS;
-use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, SLIVER, Shown, Side, WIDTH};
+use ottospace_core::model::side_rail::{
+    self, Act, GRID_CELL, GRID_HEAD, GRID_PAD, MenuRow, SLIVER, Shown, Side, WIDTH,
+};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::{File, Listing};
 use ottospace_core::settings::Installed;
@@ -26,15 +30,19 @@ use crate::ask_panel::test_run;
 use crate::look::rgb;
 use crate::motion::Slide;
 use crate::scrollbar::{Bars, Fade};
+use crate::surge::Surge;
 use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};
 
 /// A press on the rail, carried out on the next tick in the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
-    /// The code panel.
+    /// The code backdrop.
     Code,
     /// A pinned app, by its place in the list.
     App(usize),
+    /// Its menu, and a row of that.
+    Menu(usize),
+    Row(MenuRow),
     Grid,
     Comment,
     NewTask,
@@ -42,7 +50,7 @@ enum Press {
 }
 
 /// A cell's side, the room above and below the cells, the grip's height, and the gap under each.
-const CELL: f32 = 38.;
+const CELL: f32 = side_rail::CELL as f32;
 const PAD: f32 = 8.;
 const GRIP: f32 = 14.;
 const GAP: f32 = 4.;
@@ -72,7 +80,8 @@ fn box_frame(rail: Shown, screen: Frame) -> Frame {
 const DRAG: f64 = 4.;
 const CHIP_WIDTH: f64 = 220.;
 const CHIP_HIGH: f64 = 32.;
-/// The code panel's headings, a changed file's row, and the list's most height.
+/// The code backdrop's card: its width, its headings, a changed file's row, and the list's most height.
+const CODE_CARD: f32 = 340.;
 const CODE_HEAD: f32 = 32.;
 const CODE_ROW: f32 = 24.;
 const CODE_LIST: f32 = 320.;
@@ -83,17 +92,18 @@ impl Press {
         let from_top = |nth: usize| PAD + GRIP + GAP + nth as f32 * (CELL + GAP) + CELL / 2.;
         match self {
             Press::Code => from_top(0),
-            Press::App(at) => from_top(at + 1),
+            Press::App(at) | Press::Menu(at) => from_top(at + 1),
             Press::Grid => from_top(apps + 1),
             Press::Comment => from_top(apps + 2) + LINE + GAP,
             Press::NewTask => from_top(apps + 3) + LINE + GAP,
-            Press::Pin => height - PAD - CELL / 2.,
+            Press::Pin | Press::Row(_) => height - PAD - CELL / 2.,
         }
     }
 
     fn says(self, pinned: bool, apps: &[Pinned]) -> SharedString {
         let says = match self {
-            Press::App(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
+            Press::App(at) | Press::Menu(at) => return apps.get(at).map(Pinned::says).unwrap_or_default(),
+            Press::Row(_) => "",
             Press::Code => "Code: this workspace's city and changes",
             Press::Grid if apps.is_empty() => "Apps",
             Press::Grid => "More apps",
@@ -128,7 +138,7 @@ impl Pinned {
 
     fn says(&self) -> SharedString {
         if self.path.is_some() {
-            self.name().into()
+            format!("{} · right-click for its layout", self.name()).into()
         } else {
             format!("{}: not found on this Mac. Click to unpin", self.app).into()
         }
@@ -150,12 +160,21 @@ const ICONS_A_TICK: usize = 4;
 #[derive(Default)]
 pub(crate) struct SideRail {
     /// The rail, the display it would be dropped on, and what is beside it (clicks go through).
-    /// Then the new-task box, what a drag of the rail carries, the grid, and the code panel.
-    panels: [float_panel::Panel; 7],
+    /// Then the new-task box, what a drag of the rail carries, the grid, the code backdrop, the projector,
+    /// an app's layout panel over that, and a saved layout's surge.
+    panels: [float_panel::Panel; 10],
+    panel: panel::Panel,
+    surge: Option<Surge>,
+    /// The last save of a layout was written.
+    pub(crate) saved: bool,
+    /// Test runs: how many there were.
+    pub(crate) surges: usize,
+    /// Whether the backdrop is over the apps, as last set.
+    front: Option<bool>,
     chosen: Vec<Chosen>,
     /// The grid's icons, by where the app is; none: it has none.
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
-    /// The grid's scroll, and the code panel's.
+    /// The grid's scroll, and the code backdrop's.
     bars: Bars,
     code_bars: Bars,
     code_list: UniformListScrollHandle,
@@ -211,8 +230,10 @@ impl Workspace {
             || !rail.chosen.is_empty()
             || rail.icons_due
             || !test_run() && self.model.side_rail_waits()
-            // The code panel opens, then the tooltips' strip over it.
-            || !test_run() && self.model.side_rail_code_frame().is_some() && !(self.opened(2) && self.opened(6))
+            || rail.surge.is_some()
+            || rail.panel.busy()
+            // The backdrop opens, then goes where it belongs among the apps.
+            || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
 
     /// Each tick: what was pressed, where the pointer is, then the panels.
@@ -223,7 +244,14 @@ impl Workspace {
             (rail.held, rail.released, rail.moves, rail.hovered, rail.share) = (None, None, false, None, 0.);
             rail.pressed.clear();
             rail.chosen.clear();
+            rail.surge = None;
         }
+        if self.side_rail.surge.as_mut().is_some_and(Surge::over) {
+            self.side_rail.surge = None;
+            cx.notify();
+        }
+        // Before a press may open another app's.
+        self.layout_panel_tick(window, cx);
         for press in std::mem::take(&mut self.side_rail.pressed) {
             self.side_rail_press(press, window, cx);
         }
@@ -279,9 +307,46 @@ impl Workspace {
                 }
                 self.side_rail_open(named, path.as_deref(), window, cx);
             }
+            Press::Menu(at) => {
+                let Some(app) = self.side_rail.apps.get(at).filter(|app| app.path.is_some()) else { return };
+                let (named, bundle) = (app.app.clone(), app.path.as_deref().and_then(icon::bundle_id));
+                self.read_desktop_now(window, cx);
+                let look = self.look_at(bundle.as_deref(), &named, None);
+                let y = f64::from(press.middle(0., 0) - CELL / 2.);
+                self.dispatch(Action::SideRail(Act::Menu { app: named, bundle, y, look }), Origin::User, window, cx);
+            }
+            Press::Row(row) => {
+                let Some((menu, _)) = self.model.side_rail_menu().filter(|(_, rows)| rows.contains(&row)) else {
+                    return;
+                };
+                let (app, bundle) = (menu.app.clone(), menu.bundle.clone());
+                let action = match row {
+                    MenuRow::Snap => {
+                        let path =
+                            self.side_rail.apps.iter().find(|pin| pin.app == app).and_then(|pin| pin.path.clone());
+                        return self.side_rail_open(app, path.as_deref(), window, cx);
+                    }
+                    MenuRow::Keep => {
+                        let look = self.look_at(bundle.as_deref(), &app, None);
+                        Action::SideRail(Act::Keep { app, bundle, look })
+                    }
+                    MenuRow::Back => Action::SideRail(Act::Back { app, bundle }),
+                    MenuRow::Forget => Action::SideRail(Act::Forget { app, bundle }),
+                    MenuRow::Unpin => Action::SideRail(Act::PinApp { app }),
+                };
+                self.dispatch(action, Origin::User, window, cx);
+                self.side_rail.drawn.clear();
+            }
             Press::Code => {
                 self.side_rail.code_bars = Bars::default();
                 self.side_rail.code_list = UniformListScrollHandle::default();
+                // Whether an app is over it, and which is in front, may be news.
+                if !self.desktop_moving() {
+                    self.read_desktop_now(window, cx);
+                }
+                self.side_rail_covered(window, cx);
+                // Put where it belongs again: an app may be over it since.
+                self.side_rail.front = None;
                 self.dispatch(Action::SideRail(Act::Code), Origin::User, window, cx);
             }
             Press::Grid => {
@@ -315,13 +380,41 @@ impl Workspace {
         }
     }
 
+    /// Looks whether an app's window came over the code backdrop.
+    pub(crate) fn side_rail_covered(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some(true) {
+            return;
+        }
+        let Some(handle) = self.side_rail.panels[6].handle() else { return };
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        let number = handle.update(cx, |_, w, _| ns_view(w).map(|v| unsafe { ottospace_mac::window::number(v) }));
+        if number.ok().flatten().is_some_and(|n| ottospace_mac::on_screen::covered(n as u32)) {
+            self.dispatch(Action::SideRail(Act::Covered), Origin::System, window, cx);
+        }
+    }
+
+    /// The open panel's app looked at again: someone started to share, a window closed.
+    pub(crate) fn side_rail_looks(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((menu, _)) = self.model.side_rail_menu() else { return };
+        let look = self.look_at(menu.bundle.as_deref(), &menu.app, None);
+        if look != *menu.look() {
+            self.dispatch(Action::SideRail(Act::Seen { look }), Origin::System, window, cx);
+        }
+    }
+
     /// The user's click on an app, `app` as named and `path` where it is.
     fn side_rail_open(&mut self, app: String, path: Option<&Path>, window: &Window, cx: &mut Context<Self>) {
         // Which of its windows is in front may be news since the last read.
         if !self.desktop_moving() {
             self.read_desktop_now(window, cx);
         }
-        let action = self.model.side_rail_app(app, path.and_then(icon::bundle_id));
+        let action = match self.model.side_rail_app(app, path.and_then(icon::bundle_id)) {
+            Action::SideRail(Act::App { app, bundle }) => {
+                let look = self.look_at(bundle.as_deref(), &app, None);
+                Action::SideRail(Act::Snap { app, bundle, look })
+            }
+            action => action,
+        };
         self.dispatch(action.clone(), Origin::User, window, cx);
         // Its window is in a pane: ottospace is where it shows.
         if matches!(action, Action::Focus { .. }) {
@@ -376,7 +469,7 @@ impl Workspace {
                 let drop = Act::Drop { x, y, window: placed.window };
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
-        } else if self.model.side_rail_minds(at.x, at.y) {
+        } else if !self.side_rail.panel.held() && self.model.side_rail_minds(at.x, at.y) {
             let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }
@@ -391,17 +484,16 @@ impl Workspace {
         }
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
         let drawn = format!(
-            "{shown:?} {target:?} {} {hovered:?} {share:.2} {}",
+            "{shown:?} {target:?} {} {hovered:?} {share:.2} {} {}",
             self.model.comment.is_some(),
-            self.side_rail.held.is_some()
+            self.side_rail.held.is_some(),
+            self.layout_panel_drawn()
         );
         let beside = shown.filter(|rail| rail.out || self.side_rail.moves).map(|rail| {
             let (f, w) = (rail.frame, f64::from(BESIDE));
             Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
         });
         let code = self.model.side_rail_code_frame();
-        // Opened after the code panel, so its tooltips are over it.
-        let beside = beside.filter(|_| code.is_none() || self.opened(6));
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
@@ -415,13 +507,35 @@ impl Workspace {
         let chip = self.side_rail.held.filter(|_| self.side_rail.dragged && shown.is_some());
         let chip = chip.map(|[x, y]| Frame { x: x + 12., y: y + 10., w: CHIP_WIDTH, h: CHIP_HIGH });
         let grid = self.model.side_rail_grid_frame();
-        let frames = [shown.map(|rail| rail.frame), target.map(|target| target.frame), beside, boxed, chip, grid, code];
+        let menu = self.model.side_rail_menu_frame();
+        // Before the panel, with nothing to show too: opened after it, it would lie over it.
+        let shines = self.model.side_rail_projector().map(|(over, _)| over);
+        let surge = self.side_rail.surge.as_ref().map(|surge| surge.over);
+        let [at, to] = [shown.map(|rail| rail.frame), target.map(|target| target.frame)];
+        let frames = [at, to, beside, boxed, chip, grid, code, shines, menu, surge];
         self.side_rail.panels[5].clicks = true;
-        self.side_rail.panels[6].clicks = true;
+        (self.side_rail.panels[6].clicks, self.side_rail.panels[6].backdrop) = (true, true);
+        self.side_rail.panels[8].clicks = true;
         self.side_rail.panels[3].typed = Some(Self::side_rail_typed);
         for (at, frame) in frames.into_iter().enumerate() {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
+        }
+        let front = shown.is_some_and(|rail| rail.code_front);
+        match self.side_rail.panels[6].handle() {
+            None => self.side_rail.front = None,
+            Some(handle) if self.side_rail.front != Some(front) => {
+                self.side_rail.front = Some(front);
+                cx.defer(move |cx: &mut App| {
+                    let _ = handle.update(cx, |_, window, _| {
+                        if let Some(view) = ns_view(window) {
+                            // SAFETY: GPUI's own view of a live window, on the main thread.
+                            unsafe { ottospace_mac::window::backdrop_front(view, front) };
+                        }
+                    });
+                });
+            }
+            Some(_) => {}
         }
         let Some(handle) = self.side_rail.panels[0].handle() else {
             self.side_rail.through = None;
@@ -457,6 +571,9 @@ impl Workspace {
             4 => Some(self.side_rail_chip()),
             5 => self.side_rail_grid_view(cx),
             6 => self.side_rail_code_view(cx),
+            7 => self.projector_view(window),
+            8 => self.layout_panel_view(cx),
+            9 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
             _ => self.side_rail_view(window, cx),
         };
         // A panel has no workspace around it to take the colour of its text from: it would be black.
@@ -482,33 +599,43 @@ impl Workspace {
             let place = div().absolute().inset_0().flex().justify_center().items_start().pt(px(down));
             place.child(div().w(px(fly::WIDTH)).child(self.native_task_centred(cx)))
         });
-        let grid = self.model.side_rail_grid_frame().zip(self.model.side_rail()).and_then(|(grid, rail)| {
+        let mut floats = Vec::new();
+        for (frame, menu) in [(self.model.side_rail_grid_frame(), false), (self.model.side_rail_menu_frame(), true)] {
+            let Some((grid, rail)) = frame.zip(self.model.side_rail()) else { continue };
             let (at, off) = (rail.frame, grid.x - rail.frame.x);
             let x = if side == Side::Left { off } else { at.w - off - grid.w };
-            let view = self.side_rail_grid_view(cx)?;
-            Some(
+            let view = if menu { self.layout_panel_view(cx) } else { self.side_rail_grid_view(cx) };
+            floats.push(
                 from_edge(x as f32, grid.w as f32)
-                    .child(div().mt(px((grid.y - at.y) as f32)).h(px(grid.h as f32)).child(view)),
-            )
+                    .child(div().mt(px((grid.y - at.y) as f32)).h(px(grid.h as f32)).children(view)),
+            );
+        }
+        // Under an app it is not seen: this window has none over it.
+        let shown = self.model.side_rail().filter(|rail| rail.code_front);
+        let code = shown.and_then(|rail| {
+            let inset = px(if rail.pinned { WIDTH as f32 } else { 0. });
+            let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
+            let at = if side == Side::Left { at.left(inset) } else { at.right(inset) };
+            Some(at.child(self.side_rail_code_view(cx)?))
         });
-        let code = self.model.side_rail_code_frame().and_then(|code| {
-            let view = self.side_rail_code_view(cx)?;
-            Some(from_edge(WIDTH as f32, code.w as f32).child(view))
+        let shines = self.projector_view(window).map(|view| {
+            let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
+            let at = if side == Side::Left { at.left(px(WIDTH as f32)) } else { at.right(px(WIDTH as f32)) };
+            at.child(view)
         });
-        let view =
-            div().absolute().inset_0().child(rail).children(code).children(beside).children(grid).children(boxed);
+        let surge = self.side_rail.surge.as_mut().and_then(|surge| surge.view(window));
+        let view = div().absolute().inset_0().children(code).children(shines).child(rail).children(beside);
+        let view = view.children(floats).children(boxed).children(surge);
         Some(view.into_any_element())
     }
 
-    /// The front workspace's code: its checkout's city, and the files of its change from its base; a click
-    /// on one opens its diff in ottospace.
+    /// The front workspace's code: its checkout's city, and over it, far from the rail, a card of the files of
+    /// its change from its base; a click on one opens its diff in ottospace.
     fn side_rail_code_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rail = self.model.side_rail().filter(|rail| rail.code)?;
         self.side_rail.code_bars.begin();
         let muted = |says: String| div().text_xs().text_color(rgb(theme::MUTED)).child(says);
-        let panel = div().id("side-rail-code").size_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
-        let panel = panel.border_color(rgb(theme::BORDER));
-        let panel = if rail.side == Side::Left { panel.border_r_1() } else { panel.border_l_1() };
+        let panel = div().id("side-rail-code").relative().size_full().overflow_hidden().bg(rgb(theme::BACKGROUND));
         // As the workspace's root: the city's hover and drags follow the pointer.
         let panel = panel
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -533,7 +660,6 @@ impl Workspace {
             .child(crate::cut_text(ottospace_core::repos::name_of(&dir)));
         let floor = crate::home::Floor::Rail;
         let city = self.render_city(floor, At::Rail, div().into_any_element(), cx);
-        let city = div().relative().flex_1().min_h_0().overflow_hidden().child(city);
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
         let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
@@ -547,7 +673,7 @@ impl Workspace {
             }
         };
         let changes = div().flex_none().h(px(CODE_HEAD)).px_3().flex().items_center();
-        let changes = changes.border_t_1().border_color(rgb(theme::BORDER)).child(muted(says));
+        let changes = changes.child(muted(says));
         let list = (!files.is_empty()).then(|| {
             let tall = (files.len() as f32 * CODE_ROW).min(CODE_LIST);
             let count = files.len();
@@ -557,11 +683,14 @@ impl Workspace {
             let handle = self.side_rail.code_list.clone();
             let list = uniform_list("side-rail-files", count, rows).track_scroll(handle.clone()).size_full();
             let handle = handle.0.borrow().base_handle.clone();
-            let list =
-                self.side_rail.code_bars.tracked_fade("side-rail-files", list, &handle, Fade::to(theme::BACKGROUND));
+            let list = self.side_rail.code_bars.tracked_fade("side-rail-files", list, &handle, Fade::to(theme::RAISED));
             div().flex_none().h(px(tall)).flex().flex_col().child(list)
         });
-        Some(panel.child(head).child(city).child(changes).children(list).into_any_element())
+        let card = div().absolute().top_4().w(px(CODE_CARD)).flex().flex_col().occlude().overflow_hidden();
+        let card = if rail.side == Side::Left { card.right_4() } else { card.left_4() };
+        let card = card.rounded(px(9.)).border_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::RAISED));
+        let card = card.child(head).child(changes).children(list);
+        Some(panel.child(div().absolute().inset_0().child(city)).child(card).into_any_element())
     }
 
     /// A changed file: its change's letter in its colour, its name, its folder, its lines.
@@ -582,11 +711,11 @@ impl Workspace {
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(crate::cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
-            .children((file.added > 0).then(|| count(format!("+{}", file.added), theme::PICK)))
-            .children((file.removed > 0).then(|| count(format!("−{}", file.removed), theme::ERROR)))
+            .children((file.added > 0).then(|| count(format!("+{}", file.added), theme::ADDED)))
+            .children((file.removed > 0).then(|| count(format!("−{}", file.removed), theme::REMOVED)))
             .children(test_run().then(|| self.controls.mark(format!("side-rail:file-{at}"))));
         let path = file.path.clone();
-        row.cursor_pointer().hover(|s| s.bg(rgb(theme::RAISED))).on_click(cx.listener(move |this, _, window, cx| {
+        row.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER))).on_click(cx.listener(move |this, _, window, cx| {
             let diff = Action::CityDiff { at: At::Rail, id: path.clone(), hunk: None };
             this.dispatch(diff, this.input, window, cx);
         }))
@@ -616,6 +745,14 @@ impl Workspace {
         let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
         let panel = panel.border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
         Some(panel.child(self.side_rail.bars.rounded("side-rail-grid", grid, fade)).into_any_element())
+    }
+
+    /// Carried out at the next tick. The user's alone: never a client's click (a test run's).
+    fn side_rail_pressed(&mut self, press: Press) {
+        if self.input == Origin::User {
+            self.side_rail.pressed.push(press);
+            ottospace_mac::wake::post();
+        }
     }
 
     fn side_rail_grid_cell(
@@ -766,11 +903,14 @@ impl Workspace {
         Vec::new()
     }
 
-    fn opened(&self, panel: usize) -> bool {
-        self.side_rail.panels[panel].handle().is_some()
+    /// A layout of `windows` was saved.
+    pub(crate) fn side_rail_surge(&mut self, over: Frame, windows: &[Frame], cx: &mut Context<Self>) {
+        self.side_rail.surge = Some(Surge::new(over, windows));
+        self.side_rail.surges += 1;
+        cx.notify();
     }
 
-    /// From the code panel, `action` opens something in ottospace's window: a diff, a file, a task.
+    /// From the code backdrop, `action` opens something in ottospace's window: a diff, a file, a task.
     pub(crate) fn side_rail_opens(&self, action: &Action, window: &Window) -> bool {
         self.side_rail.panels[6].handle() == Some(Window::window_handle(window))
             && match action {
@@ -851,16 +991,18 @@ impl Workspace {
         let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.4, 0.), stop(0., 1.));
         let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
         let tip =
-            self.side_rail.hovered.filter(|_| rail.out && !rail.boxed && !rail.grid && share == 1.).map(|press| {
-                let row = div()
-                    .absolute()
-                    .top(px(press.middle(height, self.side_rail.apps.len()) - CELL / 2.))
-                    .h(px(CELL))
-                    .flex()
-                    .items_center();
-                let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
-                row.child(crate::ui::tooltip(press.says(rail.pinned, &self.side_rail.apps), crate::ui::Tip::Hint))
-            });
+            self.side_rail.hovered.filter(|_| rail.out && !rail.boxed && !rail.grid && !rail.menu && share == 1.).map(
+                |press| {
+                    let row = div()
+                        .absolute()
+                        .top(px(press.middle(height, self.side_rail.apps.len()) - CELL / 2.))
+                        .h(px(CELL))
+                        .flex()
+                        .items_center();
+                    let row = if left { row.left(px(6.)) } else { row.right(px(6.)) };
+                    row.child(crate::ui::tooltip(press.says(rail.pinned, &self.side_rail.apps), crate::ui::Tip::Hint))
+                },
+            );
         let shadow = if left { shadow.left_0() } else { shadow.right_0() };
         Some(div().relative().size_full().child(shadow).children(tip).into_any_element())
     }
@@ -1005,13 +1147,15 @@ impl Workspace {
             // Sneak mode labels the main window's controls: only a test run draws the rail there.
             .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, _, _| {
-                // What it does is the user's alone: never a client's click (a test run's).
-                if this.input == Origin::User {
-                    this.side_rail.pressed.push(press);
-                    ottospace_mac::wake::post();
-                }
-            }))
+            .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(press)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, _| {
+                    if let Press::App(at) = press {
+                        this.side_rail_pressed(Press::Menu(at));
+                    }
+                }),
+            )
     }
 
     /// `Effect::MoveMain`: ottospace's window to `to`. Outside this update, as `fill_display`, and after

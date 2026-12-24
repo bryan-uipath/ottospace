@@ -196,6 +196,7 @@ mod speech_helper;
 mod stall;
 mod status_bar;
 mod strays;
+mod surge;
 mod syntax;
 mod tags;
 mod talk;
@@ -1799,8 +1800,6 @@ fn e2e_window() -> Option<(f32, f32)> {
 
 /// How long the `s` key snoozes a task: one hour.
 const SNOOZE_MS: u64 = 3_600_000;
-/// How long a step's information (`Effect::Told`) stays in the toast.
-const TOLD_FOR: Duration = Duration::from_secs(8);
 
 /// Longest a `wait` request may run: 10 minutes.
 const MAX_WAIT_MS: u64 = 600_000;
@@ -2148,7 +2147,11 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A notice whose time is up, or one that came with no frame asked for.
+                        // A card's time, a look each `notice::BAR_MS`.
+                        if ticks.every(15, 0) {
+                            this.run_notice_clocks(window, cx);
+                        }
+                        // A notice that went, or one that came with no frame asked for.
                         if ticks.every(6, 0) && this.notice_changed() {
                             cx.notify();
                         }
@@ -3184,6 +3187,12 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
+                Effect::SaveWindowLayout { app, layout } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
+                }
+                Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
+                // The save it is of failed, and said so.
+                Effect::Surge { .. } => {}
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3912,11 +3921,10 @@ impl Workspace {
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
-        // A save only while one is written; the told line only until it goes.
+        // A save only while one is written; a card's bar only while its time runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told, self.unsaved_texts.due];
+        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -6556,6 +6564,7 @@ impl Workspace {
                 "curtain_frames": self.curtain.frames,
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -9929,7 +9938,7 @@ impl Workspace {
             .cursor_pointer()
             .text_xs()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(glyph)))
+            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::NEEDS_YOU)).child(glyph)))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(words))
             .children(count.map(|count| muted().flex_none().child(count)))
             .child(self.controls.mark(format!("task-pending:{id}:{at}")))
@@ -10221,13 +10230,13 @@ impl Workspace {
         let (summary, card) = (pr.summary(), pr.card());
         let number = format!("#{}", summary.number);
         let (sign, color) = match summary.look {
-            Look::Ready => (Some("✓"), theme::PICK),
-            Look::Pending => (Some("●"), theme::SNEAK),
+            Look::Ready => (Some("✓"), theme::DONE),
+            Look::Pending => (Some("●"), theme::WARNING),
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
-        let state = if summary.draft { theme::MUTED } else { theme::PICK };
+        let state = if summary.draft { theme::MUTED } else { theme::DONE };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let icon = iconed.then_some(icon);
         let path = path.to_string();
@@ -10498,9 +10507,10 @@ impl Workspace {
         };
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
-        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::WARNING)));
         // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
-        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
+        let flag =
+            self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::WARNING)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
