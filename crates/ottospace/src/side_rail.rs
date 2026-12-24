@@ -80,11 +80,6 @@ fn box_frame(rail: Shown, screen: Frame) -> Frame {
 const DRAG: f64 = 4.;
 const CHIP_WIDTH: f64 = 220.;
 const CHIP_HIGH: f64 = 32.;
-/// The code backdrop's card: its width, its headings, a changed file's row, and the list's most height.
-const CODE_CARD: f32 = 340.;
-const CODE_HEAD: f32 = 32.;
-const CODE_ROW: f32 = 24.;
-const CODE_LIST: f32 = 320.;
 
 impl Press {
     /// The middle of its cell, down a rail this tall with `apps` pinned apps.
