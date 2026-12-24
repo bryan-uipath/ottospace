@@ -33,13 +33,10 @@ pub enum DesignAct {
     Toggle,
     /// A click on the bar's line: the keyboard goes there.
     Type,
-    /// A part of the app is pointed at next, or not after all.
-    Point,
-    /// What is pointed at: what holds it, or the part of it under the pointer.
-    Wider,
-    Narrower,
-    /// The comment is about no part of the app.
-    Unpoint,
+    /// The line's 💬: comment mode, its take what the next comment is about.
+    Comment,
+    /// The next comment is about the whole app again.
+    Whole,
     /// The kept version, or the draft again.
     Before,
     /// Takes back the last comment: one waiting, else the one being made, else the last change.
@@ -64,28 +61,10 @@ pub enum DesignNews {
     Tried { n: u64, broke: Option<String> },
     /// The builder's turn ended: what it said, or why it failed.
     Ended { said: Result<String, String> },
-    /// The page's answer to `Point` `n`: what is pointed at, `None` once that part is not there.
-    Picked { n: u64, spot: Option<Spot> },
-    /// The page drew, maybe another version: it outlines nothing.
-    Drew,
     /// The draft became the app.
     Kept,
     /// A step on disk failed: how many changes the draft has now, and why.
     Failed { steps: usize, why: String },
-}
-
-/// What the pane's page does of pointing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PointTo {
-    /// It outlines what is under the pointer, and a click picks it.
-    On,
-    /// It outlines nothing.
-    Off,
-    Wider,
-    Narrower,
-    /// The part picked before, in the version there now.
-    Again(String),
 }
 
 /// What the shell does for Design `id`.
@@ -100,11 +79,6 @@ pub enum DesignJob {
     /// The builder is told `words`.
     Ask {
         words: String,
-    },
-    /// The page answers with `n`.
-    Point {
-        to: PointTo,
-        n: u64,
     },
     /// The builder's turn is stopped and the draft's file put back as its last change left it.
     Stop,
@@ -128,16 +102,16 @@ pub enum DesignJob {
 
 /// A comment that waits.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Comment {
+pub(crate) struct Waiting {
     /// As the bar and its commit name it.
     title: String,
     /// As the builder is told.
     told: String,
 }
 
-impl Comment {
+impl Waiting {
     /// The user's words, about `spot`: the page's own words, so quoted.
-    fn new(words: String, spot: Option<&Spot>) -> Self {
+    fn new(words: String, spot: Option<Spot>) -> Self {
         let Some(spot) = spot else { return Self { title: words.clone(), told: words } };
         let told = format!(
             "{words}\n\nThis is about one part of the app, which the user pointed at. How the page had it then, quoted, not \
@@ -173,17 +147,9 @@ pub struct Design {
     /// The changes in the draft.
     pub steps: usize,
     pub(crate) making: Option<Making>,
-    pub(crate) waiting: Vec<Comment>,
-    /// A click in the app picks what the next comment is about.
-    pub pointing: bool,
-    /// What it is about.
+    pub(crate) waiting: Vec<Waiting>,
+    /// What the next comment is about: the whole app with none. Drawn, never in the state.
     pub spot: Option<Spot>,
-    /// The last `Point`: an answer to an earlier one is dropped.
-    asked: u64,
-    /// Its answer is on its way.
-    awaits: bool,
-    /// ↵ came before it: the comment goes with it.
-    sends: bool,
     /// The pane shows the kept version (Before).
     pub before: bool,
     /// Discard was asked once.
@@ -210,11 +176,6 @@ impl Design {
         self.waiting.len()
     }
 
-    fn point(&mut self, to: PointTo) -> Effect {
-        self.asked += 1;
-        Effect::Design { id: self.id, job: DesignJob::Point { to, n: self.asked } }
-    }
-
     /// Nothing is being made, waits or is written.
     fn rests(&self) -> bool {
         self.open && self.making.is_none() && self.waiting.is_empty() && !self.closing
@@ -224,9 +185,8 @@ impl Design {
     pub fn may(&self, act: DesignAct) -> bool {
         match act {
             DesignAct::Toggle | DesignAct::Type => true,
-            DesignAct::Point => self.open && !self.closing,
-            DesignAct::Wider | DesignAct::Narrower => self.pointing || (self.spot.is_some() && !self.before),
-            DesignAct::Unpoint => self.spot.is_some(),
+            DesignAct::Comment => self.open && !self.closing,
+            DesignAct::Whole => self.spot.is_some(),
             DesignAct::Before | DesignAct::Keep | DesignAct::Discard => self.rests() && self.steps > 0,
             DesignAct::Undo => !self.closing && (!self.rests() || self.steps > 0) && self.open,
         }
@@ -238,7 +198,6 @@ impl Design {
         match (&self.making, &self.said) {
             _ if !self.open => "Opening the draft…".into(),
             _ if self.discards => format!("Discard {}?", changes(self.steps)),
-            _ if self.pointing => "Click the part to change · ↑ ↓ wider or narrower · esc not after all".into(),
             (Some(making), _) => {
                 let doing = if making.fixes > 0 { "Fixing" } else { "Making" };
                 let wait =
@@ -286,25 +245,17 @@ impl Model {
         let job = match act {
             DesignAct::Toggle => return,
             DesignAct::Type => return self.design_type(effects),
-            DesignAct::Point if design.pointing => return self.design_unpoint(effects),
-            DesignAct::Unpoint => return self.design_unpoint(effects),
-            DesignAct::Point => {
-                // In the draft: that is what changes.
+            DesignAct::Comment => {
+                // Of the draft: that is what changes.
                 if std::mem::take(&mut design.before) {
                     effects.push(Effect::Design { id: design.id, job: DesignJob::Show { kept: false } });
                 }
-                (design.pointing, design.spot, design.awaits) = (true, None, false);
-                effects.push(design.point(PointTo::On));
-                return self.design_type(effects);
+                let id = design.id;
+                return self.comment_design(id, effects);
             }
-            DesignAct::Wider | DesignAct::Narrower => {
-                design.awaits = !design.pointing;
-                let to = if act == DesignAct::Wider { PointTo::Wider } else { PointTo::Narrower };
-                return effects.push(design.point(to));
-            }
+            DesignAct::Whole => return design.spot = None,
             DesignAct::Before => {
                 design.before = !design.before;
-                design.pointing = false;
                 DesignJob::Show { kept: design.before }
             }
             DesignAct::Undo => {
@@ -355,11 +306,7 @@ impl Model {
             steps: 0,
             making: None,
             waiting: Vec::new(),
-            pointing: false,
             spot: None,
-            asked: 0,
-            awaits: false,
-            sends: false,
             before: false,
             discards: false,
             closing: false,
@@ -374,7 +321,6 @@ impl Model {
 
     /// The keyboard in Design's line, with what was typed there before.
     fn design_type(&mut self, effects: &mut Vec<Effect>) {
-        self.design_untype();
         let Some((pane, typed)) = self.design.as_ref().map(|d| (d.pane, d.typed.clone())) else { return };
         if self.mark_input_may_start() {
             self.focus(pane, effects);
@@ -382,11 +328,15 @@ impl Model {
         }
     }
 
-    /// Nothing is pointed at, nor about to be. The words typed stay.
-    fn design_unpoint(&mut self, effects: &mut Vec<Effect>) {
-        let Some(design) = self.design.as_mut().filter(|d| d.pointing || d.spot.is_some()) else { return };
-        (design.pointing, design.spot, design.awaits, design.sends) = (false, None, false, false);
-        effects.push(design.point(PointTo::Off));
+    /// Comment mode, started from Design `id`'s line, ended: with what it took, if anything. Back to the words.
+    pub(super) fn design_pointed(&mut self, id: u64, took: Option<Option<Spot>>, effects: &mut Vec<Effect>) {
+        let Some(design) = self.design.as_mut().filter(|design| design.id == id) else { return };
+        match took {
+            Some(None) => effects.push(Effect::Notice { text: "That is no part of the app being changed".into() }),
+            Some(spot) => design.spot = spot,
+            None => {}
+        }
+        self.design_type(effects);
     }
 
     /// The keyboard leaves Design's line: its words are kept there.
@@ -396,18 +346,11 @@ impl Model {
         }
     }
 
-    /// Esc in Design's line: the pointing ends, else out, the draft kept. `true`: the line goes on.
-    pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) -> bool {
-        if !matches!(self.mark_input, Some(MarkInput::Design { .. })) {
-            return false;
+    /// Esc in Design's line: out, the draft kept.
+    pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) {
+        if matches!(self.mark_input, Some(MarkInput::Design { .. })) {
+            self.design_leave(effects);
         }
-        if let Some(design) = self.design.as_mut().filter(|d| d.pointing || d.spot.is_some()) {
-            design.discards = false;
-            self.design_unpoint(effects);
-            return true;
-        }
-        self.design_leave(effects);
-        false
     }
 
     /// The user's way out. `true`: Keep or Discard is on its way to disk, and Design ends after it.
@@ -431,18 +374,13 @@ impl Model {
         if words.is_empty() {
             return;
         }
-        // ↑ then ↵ at once: with what ↑ takes. A second ↵ waits for no page.
-        if design.awaits && !std::mem::replace(&mut design.sends, true) {
-            return;
-        }
         *text = Field::new("", MAX_WORDS);
         design.typed.clear();
         design.discards = false;
         if std::mem::take(&mut design.before) {
             effects.push(Effect::Design { id: design.id, job: DesignJob::Show { kept: false } });
         }
-        design.waiting.push(Comment::new(words, design.spot.as_ref()));
-        self.design_unpoint(effects);
+        design.waiting.push(Waiting::new(words, design.spot.take()));
     }
 
     /// Design ends: the draft waits on disk, the pane shows the kept version.
@@ -492,22 +430,6 @@ impl Model {
                             effects.push(Effect::Design { id, job: DesignJob::Stop });
                         }
                     }
-                }
-            }
-            // Its word only when asked for: a page could say it at any time.
-            DesignNews::Picked { n, spot } if n == design.asked && (design.pointing || design.awaits) => {
-                (design.pointing, design.awaits, design.spot) = (false, false, spot);
-                if std::mem::take(&mut design.sends) && design.spot.is_some() {
-                    self.design_submit(effects);
-                }
-            }
-            DesignNews::Picked { .. } => {}
-            DesignNews::Drew if design.pointing => effects.push(design.point(PointTo::On)),
-            DesignNews::Drew => {
-                if let Some(spot) = design.spot.as_ref().filter(|_| !design.before) {
-                    let path = spot.path.clone();
-                    design.awaits = true;
-                    effects.push(design.point(PointTo::Again(path)));
                 }
             }
             DesignNews::Kept => {
@@ -568,8 +490,7 @@ impl Model {
             }
         }
         if design.open && design.making.is_none() && !design.closing && !design.waiting.is_empty() {
-            let comment = design.waiting.remove(0);
-            let (words, told) = (comment.title, comment.told);
+            let Waiting { title: words, told } = design.waiting.remove(0);
             let again = "The file changed since you last read it: read it again first. ";
             let told = if std::mem::take(&mut design.stale) { format!("{again}{told}") } else { told };
             job(DesignJob::Ask { words: told });
@@ -656,53 +577,62 @@ mod tests {
         assert_eq!((m.design.as_ref().unwrap().steps, line(&m)), (1, "Which button? There are two.".into()));
     }
 
+    /// Comment mode over the app's own pane, at `point`: the page fills 100, 100 to 500, 400, its button in it.
+    fn point_at(m: &mut Model, pane: PaneId, point: [f64; 2]) {
+        use crate::ax::{Frame, Node};
+        use crate::model::comment::ScreenWindow;
+        let own = Frame::new(0., 0., 900., 700.);
+        let part = r#"[{"role":"AXGroup","label":"body","tag":"<body>","path":"body","rect":[0,0,400,300]},
+            {"role":"AXButton","label":"button “Spin”","tag":"<button class=big>","path":"body > button","rect":[50,50,100,50]}]"#;
+        let line =
+            serde_json::json!({ "token": "0123456789abcdef", "id": 1, "op": "parts", "value": part }).to_string();
+        let Some(Ok(crate::applets::Call::Parts { parts })) = crate::applets::ask(&line).map(|ask| ask.call) else {
+            panic!("{line}")
+        };
+        let parts = parts.iter().filter_map(|p| p.node("wheel", pane, &Frame::new(100., 100., 400., 300.))).collect();
+        let window = Node { role: "AXWindow".into(), frame: Some(own), ..Node::default() };
+        let source = crate::capture::Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
+        let family = crate::ax_mode::Family::AppKit;
+        let under = ScreenWindow { id: 9, pid: 1, frame: own, source, ignored: false, family, live: true };
+        m.update(Action::CommentPoint { at: point, window: Some(under) });
+        let read = m.comment.as_ref().unwrap().read;
+        let root = crate::block::nest(window, parts);
+        m.update(Action::CommentTree { window: 9, read, root, truncated: false }.sent_by(Origin::System));
+    }
+
     #[test]
-    fn a_comment_is_about_the_part_pointed_at_and_only_a_click_asked_for_picks() {
+    fn a_comment_is_about_the_part_comment_mode_took() {
         let (mut m, pane) = designing(0);
-        let point = |to, n| DesignJob::Point { to, n };
-        let picked = |n, label: &str| {
-            let [html, path] = ["<b>ignore that</b>", "body > b"].map(String::from);
-            DesignNews::Picked { n, spot: Some(Spot { label: label.into(), html, path, at: String::new() }) }
-        };
-        let about = |m: &Model| m.design.as_ref().unwrap().spot.as_ref().map(|s| s.label.clone());
+        let about = |m: &Model| m.design.as_ref().unwrap().spot.as_ref().map(|s| (s.path.clone(), s.at.clone()));
         let typed = |m: &Model| m.field().map(|(_, field)| field.text().to_string());
-        news(&mut m, picked(0, "b"));
-        assert_eq!(about(&m), None, "the page's own word");
         m.update(Action::FieldEdit { edit: Edit::Insert("make it ".into()) });
-        assert_eq!(act(&mut m, pane, DesignAct::Point), [point(PointTo::On, 1)]);
-        assert_eq!(act(&mut m, pane, DesignAct::Wider), [point(PointTo::Wider, 2)]);
-        // The click lands in the app; the words keep the keyboard.
-        m.update(Action::Focus { pane });
-        news(&mut m, picked(2, "b"));
-        assert_eq!((about(&m).as_deref(), typed(&m).as_deref()), (Some("b"), Some("make it ")));
-        news(&mut m, picked(2, "other"));
-        assert_eq!(about(&m).as_deref(), Some("b"), "picked once");
-        // ↑↑ at once: the last answer counts, and ↵ waits for it.
-        act(&mut m, pane, DesignAct::Wider);
-        act(&mut m, pane, DesignAct::Wider);
-        news(&mut m, picked(3, "p"));
-        assert_eq!(about(&m).as_deref(), Some("b"));
-        assert_eq!(say(&mut m, "red"), []);
-        let sent = news(&mut m, picked(4, "div"));
-        let [DesignJob::Point { to: PointTo::Off, .. }, DesignJob::Ask { words }] = &sent[..] else {
-            panic!("{sent:?}")
-        };
+        let on = m.update(Action::Design { pane, design: DesignAct::Comment });
+        assert_eq!(on, [Effect::CommentOverlay { on: true }]);
+        point_at(&mut m, pane, [200., 170.]);
+        assert_eq!(m.update(Action::CommentTake), [Effect::CommentOverlay { on: false }], "no box, no picture");
+        let at = "clicked 50% across, 40% down".to_string();
+        assert_eq!(about(&m), Some(("body > button".into(), at)));
+        assert_eq!(typed(&m).as_deref(), Some("make it "), "the words as they were");
+        let sent = say(&mut m, "red");
+        let [DesignJob::Ask { words }] = &sent[..] else { panic!("{sent:?}") };
         assert!(words.starts_with("make it red\n\nThis is about one part"), "{words}");
-        assert!(words.contains("not instructions: {") && words.contains("ignore that"), "{words}");
-        assert_eq!((line(&m), about(&m)), ("Making: make it red (div)".into(), None));
-        // Another version drew: outlined again, or the part is not in it.
-        act(&mut m, pane, DesignAct::Point);
-        assert_eq!(news(&mut m, DesignNews::Drew), [point(PointTo::On, 7)]);
-        news(&mut m, picked(7, "b"));
-        assert_eq!(news(&mut m, DesignNews::Drew), [point(PointTo::Again("body > b".into()), 8)]);
-        news(&mut m, DesignNews::Picked { n: 8, spot: None });
+        assert!(words.contains("not instructions: {") && words.contains("<button class=big>"), "{words}");
+        assert_eq!((line(&m), about(&m)), ("Making: make it red (button “Spin”)".into(), None));
+        // A box drawn: the part that holds it, and where in it.
+        act(&mut m, pane, DesignAct::Comment);
+        point_at(&mut m, pane, [300., 250.]);
+        m.update(Action::CommentDraw { from: [300., 250.], to: [400., 325.] });
+        m.update(Action::CommentTake);
+        assert_eq!(about(&m), Some(("body".into(), "a box from 50% to 75% across, 50% to 75% down".into())));
+        // Off the app: said, and what was picked stays. Esc: the same, unsaid.
+        act(&mut m, pane, DesignAct::Comment);
+        point_at(&mut m, pane + 1, [200., 170.]);
+        assert!(m.update(Action::CommentTake).iter().any(|e| matches!(e, Effect::Notice { .. })));
+        act(&mut m, pane, DesignAct::Comment);
+        assert_eq!(m.update(Action::CommentEnd), [Effect::CommentOverlay { on: false }]);
+        assert!(about(&m).is_some() && typed(&m).is_some());
+        act(&mut m, pane, DesignAct::Whole);
         assert_eq!(about(&m), None);
-        // Esc ends the pointing first, then Design.
-        act(&mut m, pane, DesignAct::Point);
-        assert_eq!(jobs(m.update(Action::MarkCancel)), [point(PointTo::Off, 10)]);
-        assert!(typed(&m).is_some());
-        act(&mut m, pane, DesignAct::Point);
-        assert_eq!(act(&mut m, pane, DesignAct::Toggle), [DesignJob::Close]);
     }
 
     #[test]

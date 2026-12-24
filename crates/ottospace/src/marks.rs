@@ -325,20 +325,6 @@ impl Workspace {
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }
-        // Design's ⇥ points at a part of the app; ↑ ↓ then take what holds it, or less. Else they are the words'.
-        use ottospace_core::model::design::DesignAct;
-        let act = match key.key.as_str() {
-            "tab" if !event.is_held => Some(DesignAct::Point),
-            "up" => Some(DesignAct::Wider),
-            "down" => Some(DesignAct::Narrower),
-            _ => None,
-        };
-        let may = |act: &DesignAct| self.model.design.as_ref().is_some_and(|design| design.may(*act));
-        if let Some(act) = act.filter(may).filter(|_| !key.modifiers.modified())
-            && self.design_key(act, window, cx)
-        {
-            return cx.stop_propagation();
-        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {

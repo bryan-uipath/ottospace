@@ -1841,29 +1841,22 @@ const MAKERS: &[Make] = &[
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
     |g| {
-        use crate::model::design::DesignAct::{
-            Before, Discard, Keep, Narrower, Point, Toggle, Type, Undo, Unpoint, Wider,
-        };
+        use crate::model::design::DesignAct::{Before, Comment, Discard, Keep, Toggle, Type, Undo, Whole};
         Action::Design {
             pane: g.pane(),
-            design: g.rng.pick(&[Toggle, Type, Point, Wider, Narrower, Unpoint, Before, Undo, Keep, Discard]),
+            design: g.rng.pick(&[Toggle, Type, Comment, Whole, Before, Undo, Keep, Discard]),
         }
     },
     |g| {
         use crate::model::design::DesignNews;
         let n = g.rng.below(3) as u64;
-        let news = match g.rng.below(9) {
+        let news = match g.rng.below(7) {
             0 => DesignNews::Opened { steps: g.rng.below(3) },
             1 => DesignNews::Shut { why: g.text() },
             2 => DesignNews::Trying { n },
             3 => DesignNews::Tried { n, broke: g.rng.coin().then(|| g.text()) },
             4 => DesignNews::Ended { said: if g.rng.coin() { Ok(g.text()) } else { Err(g.text()) } },
             5 => DesignNews::Kept,
-            6 => {
-                let spot = crate::applets::Spot { label: g.text(), html: g.text(), path: g.text(), at: g.text() };
-                DesignNews::Picked { n: g.rng.below(6) as u64, spot: g.rng.coin().then_some(spot) }
-            }
-            7 => DesignNews::Drew,
             _ => DesignNews::Failed { steps: g.rng.below(3), why: g.text() },
         };
         Action::DesignSaid { id: 1 + g.rng.below(3) as u64, news }
@@ -10589,7 +10582,6 @@ fn code(sent: &Envelope) -> String {
         "Made",
         "Ref",
         "PageStop",
-        "Spot",
         "Anchored",
         "Placed",
         "Thread",

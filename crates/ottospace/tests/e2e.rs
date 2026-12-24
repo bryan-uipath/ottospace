@@ -35691,39 +35691,32 @@ done
     typed.set("");
     shows("the draft, what was typed gone with the page that hung", "Big");
 
-    // ⇥, then a click on the button: the comment is about it, and the button is not pressed.
-    let pointed = |what: &str, pointing: bool, pointed: bool| {
+    // The line's 💬, then a click on the button: the comment is about it, and the button is not pressed.
+    let button = [head[0] + 100., head[1] + head[3] + 170.];
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    let outlined = |what: &str, role: &str| {
         otto.wait_for(what, |o| {
-            let d = design(o);
-            (d["pointing"] == pointing && d["pointed"] == pointed).then_some(())
+            let state = o.call(json!({"cmd": "state"}));
+            (state["state"]["comment"]["outline"]["role"] == role).then_some(())
         })
     };
-    let button = [head[0] + 100., head[1] + head[3] + 170.];
-    otto.user_key("tab");
-    pointed("pointing", true, false);
-    otto.user_click(button);
-    pointed("the button picked", false, true);
-    // Another version and back: the part is found again.
-    press("before");
-    press("before");
-    settled("the draft again", 1);
-    pointed("the button still", false, true);
-    otto.user_key("up up down");
+    press("comment");
+    input(json!({"at": button}));
+    outlined("the button in the page", "AXTextField");
+    input(json!({"at": [button[0], button[1] + 50.]}));
+    outlined("a disabled one", "AXButton");
+    let state = input(json!({"click": "left"}));
+    assert_eq!((&state["state"]["comment"], &state["mode"]), (&Value::Null, &json!("mark")), "back in the line");
+    assert_eq!(design(&otto)["about"], true);
     say("nothing");
-    settled("a comment about what holds the button", 1);
-    pointed("said: about nothing", false, false);
+    settled("a comment about the button", 1);
+    assert_eq!(design(&otto)["about"], false);
     let asked = std::fs::read_to_string(temp.join("asked")).unwrap();
     let last = asked.lines().last().unwrap();
-    assert!(last.contains("nothing") && last.contains("p#p"), "{last}");
-    assert!(last.contains("value=") && !last.contains("Pressed"), "{last}");
-    press("point");
-    pointed("pointing again", true, false);
-    otto.user_click([button[0], button[1] + 50.]);
-    pointed("a disabled button picked", false, true);
-    otto.user_key("tab");
-    pointed("and again", true, false);
-    otto.user_key("escape");
-    pointed("Esc: not after all, Design still on", false, false);
+    assert!(last.contains("nothing") && last.contains("p#p > button") && last.contains("clicked"), "{last}");
+    press("comment");
+    input(json!({"key": "escape"}));
+    assert_eq!(design(&otto)["open"], true, "Esc ends the pointing alone");
     shows("the button was not pressed", "Big");
 
     press("before");
@@ -35760,6 +35753,19 @@ done
     otto.user_key("escape");
     otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
     assert_eq!(commits().len(), 2, "nothing more kept");
+
+    // The top bar's 💬, as on any window: the new-task box's pill, the app's file and the part in its brief.
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    input(json!({"at": button}));
+    outlined("the button in the page, Design off", "AXTextField");
+    assert_eq!(input(json!({"click": "left"}))["mode"], "compose");
+    otto.user_key("f i x");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"]["materials"][0]["captured"].to_string())
+    });
+    assert!(brief.contains("apps/made-up-page/index.html: p#p > input#b"), "{brief}");
 }
 
 /// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,

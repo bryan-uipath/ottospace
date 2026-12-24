@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::ax::{self, Frame, Node};
+use crate::model::PaneId;
 use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
@@ -87,24 +90,75 @@ impl Refused {
     }
 }
 
-/// A part of an app the user pointed at in Design. The page's words: content, cut.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// An element of an app's page under the pointer in comment mode, as the page says it: its words are content.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Part {
+    /// The accessibility role comment mode picks by (`block::Pick`).
+    role: String,
+    /// What the user reads, e.g. `button “Spin”`.
+    label: String,
+    /// Its opening tag.
+    tag: String,
+    /// A selector, from the nearest id down.
+    path: String,
+    /// Its place in the page, in points.
+    rect: [f64; 4],
+}
+
+impl Part {
+    /// As comment mode's tree has it: page `pane` of app `app` shows in `page` (global points).
+    pub fn node(&self, app: &str, pane: PaneId, page: &Frame) -> Option<Node> {
+        let [x, y, w, h] = self.rect;
+        let frame = Frame::new(page.x + x, page.y + y, w, h).clip(page);
+        let line = |text: &str, most| ax::truncate(&crate::spoken::one_line(text), most);
+        let path = line(&self.path, 400);
+        // The state has it: a role alone, never the page's words.
+        let role = Some(&self.role).filter(|r| r.starts_with("AX") && r.len() < 30 && r.is_ascii() && !r.contains(' '));
+        (frame.w > 0. && frame.h > 0.).then(|| Node {
+            role: role.map_or("AXGroup", |role| role).into(),
+            title: Some(line(&self.label, 60)),
+            value: Some(format!("~/.ottospace/apps/{app}/index.html: {path}")),
+            description: Some(line(&self.tag, 400)),
+            identifier: Some(format!("{pane} {path}")),
+            frame: Some(frame),
+            ..Node::default()
+        })
+    }
+}
+
+/// The part of an app a comment in Design is about.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Spot {
-    /// What the user reads, e.g. `button "Spin"`.
     pub label: String,
-    /// Its own HTML as it is now, its place from the body down, and in a picture where: `40% across, 30% down`.
-    pub html: String,
     pub path: String,
+    pub tag: String,
+    /// Where in it: the click, or the box drawn.
     pub at: String,
 }
 
 impl Spot {
-    /// A page's, cut. None: no label.
-    fn cut(of: Self) -> Option<Self> {
-        let line = |text: &str, most| crate::ax::truncate(crate::spoken::one_line(text).trim(), most);
-        let label = line(&of.label, 60);
-        let html = crate::ax::truncate(&of.html, 1500);
-        (!label.is_empty()).then(|| Self { label, html, path: line(&of.path, 1000), at: line(&of.at, 40) })
+    /// The smallest part of page `pane` in `root` that holds `block`, clicked at `point` or, with none, drawn as a box.
+    pub(crate) fn of(root: &Node, pane: PaneId, block: &Frame, point: Option<[f64; 2]>) -> Option<Self> {
+        let flat = ax::flatten(root);
+        let parts = flat.iter().filter_map(|found| {
+            let (of, path) = found.node.identifier.as_ref()?.split_once(' ')?;
+            let frame = found.node.frame.filter(|frame| of == pane.to_string() && frame.holds(block))?;
+            Some((frame, found.node, path))
+        });
+        // Of two the same size, the later is the inner one.
+        let area = |f: &Frame| f.w * f.h;
+        let (frame, node, path) = parts.reduce(|a, b| if area(&b.0) <= area(&a.0) { b } else { a })?;
+        let x = |x: f64| (100. * (x - frame.x) / frame.w).round();
+        let y = |y: f64| (100. * (y - frame.y) / frame.h).round();
+        let at = match point {
+            Some([px, py]) => format!("clicked {}% across, {}% down", x(px), y(py)),
+            None => {
+                let (r, b) = (block.x + block.w, block.y + block.h);
+                format!("a box from {}% to {}% across, {}% to {}% down", x(block.x), x(r), y(block.y), y(b))
+            }
+        };
+        let own = |text: &Option<String>| text.clone().unwrap_or_default();
+        Some(Self { label: own(&node.title), path: path.into(), tag: own(&node.description), at })
     }
 }
 
@@ -117,10 +171,9 @@ pub enum Call {
     Broke {
         why: String,
     },
-    /// What is pointed at in it (Design), its answer to ask `n`. None: that part is not there.
-    Picked {
-        n: u64,
-        spot: Option<Spot>,
+    /// What is under comment mode's pointer in it, the outermost first.
+    Parts {
+        parts: Vec<Part>,
     },
     Get {
         key: String,
@@ -159,9 +212,9 @@ pub fn ask(line: &str) -> Option<Ask> {
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
-        Some("picked") => {
-            let said = line["value"].as_str().and_then(|text| serde_json::from_str::<(u64, Option<Spot>)>(text).ok());
-            said.map(|(n, spot)| Call::Picked { n, spot: spot.and_then(Spot::cut) }).ok_or(Refused::BadInput)
+        Some("parts") => {
+            let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
+            parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
         }
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
@@ -262,7 +315,7 @@ mod tests {
             r#""op":"run""#,
             r#""op":"get""#,
             r#""op":"broke""#,
-            r#""op":"picked","value":"{}""#,
+            r#""op":"parts","value":"{}""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
@@ -277,14 +330,6 @@ mod tests {
             (read(r#""op":"ready""#).unwrap().load, read(r#""op":"ready","load":3"#).unwrap().load),
             (None, Some(3))
         );
-        let spot = serde_json::json!({ "label": "b\n\"Go\"", "html": "x".repeat(9000), "path": "body > b", "at": "" });
-        let line =
-            serde_json::json!({ "token": "0123456789abcdef", "id": 7, "op": "picked", "value": format!("[3,{spot}]") });
-        let Some(Ok(Call::Picked { n: 3, spot: Some(spot) })) = ask(&line.to_string()).map(|ask| ask.call) else {
-            panic!("{line}")
-        };
-        assert_eq!((spot.label.as_str(), spot.path.as_str()), ("b \"Go\"", "body > b"));
-        assert!(spot.html.len() < 1600, "cut");
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {

@@ -9614,10 +9614,6 @@ impl Model {
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
-        // So does the press in the app that points at a part of it.
-        let own_mark = own_mark
-            || (matches!((&self.mark_input, &action), (Some(MarkInput::Design { pane: of, .. }), Action::Focus { pane }) if of == pane)
-                && self.design.as_ref().is_some_and(|design| design.pointing));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
@@ -11932,9 +11928,8 @@ impl Model {
             Action::MarkBackspace => self.mark_backspace(),
             Action::MarkSubmit => self.mark_submit(effects),
             Action::MarkCancel => {
-                if !self.design_escape(effects) {
-                    self.mark_input = None;
-                }
+                self.design_escape(effects);
+                self.mark_input = None;
             }
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {

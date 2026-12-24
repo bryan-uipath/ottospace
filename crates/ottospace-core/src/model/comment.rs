@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::{Action, Effect, Model};
+use crate::applets::Spot;
 use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
 use crate::block::Pick;
@@ -97,6 +98,9 @@ pub struct Comment {
     /// Started by a conversation's 💬: the take joins its draft, not the new-task box.
     #[serde(skip)]
     chat: Option<Subject>,
+    /// Started by Design's line (its id): the take is what its next comment is about.
+    #[serde(skip)]
+    pub design: Option<u64>,
     /// Each app whose window the pointer went over (not one the rules ignore), by process: its
     /// name, bundle and family. Each is a reason for its accessibility mode while the mode lasts.
     #[serde(skip)]
@@ -214,8 +218,22 @@ impl Model {
                 comment.outline_again();
             }
             Action::CommentTake => self.comment_take(effects),
-            Action::CommentEnd if self.comment.take().is_some() => effects.push(Effect::CommentOverlay { on: false }),
+            Action::CommentEnd => {
+                let Some(comment) = self.comment.take() else { return };
+                effects.push(Effect::CommentOverlay { on: false });
+                if let Some(id) = comment.design {
+                    self.design_pointed(id, None, effects);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// The 💬 of Design `id`'s line: the mode, its take for that line.
+    pub(super) fn comment_design(&mut self, id: u64, effects: &mut Vec<Effect>) {
+        if self.comment.is_none() && self.curtain.is_none() {
+            self.comment = Some(Comment { design: Some(id), ..Comment::default() });
+            effects.push(Effect::CommentOverlay { on: true });
         }
     }
 
@@ -231,6 +249,14 @@ impl Model {
             return;
         };
         effects.push(Effect::CommentOverlay { on: false });
+        if let Some(id) = comment.design {
+            let pane = self.design.as_ref().map(|design| design.pane);
+            let point = comment.point.filter(|_| comment.drawn.is_none());
+            let own = comment.under.as_ref().is_some_and(|under| under.live);
+            let spot = pane.zip(comment.outline).zip(comment.tree).filter(|_| own);
+            let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block.frame, point));
+            return self.design_pointed(id, Some(spot), effects);
+        }
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
         if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
             return effects.push(Effect::Notice { text: why.into() });

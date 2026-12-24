@@ -26,7 +26,7 @@ captured … never the screen, never a window it does not host". Capture itself 
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
    ottospace's own main window too (Bryan, 2026-12-14: "i can comment on a open viewed file"):
    GPUI exposes no accessibility tree, so its tree is what it drew (`comment::own_tree`, nested by
-   `block::nest`): each pane (not an app's), a viewed file's rows or markdown blocks on show and a
+   `block::nest`): each pane (not an app's window), an app's page (`~/.ottospace/apps`) by its elements under the pointer (`__ottoAt`), a viewed file's rows or markdown blocks on show and a
    terminal's rows, with their text, and its controls by id.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead,

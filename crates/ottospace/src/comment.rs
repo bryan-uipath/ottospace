@@ -8,14 +8,16 @@ use gpui::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
     actions, div, prelude::*, px, rgba,
 };
+use ottospace_core::applets::Part;
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
+use ottospace_core::model::web::Page;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::Pasted;
-use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
+use ottospace_core::{Action, Kind, Origin, PaneId, bug, rules, theme};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
@@ -104,6 +106,8 @@ pub(crate) struct Comments {
     taking: bool,
     /// That picture (window id, PNG; none if it failed), for the take's `CommentShot`.
     preshot: Option<(u32, Option<Vec<u8>>)>,
+    /// What an app's page said is under the pointer, and its pane.
+    parts: Option<(PaneId, Vec<Part>)>,
 }
 
 impl Workspace {
@@ -245,7 +249,13 @@ impl Workspace {
             Input::Key(Key::Down) => Action::CommentNarrow,
             Input::Press(_) | Input::Release(_) => return,
             Input::Click(Click::Left) => match self.own_outlined() {
-                Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
+                // Design's takes no picture.
+                Some(own)
+                    if std::env::var_os("OTTOSPACE_E2E").is_none()
+                        && self.model.comment.as_ref().is_some_and(|c| c.design.is_none()) =>
+                {
+                    return self.own_take(own, window, cx);
+                }
                 _ => Action::CommentTake,
             },
         };
@@ -399,7 +409,10 @@ impl Workspace {
         let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
         let own = self.comments.known.as_ref().filter(|k| k.id == id && k.live);
         let fixture = match own {
-            Some(known) => Some(Some(self.own_tree(known.frame, window))),
+            Some(known) => {
+                self.comment_app(known.frame, window);
+                Some(Some(self.own_tree(known.frame, window)))
+            }
             None => self.comments.fixture.as_ref().map(|windows| {
                 let w = windows.iter().find(|w| w.id == id)?;
                 Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
@@ -438,6 +451,34 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The pointer over an app's page: it is asked what is there, for the next look (`comment_parts`).
+    fn comment_app(&self, frame: Frame, window: &Window) {
+        let Some([x, y]) = self.comments.last else { return };
+        let top = frame.h - f64::from(f32::from(window.viewport_size().height));
+        let at = gpui::point(px((x - frame.x) as f32), px((y - frame.y - top) as f32));
+        for pane in self.model.shown_panes() {
+            if let Some(b) = self.web.applet_bounds(pane).filter(|b| b.contains(&at)) {
+                let at = at - b.origin;
+                self.web.applet_run(pane, &format!("window.__ottoAt?.({}, {})", f32::from(at.x), f32::from(at.y)));
+            }
+        }
+    }
+
+    /// App pane `pane`'s page says what is under the pointer: something else, and it is looked at again.
+    pub(crate) fn comment_parts(&mut self, pane: PaneId, parts: &[Part], window: &Window, cx: &mut Context<Self>) {
+        if self.model.comment.is_none()
+            || self.comments.parts.as_ref().is_some_and(|(of, had)| *of == pane && had == parts)
+        {
+            return;
+        }
+        self.comments.parts = Some((pane, parts.to_vec()));
+        if self.comments.pressed.is_none()
+            && let Some(at) = self.comments.last.take()
+        {
+            self.comment_input(Input::At(at), window, cx);
+        }
     }
 
     /// ottospace's own window's tree, from what it drew last: each pane (not an app's: that window
@@ -480,6 +521,13 @@ impl Workspace {
             let mut group = part("AXGroup", bounds, None, Some(format!("pane {id}")));
             group.title = name;
             parts.push(group);
+            if let Some((_, said)) = self.comments.parts.as_ref().filter(|(of, _)| *of == id)
+                && let Kind::Page { page: Page::App { id: app } } = &pane.kind
+                && let Some([x, y, w, h]) = self.web.applet_bounds(id).map(|b| rect(b).map(f64::from))
+            {
+                let page = Frame::new(frame.x + x, frame.y + top + y, w, h);
+                inside.extend(said.iter().filter_map(|part| part.node(app, id, &page)));
+            }
             let viewed = self.viewer_parts(id).into_iter().filter(|(_, b, _)| shows(b));
             inside.extend(viewed.map(|(role, b, text)| part(role, b, Some(text), None)));
             if let Some(terminal) = self.terminals.get(&id) {
@@ -497,7 +545,9 @@ impl Workspace {
                 }
             }
         }
-        for (id, b) in self.controls.drawn_with("") {
+        // An app's pane is no control round its page's parts: they would never be the one picked.
+        let page = self.comments.parts.as_ref().map(|(pane, _)| format!("pane:{pane}"));
+        for (id, b) in self.controls.drawn_with("").into_iter().filter(|(id, _)| page.as_ref() != Some(id)) {
             parts.push(part("AXButton", b, None, Some(format!("control {}", bug::control_id(&id)))));
         }
         parts.extend(inside);
