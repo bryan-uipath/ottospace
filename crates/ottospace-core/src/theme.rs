@@ -108,6 +108,7 @@ tokens! {
     SkylineNew = 0x54aade / 0x2a7fb0,
     SkylineCommits = 0x3c326e / 0xc9c3ea,
     SkylineMark = 0xa77bea / 0x7a4bc4,
+    CityTenanted = 0x1a1830 / 0xe2e1f4,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
