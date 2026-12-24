@@ -31342,6 +31342,74 @@ fn every_empty_place_with_a_folder_draws_its_city() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A repository's commits stand behind its city: read after it shows, one named under the user's pointer,
+/// gone and back by the layers menu, which is the user's alone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
+    let root = support::temp(&format!("ottospace-e2e-city-commits-{}", std::process::id()));
+    let app = root.join("repos/app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q"]);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for i in 0..12u64 {
+        std::fs::write(app.join(format!("src/f{i}.rs")), "x\n".repeat(40 * (1 + i as usize % 3))).unwrap();
+        git(&app, &["add", "-A"]);
+        let date = format!("{} +0000", now - (12 - i) * 86_400);
+        let commit = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "change",
+            ])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_COMMITTER_DATE", &date)
+            .current_dir(&app)
+            .status();
+        assert!(commit.unwrap().success());
+    }
+    let app = app.canonicalize().unwrap();
+    let home = user_folder("city-commits", &json!({"repos": [app], "restore_layout": false}).to_string());
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null")];
+    let otto = Otto::launch_with("city-commits", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.call(json!({"cmd": "close"}));
+    let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
+    let first = otto.wait_for("its commits", |o| Some(city(o)).filter(|c| !c["ranges"].is_null()));
+    assert_eq!((&first["ranges"]["commits"], &first["ranges"]["shown"]), (&json!(12), &json!(1.0)));
+    let b: Vec<f64> = first["bounds"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    // Low in the range, right of the hints: the user's pointer names a bar.
+    let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    otto.wait_for("a bar named", |o| Some(city(o)["ranges"]["hovered"].clone()).filter(|h| !h.is_null()));
+    // The menu is the user's; its last row turns them off, and is saved.
+    let button = otto.control("city:layers:tab");
+    let press = |user: bool| {
+        for action in ["down", "up"] {
+            let (x, y) = (button[0] + button[2] / 2., button[1] + button[3] / 2.);
+            let mut event = json!({"cmd": "mouse", "action": action, "x": x, "y": y});
+            if user {
+                event["as"] = json!("user");
+            }
+            otto.call(event);
+        }
+        otto.call(json!({"cmd": "state"}))["row_menu"].clone()
+    };
+    assert_eq!(press(false), Value::Null, "a client's click opens no menu");
+    assert_eq!(press(true)["items"].as_array().map(Vec::len), Some(4));
+    otto.call(json!({"cmd": "key", "keys": "up", "as": "user"}));
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    otto.wait_for("no commits", |o| Some(city(o)).filter(|c| c["ranges"].is_null() && !c["picture"].is_null()));
+    let saved = std::fs::read_to_string(home.join("settings.json")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap()["city_commits"], json!(false));
+}
+
 /// The code city's camera (`code_city`), moved by the user's pointer only: a middle drag pans,
 /// the wheel's lines zoom (clamped), a left drag past a click turns it (pitch clamped), Esc
 /// during a drag puts it back, the Reset view button (only on a moved camera, and only the
