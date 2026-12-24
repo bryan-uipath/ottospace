@@ -2689,12 +2689,10 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
-    /// The theme's file `file`, or the last of `includes`, as asked (`Effect::ReadThemeFile`): its text,
-    /// or why it is not read.
+    /// The theme `file` makes (`theme_vscode::read`), as asked (`Effect::ReadThemeFile`), or why none.
     ThemeRead {
         file: String,
-        includes: Vec<String>,
-        text: Result<String, String>,
+        theme: Result<Box<crate::theme::Theme>, String>,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -6091,11 +6089,9 @@ pub enum Effect {
     ApplyTheme {
         theme: Box<crate::theme::Theme>,
     },
-    /// Read the VS Code theme's file `file` (as the settings name it), or, of `includes`, each a path from
-    /// the one before's folder, the last: `ThemeRead`.
+    /// Read the VS Code theme's file `file`, as the settings name it, with what it includes: `ThemeRead`.
     ReadThemeFile {
         file: String,
-        includes: Vec<String>,
     },
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
@@ -11851,7 +11847,7 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
-            Action::ThemeRead { file, includes, text } => self.theme_read(&file, &includes, text, effects),
+            Action::ThemeRead { file, theme } => self.theme_read(file, theme, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -12655,7 +12651,7 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
-        self.theme_follow(effects);
+        self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16873,7 +16869,11 @@ impl Model {
     /// The toast's line is put aside, as dismissed, once an agent has it. Nothing wrong: no task.
     fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
         const TITLE: &str = "Fix settings.json";
-        let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
+        let (Some(body), Some(line)) =
+            (self.settings_file.dispatched(file, self.themes.problem.as_ref()), self.settings_line())
+        else {
+            return;
+        };
         let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
         let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
         let running = self.running_tasks();
@@ -16933,7 +16933,6 @@ impl Model {
             self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
-            self.themes.set.clone_from(&started.theme);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
@@ -16946,8 +16945,10 @@ impl Model {
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
-        if first && settings.is_none() {
-            self.theme_follow(effects);
+        let theme = settings.as_ref().or(self.settings_file.started().filter(|_| first)).map(|s| s.theme.clone());
+        if let Some(theme) = theme {
+            self.themes.set = theme;
+            self.theme_follow(true, effects);
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
@@ -16962,7 +16963,7 @@ impl Model {
             self.agent.public_only = started.web_go_loopback == Some(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
-        let line = self.settings_file.line();
+        let line = self.settings_line();
         use crate::notice::Kind::{SettingsProblem, SettingsRestart};
         let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRestart);
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
@@ -16972,8 +16973,6 @@ impl Model {
         self.briefing = crate::settings::Briefing::of(text);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
-        self.themes.set.clone_from(&settings.theme);
-        self.theme_follow(effects);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
@@ -17010,7 +17009,13 @@ impl Model {
 
     /// What the toast says of `settings.json`: its first problem, or the keys that need a restart.
     pub fn settings_line(&self) -> Option<String> {
-        self.settings_file.line()
+        let theme = self.themes.problem.clone().filter(|_| self.settings_file.errors() == 0);
+        theme.or_else(|| self.settings_file.line())
+    }
+
+    /// What is wrong that the file's text alone does not say: its theme's file.
+    pub fn settings_wrong(&self) -> Vec<String> {
+        self.themes.problem.iter().map(|line| line.replacen("settings.json: ", "", 1)).collect()
     }
 
     /// A retired key or flag in `settings.json`, on the Settings pane's header alone: nothing is
@@ -17026,7 +17031,10 @@ impl Model {
 
     /// What kind of notice `settings_line` is.
     pub fn settings_kind(&self) -> crate::notice::Kind {
-        self.settings_file.kind()
+        match self.themes.problem {
+            Some(_) => crate::notice::Kind::SettingsProblem,
+            None => self.settings_file.kind(),
+        }
     }
 
     /// How many problems the last read of `settings.json` found.
@@ -19035,7 +19043,7 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
-            Action::ThemeRead { file: "a.json".into(), includes: vec![], text: Err("gone".into()) },
+            Action::ThemeRead { file: "a.json".into(), theme: Err("gone".into()) },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },

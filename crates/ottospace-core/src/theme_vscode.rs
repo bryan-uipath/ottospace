@@ -13,8 +13,8 @@ use crate::theme::{self, Theme, Token};
 pub const MAX_BYTES: usize = 1 << 20;
 const MAX_DEPTH: usize = 64;
 const MAX_RULES: usize = 2000;
-/// The most `include`s followed, one after another. Whoever reads the files counts them.
-pub const MAX_INCLUDES: usize = 4;
+/// The most `include`s followed, one after another.
+const MAX_INCLUDES: usize = 4;
 
 /// Contrast (WCAG) of words, of the marks that recede, and of code, whose colours are the author's.
 const WORDS: f32 = 4.5;
@@ -74,6 +74,23 @@ pub struct File {
 
 /// `0xRRGGBB` and how opaque, 0 to 255.
 type Rgba = (u32, u8);
+
+/// The theme of a file and those it includes, one after another. `text` gives the file's own (`None`),
+/// then that of each include, a path from the folder of the file before it.
+pub fn read(mut text: impl FnMut(Option<&str>) -> Result<String, String>) -> Result<Theme, String> {
+    let mut whole = File::parse(&text(None)?)?;
+    for _ in 0..MAX_INCLUDES {
+        let Some(include) = whole.include.take() else { break };
+        let mut next = File::parse(&text(Some(&include))?)?;
+        let deeper = next.include.take();
+        whole = whole.over(next);
+        whole.include = deeper;
+    }
+    match whole.include {
+        Some(_) => Err("over 4 files include one another".into()),
+        None => whole.theme(None),
+    }
+}
 
 impl File {
     /// Reads `text`: JSON with comments and trailing commas. A wrong value drops its key.
@@ -379,7 +396,7 @@ fn luminance(hex: u32) -> f32 {
 }
 
 /// WCAG's contrast of two colours, 1 to 21.
-pub fn contrast(a: u32, b: u32) -> f32 {
+pub(crate) fn contrast(a: u32, b: u32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

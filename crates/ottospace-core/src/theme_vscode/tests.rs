@@ -132,6 +132,29 @@ fn an_included_file_is_under_the_one_that_includes_it() {
 }
 
 #[test]
+fn a_file_is_read_with_what_it_includes_four_deep() {
+    let mut asked = vec![];
+    let made = super::read(|include| {
+        asked.push(include.map(String::from));
+        Ok(match include {
+            None => r##"{"include": "./a.json", "colors": {"foreground": "#eeeeee"}}"##,
+            Some("./a.json") => r##"{"include": "b.json", "colors": {"foreground": "#aaaaaa"}}"##,
+            _ => r##"{"colors": {"editor.background": "#101820", "foreground": "#bbbbbb"}}"##,
+        }
+        .into())
+    });
+    let made = made.unwrap();
+    assert_eq!((made.hex(theme::BACKGROUND), made.hex(theme::TEXT)), (0x101820, 0xeeeeee));
+    assert_eq!(asked, [None, Some("./a.json".into()), Some("b.json".into())]);
+    let mut reads = 0;
+    let itself = super::read(|_| {
+        reads += 1;
+        Ok(r#"{"include": "a.json"}"#.into())
+    });
+    assert_eq!((itself.unwrap_err().as_str(), reads), ("over 4 files include one another", 1 + MAX_INCLUDES));
+}
+
+#[test]
 fn what_is_not_read_says_why() {
     let why = |text: &str, kind| File::parse(text).and_then(|file| file.theme(kind)).unwrap_err();
     let dark = r##"{ "colors": { "editor.background": "#101010" } }"##;

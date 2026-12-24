@@ -1,11 +1,11 @@
 //! Which theme is in use (`themes` flag, the `theme` setting): one of ours or a bundled one at once, a
-//! file once the shell has read it and what it includes. One that cannot be used keeps the theme in
-//! use and is said as a problem of `settings.json`. Design: `docs/ai/theming.md`.
+//! file once the shell has read it. One that cannot be used keeps the theme in use and is said as a
+//! problem of `settings.json`. Design: `docs/ai/theming.md`.
 
 use super::{Effect, Model};
 use crate::features::Feature;
 use crate::theme::Theme;
-use crate::theme_vscode::{File, MAX_INCLUDES};
+use crate::theme_vscode::File;
 
 /// Its own name for the theme it ships with.
 const OURS: &str = "ottospace";
@@ -40,101 +40,79 @@ impl<'de> serde::Deserialize<'de> for Choice {
     }
 }
 
-/// The theme the settings ask for, and what is in use for it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Themes {
-    pub(super) set: Option<Choice>,
-    /// What was last carried out: `set`, or none with the flag off.
-    followed: Option<Choice>,
-    /// The theme's name in use; none: ours.
-    name: Option<String>,
-    reading: Option<Reading>,
-}
-
-/// A theme's file being read: what is read of it, and the files it includes, one after another.
+/// The theme the settings ask for, and the one in use.
 #[derive(Clone, Debug, PartialEq)]
-struct Reading {
-    file: String,
-    includes: Vec<String>,
-    read: Option<File>,
+pub(super) struct Themes {
+    pub(super) set: Option<Choice>,
+    /// What was last followed: `set`, or none with the flag off.
+    followed: Option<Choice>,
+    /// In use, and its name: a file's as the settings write it.
+    theme: Theme,
+    name: String,
+    /// Why the file named is not in use, as the settings' toast says it.
+    pub(super) problem: Option<String>,
 }
 
-impl Themes {
-    /// The name of the theme in use, or a file's as written.
-    pub fn name(&self) -> &str {
-        self.name.as_deref().unwrap_or(OURS)
+impl Default for Themes {
+    fn default() -> Self {
+        Self { set: None, followed: None, theme: Theme::DARK, name: OURS.into(), problem: None }
     }
 }
 
 impl Model {
-    pub fn themes(&self) -> &Themes {
-        &self.themes
+    /// The name of the theme in use, or its file as the settings write it.
+    pub fn theme_name(&self) -> &str {
+        &self.themes.name
     }
 
-    /// Uses the theme the settings name, if it is not in use: also after the flag turned.
-    pub(super) fn theme_follow(&mut self, effects: &mut Vec<Effect>) {
+    /// Uses the theme the settings name, after a good read of them (`read`: its file is read again, it may
+    /// be another now) or a flag's turn.
+    pub(super) fn theme_follow(&mut self, read: bool, effects: &mut Vec<Effect>) {
         let wanted = self.themes.set.clone().filter(|_| self.features.on(Feature::Themes));
-        if wanted == self.themes.followed {
-            return;
-        }
+        let same = wanted == self.themes.followed;
         self.themes.followed.clone_from(&wanted);
-        self.themes.reading = None;
         match wanted {
+            // What is wrong with it stays said until it is read.
             Some(Choice::File(file)) => {
-                self.themes.reading = Some(Reading { file: file.clone(), includes: vec![], read: None });
-                effects.push(Effect::ReadThemeFile { file, includes: vec![] });
+                if read || !same {
+                    effects.push(Effect::ReadThemeFile { file });
+                }
             }
             Some(Choice::Named(name)) => {
                 let bundled = BUNDLED.iter().find(|(known, _)| *known == name);
                 let theme = bundled.and_then(|(_, text)| File::parse(text).ok()?.theme(None).ok());
-                self.theme_use(theme.unwrap_or(Theme::DARK), Some(name.into()), effects);
+                self.theme_use(theme.unwrap_or(Theme::DARK), name.into(), effects);
             }
-            None => self.theme_use(Theme::DARK, None, effects),
+            None => self.theme_use(Theme::DARK, OURS.into(), effects),
         }
     }
 
-    fn theme_use(&mut self, theme: Theme, name: Option<String>, effects: &mut Vec<Effect>) {
+    fn theme_use(&mut self, theme: Theme, name: String, effects: &mut Vec<Effect>) {
+        self.theme_problem(None);
         self.themes.name = name;
-        effects.push(Effect::ApplyTheme { theme: Box::new(theme) });
+        if theme != self.themes.theme {
+            self.themes.theme = theme.clone();
+            effects.push(Effect::ApplyTheme { theme: Box::new(theme) });
+        }
     }
 
-    /// `file`, or the last of `includes`, was read (`Effect::ReadThemeFile`): one not asked for is dropped.
-    pub(super) fn theme_read(
-        &mut self,
-        file: &str,
-        includes: &[String],
-        text: Result<String, String>,
-        effects: &mut Vec<Effect>,
-    ) {
-        let asked = |r: &mut Reading| r.file == file && r.includes == includes;
-        let Some(mut reading) = self.themes.reading.take_if(asked) else { return };
-        let read = text.and_then(|text| File::parse(&text)).and_then(|mut next| {
-            let include = next.include.take();
-            let read = match reading.read.take() {
-                Some(over) => over.over(next),
-                None => next,
-            };
-            match include {
-                Some(_) if reading.includes.len() == MAX_INCLUDES => Err("over 4 files include one another".into()),
-                Some(include) => {
-                    reading.includes.push(include);
-                    reading.read = Some(read);
-                    Ok(None)
-                }
-                None => read.theme(None).map(Some),
-            }
-        });
-        match read {
-            Ok(Some(theme)) => self.theme_use(theme, Some(reading.file), effects),
-            Ok(None) => {
-                effects.push(Effect::ReadThemeFile { file: reading.file.clone(), includes: reading.includes.clone() });
-                self.themes.reading = Some(reading);
-            }
-            Err(why) => {
-                // Tried again at the next good read of the settings: the file may be mended by then.
-                self.themes.followed = None;
-                self.settings_file.add_problem(format!("settings.json: theme: {why}"));
-            }
+    /// `file` was read (`Effect::ReadThemeFile`). One not asked for now is dropped; one that makes no theme
+    /// keeps the one in use.
+    pub(super) fn theme_read(&mut self, file: String, theme: Result<Box<Theme>, String>, effects: &mut Vec<Effect>) {
+        if self.themes.followed != Some(Choice::File(file.clone())) {
+            return;
+        }
+        match theme {
+            Ok(theme) => self.theme_use(*theme, file, effects),
+            Err(why) => self.theme_problem(Some(crate::settings::clean(format!("settings.json: theme: {why}")))),
+        }
+    }
+
+    /// The problem is `now`: the toast of another, put aside, is said again if it comes back.
+    fn theme_problem(&mut self, now: Option<String>) {
+        let was = std::mem::replace(&mut self.themes.problem, now);
+        if was != self.themes.problem {
+            self.notice_hidden.retain(|hidden| Some(&hidden.text) != was.as_ref());
         }
     }
 }
@@ -158,10 +136,15 @@ mod tests {
         }
     }
 
-    fn file(m: &mut Model, includes: &[&str], text: Result<&str, &str>) -> Vec<Effect> {
-        let includes = includes.iter().map(|s| s.to_string()).collect();
-        let text = text.map(String::from).map_err(String::from);
-        m.update(Action::ThemeRead { file: "~/mine.json".into(), includes, text }.sent_by(Origin::System))
+    fn file(m: &mut Model, theme: Result<&str, &str>) -> Vec<Effect> {
+        let theme = theme.map(|text| Box::new(File::parse(text).unwrap().theme(None).unwrap()));
+        let theme = theme.map_err(String::from);
+        m.update(Action::ThemeRead { file: "~/mine.json".into(), theme }.sent_by(Origin::System))
+    }
+
+    fn turn(m: &mut Model, on: bool) -> Vec<Effect> {
+        let features = m.features.clone().with(Feature::Themes, on);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System))
     }
 
     #[test]
@@ -178,13 +161,9 @@ mod tests {
         assert_eq!(ground(&read(&mut m, r#"{"theme": "Dracula"}"#)), Some(0x282a36));
         assert_eq!(read(&mut m, r#"{"theme": "Dracula", "opacity": 0.9}"#), [], "in use already");
         assert_eq!(ground(&read(&mut m, r#"{"theme": "Dark Modern"}"#)), Some(0x1f1f1f));
-        assert_eq!(m.themes().name(), "Dark Modern");
-        let off = m.features.clone().with(Feature::Themes, false);
-        let on = m.features.clone();
-        let turned = m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        assert_eq!((ground(&turned), m.themes().name()), (Some(0x09090b), OURS));
-        let turned = m.update(Action::SetFeatures { features: on }.sent_by(Origin::System));
-        assert_eq!(ground(&turned), Some(0x1f1f1f));
+        assert_eq!(m.theme_name(), "Dark Modern");
+        assert_eq!((ground(&turn(&mut m, false)), m.theme_name()), (Some(0x09090b), OURS));
+        assert_eq!(ground(&turn(&mut m, true)), Some(0x1f1f1f));
         assert_eq!(ground(&read(&mut m, "{}")), Some(0x09090b));
         assert_eq!(read(&mut m, r#"{"theme": "Drakula"}"#), []);
         let said = m.settings_line().unwrap();
@@ -192,38 +171,44 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_read_with_what_it_includes_and_a_bad_one_keeps_the_theme() {
+    fn a_file_is_read_at_each_save_and_a_bad_one_keeps_the_theme() {
         let mut m = Model::default();
         read(&mut m, r#"{"theme": "Dracula"}"#);
         let mine = r#"{"theme": {"file": "~/mine.json"}}"#;
-        let ask = |includes: &[&str]| Effect::ReadThemeFile {
-            file: "~/mine.json".into(),
-            includes: includes.iter().map(|s| s.to_string()).collect(),
-        };
-        assert_eq!(read(&mut m, mine), [ask(&[])]);
-        let top = r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"}}"##;
-        assert_eq!(file(&mut m, &[], Ok(top)), [ask(&["./base.json"])]);
-        assert_eq!(file(&mut m, &[], Ok(top)), [], "not what is asked now");
-        let base = r##"{"colors": {"editor.background": "#101820", "foreground": "#aaaaaa"}}"##;
-        let done = file(&mut m, &["./base.json"], Ok(base));
-        assert_eq!((ground(&done), m.themes().name()), (Some(0x101820), "~/mine.json"));
-        assert!(matches!(&done[..], [Effect::ApplyTheme { theme }] if theme.hex(theme::TEXT) == 0xeeeeee));
-
-        // Named again after another, and gone meanwhile: said, the one in use kept, and tried again.
+        let ask = [Effect::ReadThemeFile { file: "~/mine.json".into() }];
+        assert_eq!(read(&mut m, mine), ask);
+        let text = r##"{"colors": {"editor.background": "#101820"}}"##;
+        assert_eq!((ground(&file(&mut m, Ok(text))), m.theme_name()), (Some(0x101820), "~/mine.json"));
+        assert_eq!(read(&mut m, mine), ask, "it may be another now");
+        assert_eq!(file(&mut m, Ok(text)), [], "the same");
+        assert_eq!(turn(&mut m, true), [], "no read for a flag that did not turn");
         read(&mut m, r#"{"theme": "Dracula"}"#);
-        read(&mut m, mine);
-        assert_eq!(file(&mut m, &[], Err("no such file")), []);
-        assert_eq!(m.themes().name(), "Dracula");
-        assert_eq!(m.settings_line().as_deref(), Some("settings.json: theme: no such file"));
-        assert_eq!(read(&mut m, mine), [ask(&[])]);
-        assert_eq!(m.settings_line(), None);
+        assert_eq!(file(&mut m, Ok(text)), [], "not asked for now");
+        assert_eq!(m.theme_name(), "Dracula");
+    }
 
-        // A file that includes itself ends.
-        let mut includes = vec![];
-        while !file(&mut m, &includes, Ok(r#"{"include": "a.json"}"#)).is_empty() {
-            includes.push("a.json");
+    #[test]
+    fn a_bad_files_problem_is_said_once_until_mended_or_not_asked_for() {
+        let mine = r#"{"theme": {"file": "~/mine.json"}}"#;
+        let said = "settings.json: theme: no such file";
+        for undo in ["", "{}", r#"{"theme": "ottospace"}"#] {
+            let mut m = Model::default();
+            read(&mut m, r#"{"theme": "Dracula"}"#);
+            read(&mut m, mine);
+            assert_eq!(file(&mut m, Err("no such file")), []);
+            assert_eq!((m.theme_name(), m.settings_line().as_deref()), ("Dracula", Some(said)));
+            assert_eq!(m.settings_kind(), crate::notice::Kind::SettingsProblem);
+            assert_eq!(m.settings_errors(), 0, "the settings themselves apply");
+            assert_eq!(m.settings_wrong(), ["theme: no such file"], "what an agent sent to fix it is told");
+            // Put aside, it stays so while it is the same.
+            m.hide_notice(m.settings_kind(), said.into());
+            read(&mut m, mine);
+            file(&mut m, Err("no such file"));
+            assert_eq!(m.notice_hidden.len(), 1);
+            // Named no more, or the flag off: ours again, nothing said.
+            let gone = if undo.is_empty() { turn(&mut m, false) } else { read(&mut m, undo) };
+            assert_eq!((ground(&gone), m.settings_line()), (Some(0x09090b), None), "{undo}");
+            assert!(m.notice_hidden.is_empty());
         }
-        assert_eq!(includes.len(), MAX_INCLUDES);
-        assert!(m.settings_line().unwrap().contains("over 4 files"));
     }
 }

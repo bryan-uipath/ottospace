@@ -3543,8 +3543,7 @@ impl Workspace {
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
-                    self.theme_effects(std::slice::from_ref(effect));
-                    cx.notify();
+                    self.theme_effects(std::slice::from_ref(effect))
                 }
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings);
@@ -5355,6 +5354,8 @@ impl Workspace {
                         continue;
                     };
                     let mut seen = ottospace_core::settings::for_clients(&text);
+                    let wrong = self.model.settings_wrong().into_iter().map(Into::into);
+                    seen["wrong"].as_array_mut().map(|all| all.extend(wrong));
                     seen["ok"] = true.into();
                     seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
@@ -6772,7 +6773,7 @@ impl Workspace {
             "status_bar": self.status_snapshot(),
             // Test runs only: the theme in use, and the ground everything is drawn on.
             "theme": std::env::var_os("OTTOSPACE_E2E").is_some().then(|| serde_json::json!({
-                "name": self.model.themes().name(),
+                "name": self.model.theme_name(),
                 "background": format!("{:06x}", look::hex(theme::BACKGROUND)),
             })),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last

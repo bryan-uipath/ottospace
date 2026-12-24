@@ -56,9 +56,9 @@ change by hand; the compiler finds each one. The core's own users of a number (`
 `chat_page.rs`'s `#rrggbb`, `calendar.rs`) read `Theme::DARK` until their slice.
 
 **Who holds it.** The model holds which theme is in use (`model/themes.rs`). A bundled one is made at once
-(`Effect::ApplyTheme`). For a file the shell reads it (`Effect::ReadThemeFile`) and answers
-`Action::ThemeRead`; the core parses it (`theme_vscode`, pure, on `serde_json`) and asks for what it includes, at
-most 4 deep. The shell draws with `look::theme()`: a pointer to the theme in use, read by any thread (the views,
+(`Effect::ApplyTheme`). For a file the shell gives the core's reader (`theme_vscode::read`, pure, on `serde_json`) its text and
+that of each include, at most 4 deep (`Effect::ReadThemeFile`), and answers with the theme
+(`Action::ThemeRead`). A file is read again at each save of the settings. The shell draws with `look::theme()`: a pointer to the theme in use, read by any thread (the views,
 the city's pictures, the terminal's reader, which answers OSC 10, 11, 12 and 4). A switch leaks the last one,
 some 500 bytes: a thread may still read it, and its address is the theme's number for what keeps a colour.
 

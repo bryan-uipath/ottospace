@@ -2933,17 +2933,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ThemeRead {
         file: g.rng.pick(&["~/a.json", "b.json"]).to_string(),
-        includes: if g.rng.coin() { vec!["c.json".into()] } else { vec![] },
-        text: g
-            .rng
-            .pick(&[
-                Ok(r##"{"colors": {"editor.background": "#202020"}}"##),
-                Ok(r#"{"include": "c.json"}"#),
-                Ok("{"),
-                Err("no such file"),
-            ])
-            .map(String::from)
-            .map_err(String::from),
+        theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -10814,6 +10804,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ThemeRead { file, theme: Ok(_) } = &sent.action {
+        // Its values are its own to make: `MAKERS` sends ours.
+        out = format!("Action::ThemeRead {{ file: {file:?}.into(), theme: Ok(Box::new(crate::theme::Theme::DARK)) }}");
     }
     format!("{out}.sent_by(Origin::{:?})", sent.origin)
 }

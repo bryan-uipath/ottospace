@@ -874,27 +874,22 @@ impl Watch {
         self.started.as_ref()
     }
 
-    /// A problem found after the read, e.g. the theme's file is not there: gone at the next read.
-    pub(crate) fn add_problem(&mut self, line: String) {
-        self.problems.push(clean(line));
-    }
-
     pub fn errors(&self) -> usize {
         self.problems.len()
     }
 
     /// What the agent sent to fix `file` is told (`Action::SettingsDispatch`): every problem (the first
-    /// 20), a private key's without its value. `None`: nothing is wrong.
-    pub(crate) fn dispatched(&self, file: &str) -> Option<String> {
-        if self.problems.is_empty() {
+    /// 20) and `theme`'s, a private key's without its value. `None`: nothing is wrong.
+    pub(crate) fn dispatched(&self, file: &str, theme: Option<&String>) -> Option<String> {
+        let all: Vec<&String> = self.problems.iter().chain(theme).collect();
+        if all.is_empty() {
             return None;
         }
         const TOLD: usize = 20;
         let bare = |line: &String| redacted(line.strip_prefix("settings.json: ").unwrap_or(line));
-        let mut problems: Vec<String> =
-            self.problems.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
-        if self.problems.len() > TOLD {
-            problems.push(format!("- and {} more", self.problems.len() - TOLD));
+        let mut problems: Vec<String> = all.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
+        if all.len() > TOLD {
+            problems.push(format!("- and {} more", all.len() - TOLD));
         }
         Some(format!(
             "ottospace's settings file has problems. The user asked you to fix them.\n\n\
@@ -964,7 +959,7 @@ fn problems(text: &str) -> (Settings, Vec<String>) {
 }
 
 /// A problem as one short line: it may quote the file.
-fn clean(line: String) -> String {
+pub(crate) fn clean(line: String) -> String {
     let mut line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     if let Some((cut, _)) = line.char_indices().nth(MAX_PROBLEM) {
         line.truncate(cut);
