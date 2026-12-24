@@ -2459,6 +2459,7 @@ const MAKERS: &[Make] = &[
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
         motion: Vec::new(),
+        at: g.m.now,
     },
     |g| {
         // An empty place on show, mostly; a step of any kind, its numbers sometimes none.
@@ -9920,8 +9921,8 @@ impl Run {
                     let text = crate::bug::markdown(brief, None);
                     let (first, last) = capture::fence_lines(&brief.fence);
                     let count = |fence: &str| text.lines().filter(|line| *line == fence).count();
-                    // What was read, the event log, the animations.
-                    ensure!((count(&first), count(&last)) == (3, 3), "a bug brief's blocks: {text}");
+                    // What was read, the event log, the animations, the notices.
+                    ensure!((count(&first), count(&last)) == (4, 4), "a bug brief's blocks: {text}");
                     ensure!(!text.contains(HEARD), "a bug brief holds what a transcript heard");
                     self.shell.bug = None;
                 }
@@ -10350,6 +10351,7 @@ const MODES: &[(Mode, Setup)] = &[
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
         ],
     ),

@@ -926,7 +926,8 @@ window; Screen Recording), then lays it over the window:
   brief, in `~/.ottospace/materials/<task>-<word>/`: the picture (`report.png`) and a copy with
   the marks (`report.annotated.png`), each mark's place and your comment, and, fenced as
   untrusted data, the build, the OS version, what was drawn under each mark (control ids, pane
-  numbers and kinds, rects: no text) and the event log's last 50 lines (names and numbers only).
+  numbers and kinds, rects: no text), the event log's last 50 lines (names and numbers only) and
+  the toast's last 10 notices in their words, so one that is gone is still there (never a meeting's).
   No folder for worktrees: nothing is filed, and a toast says so. Done keeps that
   worktree unless the repository is in Repos.
 - **Save for Later** files the same task and brief, but makes no worktree and starts no agent:
