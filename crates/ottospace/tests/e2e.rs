@@ -34173,7 +34173,7 @@ fn a_repositorys_city_shows_the_agents_of_its_worktrees() {
     otto.call(json!({"cmd": "new_tab"}));
     otto.wait_for("its icon in its own city", |o| one(o, false));
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    otto.call(json!({"cmd": "close"}));
+    otto.call(json!({"cmd": "new_tab"}));
     otto.wait_for("its icon in the repository's", |o| one(o, true));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
