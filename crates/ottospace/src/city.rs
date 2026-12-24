@@ -128,6 +128,8 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
 /// The most characters of what an agent asks written beside it.
 const ASKS: usize = 40;
+/// From an agent at no file down to the highest roof, in points.
+const HOVER_GAP: f32 = 14.;
 /// The gap between icons fanned side by side, in points.
 const FAN_GAP: f32 = 4.;
 /// A glide's least and most time: a longer way takes longer, so it reads as one move, not a jump.
@@ -4560,9 +4562,9 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
 
 /// Each agent's icon (`Scene::marks`): over the building it is at, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
-/// hovering at the picture's top edge over its middle, with no cone. Lowered along the beam until inside the picture,
-/// else not drawn. Never moved for the hints: they are drawn over it, so an icon stays where its
-/// work is whether they show or not. One that moves glides there (at once under Reduce Motion).
+/// hovering just over the highest roof in the picture, with no cone, at the top edge if the hints would cover it.
+/// Lowered along the beam until inside the picture, else not drawn. One at a file is never moved for the hints:
+/// they are drawn over it, so an icon stays where its work is whether they show or not. One that moves glides there (at once under Reduce Motion).
 /// A busy agent pulses (none under Reduce Motion): the pool on its building, or at no file a
 /// halo round its icon, swelling and fading once every `PULSE`.
 /// A running call draws round it: a shell line's beam, a network or MCP call's antenna.
@@ -4599,6 +4601,9 @@ fn agents(
     // With no live layer the window paints the marks, still.
     let still = calm || live.is_none();
     let marks = made.scene.marks(&boxes);
+    // Where the agents at a file stand: one at no file goes over them, never on one.
+    let at_files: Vec<_> = marks.iter().filter(|m| m.over.is_some()).filter_map(|m| to_window(m.at)).collect();
+    let roofline = boxes.contains(&None).then(|| made.scene.roofline()).flatten();
     // The place id of the box drawn: a layout made again numbers its blocks anew.
     let stands_on = |i: usize| Some(made.plan.places.get(made.scene.blocks.get(i)?.place?)?.id.clone());
     // A ring this wide on a box's top (its glowing slab's or page's, if it has one), and its middle.
@@ -4641,17 +4646,24 @@ fn agents(
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
             (bounds.contains(&rect.origin) && bounds.contains(&rect.bottom_right())).then_some(at)
         };
-        // At no file: just over the highest roof (`Scene::marks`); at the picture's top edge where the
-        // hints would cover it.
-        // Room above it for its station's dot and a network call's waves (`rise`).
+        // At no file: just over the highest roof, its sub-agents' row too; at the picture's top edge
+        // where the hints would cover it, or with no roof in the picture.
         // The whole fan inside the picture's sides (a city panned aside), if it has the room.
         let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
         let (left, right) = (bounds.left() + half, bounds.right() - half);
         let x = if left <= right { end.x.clamp(left, right) } else { end.x };
+        // Room above it for its station's dot and a network call's waves (`rise`).
         let edge = bounds.top() + px(ICON / 2. + WAVES + 2.);
-        let row = Bounds::centered_at(point(x, end.y.max(edge)), gpui::size(half * 2., px(ICON)));
-        let covered = hints.size.width > px(CLEAR * 2.) && hints.intersects(&row);
-        let hover = point(x, if covered { edge } else { end.y.max(edge) });
+        let mut over = roofline.map_or(edge, |y| bounds.top() + px(y * h) - below - px(ICON / 2. + HOVER_GAP));
+        let meets = |y: Pixels, at: &&Point<Pixels>| {
+            (at.x - x).abs() < half + px(ICON / 2.) && at.y - px(ICON) < y + below && at.y + px(ICON) > y
+        };
+        while let Some(at) = at_files.iter().find(|at| meets(over, at)) {
+            over = at.y - px(ICON + FAN_GAP) - below;
+        }
+        let y = over.min(bounds.bottom() - below - px(ICON / 2.)).max(edge);
+        let row = Bounds::new(point(x - half, y - px(ICON / 2.)), gpui::size(half * 2., px(ICON) + below));
+        let hover = point(x, if hints.intersects(&row) { edge } else { y });
         let to = match foot {
             // Down its beam while it is off the picture.
             Some(f) => (0..4).find_map(|n| Some((n, fits(f + (end - f) * (1. - 0.25 * n as f32) + offset)?))),

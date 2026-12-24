@@ -70,10 +70,6 @@ const BEAM: f32 = 0.2;
 /// And on screen at least this share of the picture's height, where the picture's top allows.
 const BEAM_SHARE: f32 = 0.22;
 const AGENT_SHARE: f32 = 0.06;
-/// One at no file stands this share of an agent's rise over the highest top in the picture, and with the camera
-/// near, never more than `HOVER_MOST` of the picture over what it looks at.
-const HOVER_CLEAR: f32 = 0.5;
-const HOVER_MOST: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -945,32 +941,17 @@ impl Scene {
     }
 
     /// Agents fan out over their roof or, without a file, over the city's middle while the whole
-    /// city is in view (`WHOLE`) and its middle in the picture, else over the camera target; there just over
-    /// the highest top in the picture.
+    /// city is in view (`WHOLE`) and its middle in the picture, else over the camera target.
     pub fn marks(&self, at: &[Option<usize>]) -> Vec<Mark> {
         let over: Vec<_> = at.iter().map(|i| i.and_then(|i| Some((i, self.agent_tip(i)?)))).collect();
         let hover = self.camera.filter(|_| over.contains(&None)).map(|camera| {
             let away = sub(camera.eye, camera.target);
             let middle = self.fit.filter(|fit| dot(away, away).sqrt() >= fit.distance * WHOLE);
             let seen = |p: &[f32; 3]| camera.project(*p).is_some_and(|(x, _)| (0. ..=1.).contains(&x));
-            let whole = middle.map(|fit| fit.target).filter(seen);
-            let m = whole.unwrap_or(camera.target);
+            let m = middle.map(|fit| fit.target).filter(seen).unwrap_or(camera.target);
             let up = |h: f32| [m[0], m[1] + h, m[2]];
-            let tallest = (self.blocks.iter().map(|b| b.max[1]).fold(0., f32::max) - m[1]).max(0.);
-            let foot = camera.project(m);
-            let near =
-                |(x, y): (f32, f32)| foot.is_some_and(|(u, v)| ((x - u) * camera.aspect).hypot(y - v) <= HOVER_MOST);
-            let clear = self.agent_room.max(AGENT_SHARE) * HOVER_CLEAR;
-            // On screen: the tallest building's height over the middle, nearer the eye, is far over its own top.
-            let matrix = camera.matrix();
-            let tops = self.blocks.iter().filter_map(|b| camera.project_by(&matrix, b.top())).map(|(_, y)| y);
-            let highest = tops.fold(1., f32::min);
-            let inside = |h: f32| {
-                camera
-                    .project(up(h))
-                    .is_some_and(|at| at.1 >= MARGIN.max(highest - clear) && (whole.is_some() || near(at)))
-            };
-            up(highest_inside(&inside, tallest + dot(away, away).sqrt() * 0.25))
+            let inside = |h: f32| camera.project(up(h)).is_some_and(|(_, y)| y >= MARGIN);
+            up(highest_inside(&inside, self.beam_height()))
         });
         (over.iter().enumerate())
             .map(|(n, here)| {
@@ -1083,6 +1064,25 @@ impl Scene {
         let (_, p, q) = sides.into_iter().max_by(|a, b| facing(a.0).total_cmp(&facing(b.0)))?;
         let (p, q) = (camera.project(p)?, camera.project(q)?);
         Some(if p.0 <= q.0 { [p, q] } else { [q, p] })
+    }
+
+    /// How high the boxes' tops reach in the picture (a share of its height from its top, 0 for one
+    /// running past it): what an agent at no file floats over. None with no top in it.
+    pub fn roofline(&self) -> Option<f32> {
+        let camera = self.camera?;
+        let matrix = camera.matrix();
+        let tops = self.blocks.iter().enumerate().filter(|(i, b)| b.kind != Kind::Ground && self.is_shown(*i));
+        let seen = tops.filter_map(|(_, b)| {
+            let ([x0, _, z0], [x1, y, z1]) = (b.min, b.max);
+            // No list a box: a large city has tens of thousands, each paint.
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]] {
+                let (x, y) = camera.project_by(&matrix, p)?;
+                b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            }
+            (b[0] < 1. && b[2] > 0. && b[1] < 1. && b[3] > 0.).then_some(b[1].max(0.))
+        });
+        seen.min_by(f32::total_cmp)
     }
 
     /// How high a beam rises: the city's highest top, at least `BEAM`.
@@ -1676,23 +1676,29 @@ mod tests {
         }
     }
 
-    /// Over a flat city and one with a tower at the back: over the highest top in the picture, by less than an
-    /// agent's rise.
+    /// The roofline is the highest edge of a top in the picture: a tower's at the back, not one's off
+    /// the picture's side; none with the city out of it.
     #[test]
-    fn an_agent_at_no_file_hovers_just_over_the_highest_top() {
-        let flat = scene(&many(), &[], 1.6, &View::default());
-        let mut tall = flat.clone();
-        let far = |b: &Block| b.max[2] + b.max[0];
-        let back = (0..tall.blocks.len()).filter(|i| tall.blocks[*i].kind != Kind::Ground);
-        let back = back.min_by(|a, b| far(&tall.blocks[*a]).total_cmp(&far(&tall.blocks[*b]))).unwrap();
-        tall.blocks[back].max[1] = 0.2;
-        for s in [flat, tall] {
-            let camera = s.camera.unwrap();
-            let y = |p: [f32; 3]| camera.project(p).unwrap().1;
-            let highest = s.blocks.iter().map(|b| y(b.top())).fold(1., f32::min);
-            let clear = highest - y(s.marks(&[None])[0].at);
-            assert!((clear - AGENT_SHARE * HOVER_CLEAR).abs() < 1e-3, "{clear}");
-        }
+    fn the_roofline_is_the_highest_top_in_the_picture() {
+        let mut s = scene(&many(), &[], 1.6, &View::default());
+        let flat = s.roofline().unwrap();
+        let camera = s.camera.unwrap();
+        let shown = |b: &Block| camera.project(b.top()).unwrap().1;
+        assert!(s.blocks.iter().filter(|b| b.kind != Kind::Ground).all(|b| flat < shown(b)), "{flat}");
+        let tops = s.blocks.iter_mut().filter(|b| b.kind != Kind::Ground);
+        let back = tops.min_by(|a, b| shown(a).total_cmp(&shown(b))).unwrap();
+        back.max[1] += 0.3;
+        let height = back.max[1];
+        let top = shown(back);
+        let tall = s.roofline().unwrap();
+        assert!(tall < flat && (top - 0.05..top).contains(&tall), "{tall} {top} {flat}");
+        // The same tower moved off the picture's side.
+        let mut aside = s.clone();
+        let tower = aside.blocks.iter_mut().find(|b| b.max[1] == height).unwrap();
+        (tower.min[0], tower.max[0]) = (tower.min[0] + 9., tower.max[0] + 9.);
+        assert!((aside.roofline().unwrap() - flat).abs() < 0.02);
+        s.blocks.retain(|b| b.kind == Kind::Ground);
+        assert_eq!(s.roofline(), None);
     }
 
     #[test]
