@@ -38,16 +38,6 @@ impl Workspace {
         self.model.shown_btw().is_some() && !self.model.editor_shown()
     }
 
-    /// The composer's "btw": only where the conversation offers one and its column is closed.
-    pub(crate) fn btw_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let open = self.model.chat(subject).is_some_and(|chat| chat.btw.is_some());
-        (self.model.btw_offered(subject) && !open).then(|| {
-            self.talk_button("chat-btw", "btw", "Ask on the side · ⌘⇧K").on_click(
-                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::BtwOpen, this.input, window, cx))),
-            )
-        })
-    }
-
     /// The btw column of the shown conversation, if open: its header, the thread, its input.
     pub(crate) fn btw_column(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let btw = self.model.shown_btw().filter(|_| self.btw_drawn())?;

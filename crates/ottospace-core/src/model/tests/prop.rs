@@ -3169,7 +3169,6 @@ const MAKERS: &[Make] = &[
     |g| Action::BtwUse { id: g.btw().1 },
     |_| Action::BtwClose,
     |_| Action::EditorOpen,
-    |g| Action::EditorKeys { on: g.rng.coin() },
     |g| {
         // Nothing (an error), the draft as given, another text, or a hostile one.
         let given = g.m.editing.as_ref().map(|editing| format!("{}\n", editing.given));
@@ -7995,7 +7994,7 @@ impl Run {
                         (&was.target, &now.target),
                         (editor::Target::Chat(Subject::Session { .. }), editor::Target::Chat(Subject::Task(_)))
                     );
-                    moved && (&was.given, was.keys) == (&now.given, now.keys)
+                    moved && was.given == now.given
                 }
                 _ => false,
             };
