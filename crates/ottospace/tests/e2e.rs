@@ -33801,6 +33801,146 @@ fn an_agent_that_needs_you_stands_over_its_last_file_its_radar_pinging() {
     }
 }
 
+/// A waiting agent answered from its city: the user's click on it opens the card its conversation shows,
+/// beside it, a client's nothing; Esc closes it and answers nothing. Allow, a question's option and a Deny in
+/// the user's words each resolve the one request, its building lit once. Nothing opens by itself. After ⌘J,
+/// both panes on show, the keys are the conversation's, and an answer there closes the city's card.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_waiting_agent_is_answered_from_its_city() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let (root, record, env) = native_setup("city-answer", &[], &[("GIT_CONFIG_GLOBAL", "/dev/null")]);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    for (file, bytes) in [("src/main.rs", 3000), ("src/ui/mod.rs", 9000), ("docs/a.md", 500)] {
+        let path = app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x".repeat(bytes)).unwrap();
+    }
+    let app = app.canonicalize().unwrap();
+    let call = |id: &str, name: &str, input: &Value| {
+        let call = json!({"type": "tool_use", "id": format!("toolu_{id}"), "name": name, "input": input});
+        format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{call}]}}}}"#)
+    };
+    let ask = |id: &str, name: &str, input: Value| {
+        let request =
+            json!({"subtype": "can_use_tool", "tool_name": name, "input": input, "tool_use_id": format!("toolu_{id}")});
+        let request = json!({"type": "control_request", "request_id": id, "request": request});
+        [call(id, name, &input), request.to_string()].join("\n") + "\n"
+    };
+    let push = |id: &str| ask(id, "Bash", json!({"command": "git push", "description": "Push the branch"}));
+    let db = json!({"questions": [{"question": "Which database?", "header": "Cache", "multiSelect": false, "options": [
+        {"label": "Redis", "description": "In memory"}, {"label": "SQLite", "description": "A file"}]}]});
+    // What the agent does once this request is answered, either way.
+    let then = |next: String| {
+        for file in ["turn1-allowed.jsonl", "turn1-denied.jsonl"] {
+            std::fs::write(root.join("fixtures").join(file), &next).unwrap();
+        }
+    };
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let read = call("r", "Read", &json!({"file_path": app.join("src/main.rs")}));
+    std::fs::write(root.join("fixtures/turn1.jsonl"), [init, read, push("1")].join("\n")).unwrap();
+    let otto = launch_env("city-answer", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let card = |o: &Otto| Some(state(o)["city_card"].clone()).filter(Value::is_object);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let count = |what: &str| stdin().matches(what).count();
+    let (allow, deny) = (r#""behavior":"allow""#, r#""behavior":"deny""#);
+    let icon = |o: &Otto| {
+        o.wait_for("it waits in the city", |o| {
+            let agent = state(o)["city"]["agents"][0].clone();
+            (agent["needs"] == true && agent["cone"] == true).then(|| rect(&agent["rect"]))
+        })
+    };
+    // Painted, on its request; its controls where they are in the window.
+    let shown = |o: &Otto| o.wait_for("the city's card painted", |o| card(o).filter(|c| c["rect"].is_array()));
+    let open = |o: &Otto| {
+        let agent = icon(o);
+        assert_eq!(card(o), None, "nothing opens by itself");
+        o.user_click(at(agent, 0.5, 0.5));
+        shown(o)
+    };
+    let press = |o: &Otto, control: &str| {
+        let on = o.wait_for(control, |o| card(o).map(|c| c["controls"][control].clone()).filter(Value::is_array));
+        o.user_click(at(rect(&on), 0.5, 0.5));
+    };
+    let closed = |o: &Otto| o.wait_for("the card closed", |o| card(o).is_none().then_some(()));
+
+    // ⌘J: its conversation, with the keys; its card in the city pane too. `a` there answers both.
+    then(push("2"));
+    icon(&otto);
+    otto.user_key("cmd-j");
+    let both = shown(&otto);
+    assert_eq!((&both["keys"], &state(&otto)["mode"]), (&json!(false), &json!("talk")), "{both}");
+    otto.card_drawn();
+    otto.user_key("a");
+    closed(&otto);
+    otto.wait_for("allowed once", |_| (count(allow) == 1).then_some(()));
+    city_alone(&otto);
+
+    // A client's click opens nothing; the user's opens it beside the agent, inside the city.
+    otto.click(at(icon(&otto), 0.5, 0.5), 1);
+    assert_eq!(card(&otto), None);
+    let first = open(&otto);
+    assert_eq!((&first["kind"], &first["keys"], &first["task"]), (&json!("permission"), &json!(true), &json!(1)));
+    let beside = otto.wait_for("the card clear of its agent", |o| {
+        let ([x, y, w, h], [ix, iy, iw, ih]) = (rect(&card(o)?["rect"]), icon(o));
+        (x + w <= ix || x >= ix + iw || y + h <= iy || y >= iy + ih).then_some([x, y, w, h])
+    });
+    let city = rect(&state(&otto)["city"]["bounds"]);
+    assert!(beside[0] >= city[0] && beside[0] + beside[2] <= city[0] + city[2], "{beside:?} in {city:?}");
+    assert!(beside[1] >= city[1] && beside[1] + beside[3] <= city[1] + city[3], "{beside:?} in {city:?}");
+    assert_eq!(state(&otto)["mode"], "card");
+
+    // A client's key and click answer nothing, ↵ neither; Esc closes it, the agent waiting still.
+    otto.call(json!({"cmd": "key", "keys": "a"}));
+    otto.click(at(rect(&shown(&otto)["controls"]["chat-allow"]), 0.5, 0.5), 1);
+    otto.user_key("enter");
+    otto.user_key("escape");
+    closed(&otto);
+    assert_eq!((count(allow), count(deny)), (1, 0), "{}", stdin());
+
+    // Allow, by its button.
+    then(ask("3", "AskUserQuestion", db));
+    open(&otto);
+    press(&otto, "chat-allow");
+    closed(&otto);
+    otto.wait_for("allowed", |_| (count(allow) == 2).then_some(()));
+    assert_eq!(state(&otto)["counts"]["city_glows"], 2, "its building lit once");
+
+    // A question's option by a click, sent by ↵.
+    then(push("4"));
+    assert_eq!(open(&otto)["kind"], "question");
+    press(&otto, "chat-ask:0:0");
+    shown(&otto);
+    otto.user_key("enter");
+    closed(&otto);
+    otto.wait_for("Redis sent", |_| stdin().contains(r#"{"Which database?":"Redis"}"#).then_some(()));
+
+    // Deny, in the user's words.
+    then(r#"{"type":"result","subtype":"success","is_error":false}"#.to_string() + "\n");
+    open(&otto);
+    press(&otto, "chat-deny-note");
+    otto.wait_for("the Deny's words", |o| card(o).filter(|c| c["note"] == 0 && c["rect"].is_array()));
+    otto.user_key("z e d");
+    otto.wait_for("the words typed", |o| card(o).filter(|c| c["note"] == 3));
+    otto.user_key("enter");
+    closed(&otto);
+    otto.wait_for("denied", |_| (count(deny) == 1 && stdin().contains("zed")).then_some(()));
+
+    let last = state(&otto);
+    assert_eq!(last["counts"]["city_glows"], 4);
+    assert!(!last.to_string().contains("git push") && !last.to_string().contains("Which database"), "no words");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Shell lines as activity in the code city: while `cd <checkout> && ls src/ui` runs, the agent
 /// stands over that folder's plinth, its cone on it, pulsing; while `git status` (no path) runs, it
 /// hovers, its icon pulsing; its turn over, it waits on the user and only its radar moves. Under Reduce
