@@ -2914,13 +2914,16 @@ impl Workspace {
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
         let rewrapped = matches!(action, Action::ViewerWraps { .. });
+        if matches!(action, Action::ViewerText { .. }) {
+            self.reread();
+        }
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
-        // A message's long lines broken again as it is typed, before they are drawn.
-        let again = self.draft_wraps(cx);
-        if again.is_some() || rewrapped {
-            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
-            self.draft_wrapped(&effects);
+        // Long lines broken again as they are typed, before they are drawn.
+        let again = self.wraps_due(window, cx);
+        if !again.is_empty() || rewrapped {
+            effects.extend(again.into_iter().flat_map(|wraps| self.model.update(wraps.sent_by(Origin::System))));
+            self.wrapped(&effects);
         }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {

@@ -93,6 +93,8 @@ pub struct Settings {
     /// The file editor's keys: `{ "vim": true }` opens a file in vim's Normal mode
     /// (`i` to type, Esc back). Default: off, typing as in any Mac text field.
     /// `"relative_numbers": true`: lines numbered from the caret's. Default: off.
+    /// `"wrap"`: long lines go on in the next row at the edge (`true`), at a column (`100`), or never
+    /// (`false`). Default: `true`.
     /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
     #[serde(default)]
     pub editor: Editor,
@@ -525,6 +527,33 @@ pub struct Editor {
     /// Diffs start without changes of white space only; `gw` in one turns it.
     #[serde(default)]
     pub ignore_whitespace: bool,
+    #[serde(default)]
+    pub wrap: SoftWrap,
+}
+
+/// `editor.wrap`: where a file's long lines go on in the next row: at the view's edge (`true`), never
+/// (`false`), or at a column, the edge if that is nearer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged, expecting = "true, false, or the column to wrap at")]
+pub enum SoftWrap {
+    Edge(bool),
+    Column(u32),
+}
+
+impl Default for SoftWrap {
+    fn default() -> Self {
+        SoftWrap::Edge(true)
+    }
+}
+
+impl SoftWrap {
+    /// The most columns in a row. `None`: a line is one row.
+    pub fn columns(self) -> Option<u32> {
+        match self {
+            SoftWrap::Edge(on) => on.then_some(u32::MAX),
+            SoftWrap::Column(at) => Some(at.max(20)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
