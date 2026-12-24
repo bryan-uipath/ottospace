@@ -51,15 +51,13 @@ pub struct Drawn {
     /// Where the new-task box's content was last drawn, and its dropdown.
     panel: Bounds<Pixels>,
     pub menu: Bounds<Pixels>,
-    /// The new-task box's status line in full, and as it fit its room when last drawn.
-    pub status: (String, String),
     /// A field of several lines (the conversation's composer): its lines wrapped at its width,
     /// every row they wrap into, the first row shown, and what they were shaped from (to shape
     /// again only on a change); and the pointer's last height, to pick the row it is over.
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
     first: usize,
-    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels)>,
+    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels, usize)>,
     line_height: Pixels,
     pointer_y: Pixels,
     /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
@@ -818,7 +816,7 @@ impl FieldElement {
         let marked = self.marked.clone().filter(|_| !empty);
         // A placeholder wraps in the width it is drawn in, right of the caret.
         let width = bounds.size.width - px(if empty { PLACEHOLDER_GAP } else { 0. });
-        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), width));
+        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), width, crate::look::id()));
         if drawn.shaped != key || drawn.line_height != line_height {
             let runs = self.runs(&shown, color, style.font(), empty);
             drawn.lines = wrapped(&shown, font_size, &runs, Some(width), window);

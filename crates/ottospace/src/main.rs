@@ -204,6 +204,7 @@ mod task_names;
 mod task_times;
 mod terminal;
 mod text_runs;
+mod themes;
 mod toast;
 mod trace;
 mod typing;
@@ -666,7 +667,6 @@ impl AssetSource for Assets {
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/accessibility.svg" => Some(include_bytes!("../assets/icons/accessibility.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
-            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -693,7 +693,6 @@ impl AssetSource for Assets {
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
-            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -2321,6 +2320,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
             // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            themes::carry_out(&mut model, &effects);
             let settings = effects.iter().find_map(|effect| match effect {
                 Effect::ApplySettings { settings } => Some(settings.as_ref()),
                 _ => None,
@@ -2799,6 +2799,7 @@ impl Workspace {
             return Vec::new();
         }
         // Nothing writes or sends a draft the user cannot see.
+        let action = if origin == Origin::User { self.box_unseen_as(action) } else { action };
         if origin == Origin::User && self.draft_unseen(&action) {
             return Vec::new();
         }
@@ -3548,6 +3549,9 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    self.theme_effects(std::slice::from_ref(effect))
+                }
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings);
                     apply_display_sync(window, settings.developer.display_sync());
@@ -4965,6 +4969,19 @@ impl Workspace {
                     let _ = reply.send(why.map_or(serde_json::json!({ "ok": true }).to_string(), control::error));
                     continue;
                 }
+                Request::ReviewTour { checkout, stops } => {
+                    let Caller::Task(task) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("review_tour requires a live task pass"));
+                        continue;
+                    };
+                    let why = self.model.tour_refused(task, &checkout, &stops);
+                    if why.is_none() {
+                        self.dispatch(Action::TourOffered { task, checkout, stops }, Origin::Socket, window, cx);
+                    }
+                    let ok = serde_json::json!({ "ok": true }).to_string();
+                    let _ = reply.send(why.map_or(ok, |why| control::error(&why)));
+                    continue;
+                }
                 Request::Handoff { id } => {
                     let message = match self.model.handoff_task(id, self.caller(pass.as_ref())) {
                         Err(why) => control::error(why),
@@ -5357,6 +5374,8 @@ impl Workspace {
                         continue;
                     };
                     let mut seen = ottospace_core::settings::for_clients(&text);
+                    let wrong = self.model.settings_wrong().into_iter().map(Into::into);
+                    seen["wrong"].as_array_mut().map(|all| all.extend(wrong));
                     seen["ok"] = true.into();
                     seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
@@ -6619,8 +6638,6 @@ impl Workspace {
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",
-                    "compose-pen",
-                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",
@@ -6635,11 +6652,14 @@ impl Workspace {
                     "picker:&",
                     "picker:…",
                     "compose-comment",
+                    // Its notice's, while nothing draws it.
+                    "page-reload:box",
+                    "chromium-relaunch",
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
                 ];
-                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
@@ -6771,6 +6791,11 @@ impl Workspace {
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
             // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
+            // Test runs only: the theme in use, and the ground everything is drawn on.
+            "theme": std::env::var_os("OTTOSPACE_E2E").is_some().then(|| serde_json::json!({
+                "name": self.model.theme_name(),
+                "background": format!("{:06x}", look::hex(theme::BACKGROUND)),
+            })),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
             // `window`: the window's number, for `screencapture -l`.

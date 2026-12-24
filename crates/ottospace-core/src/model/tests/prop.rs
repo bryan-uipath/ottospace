@@ -180,8 +180,9 @@ const CONTROLS: &[&str] = &[
     "c0",
     "c1",
     "compose-start",
-    "pick:worktree",
+    "compose-sheet",
     "snapshot:0",
+    "compose-folder-clear",
 ];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
@@ -1975,6 +1976,20 @@ const MAKERS: &[Make] = &[
         comment: g.rng.below(6) as u32,
         text: g.rng.pick(&["", "done", "why?\nsee above"]).into(),
     },
+    |g| {
+        let files: Vec<String> = g.m.reviews.values().flat_map(|r| r.files()).map(|f| f.path.clone()).collect();
+        let roots =
+            g.m.panes.iter().filter_map(|p| if let Kind::Review { root } = &p.kind { Some(root) } else { None });
+        let roots: Vec<String> = roots.cloned().collect();
+        let checkout = if roots.is_empty() { "/code/app".into() } else { roots[g.rng.below(roots.len())].clone() };
+        let stop = |g: &mut Gen| crate::model::tour::Stop {
+            file: if files.is_empty() { "a.rs".into() } else { files[g.rng.below(files.len())].clone() },
+            line: g.rng.below(40) as u32,
+            title: g.rng.pick(&["", "The limit"]).into(),
+            text: "why".into(),
+        };
+        Action::TourOffered { task: g.task(), checkout, stops: (0..g.rng.below(4)).map(|_| stop(g)).collect() }
+    },
     |g| Action::AgentMemory {
         id: g.task(),
         // A file as written: made up, now and then empty.
@@ -2026,6 +2041,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ComposeSubmit { open: g.rng.coin() },
     |_| Action::CloseCompose,
     |_| Action::ComposeEscape,
+    |_| Action::ComposeAside,
     |g| Action::ComposeMove { delta: g.delta() },
     |g| Action::ComposeAccept { index: g.index(4) },
     |_| Action::ComposeFolderClear,
@@ -2828,6 +2844,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ReviewClick { pane: g.review_pane(), row: g.rng.below(8) as usize },
     |g| Action::ReviewDone { pane: g.review_pane(), row: g.rng.below(8) as usize },
+    |g| Action::ReviewTour { pane: g.review_pane() },
     |g| Action::ChangesDone { row: g.rng.below(8) as usize },
     |g| Action::ChangesOpen { row: g.rng.below(8) as usize },
     |g| {
@@ -2841,7 +2858,8 @@ const MAKERS: &[Make] = &[
             .map(|_| {
                 let at = g.rng.below(50) as u32;
                 let rows = g.rng.coin().then_some([at, at + g.rng.below(3) as u32]);
-                Anchored { id: 1 + g.rng.below(4) as u32, rows, lines: None, on: None }
+                let quote = rows.map_or(Vec::new(), |[a, b]| (a..=b).map(|i| format!("+line {i}")).collect());
+                Anchored { id: 1 + g.rng.below(8) as u32, rows, lines: None, on: None, quote }
             })
             .collect();
         Action::DiffCommentsAnchored { pane: g.file_pane(), moved }
@@ -2946,6 +2964,8 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"theme": "Dracula"}"#,
+                r#"{"theme": {"file": "~/a.json"}}"#,
                 r#"{"rail_apps": ["Slack", "Notes"]}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
@@ -2956,6 +2976,10 @@ const MAKERS: &[Make] = &[
             .into(),
         written: g.rng.coin(),
     }
+    },
+    |g| Action::ThemeRead {
+        file: g.rng.pick(&["~/a.json", "b.json"]).to_string(),
+        theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -6653,7 +6677,7 @@ impl Run {
         };
         let taken = taken.filter(|(.., at)| m.taking(*at).is_some());
         // Esc or × on a draft with captures asks first: it never drops them at once.
-        let cancels = matches!(action, Action::ComposeEscape | Action::CloseCompose);
+        let cancels = matches!(action, Action::ComposeEscape | Action::ComposeAside | Action::CloseCompose);
         let unasked =
             m.capture.as_ref().filter(|draft| cancels && !draft.asked).map(|draft| draft.materials.len()).unwrap_or(0);
         let drafted: Option<(Option<String>, Vec<Vec<crate::capture::Shape>>)> =
@@ -8717,6 +8741,10 @@ impl Run {
                 Effect::ApplySettings { .. } => {
                     let read = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
                     ensure!(read && m.settings_errors() == 0, "{origin:?} applied settings: {action:?}");
+                }
+                // A theme is the settings': no client changes the colours.
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    ensure!(origin != Origin::Socket, "{origin:?}'s {action:?} changed the theme");
                 }
                 // A history goes to a terminal that has just started, of the user's opening, and is clean.
                 Effect::History { pane, history } => {
@@ -10804,6 +10832,7 @@ fn code(sent: &Envelope) -> String {
             _ if token == "inf" => out += "f32::INFINITY as _",
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
+            _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
@@ -10831,6 +10860,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ThemeRead { file, theme: Ok(_) } = &sent.action {
+        // Its values are its own to make: `MAKERS` sends ours.
+        out = format!("Action::ThemeRead {{ file: {file:?}.into(), theme: Ok(Box::new(crate::theme::Theme::DARK)) }}");
     }
     format!("{out}.sent_by(Origin::{:?})", sent.origin)
 }

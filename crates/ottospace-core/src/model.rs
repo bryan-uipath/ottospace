@@ -448,17 +448,6 @@ struct Taken {
     repo: Option<String>,
 }
 
-/// `status` with its trailing ` · ` parts left off, last first, until `fits` says it fits; then
-/// the first, what ↵ does, cut after a word with `…`. Never inside a word.
-/// `↵ starts @claude in app · ⌘⇧↵ later · Esc` → `↵ starts @claude in app · ⌘⇧↵ later` → `↵ starts @claude…`.
-pub fn fit_status(status: &str, fits: impl Fn(&str) -> bool) -> String {
-    let parts: Vec<&str> = status.split(" · ").collect();
-    let words: Vec<&str> = parts[0].split(' ').collect();
-    let kept = (1..=parts.len()).rev().map(|n| parts[..n].join(" · "));
-    let cut = (1..words.len()).rev().map(|n| format!("{}…", words[..n].join(" ")));
-    kept.chain(cut).find(|text| fits(text)).unwrap_or_else(|| parts[0].into())
-}
-
 /// How many repositories the drawer offers as picks.
 pub const PICKS: usize = 4;
 
@@ -1521,6 +1510,14 @@ pub enum Action {
         comment: u32,
         text: String,
     },
+    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
+    TourOffered {
+        task: TaskId,
+        /// The checkout reviewed.
+        checkout: String,
+        stops: Vec<tour::Stop>,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -1806,6 +1803,8 @@ pub enum Action {
     ComposeComplete,
     /// Esc: close the dropdown if it is open, else the box.
     ComposeEscape,
+    /// Closes the box while nothing draws it, an open list with it: its line is kept for its next opening.
+    ComposeAside,
     /// ↑ or ↓: move the dropdown's highlight. With no dropdown, to the line's start or end.
     ComposeMove {
         delta: i32,
@@ -2588,6 +2587,10 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
+    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    ReviewTour {
+        pane: PaneId,
+    },
     /// Row `row` of the Changes section marked done, or not: its box, or Space.
     ChangesDone {
         row: usize,
@@ -2681,6 +2684,11 @@ pub enum Action {
     /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
+    },
+    /// The theme `file` makes (`theme_vscode::read`), as asked (`Effect::ReadThemeFile`), or why none.
+    ThemeRead {
+        file: String,
+        theme: Result<Box<crate::theme::Theme>, String>,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -4396,6 +4404,7 @@ impl Action {
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -4415,6 +4424,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -4534,6 +4544,7 @@ impl Action {
             | Action::StartFresh
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -4806,6 +4817,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
@@ -5078,6 +5090,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
@@ -5292,6 +5305,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -5311,6 +5325,7 @@ impl Action {
             | Action::FieldEdit { .. }
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -5482,6 +5497,7 @@ impl Action {
             | Action::CopyPath { .. }
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -6086,6 +6102,14 @@ pub enum Effect {
     ViewerScroll {
         pane: PaneId,
         top: u32,
+    },
+    /// Draw with `theme` from now on.
+    ApplyTheme {
+        theme: Box<crate::theme::Theme>,
+    },
+    /// Read the VS Code theme's file `file`, as the settings name it, with what it includes: `ThemeRead`.
+    ReadThemeFile {
+        file: String,
     },
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
@@ -6712,7 +6736,9 @@ mod review;
 mod rounds;
 mod sending;
 pub mod slots;
+pub mod themes;
 pub mod threads;
+pub mod tour;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -7454,6 +7480,9 @@ pub struct Model {
     /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
+    /// The theme in use (`themes` flag, the `theme` setting).
+    #[serde(skip)]
+    themes: themes::Themes,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7714,6 +7743,7 @@ impl Default for Model {
             strays: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
+            themes: Default::default(),
             city_beside_task: true,
             city_due: Vec::new(),
             city_small: Vec::new(),
@@ -8072,6 +8102,9 @@ impl Model {
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+            // It may send the agent a message under the user's name.
+            Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
             Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
@@ -8178,6 +8211,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
@@ -8388,7 +8422,9 @@ impl Model {
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
             Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
-            Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+            Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                if origin == Origin::Socket =>
+            {
                 Some("only ottospace reads settings.json")
             }
             // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
@@ -8779,7 +8815,11 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
-            Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
+            Action::CloseCompose
+            | Action::ComposeEscape
+            | Action::ComposeAside
+            | Action::ComposeSubmit { .. }
+            | Action::ComposeEnter
                 if self.composing()
                     && !self.compose_theirs
                     && self.capture.is_none()
@@ -8959,6 +8999,7 @@ impl Model {
             | Action::ComposeEnter
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -9312,6 +9353,7 @@ impl Model {
         self.settle_pr_threads();
         self.settle_pr_replies();
         self.settle_diff_comments();
+        self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
@@ -10096,6 +10138,7 @@ impl Model {
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
+            Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -10557,7 +10600,16 @@ impl Model {
                 }
             },
             // Under the key reference the box is hidden: Esc is the reference's there.
-            Action::ComposeEscape if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeEscape | Action::ComposeAside if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeAside if self.compose.is_none() => {}
+            Action::ComposeAside if self.capture.is_some() => {
+                self.compose_picker = None;
+                self.capture_cancel(effects);
+            }
+            Action::ComposeAside => {
+                self.put_compose_aside();
+                self.keys_back(effects);
+            }
             Action::ComposeEscape => {
                 if self.picker_menu().is_some() {
                     self.compose_picker = None;
@@ -11797,6 +11849,7 @@ impl Model {
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
@@ -11821,6 +11874,7 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
+            Action::ThemeRead { file, theme } => self.theme_read(file, theme, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -12624,6 +12678,7 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16844,7 +16899,11 @@ impl Model {
     /// The toast's line is put aside, as dismissed, once an agent has it. Nothing wrong: no task.
     fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
         const TITLE: &str = "Fix settings.json";
-        let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
+        let (Some(body), Some(line)) =
+            (self.settings_file.dispatched(file, self.themes.problem.as_ref()), self.settings_line())
+        else {
+            return;
+        };
         let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
         let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
         let running = self.running_tasks();
@@ -16916,6 +16975,11 @@ impl Model {
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
+        let theme = settings.as_ref().or(self.settings_file.started().filter(|_| first)).map(|s| s.theme.clone());
+        if let Some(theme) = theme {
+            self.themes.set = theme;
+            self.theme_follow(true, effects);
+        }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
             // A file that is no JSON object but has the key may name rules: unknown, every profile Off.
@@ -16929,7 +16993,7 @@ impl Model {
             self.agent.public_only = started.web_go_loopback == Some(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
-        let line = self.settings_file.line();
+        let line = self.settings_line();
         use crate::notice::Kind::{SettingsProblem, SettingsRestart};
         let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRestart);
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
@@ -16975,7 +17039,13 @@ impl Model {
 
     /// What the toast says of `settings.json`: its first problem, or the keys that need a restart.
     pub fn settings_line(&self) -> Option<String> {
-        self.settings_file.line()
+        let theme = self.themes.problem.clone().filter(|_| self.settings_file.errors() == 0);
+        theme.or_else(|| self.settings_file.line())
+    }
+
+    /// What is wrong that the file's text alone does not say: its theme's file.
+    pub fn settings_wrong(&self) -> Vec<String> {
+        self.themes.problem.iter().map(|line| line.replacen("settings.json: ", "", 1)).collect()
     }
 
     /// A retired key or flag in `settings.json`, on the Settings pane's header alone: nothing is
@@ -16991,7 +17061,10 @@ impl Model {
 
     /// What kind of notice `settings_line` is.
     pub fn settings_kind(&self) -> crate::notice::Kind {
-        self.settings_file.kind()
+        match self.themes.problem {
+            Some(_) => crate::notice::Kind::SettingsProblem,
+            None => self.settings_file.kind(),
+        }
     }
 
     /// How many problems the last read of `settings.json` found.
@@ -18062,6 +18135,7 @@ mod tests {
         Action::SetKnown { .. },
         Action::SetTerminals { .. },
         Action::ComposeEscape,
+        Action::ComposeAside,
         Action::ComposeMove { .. },
         Action::ComposeAccept { .. },
         Action::ComposeFolderClear,
@@ -18081,6 +18155,7 @@ mod tests {
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
+        Action::TourOffered { .. },
         Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
@@ -18254,6 +18329,7 @@ mod tests {
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
+        Action::ReviewTour { .. },
         Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
@@ -18273,6 +18349,7 @@ mod tests {
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
+        Action::ThemeRead { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -18751,6 +18828,7 @@ mod tests {
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
             Action::SetTerminals { terminals: Vec::new(), home: None },
             Action::ComposeEscape,
+            Action::ComposeAside,
             Action::ComposeMove { delta: 1 },
             Action::ComposeAccept { index: 0 },
             Action::ComposeFolderClear,
@@ -18778,6 +18856,7 @@ mod tests {
             },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
@@ -18977,6 +19056,7 @@ mod tests {
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
+            Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
@@ -19006,6 +19086,7 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
+            Action::ThemeRead { file: "a.json".into(), theme: Err("gone".into()) },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20101,7 +20182,9 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
@@ -20226,6 +20309,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -20404,14 +20489,14 @@ mod tests {
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
         let box_controls = vec![
             control("c0", 0.),
-            control("pick:worktree", 30.),
+            control("compose-start", 30.),
             control("picker:#", 60.),
             control("snapshot:0", 90.),
         ];
         let client = Action::Sneak { targets: box_controls.clone() };
         assert_eq!(m.refusal(&client, Origin::Socket), Some(crate::sneak::BOX_USERS), "the user is typing");
         assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
-        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "compose-start").is_some()), (None, true));
         assert_eq!(label_of(&m, "snapshot:0").map(|l| l.len()), Some(2), "it drops the snapshot");
         m.update(Action::LeaveSneak);
         assert_eq!(m.mode(), Mode::Compose);
@@ -25834,6 +25919,20 @@ mod tests {
         );
     }
 
+    /// A box nothing draws closes in one key, an open list with it; its line is there at the next ⌘N.
+    #[test]
+    fn a_box_closed_unseen_keeps_its_line() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert!(m.picker_menu().is_some());
+        assert_eq!(m.refusal(&Action::ComposeAside, Origin::Socket), Some(spaces::BOX_TYPING));
+        m.update(Action::ComposeAside);
+        assert!(m.compose.is_none() && m.picker_menu().is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(line(&m), "fix zoom");
+    }
+
     /// The pickers' choices go aside with the line, and come back with it.
     #[test]
     fn the_pickers_choices_go_aside_and_back_with_the_line() {
@@ -25995,21 +26094,6 @@ mod tests {
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         // In small letters, as the settings take it.
         assert_eq!(m.picker_default().as_deref(), Some("ana"));
-    }
-
-    #[test]
-    fn a_status_line_too_long_leaves_off_its_trailing_keys_never_part_of_a_word() {
-        let said = "↵ starts @claude in your home folder · ⌘⇧↵ later · Esc";
-        let room = |n: usize| move |text: &str| text.chars().count() <= n;
-        assert_eq!(fit_status(said, room(80)), said);
-        assert_eq!(fit_status(said, room(50)), "↵ starts @claude in your home folder · ⌘⇧↵ later");
-        assert_eq!(fit_status(said, room(40)), "↵ starts @claude in your home folder");
-        // Then what ↵ does, after a word; with room for no word, the shell cuts it.
-        assert_eq!(fit_status(said, room(30)), "↵ starts @claude in your home…");
-        assert_eq!(fit_status(said, room(1)), "↵ starts @claude in your home folder");
-        let mut m = Model::default();
-        m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!(fit_status(&m.compose_status().unwrap_or_default(), room(12)), "↵ start");
     }
 
     #[test]
@@ -31208,7 +31292,9 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
@@ -31333,6 +31419,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)

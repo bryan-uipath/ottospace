@@ -367,13 +367,15 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
     gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
+  - State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
+    write it) and the `background` everything is drawn on. Null outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box
     (`room`) and its shaped width (`drawn`). Null outside a test run.
   - State field `compose_rects`: where the open new-task box's controls were drawn, by id
     (`compose-attach`, `compose-sheet`, `compose-edge` its bottom row, `compose-tags` the row of pickers under it, `compose-start`, `picker:#`,
-    `picker:>`, `picker:@`, `picker:!`, `picker:?`, `picker:~`, `picker-list` the open picker's list, `compose-pen` its ✎; the page's (web build) are `picker:<mark>` (`%` machine, `&` its "+N", `…` those with no room), `compose-comment` and `attached-off:<n>` (an attachments' list row's ×)). Sneak mode over the box
+    `picker:>`, `picker:@`, `picker:!`, `picker:?`, `picker:~`, `picker-list` the open picker's list; `picker:%` machine, `&` its "+N", `…` those with no room, `compose-comment` and `attached-off:<n>` (an attachments' list row's ×). Sneak mode over the box
     labels only its own controls (`sneak::in_compose`).
     Null outside a test run and while the box is closed.
   - State field `offer_rects`: where an offer chip's words (`words:<pane>`) and their tooltip (`tip`,
