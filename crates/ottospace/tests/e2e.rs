@@ -25175,12 +25175,16 @@ fn quit_names_an_unsent_message_and_its_row_goes_to_the_composer() {
 fn the_composer_wraps_and_grows_and_arrows_move_a_row() {
     let (root, otto) = stopped_conversation("composer-wrap");
     let height = |reply: &Value| rect(&reply["field"]["bounds"])[3];
+    // The page draws a key a frame or more after it: its field's height is waited for.
+    let drawn = |what, met: &dyn Fn(f64) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|reply| met(height(reply))))
+    };
     let one = otto.user_key("f i x");
     assert_eq!(one["field"]["of"], "talk", "{}", one["field"]);
     // Twelve words of eight letters: wider than the drawer's 480 points, so on two rows or more.
     let words = vec!["a b c d e f g h"; 12].join(" space ");
-    let long = otto.user_key(&format!("space {words}"));
-    assert!(height(&long) > height(&one) * 1.5, "wrapped: {} then {}", height(&one), height(&long));
+    otto.user_key(&format!("space {words}"));
+    let long = drawn("it wraps", &|h| h > height(&one) * 1.5);
     let end = long["field"]["cursor"].as_u64().unwrap();
     let up = otto.user_key("up");
     let row = up["field"]["cursor"].as_u64().unwrap();
@@ -25190,11 +25194,15 @@ fn the_composer_wraps_and_grows_and_arrows_move_a_row() {
     // One at a time: the page measures the row above after each.
     otto.wait_for("then the start", |o| (o.user_key("up")["field"]["cursor"] == 0).then_some(()));
     // ⌥↵: a line of its own; many: never past 8 rows.
-    let lined = otto.user_key("end alt-enter n e w");
-    assert!(height(&lined) > height(&long), "{} then {}", height(&long), height(&lined));
-    let capped = otto.user_key(&vec!["alt-enter x"; 12].join(" "));
-    let rows = (height(&capped) / height(&one)).round();
-    assert_eq!(rows, 8., "at most 8 rows: {}", height(&capped));
+    let wrapped = height(&otto.call(json!({"cmd": "state"})));
+    otto.user_key("end alt-enter n e w");
+    drawn("a row more", &|h| h > wrapped);
+    otto.user_key(&vec!["alt-enter x"; 12].join(" "));
+    let rows = |h: f64| (h / height(&one)).round();
+    drawn("8 rows", &|h| rows(h) == 8.);
+    std::thread::sleep(Duration::from_millis(300));
+    let capped = height(&otto.call(json!({"cmd": "state"})));
+    assert_eq!(rows(capped), 8., "at most 8 rows: {capped}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
