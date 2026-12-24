@@ -147,6 +147,14 @@ impl Model {
         self.repos.iter().flat_map(paths).filter(inside).max_by_key(|path| path.len())
     }
 
+    /// The listed checkout at `path` as Repos names it: its branch, else its folder's name.
+    pub fn checkout_label(&self, path: &str) -> Option<&str> {
+        self.repos.iter().find_map(|repo| match repo.path == path {
+            true => Some(repo.branch.as_deref().unwrap_or(&repo.name)),
+            false => repo.worktrees.iter().find(|tree| tree.path == path).map(|tree| tree.label()),
+        })
+    }
+
     /// Where `dir` is, as the drawer says it (`talk::where_of`): the listed repository it is in,
     /// and the worktree (a listed one, wherever its folder is: as Repos lists it), named by branch.
     pub fn where_at(&self, dir: &str, home: Option<&str>) -> crate::talk::Where {

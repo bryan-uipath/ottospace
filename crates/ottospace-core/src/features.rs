@@ -241,7 +241,7 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
             }
             Feature::UsageLimits => {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
@@ -533,7 +533,17 @@ mod tests {
             m.update(crate::model::Action::FieldEdit { edit: crate::edit::Edit::Insert("whisper".into()) });
             let effects = m.update(Action::PaletteChoose { index: None });
             assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: true }]);
-            assert!(m.palette.is_none());
+            // It stays open on its row, which says On once the shell has written it; again: off.
+            m.update(set(Features::default().with(Feature::Whisper, true)));
+            let row = |m: &Model| m.palette.as_ref().and_then(|p| Some(p.feature_matches().get(p.selected)?.on));
+            assert_eq!(row(&m), Some(true));
+            let effects = m.update(Action::PaletteChoose { index: None });
+            assert_eq!(effects, [Effect::SaveFeature { feature: Feature::Whisper, on: false }]);
+            // A click highlights the row it turns: space after it turns that one again.
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::SelectAll });
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Delete { to: crate::edit::Motion::Start } });
+            let clicked = m.update(Action::PaletteChoose { index: Some(3) });
+            assert_eq!(clicked, m.update(Action::PaletteChoose { index: None }));
         }
     }
 

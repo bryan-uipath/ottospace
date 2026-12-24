@@ -1,17 +1,22 @@
-//! Compose in the user's editor (⌃G): a conversation's draft, or the new-task box's line, goes
-//! to `$VISUAL`/`$EDITOR` in the drawer, and what it saved comes back to that same draft, never
-//! sent. Only the user opens it or moves the keyboard to it; only the shell says what it saved.
-//! The shell writes and reads the file and runs the editor.
+//! Compose in the editor (⌃G): a conversation's draft, or the new-task box's line, in a file
+//! viewer's editor with no pane and no file (`DRAFT`), in the drawer. ⌃G or ⌘S puts its text back
+//! in that same draft, never sent. Only the user opens it, types in it or closes it.
 
-use super::{Effect, Mode, Model};
+use super::{Effect, Mode, Model, PaneId, editing};
+use crate::caret::Caret;
 use crate::talk::Subject;
+use crate::viewer::{Read, Shows, Viewer};
 
 /// Why a client's ⌃G, or its move of the keyboard to or from the editor, is refused.
 pub const USERS_ALONE: &str = "only the user opens their editor on a message";
-/// Why a client's report of what the editor saved is refused.
-pub const SHELLS_ALONE: &str = "only ottospace reads what the editor saved";
 /// Why a client's key reaches nothing while the editor has the keyboard.
 pub const TYPES_ALONE: &str = "only the user types into their editor";
+
+/// The editor's place among the viewers: no pane has this id, so what is a pane's (its tab, its
+/// comments, its file) finds none.
+pub const DRAFT: PaneId = PaneId::MAX;
+/// Its text's place among the files' texts: no file's real path is empty.
+pub(super) const DRAFT_FILE: &str = "";
 
 /// The fewest terminal columns the drawer has while it shows the editor: narrower, it widens.
 pub const COLUMNS: usize = 60;
@@ -25,21 +30,15 @@ pub enum Target {
     Compose,
 }
 
-/// The editor that runs, one at a time.
+/// The editor that is open, one at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Editing {
     pub target: Target,
     /// What the editor was given: the same text back changes nothing.
     pub given: String,
     /// What it was given held a btw answer (`Chat::untrusted`) or a client's words
-    /// (`Model::compose_theirs`): so does what it saves.
+    /// (`Model::compose_theirs`): so does what it gives back.
     pub untrusted: bool,
-}
-
-/// The text a saved file holds, less the one trailing newline an editor adds.
-pub fn saved_text(saved: &str) -> &str {
-    let text = saved.strip_suffix('\n').unwrap_or(saved);
-    if text.len() < saved.len() { text.strip_suffix('\r').unwrap_or(text) } else { text }
 }
 
 impl Model {
@@ -99,57 +98,63 @@ impl Model {
         self.editor_note.as_ref().map(|(text, _)| text.as_str())
     }
 
-    /// ⌃G: the editor on what the user writes. Open already: the keyboard goes back to it, if
-    /// the drawer shows it; else the user is told where it is.
+    /// ⌃G: the editor on what the user writes; with the keyboard in it, its text back in the draft.
+    /// Open without the keyboard: that goes to it, if the drawer shows it; else the user is told
+    /// where it is.
     pub(super) fn editor_open(&mut self, effects: &mut Vec<Effect>) {
+        if self.editor_keys() {
+            return self.editor_done(effects);
+        }
         if self.editing.is_some() {
             if !self.editor_shown() {
                 let text = "your editor is open on another message: finish it there first".into();
                 return effects.push(Effect::Notice { text });
             }
-            return self.editor_keys_to(effects);
+            if self.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_))) {
+                self.talk_keys(true, effects);
+            }
+            return;
         }
         let Some(target) = self.editor_target() else { return };
-        let given = match &target {
-            Target::Compose => self.compose_line().cloned().unwrap_or_default(),
-            Target::Chat(subject) => self.chat(subject).map(|chat| chat.draft.text().to_string()).unwrap_or_default(),
-        };
         let chat = matches!(target, Target::Chat(_));
-        let untrusted = match &target {
-            Target::Chat(subject) => self.chat(subject).is_some_and(|chat| chat.untrusted),
-            Target::Compose => self.compose_theirs,
+        let (given, untrusted) = match &target {
+            Target::Compose => (self.compose_line().cloned().unwrap_or_default(), self.compose_theirs),
+            Target::Chat(subject) => {
+                self.chat(subject).map(|chat| (chat.draft.text().to_string(), chat.untrusted)).unwrap_or_default()
+            }
         };
-        self.editing = Some(Editing { target, given: given.clone(), untrusted });
+        self.editor_view(&given);
+        self.editing = Some(Editing { target, given, untrusted });
         self.editor_note = None;
         if chat {
             self.talk_keys(true, effects);
         }
-        effects.push(Effect::OpenEditor { text: given });
     }
 
-    /// The keyboard to the editor, in the drawer.
-    fn editor_keys_to(&mut self, effects: &mut Vec<Effect>) {
-        if !self.editor_shown() {
-            return;
-        }
-        let chat = self.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_)));
-        if chat {
-            self.talk_keys(true, effects);
-        }
+    /// The editor's view on `text`, its caret at the end.
+    fn editor_view(&mut self, text: &str) {
+        let doc = editing::Doc::new(text, None);
+        let view = Viewer {
+            shows: Shows::Text,
+            read: Read::Shown { lines: editing::counted(&doc.buffer) },
+            file: Some(DRAFT_FILE.into()),
+            caret: Some(Caret::at(doc.buffer.text().len())),
+            ..Viewer::default()
+        };
+        self.viewers.insert(DRAFT, view);
+        self.buffers.insert(DRAFT_FILE.into(), doc);
     }
 
-    /// The editor exited. What it saved (`None`: it failed, or exited with an error) replaces the
-    /// draft it was opened on, never sent; the same text, or none, leaves the draft as it was.
-    /// A draft that is gone (its task dismissed): the text goes to the clipboard, and is said.
-    pub(super) fn editor_done(&mut self, saved: Option<String>, more: bool, effects: &mut Vec<Effect>) {
-        let Some(Editing { target, given, untrusted, .. }) = self.editing.take() else { return };
+    /// The editor closes: its text replaces the draft it was opened on, never sent; the same text
+    /// leaves the draft as it was. A draft that is gone (its task dismissed): the text goes to the
+    /// clipboard, and is said.
+    fn editor_done(&mut self, effects: &mut Vec<Effect>) {
+        let text = self.viewer_buffer(DRAFT).map(|buffer| buffer.text().to_string());
+        let (Some(text), Some(Editing { target, given, untrusted })) = (text, self.editing.take()) else { return };
+        let text = text.as_str();
         let now = self.now;
         let said = |model: &mut Model, text: &str| model.editor_note = Some((text.to_string(), now));
-        let Some(saved) = saved else {
-            return said(self, "The editor exited with an error: the message is as it was");
-        };
-        let text = saved_text(&saved);
-        if text == given && !more {
+        if text == given {
             return;
         }
         let (field, limit) = match &target {
@@ -161,7 +166,7 @@ impl Model {
             }
             _ => (None, 0),
         };
-        match field.map(|field| field.replace_all(text) && !more) {
+        match field.map(|field| field.replace_all(text)) {
             Some(true) => {}
             Some(false) => said(
                 self,
@@ -169,8 +174,12 @@ impl Model {
             ),
             None => {
                 effects.push(Effect::Clip { text: text.to_string() });
-                said(self, "The message's draft is gone: what your editor saved is on the clipboard");
+                said(self, "The message's draft is gone: your text is on the clipboard");
             }
+        }
+        // Still a client's words, in a box opened since too.
+        if target == Target::Compose && untrusted && self.compose.is_some() && self.capture.is_none() {
+            self.compose_theirs = true;
         }
         // Its chat may be a new one since (the old one dropped): still the model's words.
         if let Target::Chat(subject) = &target
@@ -190,7 +199,8 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{Target, USERS_ALONE, saved_text};
+    use super::{DRAFT, TYPES_ALONE, Target, USERS_ALONE};
+    use crate::caret::Input;
     use crate::model::tests::started;
     use crate::model::{Action, Effect, Model, Origin};
     use crate::talk::Subject;
@@ -222,12 +232,24 @@ mod tests {
         m.chat(subject).map(|chat| chat.draft.text().to_string()).unwrap_or_default()
     }
 
-    fn done(saved: Option<&str>, more: bool) -> Action {
-        Action::EditorDone { saved: saved.map(str::to_string), more }
+    fn key(m: &mut Model, key: &str) -> Vec<Effect> {
+        m.update(Action::ViewerKey { key: key.into() })
     }
 
-    fn finished(m: &mut Model, saved: Option<&str>, more: bool) -> Vec<Effect> {
-        m.update(done(saved, more).sent_by(Origin::System))
+    /// All its text typed over by `text`.
+    fn written(m: &mut Model, text: &str) {
+        key(m, "cmd-a");
+        m.update(Action::ViewerInput { input: Input::Paste { text: text.into() }, at: 1 });
+    }
+
+    /// Its text typed over by `text`, and put back.
+    fn finished(m: &mut Model, text: &str) -> Vec<Effect> {
+        written(m, text);
+        key(m, "ctrl-g")
+    }
+
+    fn shown(m: &Model) -> &str {
+        m.viewer_buffer(DRAFT).map_or("", |buffer| buffer.text())
     }
 
     /// The editor's own conversation is gone: it is shown over another, whose composer then takes
@@ -267,17 +289,8 @@ mod tests {
         assert!(m.editor_keys() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
     }
 
-    #[test]
-    fn one_trailing_newline_goes_and_inner_ones_stay() {
-        assert_eq!(saved_text("a\nb\n"), "a\nb");
-        assert_eq!(saved_text("a\r\n"), "a");
-        assert_eq!(saved_text("a\n\n"), "a\n");
-        assert_eq!(saved_text("a"), "a");
-        assert_eq!(saved_text("a\r"), "a\r");
-    }
-
-    /// ⌃G hands the draft to the editor; what it saved comes back to the composer, which has the
-    /// keyboard again, and nothing is sent. Only the user opens it; only the shell reports it.
+    /// ⌃G hands the draft to the editor, its caret at the end; ⌃G there, or ⌘S, puts the text back in the
+    /// composer, which has the keyboard again, and nothing is sent. Only the user opens it, types in it or ends it.
     #[test]
     fn the_editor_takes_the_draft_and_gives_it_back_unsent() {
         let (mut m, one) = live();
@@ -286,40 +299,134 @@ mod tests {
             assert_eq!(m.refusal(&Action::EditorOpen, origin), Some(USERS_ALONE));
             assert_eq!(m.update(Action::EditorOpen.sent_by(origin)), []);
         }
-        assert_eq!(m.update(Action::EditorOpen), [Effect::OpenEditor { text: "fix it".into() }]);
+        assert_eq!(m.update(Action::EditorOpen), []);
         assert!(m.edits(&one) && m.editor_shown() && m.editor_keys());
+        assert_eq!((shown(&m), m.keyboard_editor()), ("fix it", Some(DRAFT)));
         // The composer takes no typing meanwhile, and ↵ sends nothing.
         assert!(!m.talk_typing() && m.field().is_none());
         typed(&mut m, "more");
         assert_eq!((m.update(Action::TalkSend), draft(&m, &one)), (vec![], "fix it".to_string()));
-        // A client never says what the editor saved.
-        assert_eq!(m.update(done(Some("theirs\n"), false).sent_by(Origin::Socket)), []);
-        assert!(m.edits(&one));
-        // Saved: the text, its last newline gone, lines kept; the composer has the keyboard, cursor at the end.
-        assert_eq!(finished(&mut m, Some("fix it\nand test it\n"), false), []);
+        // A client types nothing there, and neither moves in it nor ends it.
+        let paste = || Action::ViewerInput { input: Input::Paste { text: "theirs".into() }, at: 1 };
+        let keyed = |key: &str| Action::ViewerKey { key: key.into() };
+        for action in [paste(), keyed("ctrl-g"), keyed("cmd-s"), keyed("cmd-up")] {
+            assert_eq!(m.refusal(&action, Origin::Socket), Some(TYPES_ALONE), "{action:?}");
+            m.update(action.sent_by(Origin::Socket));
+        }
+        assert_eq!((shown(&m), m.edits(&one)), ("fix it", true));
+        // Typed at the end, and put back: the composer has the keyboard, cursor at the end.
+        m.update(Action::ViewerInput { input: Input::Paste { text: "\nand test it".into() }, at: 1 });
+        assert_eq!(draft(&m, &one), "fix it", "the draft waits");
+        assert_eq!(key(&mut m, "cmd-s"), []);
         assert_eq!(draft(&m, &one), "fix it\nand test it");
-        assert!(m.editing.is_none() && m.talk_typing());
+        assert!(
+            m.editing.is_none() && m.viewer(DRAFT).is_none() && m.viewer_buffer(DRAFT).is_none() && m.talk_typing()
+        );
         assert_eq!(m.field().map(|(of, field)| (of, field.cursor())), Some(("talk", "fix it\nand test it".len())));
         // ⌘Z takes back the whole of it.
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Undo });
         assert_eq!(draft(&m, &one), "fix it");
     }
 
+    /// Vim's keys work there as in a file (`editor.vim`); a message has no comments, and a crash's
+    /// recovery never sees it.
     #[test]
-    fn an_editor_that_fails_or_saves_nothing_new_leaves_the_draft() {
+    fn a_message_takes_vims_keys_and_no_comment_and_is_no_file() {
+        let (mut m, one) = live();
+        m.vim = true;
+        typed(&mut m, "one two");
+        m.update(Action::EditorOpen);
+        ["0", "d", "w"].into_iter().for_each(|k| drop(key(&mut m, k)));
+        assert_eq!(shown(&m), "two");
+        assert_eq!((m.unsaved_texts().count(), m.settled_texts().count()), (0, 0));
+        ["g", "m"].into_iter().for_each(|k| drop(key(&mut m, k)));
+        assert!(m.mark_input.is_none() && m.editor_keys(), "no comment on a message");
+        // Nor the bar of those waiting on files.
+        m.diff_comments.push(crate::model::diff_comments::DiffComment {
+            id: 1,
+            space: m.space().clone(),
+            path: "/w/a.rs".into(),
+            shown: "a.rs".into(),
+            diff: false,
+            base: None,
+            rows: [0, 0],
+            said: vec!["why?".into()],
+            sent: 0,
+            agents: vec![],
+            asked: None,
+            to: crate::model::threads::Audience::Agent,
+            folded: false,
+            quote: vec!["fn a() {}".into()],
+            lines: Some([1, 1]),
+            outdated: false,
+            tour: false,
+            github: None,
+            spot: None,
+        });
+        assert_eq!((m.space_comments().len(), m.viewer_foot(DRAFT)), (1, false));
+        m.diff_comments.clear();
+        // Undo is its own, and stops at the draft as given.
+        ["u", "u"].into_iter().for_each(|k| drop(key(&mut m, k)));
+        assert_eq!(shown(&m), "one two");
+        // ⌃G puts it back whatever vim waits for.
+        ["x", "d"].into_iter().for_each(|k| drop(key(&mut m, k)));
+        key(&mut m, "ctrl-g");
+        assert_eq!((m.editing.is_none(), draft(&m, &one)), (true, "ne two".into()));
+    }
+
+    #[test]
+    fn a_long_line_wraps_and_the_caret_goes_by_its_rows() {
+        let (mut m, _) = live();
+        typed(&mut m, "draft");
+        m.update(Action::EditorOpen);
+        written(&mut m, "one two three four\nab");
+        let wraps = |m: &mut Model, starts: Vec<u32>, edited| {
+            let (most, wraps) = (starts.len() as u32, vec![crate::wraps::Wrap { line: 0, starts }]);
+            m.update(Action::ViewerWraps { wraps, most, page: 2, edited }.sent_by(Origin::System))
+        };
+        let top = |m: &Model| m.viewer(DRAFT).map(|v| v.top);
+        // Just opened, its caret at the end: there, though it was never on show.
+        let scrolled = wraps(&mut m, vec![8, 14], false);
+        assert_eq!((top(&m), scrolled), (Some(2), vec![Effect::ViewerScroll { pane: DRAFT, top: 2 }]));
+        let at = |m: &Model| m.viewer(DRAFT).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        key(&mut m, "cmd-up");
+        for (press, head, top) in [("down", 8, 0), ("down", 14, 1), ("down", 19, 2), ("up", 14, 2), ("up", 8, 1)] {
+            key(&mut m, press);
+            assert_eq!((at(&m), m.viewer(DRAFT).map(|v| v.top)), (Some(head), Some(top)), "{press}");
+        }
+        key(&mut m, "shift-down");
+        assert_eq!(m.viewer_copy(), Some((DRAFT, "three ")));
+        // Narrower: the caret, on show, stays so, and the shell is told where the view went.
+        let scrolled = wraps(&mut m, vec![4, 8, 14], false);
+        assert_eq!(scrolled, vec![Effect::ViewerScroll { pane: DRAFT, top: top(&m).unwrap_or_default() }]);
+        assert_eq!(m.viewer(DRAFT).map(|v| v.caret_row(m.viewer_buffer(DRAFT).unwrap(), 14)), Some(3));
+        assert!(m.viewer(DRAFT).is_some_and(|v| (v.top..v.top + 2).contains(&3)), "{:?}", m.viewer(DRAFT));
+
+        // Scrolled away, a new width leaves the view; typed, the caret comes on show.
+        m.update(Action::ViewerScrolled { pane: DRAFT, top: 0, most: 3, page: 2 }.sent_by(Origin::System));
+        assert_eq!((wraps(&mut m, vec![4, 8, 14], false), top(&m)), (vec![], Some(0)));
+        wraps(&mut m, vec![4, 8, 14], true);
+        assert_eq!(top(&m), Some(2));
+
+        // Vim: `j` a line, `gj` and ↓ a row.
+        m.vim = true;
+        key(&mut m, "escape");
+        for (keys, head) in [("g g", 0), ("g j", 4), ("2 g j", 14), ("g k", 8), ("down", 14), ("up", 8), ("j", 19)] {
+            keys.split(' ').for_each(|k| drop(key(&mut m, k)));
+            assert_eq!(at(&m), Some(head), "{keys}");
+        }
+    }
+
+    #[test]
+    fn an_editor_that_changes_nothing_leaves_the_draft() {
         let (mut m, one) = live();
         typed(&mut m, "keep me");
         m.update(Action::EditorOpen);
-        assert_eq!(finished(&mut m, None, false), []);
-        assert_eq!((draft(&m, &one), m.editor_note().is_some()), ("keep me".into(), true));
-        // Unchanged: as it was, and nothing to say.
-        m.update(Action::EditorOpen);
-        assert!(m.editor_note().is_none());
-        assert_eq!(finished(&mut m, Some("keep me\n"), false), []);
+        assert_eq!(finished(&mut m, "keep me"), []);
         assert_eq!((draft(&m, &one), m.editor_note()), ("keep me".into(), None));
         // Control characters go as the composer's own paste takes them; a tab is four spaces.
         m.update(Action::EditorOpen);
-        finished(&mut m, Some("a\tb\u{1b}[31mc\u{7}\n"), false);
+        finished(&mut m, "a\tb\u{1b}[31mc\u{7}");
         assert_eq!(draft(&m, &one), "a    b[31mc");
     }
 
@@ -328,14 +435,9 @@ mod tests {
     fn a_text_too_long_is_cut_and_said() {
         let (mut m, one) = live();
         m.update(Action::EditorOpen);
-        let long = "y".repeat(crate::model::chat::MAX_DRAFT + 5);
-        finished(&mut m, Some(&long), false);
+        finished(&mut m, &"y".repeat(crate::model::chat::MAX_DRAFT + 5));
         assert_eq!(draft(&m, &one).len(), crate::model::chat::MAX_DRAFT);
         assert!(m.editor_note().is_some_and(|note| note.contains("100000")), "{:?}", m.editor_note());
-        // The shell read only the start of a larger file: said too.
-        m.update(Action::EditorOpen);
-        finished(&mut m, Some("short"), true);
-        assert_eq!((draft(&m, &one).as_str(), m.editor_note().is_some()), ("short", true));
         // It goes with its card's time, not before.
         m.update(Action::Tick { now: m.now + crate::notice::INFO_MS }.sent_by(Origin::System));
         let text = m.editor_note().expect("the note").to_string();
@@ -358,17 +460,22 @@ mod tests {
         m.update(Action::TaskTalk { id: two.task().unwrap_or_default() });
         assert!(!m.editor_shown());
         assert!(matches!(&m.update(Action::EditorOpen)[..], [Effect::Notice { .. }]));
-        finished(&mut m, Some("one's, edited\n"), false);
-        assert_eq!((draft(&m, &one), draft(&m, &two)), ("one's, edited".into(), String::new()));
-        // Back on it, and its task dismissed meanwhile: to the clipboard, and said.
+        assert_ne!(m.keyboard_editor(), Some(DRAFT), "its keys are the other conversation's");
         m.update(Action::TaskTalk { id: one.task().unwrap_or_default() });
+        finished(&mut m, "one's, edited");
+        assert_eq!((draft(&m, &one), draft(&m, &two)), ("one's, edited".into(), String::new()));
+        // Its task dismissed meanwhile: to the clipboard, and said.
         m.update(Action::TalkKeys { on: true });
         m.update(Action::EditorOpen);
         assert!(m.edits(&one));
         m.update(Action::TaskDismiss { id: one.task().unwrap_or_default() });
         m.update(Action::QuitConfirm);
         assert!(m.tasks.live(one.task().unwrap_or_default()).is_none());
-        let effects = finished(&mut m, Some("rescued"), false);
+        // It shows over the next conversation opened; ⌃G gives it the keyboard.
+        m.update(Action::TaskTalk { id: two.task().unwrap_or_default() });
+        assert!(m.editor_shown() && !m.editor_keys());
+        m.update(Action::EditorOpen);
+        let effects = finished(&mut m, "rescued");
         assert_eq!(effects, [Effect::Clip { text: "rescued".into() }]);
         assert!(m.editor_note().is_some_and(|note| note.contains("clipboard")));
         // Its agent ended meanwhile: still its draft.
@@ -376,7 +483,7 @@ mod tests {
         m.update(Action::EditorOpen);
         events(&mut m, &one, vec![Event::Exited { code: Some(0), signal: None, details: false }]);
         m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
-        finished(&mut m, Some("after the end"), false);
+        finished(&mut m, "after the end");
         assert_eq!(draft(&m, &one), "after the end");
     }
 
@@ -400,7 +507,7 @@ mod tests {
         };
         events(&mut m, &one, vec![Event::TurnStarted, card]);
         assert!(m.editor_shown() && m.editor_keys(), "the editor keeps the keyboard");
-        // The shell gives the editor its keys: `chat::key` is never asked, so `a` answers nothing.
+        // `a` is the editor's: it answers nothing.
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.cards.len() == 1));
         m.update(Action::TalkKeys { on: false });
         // ⌃G: back to the editor, no second one.
@@ -422,31 +529,34 @@ mod tests {
         events(&mut m, &one, vec![question]);
         assert!(m.editor_keys() && m.field().is_none());
         let draft = m.chat(&one).map(|chat| chat.draft.text().to_string());
-        finished(&mut m, None, false);
+        key(&mut m, "ctrl-g");
         assert_eq!(m.field().map(|(of, _)| of), Some("talk"));
         crate::model::chat::tests::typed(&mut m, "that one");
         assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("that one"));
         assert_eq!(m.chat(&one).map(|chat| chat.draft.text().to_string()), draft);
     }
 
-    /// The new-task box: its line in the editor, back with its lines, the last break dropped.
+    /// The new-task box: its line in the editor, back with its lines.
     #[test]
     fn the_new_task_box_edits_its_line_in_the_editor() {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: "fix zoom".into() });
-        assert_eq!(m.update(Action::EditorOpen), [Effect::OpenEditor { text: "fix zoom".into() }]);
+        assert_eq!((m.update(Action::EditorOpen), shown(&m)), (vec![], "fix zoom"));
         assert!(m.editor_shown() && m.editor_keys() && m.field().is_none() && m.dropdown().is_none());
         // Nobody types in the box meanwhile.
         typed(&mut m, "x");
         assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom"));
-        finished(&mut m, Some("fix zoom\nin the canvas\n"), false);
-        // The box keeps lines: the editor's come back as they were, the last break dropped.
+        finished(&mut m, "fix zoom\nin the canvas");
+        // The box keeps lines: the editor's come back as they were.
         assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom\nin the canvas"));
         assert_eq!(m.field().map(|(of, _)| of), Some("compose"));
-        // Closed meanwhile: the clipboard.
+        // Closed meanwhile: its next opening shows the editor, whose text is that box's.
         m.update(Action::EditorOpen);
         m.update(Action::CloseCompose);
-        assert_eq!(finished(&mut m, Some("kept"), false), [Effect::Clip { text: "kept".into() }]);
+        assert!(!m.editor_shown() && m.editing.is_some());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(finished(&mut m, "kept"), []);
+        assert_eq!(m.compose_line().map(String::as_str), Some("kept"));
     }
 
     /// A client's words given to the editor stay the client's in a box opened since, and never
@@ -464,7 +574,7 @@ mod tests {
             m.update(Action::EditorOpen);
             m.update(Action::CloseCompose);
             then.into_iter().for_each(|step| drop(m.update(step)));
-            let effects = finished(&mut m, Some("edited"), false);
+            let effects = finished(&mut m, "edited");
             (m.compose_line().cloned(), m.compose_theirs, effects)
         };
         let fresh = || vec![Action::OpenCompose { text: String::new() }.sent_by(Origin::User)];

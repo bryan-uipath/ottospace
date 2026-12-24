@@ -147,6 +147,7 @@ pub mod window_layout;
 pub mod workbook;
 pub mod workers;
 pub mod working;
+pub mod wraps;
 
 pub use layout::{Axis, Dir, Node, Rect, Zone};
 

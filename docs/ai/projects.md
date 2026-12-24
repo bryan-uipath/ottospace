@@ -7,7 +7,10 @@ note") and its "Decided" note.
 
 ## Decided (owner)
 
-- A Projects section on the left rail, like Repos. Nothing is read until `projects_dir` is set.
+- **Since (2026-12-24)**: `notes_dir` replaces `projects_dir`: a notes folder with `projects`, `areas` and
+  `resources`, by default `~/.ottospace/notes`, made at the first start. The section always shows, under the
+  headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
+- A Projects section on the left rail, like Repos. Nothing is read until it is opened.
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;
@@ -16,7 +19,7 @@ note") and its "Decided" note.
 
 ## Assumptions (made here, not by the owner)
 
-- **A project on disk.** `projects_dir` names one folder. Each entry in it is a project if it is
+- **A project on disk.** The notes' `projects` is one folder. Each entry in it is a project if it is
   a folder, or a lone `.md` file. Hidden names (`.x`) and links are skipped.
 - **Its note.** In a folder: `README.md`, else `index.md` (any case), else its only `.md`, else the
   most recently changed `.md`. A lone `.md` is its own note. A folder with none has no note.
@@ -24,7 +27,7 @@ note") and its "Decided" note.
   outside fenced code; else the name, without `.md`. Control characters dropped, 120 characters at
   most. No front matter key is read yet.
 - **Recently used.** The latest of: the folder's own time (an entry added, removed or renamed;
-  most editors save by renaming), its note's, and the last time ottospace opened it.
+  most editors save by renaming), any note's in it, and the last time ottospace opened it.
 - **Opening** (slice 2): the note in a file viewer pane, read-only, beside the focused pane (⇧:
   below), as ⌘-click on a path opens one. A project with no note opens nothing; its row says "no
   note". Its viewer pane has the note's path in the state, as any viewer's does, so only the user
@@ -36,7 +39,7 @@ note") and its "Decided" note.
 - **Limits.** At most 500 projects, of the first 2000 entries; 200 entries looked at in a folder;
   a note over 256 KB is titled by its name. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
 - **When read.** Only while the section is open: on opening, then every 10 s, on a thread of its
-  own. The setting is read live: setting or removing it shows or hides the section at once.
+  own. The setting is read live: another `notes_dir` is listed at once.
 - **What the socket sees.** Every reply carries the state, so titles and paths are not in it, as
   meeting titles are not: `projects_bar` has each row's kind (`file`, `note`), `placed`, `modified`
   and its drawn rect. A later read-only request may give titles, as `calendar` does (below).
@@ -48,7 +51,7 @@ placed }`. `ordered()` is the rule: each placed path that is listed, in `placed`
 rest by `modified` (newest first), title, path. `title_of`, `note_of` and `due` are pure and
 tested; the shell's `projects.rs` only lists the folder and reads notes.
 
-`Action::SetProjects { on, listed }` (the shell's): the setting's state and a read. With `on`
+`Action::SetProjects { on, listed, areas }` (the shell's): whether there is a notes folder, and a read. With `on`
 false the section closes, as the Calendar's does without a feed. `Section::Projects` sits under
 Repos; its `ListRow::ProjectEntry(path)`. Neither `layout.json` nor the state keeps it open across
 a build without it.

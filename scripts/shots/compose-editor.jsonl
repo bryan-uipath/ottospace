@@ -1,6 +1,5 @@
-# ⌃G: the composer's draft in the user's editor (a stand-in that shows it with line numbers),
-# in the drawer; ↵ there saves and quits, and the edited text is back in the composer, unsent.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","VISUAL":"{ROOT}/bin/edit"}}
+# ⌃G: the composer's draft in the editor, in the drawer; ⌃G there puts the text back in the composer, unsent.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"fix the login loop >app"}
 {"cmd":"section","section":"tasks"}
@@ -8,14 +7,15 @@
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.replies","len":1}
 {"click":"talk"}
-{"cmd":"key","keys":"d r o p space t h e space s e c o n d space r e d i r e c t","as":"user"}
+{"cmd":"key","keys":"d r o p space t h e space s e c o n d space r e d i r e c t space a n d space k e e p space t h e space p a g e space t h e space r e a d e r space a s k e d space f o r space s o space t h e y space l a n d space w h e r e space t h e y space w e r e space g o i n g","as":"user"}
 {"settle":500}
 {"shot":"draft"}
 {"cmd":"key","keys":"ctrl-g","as":"user"}
 {"until":"editor.shown","is":true}
+{"cmd":"key","keys":"enter enter - space a d d space a space t e s t","as":"user"}
 {"settle":1000}
 {"shot":"editing"}
-{"cmd":"key","keys":"enter","as":"user"}
+{"cmd":"key","keys":"ctrl-g","as":"user"}
 {"until":"drawer.native.chats.1.editing","is":false}
 {"settle":500}
 {"shot":"returned"}

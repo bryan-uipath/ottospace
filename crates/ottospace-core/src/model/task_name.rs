@@ -173,4 +173,53 @@ mod tests {
         m.update(Action::TaskDismiss { id: 1 }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none());
     }
+
+    /// Task 649: with the keyboard in a conversation, as after a click on its row, Rename did nothing.
+    /// The name takes the keys, a tab's too; ↵ and Esc give them back, a click elsewhere does not.
+    #[test]
+    fn rename_from_a_menu_takes_the_keys_from_the_conversation() {
+        use crate::list::ListRow;
+        use crate::row_menu::MenuOf;
+        let mut m = super::super::chat::tests::two_live();
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        let id = m.tasks.list[0].id;
+        m.update(Action::TalkKeys { on: true });
+        let rename = |m: &mut Model, row: MenuOf| {
+            assert_eq!(m.mode(), Mode::Talk);
+            m.update(Action::RowMenu {
+                row: row.clone(),
+                dots: Some(crate::layout::Rect { x: 0., y: 0., w: 1., h: 1. }),
+                keys: false,
+            });
+            m.update(Action::RowMenuChoose { index: Some(0) });
+            assert_eq!(m.mode(), Mode::Mark, "{row:?}: no name typed");
+            // ⌘↵ and the message's keys are not the conversation's meanwhile.
+            assert!(m.talk.as_ref().is_some_and(|talk| talk.open && !talk.keys));
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::Socket));
+            assert!(m.talk.as_ref().is_some_and(|talk| !talk.keys), "nor by a client's ⌘L");
+        };
+        rename(&mut m, ListRow::Task(id).into());
+        m.update(Action::FieldEdit { edit: Edit::Insert("Snooze focus".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!(m.tasks.get(id).and_then(|task| task.name.as_deref()), Some("Snooze focus"));
+        rename(&mut m, ListRow::Task(id).into());
+        m.update(Action::MarkCancel);
+        assert_eq!(m.mode(), Mode::Talk);
+        let tab = m.tabs[m.active].id;
+        rename(&mut m, MenuOf::Tab(tab));
+        m.update(Action::MarkCancel);
+        rename(&mut m, ListRow::Task(id).into());
+        m.update(Action::MarkLeave);
+        assert!(m.mark_input.is_none());
+        assert_ne!(m.mode(), Mode::Talk);
+        // Nor does another name's Esc, later.
+        m.update(Action::TaskRename { id });
+        m.update(Action::MarkCancel);
+        assert_ne!(m.mode(), Mode::Talk);
+        // The user's own ⌘L ends the typing and goes to the conversation.
+        m.update(Action::TalkKeys { on: true });
+        rename(&mut m, ListRow::Task(id).into());
+        m.update(Action::TalkKeys { on: true });
+        assert_eq!(m.mode(), Mode::Talk);
+    }
 }

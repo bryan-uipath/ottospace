@@ -40,9 +40,9 @@ impl Group {
     }
 }
 
-/// One list makes the enum, `ALL` and the names: a command cannot be left out of the palette.
+/// One list makes the enum, `ALL`, the names and descriptions: a command cannot be left out of the palette.
 macro_rules! commands {
-    ($($variant:ident: $name:literal, $group:ident;)*) => {
+    ($($variant:ident: $name:literal, $group:ident, $description:literal;)*) => {
         /// A command, as the menu bar names it. The shell maps each to its menu item's action.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
@@ -61,112 +61,116 @@ macro_rules! commands {
                 match self { $(Command::$variant => Group::$group),* }
             }
 
+            /// What it does, in a line: under its name in the palette.
+            pub fn description(self) -> &'static str {
+                match self { $(Command::$variant => $description),* }
+            }
         }
     };
 }
 
 commands! {
-    SplitRight: "Terminal Right", Panes;
-    SplitDown: "Terminal Below", Panes;
-    PickPane: "New Pane…", Panes;
-    PickPaneDown: "New Pane Below…", Panes;
-    NewWebPage: "New Web Page", Panes;
-    NewWebPageBelow: "New Web Page Below", Panes;
-    WebTools: "Inspect Page", Panes;
-    WebToolsBelow: "Inspect Page Below", Panes;
-    ClosePane: "Close Pane", Panes;
-    FocusLeft: "Focus Left", Panes;
-    FocusRight: "Focus Right", Panes;
-    FocusUp: "Focus Up", Panes;
-    FocusDown: "Focus Down", Panes;
-    FocusNext: "Next Pane", Panes;
-    FocusPrev: "Previous Pane", Panes;
-    ResizeLeft: "Resize Left", Panes;
-    ResizeRight: "Resize Right", Panes;
-    ResizeUp: "Resize Up", Panes;
-    ResizeDown: "Resize Down", Panes;
-    Equalize: "Even Out the Splits", Panes;
-    FitPane: "Fit to the App's Window", Panes;
-    SwapLeft: "Swap Left", Panes;
-    SwapRight: "Swap Right", Panes;
-    SwapUp: "Swap Up", Panes;
-    SwapDown: "Swap Down", Panes;
-    NewTab: "New Tab", Tabs;
-    NextTab: "Next Tab", Tabs;
-    PrevTab: "Previous Tab", Tabs;
-    CloseTab: "Close Tab", Tabs;
-    RenameTab: "Rename Tab", Tabs;
-    FileExplorer: "File Explorer", Panes;
-    CodeCity: "Code City", Panes;
-    FileExplorerBelow: "File Explorer Below", Panes;
-    ReviewChanges: "Review Changes", Panes;
-    ShowChanges: "Show Changes", View;
-    ZoomOut: "Zoom Out or In", View;
-    NewTask: "New Task", Tasks;
-    QuickNote: "Quick Note", Tasks;
+    SplitRight: "Terminal Right", Panes, "A new terminal beside this pane";
+    SplitDown: "Terminal Below", Panes, "A new terminal under this pane";
+    PickPane: "New Pane…", Panes, "Choose what opens beside this one: a terminal, a page, an app, a file";
+    PickPaneDown: "New Pane Below…", Panes, "Choose what opens under this one: a terminal, a page, an app, a file";
+    NewWebPage: "New Web Page", Panes, "A browser pane beside this one; on a web page, edit its address";
+    NewWebPageBelow: "New Web Page Below", Panes, "A browser pane under this one: type its address";
+    WebTools: "Inspect Page", Panes, "This web page's DevTools, opened beside it or focused; again, back";
+    WebToolsBelow: "Inspect Page Below", Panes, "This web page's DevTools, opened under it or focused; again, back";
+    ClosePane: "Close Pane", Panes, "Close the focused pane; the others take its room";
+    FocusLeft: "Focus Left", Panes, "The keyboard to the pane on the left, or the sidebar past the last";
+    FocusRight: "Focus Right", Panes, "The keyboard to the pane on the right";
+    FocusUp: "Focus Up", Panes, "The keyboard to the pane above";
+    FocusDown: "Focus Down", Panes, "The keyboard to the pane below";
+    FocusNext: "Next Pane", Panes, "The keyboard to the next pane of this tab";
+    FocusPrev: "Previous Pane", Panes, "The keyboard to the pane before, in this tab";
+    ResizeLeft: "Resize Left", Panes, "Move the split beside this pane to the left";
+    ResizeRight: "Resize Right", Panes, "Move the split beside this pane to the right";
+    ResizeUp: "Resize Up", Panes, "Move the split above or below this pane up";
+    ResizeDown: "Resize Down", Panes, "Move the split above or below this pane down";
+    Equalize: "Even Out the Splits", Panes, "Equal widths in each row of panes, equal heights in each column";
+    FitPane: "Fit to the App's Window", Panes, "Size this pane to the window of the app in it";
+    SwapLeft: "Swap Left", Panes, "Trade places with the pane on the left";
+    SwapRight: "Swap Right", Panes, "Trade places with the pane on the right";
+    SwapUp: "Swap Up", Panes, "Trade places with the pane above";
+    SwapDown: "Swap Down", Panes, "Trade places with the pane below";
+    NewTab: "New Tab", Tabs, "An empty tab in the focused pane";
+    NextTab: "Next Tab", Tabs, "Show the next tab of the focused pane";
+    PrevTab: "Previous Tab", Tabs, "Show the tab before, in the focused pane";
+    CloseTab: "Close Tab", Tabs, "Close every pane and tab of this task or workspace";
+    RenameTab: "Rename Tab", Tabs, "Type a name for this tab; empty gives the automatic one back";
+    FileExplorer: "File Explorer", Panes, "Browse this checkout's files, beside this pane";
+    CodeCity: "Code City", Panes, "This checkout drawn as a city, beside this pane";
+    FileExplorerBelow: "File Explorer Below", Panes, "Browse this checkout's files, under this pane";
+    ReviewChanges: "Review Changes", Panes, "This checkout's changes from its base branch, file by file";
+    ShowChanges: "Show Changes", View, "Show or hide the sidebar's list of this checkout's changed files";
+    ZoomOut: "Zoom Out or In", View, "Every tab of this workspace as tiles, or back to one";
+    NewTask: "New Task", Tasks, "Say what needs doing and start an agent on it";
+    QuickNote: "Quick Note", Tasks, "File a thought with what is in front: the meeting, the task";
     // After New Task: a query of a name ranks a later tie lower.
-    MoveTabToTask: "Move Tab to…", Tabs;
-    NextNeedsYou: "Next Task", Tasks;
-    WeekFocus: "This Week's Focus…", Tasks;
+    MoveTabToTask: "Move Tab to…", Tabs, "Send this tab to another task or workspace";
+    NextNeedsYou: "Next Task", Tasks, "Open the next task that needs you";
+    WeekFocus: "This Week's Focus…", Tasks, "Choose the projects that come first this week";
     // After Next Task: a query of its name ranks a later tie lower.
-    NextChat: "Next in the Drawer's Rail", Tabs;
-    PrevChat: "Previous in the Drawer's Rail", Tabs;
-    HideSpace: "Hide", Tabs;
-    GoHome: "Go to Welcome", Tabs;
-    GoBack: "Go Back", Tabs;
-    GoForward: "Go Forward", Tabs;
-    CapturePane: "Capture the Pane", Tasks;
-    CommentAnywhere: "Comment on Any Window", Tasks;
-    TalkFocus: "Type in the Conversation", Tasks;
-    EditMessage: "Edit Message in Editor", Tasks;
-    DrawerToggle: "Open or Collapse the Drawer", Tasks;
-    DrawerWide: "Pull the Drawer Out or Back", Tasks;
-    StopAgent: "Stop the Agent", Tasks;
-    DialToggle: "Toggle Agent Dial", Tasks;
-    RecheckModels: "Recheck Models", Tasks;
-    AddToRepos: "Add Folder to Repos", Panes;
-    DeleteDoneWorktrees: "Delete Done Worktrees…", Panes;
-    StartFresh: "Start Fresh", App;
-    Features: "Features…", App;
-    ColorTheme: "Color Theme…", App;
-    MarkPane: "Mark Pane", Marks;
-    MarkTab: "Mark Tab", Marks;
-    MarkJump: "Go to Mark…", Marks;
-    SidebarToggle: "Open or Collapse the Sidebar", View;
-    SidebarPin: "Pin or Float the Sidebar", View;
-    ListMode: "Drive the Bar with the Keyboard", View;
-    SneakMode: "Label the Controls", View;
-    VisualMode: "Select with the Keyboard", View;
-    FillDisplay: "Fill the Whole Display", View;
-    ShowKeys: "Keys", View;
-    ResetKeyCounts: "Reset Key Counts", View;
-    CalendarBack: "Previous Day in Calendar", View;
-    CalendarForward: "Next Day in Calendar", View;
-    CalendarToday: "Today in Calendar", View;
-    PauseRoutines: "Pause or Resume Routines", View;
-    Transcribe: "Start or Stop Transcribing", View;
-    AgentMenu: "Agent Mode…", Panes;
-    AgentOff: "Agent Mode: Off", Panes;
-    AgentSee: "Agent Mode: See", Panes;
-    AgentAct: "Agent Mode: See and Act", Panes;
-    PauseTranscript: "Pause or Resume Transcribing", View;
-    AxOverlay: "Accessibility Overlay", Developer;
-    AxInspector: "Accessibility Inspector", Developer;
-    InspectorFilter: "Filter the Accessibility Inspector", Developer;
-    InspectorRefresh: "Read the Inspected App Again", Developer;
-    CopyState: "Copy State as JSON", Developer;
-    CitySpin: "Spin the City and Time Its Frames", Developer;
-    TypingTime: "Time Typing in This Terminal", Developer;
+    NextChat: "Next in the Drawer's Rail", Tabs, "Show the next conversation, or the transcript, in the drawer";
+    PrevChat: "Previous in the Drawer's Rail", Tabs, "Show the one before, or the transcript, in the drawer";
+    HideSpace: "Hide", Tabs, "Take this task off the top row, still running; close a workspace";
+    GoHome: "Go to Welcome", Tabs, "The home screen: what needs you, and what you can open";
+    GoBack: "Go Back", Tabs, "The task or workspace you were on before";
+    GoForward: "Go Forward", Tabs, "Undo Go Back";
+    CapturePane: "Capture the Pane", Tasks, "Freeze this pane as a picture to draw on, for a new task";
+    CommentAnywhere: "Comment on Any Window", Tasks, "Point at something in any app's window and write about it";
+    TalkFocus: "Type in the Conversation", Tasks, "The keyboard to the conversation in the drawer, or back";
+    EditMessage: "Edit Message in Editor", Tasks, "Write the message in your own editor";
+    DrawerToggle: "Open or Collapse the Drawer", Tasks, "Show or hide the conversation at the right";
+    DrawerWide: "Pull the Drawer Out or Back", Tasks, "Widen the drawer over the panes, or put it back";
+    StopAgent: "Stop the Agent", Tasks, "End the agent in the drawer, not its turn alone";
+    DialToggle: "Toggle Agent Dial", Tasks, "Show or hide the lights of what the agent is doing";
+    RecheckModels: "Recheck Models", Tasks, "Ask Claude Code and Codex again which models they offer";
+    AddToRepos: "Add Folder to Repos", Panes, "List this terminal's repository in the sidebar";
+    DeleteDoneWorktrees: "Delete Done Worktrees…", Panes, "Remove finished worktrees: merged, or never a pull request; asks first";
+    StartFresh: "Start Fresh", App, "Forget the saved layout: the next launch opens empty";
+    Features: "Features…", App, "Turn parts that are not finished yet on or off";
+    ColorTheme: "Color Theme…", App, "Try the themes and keep one";
+    MarkPane: "Mark Pane", Marks, "Bookmark this pane, or take its mark off";
+    MarkTab: "Mark Tab", Marks, "Bookmark this tab, or take its mark off";
+    MarkJump: "Go to Mark…", Marks, "Press a mark's letter to go to it";
+    SidebarToggle: "Open or Collapse the Sidebar", View, "Show or hide the sidebar at the left";
+    SidebarPin: "Pin or Float the Sidebar", View, "Dock the sidebar beside the panes, or float it over them";
+    ListMode: "Drive the Bar with the Keyboard", View, "Move through the sidebar with j, k and ↵";
+    SneakMode: "Label the Controls", View, "A short label on each control: type it to click";
+    VisualMode: "Select with the Keyboard", View, "Select and copy a terminal's text without the mouse";
+    FillDisplay: "Fill the Whole Display", View, "Cover the menu bar and the Dock, or restore the window";
+    ShowKeys: "Keys", View, "Every shortcut, the ones you have not learned first";
+    ResetKeyCounts: "Reset Key Counts", View, "Forget which shortcuts you have learned";
+    CalendarBack: "Previous Day in Calendar", View, "The day before, in the sidebar's calendar";
+    CalendarForward: "Next Day in Calendar", View, "The day after, in the sidebar's calendar";
+    CalendarToday: "Today in Calendar", View, "Back to today in the sidebar's calendar";
+    PauseRoutines: "Pause or Resume Routines", View, "Stop scheduled routines from starting, or let them again";
+    Transcribe: "Start or Stop Transcribing", View, "Write down what the focused app says, on this Mac; again stops";
+    AgentMenu: "Agent Mode…", Panes, "Choose what agents may do in this pane";
+    AgentOff: "Agent Mode: Off", Panes, "Agents may neither see nor use this pane";
+    AgentSee: "Agent Mode: See", Panes, "Agents may read this pane, not use it";
+    AgentAct: "Agent Mode: See and Act", Panes, "Agents may read this pane and use it";
+    PauseTranscript: "Pause or Resume Transcribing", View, "Hold the transcript that is on, or go on with it";
+    AxOverlay: "Accessibility Overlay", Developer, "Outline what the focused app exposes to accessibility";
+    AxInspector: "Accessibility Inspector", Developer, "The focused app's accessibility tree, in a panel at the right";
+    InspectorFilter: "Filter the Accessibility Inspector", Developer, "Find an element in the inspector's tree";
+    InspectorRefresh: "Read the Inspected App Again", Developer, "Update the inspector's tree";
+    CopyState: "Copy State as JSON", Developer, "What ottospace tells agents about itself, to the clipboard";
+    CitySpin: "Spin the City and Time Its Frames", Developer, "Turn the code city once round and report its frame times";
+    TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
-    EditSettings: "Open Settings", App;
-    OpenSettings: "Open the Settings File", Developer;
-    OpenFolder: "Open the ottospace Folder", Developer;
-    BringBack: "Bring All Windows Back", Developer;
-    About: "About ottospace", App;
-    DrawCurtain: "Draw the Curtain", App;
-    ShowNotices: "Past Notices", View;
-    Hide: "Hide ottospace", App;
-    Quit: "Quit ottospace", App;
+    EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
+    OpenSettings: "Open the Settings File", Developer, "Open settings.json in the Mac's text editor";
+    OpenFolder: "Open the ottospace Folder", Developer, "Show ottospace's own folder in the Finder";
+    BringBack: "Bring All Windows Back", Developer, "Move app windows stranded off screen to the main display";
+    About: "About ottospace", App, "Its version and build";
+    DrawCurtain: "Draw the Curtain", App, "Cover every display while agents work; Touch ID or password lifts it";
+    ShowNotices: "Past Notices", View, "The last messages ottospace showed, newest first";
+    Hide: "Hide ottospace", App, "Hide its windows, as any Mac app's";
+    Quit: "Quit ottospace", App, "End ottospace; asks first while something runs";
 }
 
 /// The open palette: a filter, and the row it highlights.
@@ -434,6 +438,8 @@ mod tests {
         for (i, c) in ALL.iter().enumerate() {
             assert!(!ALL[..i].contains(c), "{c:?} twice");
             assert!(!c.name().is_empty());
+            // On one line of the palette.
+            assert!((1..=70).contains(&c.description().chars().count()), "{c:?}: {}", c.description());
             assert!(!ALL[..i].iter().any(|o| o.name() == c.name()), "two commands named {}", c.name());
         }
     }
