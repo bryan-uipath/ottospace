@@ -2964,6 +2964,8 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"theme": "Dracula"}"#,
+                r#"{"theme": {"file": "~/a.json"}}"#,
                 r#"{"rail_apps": ["Slack", "Notes"]}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
@@ -2974,6 +2976,10 @@ const MAKERS: &[Make] = &[
             .into(),
         written: g.rng.coin(),
     }
+    },
+    |g| Action::ThemeRead {
+        file: g.rng.pick(&["~/a.json", "b.json"]).to_string(),
+        theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -8736,6 +8742,10 @@ impl Run {
                     let read = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
                     ensure!(read && m.settings_errors() == 0, "{origin:?} applied settings: {action:?}");
                 }
+                // A theme is the settings': no client changes the colours.
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    ensure!(origin != Origin::Socket, "{origin:?}'s {action:?} changed the theme");
+                }
                 // A history goes to a terminal that has just started, of the user's opening, and is clean.
                 Effect::History { pane, history } => {
                     let opened = effects.contains(&Effect::Opened(*pane));
@@ -10850,6 +10860,10 @@ fn code(sent: &Envelope) -> String {
             _ => out += &token,
         }
         at = end;
+    }
+    if let Action::ThemeRead { file, theme: Ok(_) } = &sent.action {
+        // Its values are its own to make: `MAKERS` sends ours.
+        out = format!("Action::ThemeRead {{ file: {file:?}.into(), theme: Ok(Box::new(crate::theme::Theme::DARK)) }}");
     }
     format!("{out}.sent_by(Origin::{:?})", sent.origin)
 }

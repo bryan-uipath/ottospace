@@ -37661,6 +37661,51 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// one that cannot be used, said, the last kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_theme_follows_the_settings_as_they_are_saved() {
+    let home = user_folder("themes", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let otto = Otto::launch_with("themes", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["theme"], json!({"name": "Dark Modern", "background": "1f1f1f"}), "at start");
+    let base = r##"{"colors": {"editor.background": "#101820", "foreground": "#dddddd"}} // made up"##;
+    std::fs::write(home.join("base.json"), base).unwrap();
+    std::fs::write(home.join("mine.json"), r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"},}"##)
+        .unwrap();
+    std::fs::write(home.join("white.json"), r##"{"colors": {"editor.background": "#ffffff"}}"##).unwrap();
+    let save = |theme: Value| {
+        let settings = json!({"features": {"themes": true}, "theme": theme});
+        std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    };
+    for (theme, name, ground) in
+        [(json!("Dracula"), "Dracula", "282a36"), (json!({"file": "mine.json"}), "mine.json", "101820")]
+    {
+        save(theme);
+        otto.wait_for("the theme", |o| {
+            (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())
+        });
+    }
+    save(json!({"file": "white.json"}));
+    let said = otto.wait_for("why it is not used", |o| {
+        let reply = o.drawn();
+        top_card(&reply)["text"].as_str().map(|text| (text.to_string(), reply["theme"]["name"].clone()))
+    });
+    assert_eq!(said, ("settings.json: theme: light themes are not supported yet".into(), json!("mine.json")));
+    // The file mended, the settings saved again: it is read again. Named no more: ours.
+    std::fs::write(home.join("white.json"), base).unwrap();
+    for (theme, name, ground) in
+        [(json!({"file": "white.json"}), "white.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
+    {
+        save(theme);
+        otto.wait_for("the theme, nothing said", |o| {
+            let reply = o.drawn();
+            (reply["theme"] == json!({"name": name, "background": ground}) && top_card(&reply).is_null()).then_some(())
+        });
+    }
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_settings_problems_toast_dispatches_a_task_told_what_is_wrong() {

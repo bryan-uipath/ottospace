@@ -1827,6 +1827,10 @@
   const toLatest = () => { scroll.scrollTop = scroll.scrollHeight; latest(); report(); };
   // Its sneak label, as its press.
   window.chatLatest = toLatest;
+  // Another theme: its colours, by variable (`theme_json`).
+  window.chatTheme = colours => {
+    for (const [name, value] of Object.entries(colours)) document.documentElement.style.setProperty(name, value);
+  };
   latestEl.addEventListener("mousedown", e => { if (e.button !== 0) return; e.preventDefault(); toLatest(); });
   // A wheel over it scrolls the transcript under it.
   latestEl.addEventListener("wheel", e => { e.preventDefault(); scroll.scrollTop += e.deltaY; }, { passive: false });
