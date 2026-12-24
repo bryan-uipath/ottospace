@@ -24,9 +24,10 @@ fn read(pid: i32, attribute: Attribute) -> Option<bool> {
     copy_attr(&app, attribute.name()).and_then(|v| v.downcast::<CFBoolean>().ok()).map(|on| on.as_bool())
 }
 
-/// Nodes in the app's main window's tree, within the reader's limits. `None`: no window answers.
-pub fn nodes(pid: i32) -> Option<usize> {
-    tree(pid).map(|tree| tree.count)
+/// Nodes in the app's main window's tree, within the reader's limits, and whether its page is in it
+/// (`built`). `None`: no window answers.
+pub fn look(pid: i32) -> Option<(usize, bool)> {
+    tree(pid).map(|tree| (tree.count, built(&tree.root)))
 }
 
 fn tree(pid: i32) -> Option<Tree> {
@@ -36,13 +37,16 @@ fn tree(pid: i32) -> Option<Tree> {
 }
 
 /// Whether the mode is on already, before ottospace writes: the attribute reads on, or (with
-/// `count`) the tree has its page (`built`). A tree that cannot be read, or whose walk a busy app
-/// cut short before one, counts as on: ottospace then never writes.
+/// `count`) the tree has its page (`built`). A tree that cannot be read, or not all of it (a
+/// busy app, a limit), counts as on: ottospace then never writes over another tool's.
 pub fn already(pid: i32, attribute: Attribute, count: bool) -> bool {
     if read(pid, attribute) == Some(true) {
         return true;
     }
-    tree(pid).is_none_or(|tree| tree.truncated.timeout || (count && built(&tree.root)))
+    tree(pid).is_none_or(|tree| {
+        let cut = tree.truncated.timeout || tree.truncated.nodes || tree.truncated.depth;
+        cut || (count && built(&tree.root))
+    })
 }
 
 /// Writes the attribute. The app's answer is not trusted (Chrome answers -25208 and fills its

@@ -59,7 +59,6 @@ enum Answer {
 struct Watch {
     pid: i32,
     before: usize,
-    now: usize,
     started: Instant,
     ends: Instant,
 }
@@ -67,20 +66,18 @@ struct Watch {
 /// Between two looks at the trees watched.
 const LOOK: Duration = Duration::from_millis(250);
 
+/// A tree with its page in it and not growing is done by now: Chrome may have kept it from the last time.
+const STAYS: Duration = Duration::from_millis(2300);
+
 impl Watch {
     /// One look at its tree: the answer once it filled, or its time is over.
-    fn look(&mut self) -> Option<Answer> {
-        self.now = mac::nodes(self.pid).unwrap_or(self.now);
-        let filled = ax_mode::filled(self.before, self.now);
-        let ms = self.started.elapsed().as_millis() as u64;
-        let nodes = [self.before, self.now];
-        (filled || Instant::now() >= self.ends).then_some(Answer::Filled {
-            pid: self.pid,
-            filled,
-            wrote: true,
-            nodes,
-            ms,
-        })
+    fn look(&self) -> Option<Answer> {
+        let (now, built) = mac::look(self.pid).unwrap_or((self.before, false));
+        let filled = ax_mode::filled(self.before, now);
+        let waited = self.started.elapsed();
+        let over = filled || Instant::now() >= self.ends || (built && waited >= STAYS);
+        let (nodes, ms) = ([self.before, now], waited.as_millis() as u64);
+        over.then_some(Answer::Filled { pid: self.pid, filled, wrote: true, nodes, ms })
     }
 }
 
@@ -114,10 +111,11 @@ impl Default for AxModes {
             .name("ax-mode".into())
             .spawn(move || {
                 let mut watched: Vec<Watch> = Vec::new();
+                let mut next = Instant::now();
                 loop {
                     let job = match watched.is_empty() {
                         true => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                        false => queue.recv_timeout(LOOK),
+                        false => queue.recv_timeout(next.saturating_duration_since(Instant::now())),
                     };
                     match job {
                         Ok(job) => {
@@ -129,16 +127,22 @@ impl Default for AxModes {
                                 let _ = tell.send(answer);
                             }
                         }
-                        Err(RecvTimeoutError::Timeout) => watched.retain_mut(|watch| {
-                            // A quit is not held by a slow app.
-                            let answer = (!stop.load(SeqCst)).then(|| watch.look()).flatten();
-                            answer.is_none_or(|answer| {
-                                let _ = tell.send(answer);
-                                false
-                            })
-                        }),
+                        Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
+                    // Looked at when due, however many jobs come.
+                    if Instant::now() < next {
+                        continue;
+                    }
+                    watched.retain(|watch| {
+                        // A quit is not held by a slow app.
+                        let answer = (!stop.load(SeqCst)).then(|| watch.look()).flatten();
+                        answer.is_none_or(|answer| {
+                            let _ = tell.send(answer);
+                            false
+                        })
+                    });
+                    next = Instant::now() + LOOK;
                 }
             })
             .ok();
@@ -181,7 +185,7 @@ fn run(job: Job, watched: &mut Vec<Watch>, unwritten: &Mutex<HashSet<i32>>) -> O
         }
         Job::Write { fixture: Some(_), .. } => None,
         Job::Write { pid, attribute, on: true, settle_ms, fixture: None } => {
-            let before = mac::nodes(pid).unwrap_or(0);
+            let before = mac::look(pid).map_or(0, |(nodes, _)| nodes);
             if !remember(pid, attribute) {
                 if let Ok(mut unwritten) = unwritten.lock() {
                     unwritten.insert(pid);
@@ -190,7 +194,7 @@ fn run(job: Job, watched: &mut Vec<Watch>, unwritten: &Mutex<HashSet<i32>>) -> O
             }
             let started = Instant::now();
             let _ = mac::write(pid, attribute, true);
-            watched.push(Watch { pid, before, now: before, started, ends: started + Duration::from_millis(settle_ms) });
+            watched.push(Watch { pid, before, started, ends: started + Duration::from_millis(settle_ms) });
             None
         }
         Job::Write { pid, attribute, on: false, fixture: None, .. } => {
