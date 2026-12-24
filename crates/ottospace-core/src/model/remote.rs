@@ -750,6 +750,9 @@ impl Model {
                         .filter(|queued| !before.contains(&queued.id))
                         .for_each(|queued| queued.device = true);
                 }
+                if let Some(chat) = self.chat_mut(&subject).filter(|_| !grants.control) {
+                    chat.device = true;
+                }
                 self.remote_start(task, grants, effects);
             }
             Action::RemoteStop { task } => {

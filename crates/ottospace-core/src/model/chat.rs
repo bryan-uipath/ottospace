@@ -128,6 +128,8 @@ pub struct Chat {
     pub run: u64,
     /// Its process was started asking nothing (`Launch::bypass`).
     pub unasked: bool,
+    /// Its process was sent a message of a device without `control` (`Queued::device`).
+    pub device: bool,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
     /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
@@ -235,6 +237,7 @@ impl Chat {
             mode_asked: None,
             run: 0,
             unasked: false,
+            device: false,
             commenting: 0,
             resume_at: None,
         }
@@ -676,7 +679,7 @@ impl Model {
         handing.again = false;
         handing.asked = Some(handing.asked.unwrap_or(before));
         let text = format!(
-            "The user is handing this task to {} from your next turn on. Save a handoff now with \
+            "{HANDING}{} from your next turn on. Save a handoff now with \
              task_handoff (what is done, decisions, what is open, how to verify), then stop: do not \
              go on with the work.",
             handing.to.name
@@ -1118,7 +1121,7 @@ impl Model {
         if let Some(chat) = self.chat_mut(subject) {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
-            chat.mode_asked = None;
+            (chat.mode_asked, chat.device) = (None, false);
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
@@ -1258,6 +1261,7 @@ impl Model {
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
+            chat.device |= next.device;
         }
         // Before the write: one that fails says so after it (`AgentSendFailed`).
         self.draft_set(next.draft, DraftStatus::Delivered, effects);
@@ -1523,6 +1527,7 @@ impl Model {
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
             chat.transcript.send_with(&text, images.clone(), now);
+            chat.device |= device;
             self.draft_set(draft, DraftStatus::Delivered, effects);
             effects.push(sent(&subject, text, images));
         } else if !owned {
@@ -1540,6 +1545,31 @@ impl Model {
         }
         self.send_queued(&subject, effects);
         self.chat_state(&subject);
+    }
+
+    /// `subject`'s agent ended with no word: what it was sent after its first message is first in the
+    /// queue again, in order, for the next one. Not what ottospace itself sent.
+    pub(super) fn requeue_unheard(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        use crate::transcript::Entry;
+        let Some(chat) = self.chat_mut(subject) else { return };
+        let Some(first) = chat.asked.as_ref().map(|(id, _)| *id) else { return };
+        let own = |text: &str| text == RESUME || text == WAKE || text.starts_with(HANDING);
+        let mut lost: Vec<(String, Vec<Pasted>)> = (chat.transcript.items().filter(|item| item.id > first))
+            .filter_map(|item| match &item.entry {
+                Entry::User { text, images } if !own(text.text()) => Some((text.text().to_string(), images.clone())),
+                _ => None,
+            })
+            .collect();
+        // Written as it stopped: after those.
+        lost.extend(chat.queued.take().map(|text| (text, std::mem::take(&mut chat.images))));
+        let device = chat.device;
+        for (at, (text, images)) in lost.into_iter().enumerate() {
+            let draft = self.draft_failed(subject, &text, effects);
+            let queued = Queued { device, draft, ..self.queued(text, images) };
+            if let Some(queue) = self.queue_mut(subject) {
+                queue.insert(at, queued);
+            }
+        }
     }
 
     /// Its agent is gone: its transcript stops being live. Returns whether the user switched it
@@ -2637,6 +2667,8 @@ impl Model {
 /// The send effect for `text` and its images: `AgentSendWith` only when there are some.
 /// What a resume after a limit sends: the CLI goes on where it stopped.
 const RESUME: &str = "continue";
+/// How a handover's ask begins (`handover_ask`).
+const HANDING: &str = "The user is handing this task to ";
 /// What Wake now sends: the agent may still hold its timer, which it alone can end.
 const WAKE: &str = "Go on now: do not wait for your scheduled wake-up.";
 /// A resume waits this long past the window's reset: the server's clock may trail.

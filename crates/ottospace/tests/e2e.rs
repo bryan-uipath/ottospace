@@ -20765,7 +20765,7 @@ fn call_started(name: &str, fixtures: &[(&str, String)], extra: &[(String, Strin
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     otto.user_click(at(otto.wait_for("the task's row", |o| o.control_opt("task:1")), 0.3, 0.3));
-    otto.user_click(at(otto.wait_for("Start", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    otto.user_start();
     (otto, root)
 }
 
@@ -20882,7 +20882,7 @@ fn a_mediator_that_died_at_its_start_is_told_all_again_in_chromium() {
         });
     };
     ended(1);
-    otto.user_click(at(otto.wait_for("Start agent", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    otto.user_start();
     ended(2);
     assert_eq!(read("host/stdin"), "", "it read nothing");
     otto.user_click(at(otto.wait_for("the composer", |o| o.control_opt("talk:field")), 0.5, 0.5));
@@ -20914,8 +20914,9 @@ fn asks_to_run(command: &str) -> String {
 
 /// The card the page says it drew: whose, its ticket and its Deny's words, counted.
 fn page_card_of(o: &Otto) -> Option<(u64, u64, Option<u64>)> {
-    let card = o.call(json!({"cmd": "state"}))["drawer"]["page"]["card"].clone();
-    (card["drawn"] == true && card["rect"].is_array())
+    let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
+    let card = &page["card"];
+    (page["card_drawn"] == true && card["rect"].is_array())
         .then(|| Some((card["task"].as_u64()?, card["ticket"].as_u64()?, card["note"]["chars"].as_u64())))
         .flatten()
 }
