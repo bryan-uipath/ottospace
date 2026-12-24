@@ -73,7 +73,7 @@ impl Job {
     /// Whether it is taken up again under its id after a quit: the worker may have it, or its
     /// `Start` waits.
     pub fn resumes(&self) -> bool {
-        self.stage != JobState::Gone && !self.stopped
+        !matches!(self.stage, JobState::Gone | JobState::Ended) && !self.stopped
     }
 }
 
@@ -93,6 +93,18 @@ pub struct Moved {
     pub work: Work,
     pub commits: usize,
     pub files: usize,
+}
+
+/// A task's work back here, in a new worktree at `path` in `root`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Back {
+    pub path: String,
+    pub branch: String,
+    pub root: String,
+    pub commits: usize,
+    pub files: usize,
+    /// What an agent here loads by itself (hooks, settings) that its changes reach: none starts unasked then.
+    pub loads: Vec<String>,
 }
 
 /// The most a worker's agent is told (`told_len`): one argument there, and all of a Windows command
@@ -159,6 +171,8 @@ pub enum JobState {
     Running,
     /// The worker has none: it refused it, or its job list lacks it.
     Gone,
+    /// It ran there and ended: its work is there still (*Bring back*).
+    Ended,
 }
 
 impl JobState {
@@ -217,6 +231,8 @@ pub struct Worker {
     pub host: Option<crate::hosts::HostId>,
     /// It takes a started task's work (`Hello.version`).
     pub moves: bool,
+    /// It gives a job's work back.
+    pub gives: bool,
 }
 
 impl Worker {
@@ -345,6 +361,7 @@ pub enum Said {
         policy_rev: u64,
         offline_limit: u64,
         moves: bool,
+        gives: bool,
         limits: bool,
     },
     Vitals(Vitals),
@@ -373,15 +390,23 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
         (
-            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
+            Action::WorkerPaired { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::TaskBack { .. },
             Origin::User,
         ) => None,
         (
-            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
+            Action::WorkerPaired { .. }
+            | Action::TaskMachine { .. }
+            | Action::RunHere { .. }
+            | Action::TaskMove { .. }
+            | Action::TaskBack { .. },
             _,
         ) => Some(USERS_ALONE),
-        (Action::WorkerLost { .. } | Action::WorkSent { .. }, Origin::System) => None,
-        (Action::WorkSent { .. }, _) => Some(WORK_ALONE),
+        (Action::WorkerLost { .. } | Action::WorkSent { .. } | Action::WorkBack { .. }, Origin::System) => None,
+        (Action::WorkSent { .. } | Action::WorkBack { .. }, _) => Some(WORK_ALONE),
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
             Action::MachinesPair
@@ -663,6 +688,7 @@ mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
             host: None,
         }

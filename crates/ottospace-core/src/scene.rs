@@ -140,7 +140,7 @@ pub struct Scene {
     /// The strata a building is drawn as, in place of its box (`Layer`), by block. Shared with
     /// its layout: a camera move copies none.
     pub layers: Arc<[Layer]>,
-    /// The blocks agents are over and their colours: each drawn with its beam and its roof
+    /// The blocks agents are over and their colours: each drawn tinted, its roof
     /// glowing (the shell's `city_gpu::perch`). Empty: none.
     pub perched: Vec<(usize, u32)>,
     /// Minimum room for the badge and its sub-agent row, as a share of the picture.
