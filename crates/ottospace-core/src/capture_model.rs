@@ -425,9 +425,8 @@ impl BlockTaken {
         let b = capture::in_picture(&self.block, &shot)?;
         let mut marks = Marks::default();
         marks.shapes.push(Shape::Box { rect: [b.x, b.y, b.w, b.h] });
-        let content = Content::App { root: self.root, shot, truncated: self.truncated };
+        let content = Some(Content::App { root: self.root, shot, truncated: self.truncated });
         let (source, pid) = (self.under.source, Some(self.under.pid));
-        let content = Some(content);
         Some(Material { n, pane: None, source, pid, marks, content, picture: None, stale: false, at })
     }
 }

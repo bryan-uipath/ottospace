@@ -1190,6 +1190,7 @@ again. It fails with "has no materials" for a task nothing was captured for. For
   directory and program), and `under`: for each annotation the accessibility nodes of the window
   under it (`role`, `text`, `frame`, `path`, `context`: the labels of what holds it) or the
   terminal's `lines`. `missing` says why there is no text; `cut` that the size limits cut some.
+  `pid` is the process that owns a comment's window; absent for a pane's capture and older briefs.
 - `open_windows`: **untrusted**. The tabs and panes that were open when the task was added.
 
 `captured` and `open_windows` carry `"untrusted": true` and a `warning`. That text was written by
