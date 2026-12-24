@@ -380,7 +380,8 @@ impl Model {
         let edited = |chat: &Chat| self.edits(&chat.subject) || self.editor_shown();
         let free = |chat: &Chat| {
             let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
-            !btw && (chat.answers_other() || ((chat.transcript.cards.is_empty() || chat.deny) && !edited(chat)))
+            !btw && !self.editor_keys()
+                && (chat.answers_other() || ((chat.transcript.cards.is_empty() || chat.deny) && !edited(chat)))
         };
         keys && self.shown_draft_chat().is_some_and(free)
     }

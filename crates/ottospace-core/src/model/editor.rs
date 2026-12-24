@@ -252,6 +252,21 @@ mod tests {
         m.update(Action::TaskTalk { id: two });
         assert!(m.editor_shown() && m.editor_keys());
         assert!(!m.talk_typing() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
+        // Nor has a question card's "Other…" there.
+        let ask = Event::Permission {
+            ticket: 1,
+            tool: "AskUserQuestion".into(),
+            label: "AskUserQuestion".into(),
+            detail: Text::default(),
+            len: 0,
+            cut: false,
+            claim: Text::default(),
+            questions: vec![crate::ask::tests::question(1, false)],
+        };
+        events(&mut m, &Subject::Task(two), vec![Event::TurnStarted, ask]);
+        m.update(Action::TalkAsk { ticket: 1, act: crate::ask::Act::Move { down: true } });
+        assert!(m.chat(&Subject::Task(two)).is_some_and(|chat| chat.answers_other()));
+        assert!(m.editor_keys() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
     }
 
     #[test]

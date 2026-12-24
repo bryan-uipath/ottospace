@@ -116,10 +116,20 @@ pub fn ignores(user: &[Rule], window: &Facts) -> bool {
 }
 
 /// `ignores` for a window whose title, kind and identifier could not be read: true if a rule that
-/// says ignore may be for it, by its app alone. A `Private*` title never read is not taken.
+/// says ignore may be for it, by its app alone, and no user's rule before it is surely for it (as
+/// `first_of`). A `Private*` title never read is not taken.
 pub fn may_ignore(user: &[Rule], window: &Facts) -> bool {
     let by_app = |rule: &Rule| Selector { app: rule.select.app.clone(), ..Selector::default() }.selects(window);
-    user.iter().chain(&built_in()).any(|rule| rule.action == Action::Ignore && by_app(rule))
+    for rule in user.iter().filter(|rule| by_app(rule)) {
+        let Selector { title, identifier, subrole, .. } = &rule.select;
+        match rule.action {
+            Action::Ignore => return true,
+            _ if title.is_some() || identifier.is_some() || subrole.is_some() => {}
+            Action::Manage => return false,
+            Action::Split | Action::Float => break,
+        }
+    }
+    built_in().iter().any(by_app)
 }
 
 /// Whether a slot may hold the window: one the picker lists and a new window's judgement would
@@ -522,6 +532,12 @@ mod tests {
         assert!(!may_ignore(&[rule], &unread("Mail")));
         let any: Rule = serde_json::from_str(r#"{"title": "Private*", "do": "ignore"}"#).unwrap();
         assert!(may_ignore(&[any], &unread("Mail")));
+        // A built-in rule is for some of Zoom's windows; the user's `manage` for all undoes it.
+        let zoom = Facts { bundle: Some("us.zoom.xos"), ..unread("zoom.us") };
+        let said = |rule: &str| may_ignore(&[serde_json::from_str(rule).unwrap()], &zoom);
+        assert!(may_ignore(&[], &zoom) && said(r#"{"app": "us.zoom.xos", "do": "split"}"#));
+        assert!(said(r#"{"app": "us.zoom.xos", "title": "Chat", "do": "manage"}"#));
+        assert!(!said(r#"{"app": "us.zoom.xos", "do": "manage"}"#));
     }
 
     #[test]

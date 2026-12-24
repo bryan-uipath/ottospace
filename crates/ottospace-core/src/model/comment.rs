@@ -62,14 +62,14 @@ pub struct Outline {
 /// Comment mode, while it is on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Comment {
-    /// The block a click would take.
+    /// The block a click would take, or the box being drawn.
     pub outline: Option<Outline>,
     /// The window under the pointer has no tree yet: it is being read.
     pub reading: bool,
     /// The window under the pointer is of an app building its full accessibility tree, asked by
     /// ottospace (`crate::ax_mode`): it is read again once built.
     pub building: bool,
-    /// Whether that app's tree is whole is not known yet (checked, or building): no outline, as
+    /// Whether that app's tree is whole is not known yet (checked, or building): no block outlined, as
     /// its thin tree's would be wrong (Chrome's page is one empty group until it fills).
     pub refining: bool,
     /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
@@ -81,9 +81,9 @@ pub struct Comment {
     point: Option<[f64; 2]>,
     #[serde(skip)]
     pick: Option<Pick>,
-    /// The box being drawn, corner to corner: outlined in place of a block, cut to the window.
+    /// The box being drawn, by where the drag began: outlined in place of a block, cut to the window.
     #[serde(skip)]
-    drawn: Option<Frame>,
+    drawn: Option<([f64; 2], Frame)>,
     /// The read asked last: only its answer is taken (an older one may come after it).
     #[serde(skip)]
     pub(crate) read: u64,
@@ -118,11 +118,10 @@ impl Comment {
 
     fn outline_again(&mut self) {
         let window = self.under.as_ref().map(|under| under.id);
-        if let Some(drawn) = self.drawn {
+        if let Some((_, drawn)) = self.drawn {
             let under = self.under.as_ref().filter(|under| !under.ignored);
-            let cut = under.map(|under| (under.id, drawn.clip(&under.frame)));
-            let cut = cut.filter(|(_, box_)| box_.w >= DRAWN_MIN && box_.h >= DRAWN_MIN);
-            self.outline = cut.map(|(window, frame)| Outline { window, frame, role: DRAWN.into() });
+            let cut = under.map(|w| Outline { window: w.id, frame: drawn.clip(&w.frame), role: DRAWN.into() });
+            self.outline = cut.filter(|cut| cut.frame.w >= DRAWN_MIN && cut.frame.h >= DRAWN_MIN);
             return;
         }
         let block = self.pick.as_ref().map(Pick::block);
@@ -207,11 +206,13 @@ impl Model {
             Action::CommentDraw { from, to } => {
                 let Some(comment) = &mut self.comment else { return };
                 let (w, h) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+                // One whose end was never heard is over.
+                comment.drawn.take_if(|(began, _)| *began != from);
                 // Once drawing, back near the start is a thin box, not a click.
                 if comment.drawn.is_some() || w.max(h) >= DRAG_FROM {
-                    comment.drawn = Some(Frame::new(from[0].min(to[0]), from[1].min(to[1]), w, h));
-                    comment.outline_again();
+                    comment.drawn = Some((from, Frame::new(from[0].min(to[0]), from[1].min(to[1]), w, h)));
                 }
+                comment.outline_again();
             }
             Action::CommentTake => self.comment_take(effects),
             Action::CommentEnd if self.comment.take().is_some() => effects.push(Effect::CommentOverlay { on: false }),
@@ -473,6 +474,16 @@ mod tests {
         let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
         assert!(rect.iter().zip([0., 0., 0.5, 1. / 6.]).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
         assert_eq!(material.text_exposed(), Some(true));
+    }
+
+    #[test]
+    fn a_new_drag_is_on_its_own_window_after_one_whose_end_was_not_heard() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        assert_eq!(draw(&mut m, [150., 120.], [400., 300.]).map(|o| o.0), Some(7));
+        assert_eq!(draw(&mut m, [200., 200.], [200., 200.]), None, "pressed again");
+        point(&mut m, [200., 200.], Some(window(8, false)));
+        assert_eq!(draw(&mut m, [200., 200.], [400., 300.]).map(|o| o.0), Some(8));
     }
 
     #[test]

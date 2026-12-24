@@ -55,7 +55,7 @@ then smallest; a node with no frame is passed through, never chosen):
 A `Pick` is a value of the tree it came from: a tree read again is picked again.
 
 Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
-`AXRangeForPosition`). An app that exposes no tree has the box drawn.
+`AXRangeForPosition`).
 
 ## Trust
 

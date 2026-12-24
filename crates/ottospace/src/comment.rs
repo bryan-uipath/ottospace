@@ -186,8 +186,10 @@ impl Workspace {
         for input in key.map(Input::Key).into_iter().chain(queued) {
             self.comment_input(input, window, cx);
         }
-        // Then where the pointer is: after a button let go, or its move since would be a drag.
-        if self.model.comment.is_some() && std::env::var_os("OTTOSPACE_E2E").is_none() {
+        // Then where the pointer is: after a button let go (its release may not be here yet), its
+        // move since is no drag.
+        let let_go = self.comments.pressed.is_some() && !ottospace_mac::input::left_button_down();
+        if self.model.comment.is_some() && !let_go && std::env::var_os("OTTOSPACE_E2E").is_none() {
             let at = ottospace_mac::wheel::pointer();
             self.comment_input(Input::At([at.x, at.y]), window, cx);
         }
@@ -202,6 +204,8 @@ impl Workspace {
         match (input, self.comments.pressed) {
             (Input::Press(at), _) => {
                 self.comments.pressed = None;
+                // A new drag: one whose release was lost holds its window no more.
+                self.dispatch(Action::CommentDraw { from: at, to: at }, Origin::User, window, cx);
                 self.comment_input(Input::At(at), window, cx);
                 self.comments.pressed = Some(at);
                 return;
@@ -367,9 +371,13 @@ impl Workspace {
                         return;
                     }
                     this.comments.asking = None;
-                    match found.layer > 0 && (!read || under.ignored) {
-                        true => this.comments.passed.push(under.id),
-                        false => this.comments.known = Some(under),
+                    match read {
+                        // A busy app did not say which window: not taken, nor seen through; asked at the next look.
+                        Read::Part if under.ignored => return,
+                        _ if found.layer > 0 && (read == Read::No || under.ignored) => {
+                            this.comments.passed.push(under.id)
+                        }
+                        _ => this.comments.known = Some(under),
                     }
                     // Looked at again now, with its facts.
                     this.comments.since = LOOK_AGAIN;
@@ -716,6 +724,9 @@ impl Workspace {
         });
         let on_screen =
             move |p: Point<Pixels>| [origin.x + f64::from(f32::from(p.x)), origin.y + f64::from(f32::from(p.y))];
+        let release = move |this: &mut Self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.comment_queue(Input::Release(on_screen(e.position)), cx)
+        };
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -742,19 +753,12 @@ impl Workspace {
                     this.comment_queue(Input::Press(on_screen(e.position)), cx)
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                    this.comment_queue(Input::Release(on_screen(e.position)), cx)
-                }),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(release))
             // Let go over another display: macOS still tells the panel pressed.
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                    this.comment_queue(Input::Release(on_screen(e.position)), cx)
-                }),
-            )
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release))
+            // With ⌃ held GPUI calls it the right button's. With no drag it does nothing.
+            .on_mouse_up(MouseButton::Right, cx.listener(release))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(release))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Right), cx)),
@@ -780,9 +784,18 @@ fn own_window(window: &Window) -> Option<u32> {
     u32::try_from(id).ok().filter(|id| *id > 0)
 }
 
+/// How much of a window's title, subrole and identifier its app told.
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    Whole,
+    /// The window is there, but one got no answer in time: which rule is for it is not known.
+    Part,
+    No,
+}
+
 /// A real window found under the pointer: its app's name, bundle and family, its title (asked with
-/// a short wait), and whether a rule ignores it; and whether it could be read at all.
-fn read_under(found: Listed) -> (ScreenWindow, bool) {
+/// a short wait), and whether a rule ignores it (or may, if not all was read).
+fn read_under(found: Listed) -> (ScreenWindow, Read) {
     let (bundle, name) = ax::app_identity(found.pid);
     let name = name.or_else(|| ottospace_mac::capture::name_of(found.pid)).unwrap_or_default();
     let facts = ax::Window::find(found.pid, found.id).map(|w| {
@@ -791,9 +804,12 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
             Some((w.title_read()?.unwrap_or_default(), subrole, w.identifier_read()?))
         })
     });
-    let read = facts.is_some();
-    // Found, but one of the three got no answer (a busy app): what a rule says of it is not known.
-    let (known, facts) = (facts.as_ref().is_some_and(Option::is_some), facts.flatten());
+    let read = match &facts {
+        None => Read::No,
+        Some(None) => Read::Part,
+        Some(Some(_)) => Read::Whole,
+    };
+    let facts = facts.flatten();
     let (title, subrole, identifier) = facts.unwrap_or_default();
     let window = rules::Facts {
         app: &name,
@@ -802,8 +818,8 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
         subrole: &subrole,
         identifier: identifier.as_deref(),
     };
-    let user = &config::live().windows;
-    let ignored = if known { rules::ignores(user, &window) } else { rules::may_ignore(user, &window) };
+    let ignores = if read == Read::Whole { rules::ignores } else { rules::may_ignore };
+    let ignored = ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
     let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
