@@ -1085,10 +1085,69 @@ impl Scene {
         seen.min_by(f32::total_cmp)
     }
 
+    /// Where each pull request stands, by the boxes of the files it changes: over their middle, above the
+    /// highest roof (`tall`, `beam_height`; lower where that is off the picture). Pushed apart to
+    /// `apart` of the ground's longer side, in the city itself, so a turning camera never shuffles them. None for one with no box here.
+    pub fn over_files(&self, files: &[Vec<usize>], apart: f32, tall: f32) -> Vec<Option<[f32; 3]>> {
+        let (Some(camera), Some(ground)) = (self.camera, self.blocks.first()) else { return vec![None; files.len()] };
+        let middle = |of: &Vec<usize>| {
+            let boxes = of.iter().filter_map(|i| self.blocks.get(*i));
+            let (n, x, z) = boxes.fold((0., 0., 0.), |(n, x, z), b| {
+                (n + 1., x + (b.min[0] + b.max[0]) / 2., z + (b.min[2] + b.max[2]) / 2.)
+            });
+            (n > 0.).then(|| [x / n, z / n])
+        };
+        let middles: Vec<Option<[f32; 2]>> = files.iter().map(middle).collect();
+        let (low, high) = ([ground.min[0], ground.min[2]], [ground.max[0], ground.max[2]]);
+        let longer = (high[0] - low[0]).max(high[1] - low[1]);
+        let mut spots = spread(middles.iter().copied().flatten().collect(), longer * apart, low, high).into_iter();
+        let height = tall + longer * PULL_LIFT;
+        let matrix = camera.matrix();
+        let stand = |[x, z]: [f32; 2]| {
+            let inside = |h: f32| camera.project_by(&matrix, [x, h, z]).is_some_and(|(_, y)| y >= PULL_MARGIN);
+            [x, highest_inside(&inside, height), z]
+        };
+        middles.iter().map(|at| at.and_then(|_| spots.next()).map(stand)).collect()
+    }
+
     /// How high a beam rises: the city's highest top, at least `BEAM`.
     pub fn beam_height(&self) -> f32 {
         self.blocks.iter().map(|b| b.max[1]).fold(BEAM, f32::max)
     }
+}
+
+/// How far over the highest roof pull requests stand (a share of the ground's longer side), how near the
+/// picture's top, and the most passes that push them apart.
+const PULL_LIFT: f32 = 0.05;
+const PULL_MARGIN: f32 = 0.06;
+const SPREADS: usize = 60;
+
+/// `points` pushed `least` apart, two by two, as far as they fit between `low` and `high`: the same each time.
+fn spread(mut points: Vec<[f32; 2]>, least: f32, low: [f32; 2], high: [f32; 2]) -> Vec<[f32; 2]> {
+    for _ in 0..SPREADS {
+        let mut moved = false;
+        for i in 0..points.len() {
+            for j in i + 1..points.len() {
+                let (dx, dz) = (points[j][0] - points[i][0], points[j][1] - points[i][1]);
+                let far = dx.hypot(dz);
+                if far >= least * 0.999 {
+                    continue;
+                }
+                // Two at one place part in a direction of their own.
+                let (ux, uz) = if far > least * 1e-3 { (dx / far, dz / far) } else { (j as f32 * 2.4).sin_cos() };
+                let push = (least - far) / 2.;
+                for (at, way) in [(i, -push), (j, push)] {
+                    points[at][0] = (points[at][0] + ux * way).clamp(low[0], high[0]);
+                    points[at][1] = (points[at][1] + uz * way).clamp(low[1], high[1]);
+                }
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+    points
 }
 
 /// `h` if `inside(h)`, else the highest rise below it still inside (none: 0).
@@ -1202,6 +1261,32 @@ fn clear_sight(blocks: &mut [Block], eye: [f32; 3], lit_floor: f32) {
 mod tests {
     use super::*;
     use crate::atlas::{atlas, repo_with};
+
+    /// Pull requests stand over their files, apart from each other and in the picture; two of the same files
+    /// too. One with no file here stands nowhere.
+    #[test]
+    fn pull_requests_stand_over_their_files_apart() {
+        let plan = city(&[("a/x.rs", 900), ("a/y.rs", 4000), ("b/z.rs", 2000), ("c/w.rs", 7000)]);
+        let scene = layout(&plan, &[], 1.5, LOWER).scene(&View::default());
+        let leaves: Vec<usize> = (0..scene.blocks.len())
+            .filter(|i| !matches!(scene.blocks[*i].kind, Kind::Ground | Kind::Plate(_)))
+            .collect();
+        let same = vec![leaves[0], leaves[1]];
+        let at =
+            scene.over_files(&[same.clone(), vec![], same.clone(), same, vec![leaves[3]]], 0.15, scene.beam_height());
+        assert_eq!(at.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true, true, true]);
+        let stood: Vec<_> = at.into_iter().flatten().collect();
+        let g = scene.blocks[0];
+        let least = 0.15 * (g.max[0] - g.min[0]).max(g.max[2] - g.min[2]);
+        for (i, top) in stood.iter().enumerate() {
+            assert!((g.min[0]..=g.max[0]).contains(&top[0]) && (g.min[2]..=g.max[2]).contains(&top[2]));
+            let (_, y) = scene.camera.unwrap().project(*top).unwrap();
+            assert!(y >= PULL_MARGIN - 1e-3, "in the picture: {y}");
+            for other in &stood[..i] {
+                assert!((top[0] - other[0]).hypot(top[2] - other[2]) >= least * 0.95, "{top:?} {other:?}");
+            }
+        }
+    }
 
     fn city(files: &[(&str, u64)]) -> Atlas {
         let files: Vec<(String, u64)> = files.iter().map(|(p, b)| (p.to_string(), *b)).collect();

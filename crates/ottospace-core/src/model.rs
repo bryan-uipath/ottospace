@@ -1282,6 +1282,12 @@ pub enum Action {
         path: String,
         browser: bool,
     },
+    /// The user's click on open pull request `number` over `repo`'s city: opens as `PrOpen`.
+    CityPrOpen {
+        repo: String,
+        number: u32,
+        browser: bool,
+    },
     /// Task `task`'s agent opens `url` (checked by the shell: `ax_web::agent_address`) in a web pane of
     /// its own workspace, never focused, in profile `profile` (none: the default), one agents may
     /// use (`Model::web_open_check`). Its page loads unseen (`web_devtools` flag).
@@ -4421,6 +4427,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
+            | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
@@ -5341,6 +5348,7 @@ impl Action {
             | Action::SetHeads { .. }
             | Action::CitySmall { .. }
             | Action::PrOpen { .. }
+            | Action::CityPrOpen { .. }
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::RestoreTasks { .. }
@@ -5901,7 +5909,7 @@ pub enum Effect {
         app: String,
         level: crate::agent_mode::Level,
     },
-    /// The user's pick of a city's layers: write `city_layer` and `city_commits` in the settings file.
+    /// The user's pick of a city's layers: write `city_layer`, `city_commits` and `city_prs` in the settings file.
     SaveCityLayers {
         layers: crate::city_layers::Layers,
     },
@@ -8681,7 +8689,7 @@ impl Model {
                 Some(repos::USERS_ALONE)
             }
             // A link opens in the user's browser; only ottospace tells what gh said.
-            Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+            Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
             Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
             Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
             Action::WebNew { .. }
@@ -10007,6 +10015,15 @@ impl Model {
         effects.push(Effect::PressApp { pane, path, role, at, focus });
     }
 
+    /// The user's click on a pull request, its link `url`: a web pane, with `browser` the browser.
+    fn pr_open(&mut self, url: Option<String>, browser: bool, effects: &mut Vec<Effect>) {
+        match url {
+            Some(url) if browser => effects.push(Effect::OpenPr { url }),
+            Some(url) => self.link_open(url, None, false, effects),
+            None => {}
+        }
+    }
+
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.
     /// A local HTML file a chat named (`url` its path, `links::page`) opens in a pane, never the browser.
     pub(crate) fn link_open(&mut self, url: String, pane: Option<PaneId>, browser: bool, effects: &mut Vec<Effect>) {
@@ -10114,11 +10131,12 @@ impl Model {
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
-                match pr.and_then(crate::prs::Pr::link).map(str::to_string) {
-                    Some(url) if browser => effects.push(Effect::OpenPr { url }),
-                    Some(url) => self.link_open(url, None, false, effects),
-                    None => {}
-                }
+                self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
+            }
+            Action::CityPrOpen { repo, number, browser } => {
+                let open = self.prs.iter().find(|(of, ..)| *of == repo);
+                let pr = open.and_then(|(_, open, _)| open.iter().find(|pr| pr.number == number));
+                self.pr_open(pr.and_then(crate::prs::Pr::link).map(str::to_string), browser, effects)
             }
             Action::WebNew { axis } => self.web_new(axis, effects),
             Action::WebTools { axis } => self.web_tools(axis, effects),
@@ -18282,6 +18300,7 @@ mod tests {
         Action::SetHeads { .. },
         Action::CitySmall { .. },
         Action::PrOpen { .. },
+        Action::CityPrOpen { .. },
         Action::WebOpen { .. },
         Action::TerminalOpen { .. },
         Action::WebProfile { .. },
@@ -18974,6 +18993,7 @@ mod tests {
             Action::SetHeads { heads: Vec::new(), at: 0, calm: false },
             Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text(), browser: false },
+            Action::CityPrOpen { repo: text(), number: 7, browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
             Action::TerminalOpen { task: 1 },
             Action::WebProfile { pane: 1, profile: Some(text()) },
@@ -20582,7 +20602,7 @@ mod tests {
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
                     }
-                    Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+                    Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }
@@ -31697,7 +31717,7 @@ mod tests {
                     Action::WorktreeAdded { .. } | Action::WorktreeFailed { .. } if origin == Origin::Socket => {
                         Some(crate::repos::USERS_ALONE)
                     }
-                    Action::PrOpen { .. } => Some(crate::prs::USERS_ALONE),
+                    Action::PrOpen { .. } | Action::CityPrOpen { .. } => Some(crate::prs::USERS_ALONE),
                     Action::LinkOpen { .. } => Some(crate::term_links::USERS_ALONE),
                     Action::CallGo { .. } => Some(call_rows::USERS_ALONE),
                     Action::WebNew { .. }

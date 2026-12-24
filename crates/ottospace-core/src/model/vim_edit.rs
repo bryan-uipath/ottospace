@@ -110,8 +110,22 @@ impl Model {
         }
     }
 
+    /// `command`, its `H`, `M` or `L` as the line on show there in viewer `id`: `12G`.
+    fn vim_seen(&self, id: PaneId, mut command: Command) -> Command {
+        if let Command::Move { motion, count } | Command::Operate { over: Over::Motion(motion), count, .. } =
+            &mut command
+            && let vim_edit::Motion::Seen(spot) = *motion
+            && let (Some(view), Some(doc)) = (self.viewer(id), self.doc(id))
+        {
+            let line = view.seen(spot, *count, vim_edit::last_line(&doc.buffer) as u32, self.viewer_clear(id));
+            (*motion, *count) = (vim_edit::Motion::Bottom, Some(line + 1));
+        }
+        command
+    }
+
     /// What vim's `command` does in viewer `id`.
     pub(super) fn vim_do(&mut self, id: PaneId, command: Command, effects: &mut Vec<Effect>) {
+        let (command, clear) = (self.vim_seen(id, command), self.viewer_clear(id));
         let Some((view, doc)) = self.view_doc(id) else { return };
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
         let buffer = &doc.buffer;
@@ -131,12 +145,40 @@ impl Model {
                 };
                 Caret::span(if visual { was.anchor } else { head }, head, goal)
             }
-            Command::Search { text, forward, count } => {
-                let Some(head) = vim_edit::find(buffer, was.head, &text, forward, count) else {
+            Command::Search { text, whole, forward, count } => {
+                let Some(head) = vim_edit::find(buffer, was.head, &text, whole, forward, count) else {
                     effects.push(Effect::Notice { text: "Not found".into() });
                     return;
                 };
                 Caret::span(if visual { was.anchor } else { head }, head, None)
+            }
+            Command::Star { forward, count } => {
+                let Some((word, whole)) = vim_edit::word_here(buffer, was.head) else { return };
+                let text = &buffer.text()[word.clone()];
+                vim.looked(text.to_string(), whole, forward);
+                let found = vim_edit::find(buffer, word.start, text, whole, forward, count);
+                let head = found.unwrap_or(word.start);
+                Caret::span(if visual { was.anchor } else { head }, head, None)
+            }
+            Command::Place { spot, count } => {
+                let now = match count {
+                    Some(n) => {
+                        let line = (n as usize).saturating_sub(1).min(vim_edit::last_line(buffer));
+                        let head = vim_edit::normal_at(buffer, Caret::at(was.head).paged(buffer, line).head);
+                        Caret::span(if visual { was.anchor } else { head }, head, None)
+                    }
+                    None => was,
+                };
+                // A wrapped line whole: its first row at the top, or its last at the bottom.
+                let line = buffer.line_of(now.head);
+                let first = view.insets.shown(line as u32);
+                let row = match spot {
+                    vim_edit::Spot::Top => first,
+                    vim_edit::Spot::Middle => view.caret_row(buffer, now.head),
+                    vim_edit::Spot::Bottom => first.saturating_add(view.wraps.more(line)),
+                };
+                effects.extend(view.place(row, spot, clear).map(|top| Effect::ViewerScroll { pane: id, top }));
+                now
             }
             Command::Visual { line } => {
                 let mode = if line { Mode::VisualLine } else { Mode::Visual };
@@ -1049,5 +1091,111 @@ mod tests {
         // The caret stays on its byte; the `x` after is the text's, not the thread's Close.
         keys(&mut m, &["d", "w", "x"]);
         assert_eq!((text(&m, id).as_str(), m.focused_thread(id).is_none()), ("d ef\n", true));
+    }
+
+    /// A file of 60 lines, 12 rows on show from row 20.
+    fn long() -> (Model, PaneId) {
+        let (mut m, id) = opened(&"  ab cd\n".repeat(60), true);
+        m.update(Action::ViewerScrolled { pane: id, top: 20, most: 48, page: 12 }.sent_by(Origin::System));
+        (m, id)
+    }
+
+    fn line(m: &Model, id: PaneId) -> usize {
+        m.viewer_buffer(id).map_or(0, |b| b.line_of(at(m, id).1))
+    }
+
+    /// `H M L` go to a line on show, clear of the edges, so nothing scrolls; an operator takes lines to it.
+    #[test]
+    fn h_m_and_l_go_to_the_lines_on_show() {
+        let (mut m, id) = long();
+        for (typed, to) in [(&["H"][..], 21), (&["3", "H"], 22), (&["L"], 30), (&["3", "L"], 29), (&["M"], 25)] {
+            assert_eq!((keys(&mut m, typed), line(&m, id)), (vec![], to), "{typed:?}");
+        }
+        assert_eq!(at(&m, id).1 % 8, 2, "at its first non-blank");
+        keys(&mut m, &["d", "L"]);
+        assert_eq!((m.viewer_buffer(id).map(|b| b.lines()), line(&m, id)), (Some(55), 25));
+        // The whole text on show: its first line and its last.
+        let (mut m, id) = opened(TEXT, true);
+        for (key, to) in [("L", 3), ("H", 0), ("M", 1)] {
+            keys(&mut m, &[key]);
+            assert_eq!(line(&m, id), to, "{key}");
+        }
+    }
+
+    /// `zt zz zb` scroll the caret's line there, the caret where it was; `30zt` goes to that line.
+    #[test]
+    fn zt_zz_and_zb_scroll_the_carets_line_there() {
+        let (mut m, id) = long();
+        keys(&mut m, &["M", "l"]);
+        let was = at(&m, id);
+        for (key, top) in [("t", 24), ("b", 15), ("z", 20)] {
+            assert_eq!(keys(&mut m, &["z", key]), vec![Effect::ViewerScroll { pane: id, top }], "z{key}");
+            assert_eq!(at(&m, id), was);
+        }
+        assert_eq!(keys(&mut m, &["z", "z"]), vec![], "there already");
+        assert_eq!(keys(&mut m, &["3", "0", "z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 28 }]);
+        assert_eq!((line(&m, id), at(&m, id).1 % 8), (29, was.1 % 8), "its column kept");
+        assert_eq!(keys(&mut m, &["6", "0", "z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 48 }], "the end");
+    }
+
+    /// `*` and `#` go to the word's next place and the one before, as a word alone; `n` goes on.
+    #[test]
+    fn star_goes_to_the_next_place_the_word_is() {
+        let all = "xs x + x\nfox x ==\nx ==\n";
+        let (mut m, id) = opened(all, true);
+        keys(&mut m, &["w", "*"]);
+        assert_eq!(at(&m, id).1, 7);
+        keys(&mut m, &["*"]);
+        assert_eq!(at(&m, id).1, 13, "not `fox`'s");
+        keys(&mut m, &["n"]);
+        assert_eq!(at(&m, id).1, 18);
+        keys(&mut m, &["#"]);
+        assert_eq!(at(&m, id).1, 13);
+        keys(&mut m, &["n"]);
+        assert_eq!(at(&m, id).1, 7, "`n` goes `#`'s way");
+        // No word left on the line: what is there.
+        keys(&mut m, &["j", "$", "*"]);
+        assert_eq!(at(&m, id).1, 20);
+        keys(&mut m, &["d", "*"]);
+        assert_eq!((text(&m, id), m.viewer_visual(id)), (all.to_string(), None), "no operator takes it");
+    }
+
+    /// ⌃D in a text all on show takes the caret half a page on; ⌃F to its end.
+    #[test]
+    fn a_page_moves_the_caret_where_the_view_cannot_go() {
+        let (mut m, id) = opened(&"ab\n".repeat(11), true);
+        for (key, to) in [("ctrl-d", 6), ("ctrl-u", 0), ("ctrl-f", 10), ("ctrl-b", 0)] {
+            keys(&mut m, &[key]);
+            assert_eq!(line(&m, id), to, "{key}");
+        }
+    }
+
+    /// Down from the empty row after the last break (`o`, or a click): it stays there.
+    #[test]
+    fn a_page_down_never_moves_the_caret_up() {
+        let (mut m, id) = opened("a\nb\n", true);
+        keys(&mut m, &["i", "cmd-down"]);
+        assert_eq!(line(&m, id), 2);
+        keys(&mut m, &["pagedown"]);
+        assert_eq!(line(&m, id), 2);
+    }
+
+    /// A line over several rows is one to `M`, and `zt` and `zb` show it whole.
+    #[test]
+    fn a_wrapped_line_is_one_line_on_show() {
+        let (mut m, id) = opened(&"abcdefgh\n".repeat(40), true);
+        let view = m.viewers.get_mut(&id).unwrap();
+        view.wraps = crate::wraps::Wraps::new(vec![crate::wraps::Wrap { line: 20, starts: vec![2, 4, 6] }]);
+        view.insets = crate::insets::Insets::new(view.wraps.insets(), 40);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 31, page: 12 }.sent_by(Origin::System));
+        keys(&mut m, &["2", "1", "G", "5", "l"]);
+        assert_eq!(keys(&mut m, &["z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 19 }]);
+        assert_eq!(keys(&mut m, &["z", "b"]), vec![Effect::ViewerScroll { pane: id, top: 13 }]);
+        m.update(Action::ViewerScrolled { pane: id, top: 16, most: 31, page: 12 }.sent_by(Origin::System));
+        keys(&mut m, &["M"]);
+        assert_eq!(line(&m, id), 20);
+        // `$`'s end of line is not kept by a counted `zt`.
+        keys(&mut m, &["2", "l", "j", "$", "2", "z", "t"]);
+        assert_eq!((line(&m, id), m.viewer(id).and_then(|v| v.caret.as_ref()).and_then(|c| c.goal)), (1, None));
     }
 }
