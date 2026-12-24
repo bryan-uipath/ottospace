@@ -1215,19 +1215,23 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    /// The user's `action` would write or send the shown conversation's draft while nothing draws it (its page
-    /// stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
+    /// The user's `action` would write or send the shown conversation's draft, or the new-task box's line,
+    /// while nothing draws it (its page stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
     pub(crate) fn draft_unseen(&self, action: &Action) -> bool {
-        let typing = || self.model.field().is_some_and(|(of, _)| of == "talk");
+        let writes = match action {
+            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => true,
+            // One on already may stop.
+            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => self.model.dictation.is_none(),
+            _ => false,
+        };
+        let field = self.model.field().map(|(of, _)| of).filter(|_| writes);
+        if self.box_unseen(action) || (field == Some("compose") && self.box_page_off()) {
+            return true;
+        }
         let drafts = match action {
             Action::TalkSend | Action::TalkSendNow | Action::TalkMention { .. } => true,
             Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
-            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => typing(),
-            // One on already may stop.
-            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => {
-                self.model.dictation.is_none() && typing()
-            }
-            _ => false,
+            _ => field == Some("talk"),
         };
         drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
     }

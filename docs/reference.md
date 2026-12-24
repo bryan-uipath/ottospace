@@ -170,15 +170,15 @@ A line wider than the field scrolls with the cursor. The picker's filter holds 2
 While the quit question is over a field, nothing edits it.
 
 **The new-task box.** ⌘N and the Tasks section's `+` open it centred over the panes
-([Overlay panels](#overlay-panels)); with nothing open, in the drawer. Top to bottom: the line,
+([Overlay panels](#overlay-panels)). Top to bottom: the line,
 its question as the placeholder; inside its field one row: + (a file, a snapshot of a pane (⌘⇧M), the editor (⌃G)), the mic, 💬 (point at
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
 leave it out. Under the field, the pickers, each saying what ↵ will use: where ("app, new worktree"),
 who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
-room for all, the last go into "…", yours last of all; its rows open their lists. (Until its page is
-drawn, or where Chromium cannot start, a plainer box of ottospace's own.) A click on one, or Tab with no tag to
+room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium
+cannot start, or its page stopped, the box says why, with Relaunch or Reload; what you wrote is kept.) A click on one, or Tab with no tag to
 finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row as the picker's
 choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
 "no project" takes the choice back), Esc closes it; Tab past the

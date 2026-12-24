@@ -6614,8 +6614,6 @@ impl Workspace {
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",
-                    "compose-pen",
-                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",
@@ -6630,11 +6628,14 @@ impl Workspace {
                     "picker:&",
                     "picker:…",
                     "compose-comment",
+                    // Its notice's, while nothing draws it.
+                    "page-reload:box",
+                    "chromium-relaunch",
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
                 ];
-                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {

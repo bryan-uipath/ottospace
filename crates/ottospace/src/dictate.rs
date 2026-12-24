@@ -455,30 +455,8 @@ impl Workspace {
         self.model.dictation.as_ref().filter(|on| spot.holds(&on.target))
     }
 
-    /// The box's mic: starts hands-free, as a tap of Right ⌥, on the box that would take the words
-    /// (the one with the keyboard); pressed while it takes them, and a click keeps them.
-    pub(crate) fn dictate_mic(&self, spot: Spot, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let on = self.dictating(spot).is_some();
-        let starts =
-            self.model.dictation.is_none() && self.model.dictate_target().is_some_and(|target| spot.holds(&target));
-        let state = if on { ui::State::Pressed } else { ui::State::Rest };
-        (on || starts).then(|| {
-            ui::button("dictate-mic", ui::Button::Ghost(ui::Face::Icon("icons/mic.svg")), state)
-                .child(self.controls.mark("dictate-mic"))
-                .tooltip(tip("Dictate · Right ⌥"))
-                // On the press, and no further: the field keeps the keyboard.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dictate_toggle(window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-        })
-    }
-
     /// The mic's state for `spot`: `Some(true)` while dictating into it, `Some(false)` while a press
-    /// would start it there; `None`: no mic. As `dictate_mic` draws it.
+    /// would start it there; `None`: no mic.
     pub(crate) fn dictate_mic_state(&self, spot: Spot) -> Option<bool> {
         let on = self.dictating(spot).is_some();
         let starts =

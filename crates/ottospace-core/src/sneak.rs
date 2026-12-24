@@ -34,11 +34,11 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
 }
 
 /// A control that ends something: a pane's, a tab's or a mark's ×, or
-/// the × of what its line points at (a snapshot, an image, a pill, its folder, its project).
+/// the × of what the new-task box's line points at (a snapshot, an image, a pill, its folder).
 /// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
 /// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
-    matches!(id, "compose-folder-clear" | "quick-project-off")
+    id == "compose-folder-clear"
         || ["close:", "tab-close:", "pane-tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
             .iter()
             .any(|of| id.starts_with(of))
@@ -49,22 +49,22 @@ pub fn destructive(id: &str) -> bool {
 pub const BOX_USERS: &str = "only the user starts sneak mode over the new-task box: their keys type its line";
 
 /// A control of the new-task box a label can press while its line has the keyboard: the rest of
-/// the window is under or behind it. e.g. `pick:worktree` (this checkout or a new worktree).
+/// the window is under or behind it. e.g. `picker:>` (where it goes). Or its
+/// notice's Reload or Relaunch, while nothing draws it.
 pub fn in_compose(id: &str) -> bool {
     // A tag's cap with one mark types it (`#`); `p1` only says what a priority looks like.
     let cap = id.strip_prefix("compose:tag:").is_some_and(|key| key.chars().count() == 1);
     let fixed = [
         "compose-attach",
         "compose-comment",
-        "compose-pen",
         "compose-sheet",
         "compose-start",
         "compose-switch",
-        "pick:worktree",
+        "compose-folder-clear",
+        "page-reload:box",
+        "chromium-relaunch",
     ];
-    let off = ["compose-folder-clear", "quick-project-off"];
     cap || fixed.contains(&id)
-        || off.contains(&id)
         || ["picker:", "snapshot:", "compose-image:", "pill:"].iter().any(|of| id.starts_with(of))
 }
 
@@ -349,7 +349,7 @@ mod tests {
         assert!(box_ids.iter().all(|id| in_compose(id)));
         // `p1` is an example, not a control; a chat's image is no box's.
         assert!(!in_compose("compose:tag:p1") && !in_compose("talk-image:0") && !in_compose("compose-edge"));
-        let xs = ["snapshot:0", "compose-image:0", "pill:meeting", "compose-folder-clear", "quick-project-off"];
+        let xs = ["snapshot:0", "compose-image:0", "pill:meeting", "compose-folder-clear"];
         assert!(xs.iter().all(|id| destructive(id)) && !destructive("compose:tag:#"));
     }
 

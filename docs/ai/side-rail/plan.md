@@ -136,7 +136,7 @@ After 2, a week's use: stop there if the rail goes unused.
   the window is over it), not on release.
 - A drop that swaps puts a filled window into the other display's usable area.
 - New task's box opens centred on the rail's display (Bryan, 2026-12-23) and takes the keyboard without bringing
-  ottospace forward; closed, the app in front before has it back. The native box, also in the web build.
+  ottospace forward; closed, the app in front before has it back.
   Its ⌃G editor and ✎ still open in ottospace's window.
 - It does not hide while its display is shared (slice 4): the flag is off by default.
 

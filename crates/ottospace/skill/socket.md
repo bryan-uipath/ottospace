@@ -1252,7 +1252,7 @@ while the header shows `fit`), `pane:<pane>` (focus;
 an app pane gets the keyboard, as `enter`), `home:new_task`, `home-row:<task>`, `home-node:<task>`.
 A `close:`, `tab-close:`, `pane-tab-close:` or `mark-remove:` label always has two letters. A control whose click a
 key does too has no letters: its pill shows the key (`key`: `top:split_right` `⌘E`, `top:fill`,
-`top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `drawer-rail:new`, `drawer:new_task` and Tasks' `bar:add` `⌘N`), and Home's rows, which
+`top:bug`, `tab:<id>` of the first nine `⌘1`–`⌘9`, `drawer-rail:new` and Tasks' `bar:add` `⌘N`), and Home's rows, which
 draw their keys, get no pill. The key is shown for the user: while the mode is on a client's key
 is refused, so send `escape`, then the key.
 

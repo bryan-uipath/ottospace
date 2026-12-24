@@ -180,8 +180,9 @@ const CONTROLS: &[&str] = &[
     "c0",
     "c1",
     "compose-start",
-    "pick:worktree",
+    "compose-sheet",
     "snapshot:0",
+    "compose-folder-clear",
 ];
 
 /// Arguments for an action: from the model as it is half the time, else anything.
