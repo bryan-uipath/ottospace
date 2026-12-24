@@ -85,6 +85,8 @@ pub(crate) struct Comments {
     known: Option<ScreenWindow>,
     /// The window whose facts are being read (id, frame).
     asking: Option<(u32, Frame)>,
+    /// Raised windows (a clear helper, a pill) that cannot be read or a rule ignores: looked through.
+    passed: Vec<u32>,
     /// The panels' clicks and wheel, carried out on the next tick in the main window: a panel
     /// closes with the take, and what it started must not end with it.
     queued: Vec<Input>,
@@ -188,6 +190,13 @@ impl Workspace {
 
     /// The user's hand in comment mode: the pointer, a key, a click.
     pub(crate) fn comment_input(&mut self, input: Input, window: &Window, cx: &mut Context<Self>) {
+        // A click takes what is under it now: a dialog may have come over a still pointer.
+        if input == Input::Click(Click::Left)
+            && !self.comments.taking
+            && let Some(at) = self.comments.last.take()
+        {
+            self.comment_input(Input::At(at), window, cx);
+        }
         let action = match input {
             Input::At(at) => {
                 self.comments.since += 1;
@@ -271,7 +280,7 @@ impl Workspace {
             let frame = Frame::new(0., 0., f64::from(f32::from(size.width)), f64::from(f32::from(size.height)));
             Listed { id, pid: own, layer: 0, frame }
         });
-        let listed: Vec<Listed> = match &self.comments.fixture {
+        let mut listed: Vec<Listed> = match &self.comments.fixture {
             Some(windows) => {
                 let listed = |w: &FixtureWindow| Listed { id: w.id, pid: FIXTURE_PID, layer: 0, frame: w.frame };
                 windows.iter().map(listed).chain(test).collect()
@@ -279,7 +288,8 @@ impl Workspace {
             None if std::env::var_os("OTTOSPACE_E2E").is_some() => test.into_iter().collect(),
             None => screen::windows(),
         };
-        let displays: Vec<Frame> = self.model.displays().iter().map(|display| display.frame).collect();
+        listed.retain(|w| w.layer == 0 || !self.comments.passed.contains(&w.id));
+        let displays: Vec<Frame> = self.model.displays().iter().map(|display| display.usable()).collect();
         let found = block::front_at(&listed, at, own, main, &displays);
         let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
         // Off it, its facts are read again on the way back: its title may have changed.
@@ -320,14 +330,17 @@ impl Workspace {
             let session = self.comments.session;
             let work = cx.background_executor().spawn(async move { read_under(found) });
             cx.spawn_in(window, async move |this, cx| {
-                let under = work.await;
+                let (under, read) = work.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     let wanted = this.comments.asking == Some((under.id, under.frame));
                     if this.comments.session != session || !wanted || this.model.comment.is_none() {
                         return;
                     }
                     this.comments.asking = None;
-                    this.comments.known = Some(under);
+                    match found.layer > 0 && (!read || under.ignored) {
+                        true => this.comments.passed.push(under.id),
+                        false => this.comments.known = Some(under),
+                    }
                     // Looked at again now, with its facts.
                     this.comments.since = LOOK_AGAIN;
                     if let Some(at) = this.comments.last.take() {
@@ -720,8 +733,8 @@ fn own_window(window: &Window) -> Option<u32> {
 }
 
 /// A real window found under the pointer: its app's name, bundle and family, its title (asked with
-/// a short wait), and whether a rule ignores it.
-fn read_under(found: Listed) -> ScreenWindow {
+/// a short wait), and whether a rule ignores it; and whether it could be read at all.
+fn read_under(found: Listed) -> (ScreenWindow, bool) {
     let (bundle, name) = ax::app_identity(found.pid);
     let name = name.or_else(|| ottospace_mac::capture::name_of(found.pid)).unwrap_or_default();
     let facts = ax::Window::find(found.pid, found.id).map(|w| {
@@ -729,6 +742,7 @@ fn read_under(found: Listed) -> ScreenWindow {
             (w.title().unwrap_or_default(), w.subrole().unwrap_or_else(|| "AXStandardWindow".into()), w.identifier())
         })
     });
+    let read = facts.is_some();
     let (title, subrole, identifier) = facts.unwrap_or_default();
     let window = rules::Facts {
         app: &name,
@@ -740,5 +754,6 @@ fn read_under(found: Listed) -> ScreenWindow {
     let ignored = rules::ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
-    ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false }
+    let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };
+    (under, read)
 }

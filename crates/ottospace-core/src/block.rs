@@ -181,8 +181,8 @@ pub const TOP_LAYER: i64 = 8;
 
 /// The frontmost window up to `TOP_LAYER` holding `point`: ottospace's own `main` window too (its
 /// tree the shell's), never another of process `own`'s; no window behind one is picked unseen.
-/// A raised window that fills one of `displays` is an app's clear overlay (a recorder's): looked
-/// through, as ottospace's own panels are. `None`: the desktop, or another of ottospace's.
+/// A raised window that fills one of `displays` (their usable areas) is an app's clear overlay (a
+/// recorder's): looked through. `None`: the desktop, or another of ottospace's (a toast's card).
 pub fn front_at(
     windows: &[Listed],
     point: [f64; 2],
@@ -190,10 +190,7 @@ pub fn front_at(
     main: Option<u32>,
     displays: &[Frame],
 ) -> Option<Listed> {
-    let fills = |f: &Frame| {
-        displays.iter().any(|d| f.x <= d.x && f.y <= d.y && f.x + f.w >= d.x + d.w && f.y + f.h >= d.y + d.h)
-    };
-    let raised = |w: &Listed| (1..=TOP_LAYER).contains(&w.layer) && w.pid != own && !fills(&w.frame);
+    let raised = |w: &Listed| (1..=TOP_LAYER).contains(&w.layer) && !displays.iter().any(|d| w.frame.holds(d));
     let front = windows.iter().find(|w| (w.layer == 0 || raised(w)) && w.frame.contains(point[0], point[1]));
     front.filter(|w| w.pid != own || Some(w.id) == main).copied()
 }
@@ -205,17 +202,11 @@ pub fn nest(mut root: Node, parts: Vec<Node>) -> Node {
     let mut parts: Vec<Node> = parts.into_iter().filter(|p| p.frame.is_some()).collect();
     let area = |n: &Node| n.frame.map_or(0.0, |f| f.w * f.h);
     parts.sort_by(|a, b| area(b).total_cmp(&area(a)));
-    let within = |inner: &Frame, outer: &Frame| {
-        inner.x >= outer.x
-            && inner.y >= outer.y
-            && inner.x + inner.w <= outer.x + outer.w
-            && inner.y + inner.h <= outer.y + outer.h
-    };
     // Each part's parent: the last placed before it that holds it, the smallest so far.
     let parents: Vec<Option<usize>> = (0..parts.len())
         .map(|i| {
             let frame = parts[i].frame.unwrap_or_default();
-            (0..i).rev().find(|&j| parts[j].frame.is_some_and(|outer| within(&frame, &outer)))
+            (0..i).rev().find(|&j| parts[j].frame.is_some_and(|outer| outer.holds(&frame)))
         })
         .collect();
     let place = |n: &Node| n.frame.map_or((0.0, 0.0), |f| (f.y, f.x));
@@ -368,10 +359,10 @@ mod tests {
     #[test]
     fn the_window_under_a_point_is_the_frontmost_ordinary_one_or_ottospaces_main() {
         let at = |id, pid, layer, x| Listed { id, pid, layer, frame: Frame::new(x, 0., 100., 100.) };
-        // Front to back: ottospace's overlay (floating, layer 3), a menu (25), a chat, a browser
+        // Front to back: ottospace's overlay (over dialogs, layer 9), a menu (25), a chat, a browser
         // half behind it, ottospace's main window over a mail window, another of its own over a note.
         let windows = [
-            at(1, 99, 3, 0.),
+            at(1, 99, TOP_LAYER + 1, 0.),
             at(2, 10, 25, 0.),
             at(3, 20, 0, 0.),
             at(4, 30, 0, 50.),
@@ -393,17 +384,20 @@ mod tests {
         let at = |id, pid, layer, frame| Listed { id, pid, layer, frame };
         let small = Frame::new(0., 0., 100., 100.);
         let screen = Frame::new(0., 0., 1920., 1080.);
-        // Notification Center's clear window (21), Force Quit (8), a recorder's overlay (3), a
-        // floating panel (3), the browser under them all.
+        // Notification Center's clear window (21), Force Quit (8), a recorder's overlay under the
+        // menu bar (3), a floating panel (3), ottospace's toast (3), the browser under them all.
         let windows = [
             at(1, 10, 21, screen),
             at(2, 20, 8, small),
-            at(3, 30, 3, screen),
+            at(3, 30, 3, Frame::new(0., 25., 1920., 1055.)),
             at(4, 40, 3, Frame::new(200., 0., 100., 100.)),
+            at(6, 99, 3, Frame::new(400., 0., 100., 100.)),
             at(5, 50, 0, screen),
         ];
-        let picked = |x| front_at(&windows, [x, 10.], 99, None, &[screen]).map(|w| w.id);
+        let usable = [Frame::new(0., 25., 1920., 1055.)];
+        let picked = |x| front_at(&windows, [x, 50.], 99, None, &usable).map(|w| w.id);
         assert_eq!((picked(50.), picked(250.), picked(600.)), (Some(2), Some(4), Some(5)));
+        assert_eq!(picked(450.), None, "never the browser behind ottospace's own card");
     }
 
     #[test]
