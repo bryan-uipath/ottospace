@@ -2503,6 +2503,7 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::StartFresh,
     |_| Action::EditSettings,
+    |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
         axis: g.axis(),
@@ -4036,6 +4037,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
@@ -7164,13 +7166,16 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal, or its time, takes one off the bar, and only a
-        // read of the settings (their line fixed or changed) puts one back. No input: one effect.
+        // A notice is said to the user: only their dismissal, its time, or (the settings' line they
+        // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
+        // line fixed or changed) puts one back. No input: one effect.
         let dismisses = matches!(&action, Action::NoticeDismiss { notice, .. } if origin == Origin::User
             || (origin == Origin::System && notice.lasts().is_some()));
+        let has_it = matches!(action, Action::SettingsDispatch { .. }) && origin == Origin::User
+            || matches!(action, Action::AgentStarted { .. }) && origin != Origin::Socket;
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            dismisses || reads || m.notice_hidden == hidden,
+            dismisses || has_it || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");

@@ -266,15 +266,19 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
-            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder; a fix of the settings
+            // (`SettingsDispatch`), in theirs.
+            Some(task) => [crate::config::routines_dir(), crate::config::settings_dir()]
+                .into_iter()
+                .flatten()
+                .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());

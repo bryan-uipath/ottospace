@@ -970,6 +970,7 @@ enum Mark {
     ToastClose(usize),
     ToastOffer(usize),
     ToastNewTask(usize),
+    ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
@@ -13123,6 +13124,7 @@ impl Render for Workspace {
                     | Mark::ToastClose(_)
                     | Mark::ToastOffer(_)
                     | Mark::ToastNewTask(_)
+                    | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
                     | Mark::Heading(..)

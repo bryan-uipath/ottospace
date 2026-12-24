@@ -36853,6 +36853,51 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_settings_problems_toast_dispatches_a_task_told_what_is_wrong() {
+    // Two wrong keys. The user's click on the toast's Dispatch to worker: the stand-in `claude` is told
+    // both and the file; the toast goes. A client's click starts nothing.
+    let root = support::temp(&format!("ottospace-e2e-settings-dispatch-{}", std::process::id()));
+    let (bin, record, fixtures) = (root.join("bin"), root.join("record"), root.join("fixtures"));
+    for dir in [&bin, &record, &fixtures] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("claude")).unwrap();
+    let settings = json!({"repos": [], "restore_layout": false, "sessions": false, "conversation_view": "native",
+        "made_up": {"vim": true}, "opacity": "high"});
+    let home = user_folder("settings-dispatch", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()),
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("FAKE_DIR", record.to_str().unwrap()),
+        ("FAKE_FIXTURES", fixtures.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("settings-dispatch", &env);
+    let shown = otto.wait_for("the toast", |o| {
+        let reply = o.drawn();
+        (reply["toast"]["shown"] == 1.0 && top_card(&reply)["dispatch"].is_array()).then_some(reply)
+    });
+    let button = at(rect(&top_card(&shown)["dispatch"]), 0.5, 0.5);
+    let theirs = otto.click(button, 1);
+    assert_eq!(theirs["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "a client's click");
+    otto.user_click(button);
+    let stdin = otto.wait_for("its agent asked", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|text| text.contains("Fix settings.json"))
+    });
+    for said in ["settings-dispatch", "made_up: no such setting", "opacity: "] {
+        assert!(stdin.contains(said), "{said}: {stdin}");
+    }
+    otto.wait_for("the toast gone", |o| o.drawn()["toast"].is_null().then_some(()));
+    let after = otto.call(json!({"cmd": "state"}));
+    assert_eq!(after["state"]["tasks"]["list"].as_array().map(Vec::len), Some(1), "one task");
+    assert_eq!(after["settings_errors"], 2, "put aside, not fixed");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_routines_run_discussed_starts_a_task_told_its_files() {
     // Two done runs of a made-up routine, each with a report. The newest one's ⋯, Discuss: a task in
     // a workspace of its own, the stand-in `claude` told where the routine's files are.
