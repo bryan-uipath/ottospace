@@ -164,13 +164,19 @@ impl Model {
                 let now = match count {
                     Some(n) => {
                         let line = (n as usize).saturating_sub(1).min(vim_edit::last_line(buffer));
-                        let to = was.paged(buffer, line);
-                        let head = vim_edit::normal_at(buffer, to.head);
-                        Caret::span(if visual { was.anchor } else { head }, head, to.goal)
+                        let head = vim_edit::normal_at(buffer, Caret::at(was.head).paged(buffer, line).head);
+                        Caret::span(if visual { was.anchor } else { head }, head, None)
                     }
                     None => was,
                 };
-                let row = view.caret_row(buffer, now.head);
+                // A wrapped line whole: its first row at the top, or its last at the bottom.
+                let line = buffer.line_of(now.head);
+                let first = view.insets.shown(line as u32);
+                let row = match spot {
+                    vim_edit::Spot::Top => first,
+                    vim_edit::Spot::Middle => view.caret_row(buffer, now.head),
+                    vim_edit::Spot::Bottom => first.saturating_add(view.wraps.more(line)),
+                };
                 effects.extend(view.place(row, spot, clear).map(|top| Effect::ViewerScroll { pane: id, top }));
                 now
             }
@@ -1110,12 +1116,10 @@ mod tests {
         assert_eq!((m.viewer_buffer(id).map(|b| b.lines()), line(&m, id)), (Some(55), 25));
         // The whole text on show: its first line and its last.
         let (mut m, id) = opened(TEXT, true);
-        keys(&mut m, &["L"]);
-        assert_eq!(line(&m, id), 3);
-        keys(&mut m, &["H"]);
-        assert_eq!(line(&m, id), 0);
-        keys(&mut m, &["M"]);
-        assert_eq!(line(&m, id), 1);
+        for (key, to) in [("L", 3), ("H", 0), ("M", 1)] {
+            keys(&mut m, &[key]);
+            assert_eq!(line(&m, id), to, "{key}");
+        }
     }
 
     /// `zt zz zb` scroll the caret's line there, the caret where it was; `30zt` goes to that line.
@@ -1164,5 +1168,34 @@ mod tests {
             keys(&mut m, &[key]);
             assert_eq!(line(&m, id), to, "{key}");
         }
+    }
+
+    /// Down from the empty row after the last break (`o`, or a click): it stays there.
+    #[test]
+    fn a_page_down_never_moves_the_caret_up() {
+        let (mut m, id) = opened("a\nb\n", true);
+        keys(&mut m, &["i", "cmd-down"]);
+        assert_eq!(line(&m, id), 2);
+        keys(&mut m, &["pagedown"]);
+        assert_eq!(line(&m, id), 2);
+    }
+
+    /// A line over several rows is one to `M`, and `zt` and `zb` show it whole.
+    #[test]
+    fn a_wrapped_line_is_one_line_on_show() {
+        let (mut m, id) = opened(&"abcdefgh\n".repeat(40), true);
+        let view = m.viewers.get_mut(&id).unwrap();
+        view.wraps = crate::wraps::Wraps::new(vec![crate::wraps::Wrap { line: 20, starts: vec![2, 4, 6] }]);
+        view.insets = crate::insets::Insets::new(view.wraps.insets(), 40);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 31, page: 12 }.sent_by(Origin::System));
+        keys(&mut m, &["2", "1", "G", "5", "l"]);
+        assert_eq!(keys(&mut m, &["z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 19 }]);
+        assert_eq!(keys(&mut m, &["z", "b"]), vec![Effect::ViewerScroll { pane: id, top: 13 }]);
+        m.update(Action::ViewerScrolled { pane: id, top: 16, most: 31, page: 12 }.sent_by(Origin::System));
+        keys(&mut m, &["M"]);
+        assert_eq!(line(&m, id), 20);
+        // `$`'s end of line is not kept by a counted `zt`.
+        keys(&mut m, &["2", "l", "j", "$", "2", "z", "t"]);
+        assert_eq!((line(&m, id), m.viewer(id).and_then(|v| v.caret.as_ref()).and_then(|c| c.goal)), (1, None));
     }
 }

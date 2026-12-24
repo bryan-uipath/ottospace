@@ -594,23 +594,23 @@ impl Model {
                 }
                 // The editor's caret goes as far as the view, and stays on show; vim's all of a page's
                 // rows, though the view had fewer left to go.
-                let far = 1 << 30;
-                let paged = !matches!(motion, vim::Motion::Top | vim::Motion::Bottom);
-                let by = match view.vim.is_some() && paged {
+                let (vim, far) = (view.vim.is_some(), 1 << 30);
+                let by = match vim {
                     true => vim::moved(motion, count, far, u32::MAX, page) as i64 - far as i64,
                     false => top as i64 - was as i64,
                 };
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
-                    // Not the empty line after a final break, in vim.
-                    let vim = view.vim.is_some();
-                    let lowest = if vim { crate::vim_edit::last_line(&doc.buffer) } else { doc.buffer.lines() - 1 };
+                    // In vim not to the empty line after a final break, unless on it.
+                    let on = doc.buffer.line_of(caret.head);
+                    let lowest =
+                        if vim { crate::vim_edit::last_line(&doc.buffer).max(on) } else { doc.buffer.lines() - 1 };
                     // Wrapped, by its lines' rows.
                     if !view.wraps.is_empty() {
                         let buffer = &doc.buffer;
                         let at = view.caret_row(buffer, caret.head) as i64;
-                        let end = view.caret_row(buffer, buffer.line_start(lowest) + buffer.line(lowest).len());
+                        let end = view.caret_row(buffer, crate::vim_op::line_end(buffer, lowest));
                         let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
                         let by = (at + by).clamp(top as i64, last as i64) - at;
                         let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, lowest);

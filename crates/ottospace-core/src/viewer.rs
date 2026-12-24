@@ -637,16 +637,18 @@ impl Viewer {
     /// `H`, `M` or `L`: the line there, `count` lines in from the edge (`3H`), clear of the edges as
     /// the caret keeps.
     pub(crate) fn seen(&self, spot: Spot, count: Option<u32>, last: u32, [above, below]: [u32; 2]) -> u32 {
-        let end = self.insets.shown(last).max(self.top);
-        let bottom = self.top.saturating_add(self.page.max(1) - 1);
+        let end = self.insets.shown(last).saturating_add(self.wraps.more(last as usize)).max(self.top);
+        let bottom = self.top.saturating_add(self.page.max(1) - 1).min(end);
         let first = if self.top > 0 { (self.top + above).min(end) } else { 0 };
         let rows = [first, if bottom < end { bottom.saturating_sub(below).max(first) } else { end }];
         let line = |at: u32, down: bool| self.insets.line_near(at, rows, last, down).unwrap_or(self.insets.row(at));
-        let (top, foot, by) = (line(rows[0], true), line(rows[1], false), count.unwrap_or(1).max(1) - 1);
+        let (top, by) = (line(rows[0], true), count.unwrap_or(1).max(1) - 1);
+        let foot = line(rows[1], false).max(top);
         match spot {
-            Spot::Top => line(self.top, true).saturating_add(by).clamp(top, foot.max(top)),
-            Spot::Middle => line((self.top + bottom.min(end)) / 2, true),
-            Spot::Bottom => line(bottom.min(end), false).saturating_sub(by).clamp(top, foot.max(top)),
+            Spot::Top => line(self.top, true).saturating_add(by).clamp(top, foot),
+            // In a wrapped line's rows: that line.
+            Spot::Middle => line((self.top + bottom) / 2, false),
+            Spot::Bottom => line(bottom, false).saturating_sub(by).clamp(top, foot),
         }
     }
 

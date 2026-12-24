@@ -705,6 +705,7 @@ pub fn moved(
             let to = (line + times - 1).min(last.max(line));
             return (normal_at(buffer, buffer.line_start(to) + buffer.line(to).len()), Some(usize::MAX));
         }
+        Motion::LastNonBlank | Motion::ThisLine if line >= last && times > 1 => return (at, goal),
         Motion::LastNonBlank => {
             let to = (line + times - 1).min(last.max(line));
             let text = buffer.line(to).grapheme_indices(true).rev().find(|(_, g)| kind(g) != 0);
@@ -713,8 +714,7 @@ pub fn moved(
         // No line that way: it stays, as vim.
         Motion::NextLine if line >= last => return (at, goal),
         Motion::PrevLine if line == 0 => return (at, goal),
-        Motion::ThisLine if line >= last && times > 1 => return (at, goal),
-        Motion::NextLine => first_non_blank(buffer, (line + times).min(last.max(line))),
+        Motion::NextLine => first_non_blank(buffer, (line + times).min(last)),
         Motion::PrevLine => first_non_blank(buffer, line.saturating_sub(times)),
         Motion::ThisLine => first_non_blank(buffer, (line + times - 1).min(last.max(line))),
         Motion::Top | Motion::Bottom => {
@@ -910,15 +910,14 @@ fn word_back_end(text: &str, at: usize, kind: Kinds) -> usize {
 pub fn word_here(buffer: &Buffer, at: usize) -> Option<(std::ops::Range<usize>, bool)> {
     let line = buffer.line_of(at);
     let (start, text) = (buffer.line_start(line), buffer.line(line));
-    let here = |is: fn(u8) -> bool| {
+    let here = |least: u8| {
         let mut on = text[at - start..].grapheme_indices(true);
-        on.find(|(_, g)| is(kind(g))).map(|(i, g)| (at - start + i, kind(g)))
+        on.find(|(_, g)| kind(g) >= least).map(|(i, g)| (at - start + i, kind(g)))
     };
-    let (from, of) = here(|k| k == 2).or_else(|| here(|k| k != 0))?;
+    let (from, of) = here(2).or_else(|| here(1))?;
     let before = text[..from].grapheme_indices(true).rev().take_while(|(_, g)| kind(g) == of).last();
     // Not a word: on to a blank, as vim.
-    let ends = |g: &str| if of == 2 { kind(g) != 2 } else { kind(g) == 0 };
-    let after = text[from..].grapheme_indices(true).find(|(_, g)| ends(g));
+    let after = text[from..].grapheme_indices(true).find(|(_, g)| kind(g) < of);
     let to = after.map_or(text.len(), |(i, _)| from + i);
     Some((start + before.map_or(from, |(i, _)| i)..start + to, of == 2))
 }
@@ -946,9 +945,16 @@ pub fn find(buffer: &Buffer, at: usize, text: &str, whole: bool, forward: bool, 
     if text.is_empty() {
         return None;
     }
-    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let alone =
-        |i: &usize| !whole || !word(hay[..*i].chars().next_back()) && !word(hay[*i + text.len()..].chars().next());
+    // By whole characters: an accent typed after its letter is the word's too.
+    let word = |g: Option<&str>| g.is_some_and(|g| kind(g) == 2);
+    let alone = |i: &usize| {
+        let to = *i + text.len();
+        !whole
+            || buffer.snap(*i) == *i
+                && buffer.snap(to) == to
+                && !word(hay[..*i].graphemes(true).next_back())
+                && !word(hay[to..].graphemes(true).next())
+    };
     let first = |from: usize| hay[from..].match_indices(text).map(|(i, _)| from + i).find(alone);
     let last = |end: usize| hay[..end].rmatch_indices(text).map(|(i, _)| i).find(alone);
     let one = |at: usize| -> Option<usize> {
@@ -1237,6 +1243,7 @@ mod tests {
         assert_eq!(go(&b, 7, Motion::BigBackEnd, None), 5);
         assert_eq!([go(&b, 15, Motion::PrevLine, None), go(&b, 15, Motion::PrevLine, Some(2))], [11, 2]);
         assert_eq!([go(&b, 5, Motion::PrevLine, None), go(&b, 15, Motion::NextLine, None)], [5, 15], "none that way");
+        assert_eq!(go(&b, 13, Motion::LastNonBlank, Some(2)), 13);
         assert_eq!([go(&b, 5, Motion::ThisLine, None), go(&b, 5, Motion::ThisLine, Some(3))], [2, 13]);
         assert_eq!([go(&b, 2, Motion::LastNonBlank, None), go(&b, 2, Motion::LastNonBlank, Some(3))], [7, 15]);
     }
@@ -1248,6 +1255,10 @@ mod tests {
         assert_eq!(find(&b, 5, "é", true, true, None), Some(16));
         assert_eq!(find(&b, 5, "é", true, false, None), Some(16));
         assert_eq!(find(&b, 0, "a", true, true, None), None);
+        // `é` as two: the same word as it, and no end of `caf`.
+        let b = Buffer::new("e x e\u{301}x xe\u{301} x");
+        assert_eq!(find(&b, 2, "x", true, true, None), Some(14));
+        let b = Buffer::new("aéa é aé é_ é");
         assert_eq!(word_here(&b, 3), Some((0..4, true)));
         assert_eq!(word_here(&b, 4), Some((5..7, true)));
         assert_eq!(word_here(&Buffer::new("a => "), 1), Some((2..4, false)));
