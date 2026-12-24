@@ -88,7 +88,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 
 | Key | Action |
 |---|---|
-| ⌘D | Split right, new terminal |
+| ⌘D | Split right, new terminal. The edge between panes slides there (0.18 s), and back when one closes: the panes are at their size at once, so keys never wait. At once under Reduce Motion and beside an app's own window |
 | ⌘⇧D | Split down, new terminal |
 | ⌘E / ⌘⇧E | Pick what goes in a new pane, right of / below the focused one: a terminal, the [code city](#code-city) of the checkout on show (Code city), a file (File…: the open panel, then a [file viewer](#file-viewer)) or a running app. A running app lists "New window" next (only an app named below, or one with a menu item titled "New Window"), then its windows, a pop-up it floated too: each by title (windows of one title also by size, display or kind, as offers say: [App panes](#app-panes)), "in pane N" if a pane holds it (choosing that one shows its pane). A window of the list is shared: given back when its pane closes. New window opens one of the app's own (Chrome, Edge, Brave and other Chromium browsers by `--new-window`, VS Code and its forks by `-n`, Safari, Finder, Terminal and iTerm2 by an Apple Event, any other app by its "New Window" menu item); it goes to the tab it was asked from, even if you moved on; it is owned: closing its pane closes it, asking first when the app says it has unsaved changes. No window within about 3 seconds, or an ask that failed: a toast says so. Type to filter: then every installed app that matches is offered too, under "Not running"; choosing one starts it in the background. ↑/↓ or ⌃N/⌃P move, ↵ opens, Esc closes |
 | ⌘W | Close the focused pane |
@@ -352,7 +352,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
    With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
-   here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
+   here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
+   Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
    kept, and the line says why, while it has uncommitted or untracked changes ("Kept the
    worktree: 3 uncommitted changes"), a terminal is in it, or another task works there. A
@@ -490,7 +491,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    request as the CLI asked it, a labelled line per field, and the agent's own words apart.
    `a` allows this one request, `d` denies it, `m` writes a message for the Deny (↵ denies with
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
-   nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
+   nothing on a card. Answered, its line's mark glows: brighter for each answer in a row, with
+   `5 of 7` once its task needs you no more. The last one sends one sweep along the status bar,
+   which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
+   Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
    Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
    behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which

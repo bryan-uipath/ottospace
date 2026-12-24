@@ -1110,6 +1110,12 @@ impl Workspace {
         .map(|card| chat_page::CardView { who: self.model.asker(subject), ..card })
     }
 
+    /// `subject`'s row with the user's last answer.
+    fn win_of(&self, subject: &Subject) -> Option<(u64, chat_page::WinMark)> {
+        let win = self.model.wins.last.as_ref().filter(|win| win.subject == *subject)?;
+        Some((win.item, chat_page::WinMark::of(win, crate::now_ms())))
+    }
+
     /// What the view of `subject` is made from: its rows' looks, what the user opened, the turn,
     /// the pictures read, and the composer as the page would draw it.
     fn signature(&self, subject: &Subject, still: bool, foot: &str) -> Option<u64> {
@@ -1119,13 +1125,15 @@ impl Workspace {
         let mut ticking = false;
         let mut hasher = std::hash::DefaultHasher::new();
         crate::talk::key(subject).hash(&mut hasher);
+        // The mark leaves this conversation once another's card is answered.
+        self.win_of(subject).map(|(id, mark)| (id, mark.level, mark.count)).hash(&mut hasher);
         for item in t.items() {
             // Its revision: any change to its content, state or streaming (`Item::rev`), a replaced file's too.
             let opened = look.map(|look| (look.opened(item.id), look.row_open(item.id)));
             (item.id, item.rev, opened).hash(&mut hasher);
             // A message says where it is now, and its ends' names and colour as they are.
             if let Some(message) = chat_page::message_row(&self.model, subject, item) {
-                (message.who, message.colour, message.status).hash(&mut hasher);
+                (message.who, message.colour, message.status, message.goes).hash(&mut hasher);
             }
             // A call's row says how what it leads to stands.
             self.model.call_link(subject, item, None).hash(&mut hasher);
@@ -1230,6 +1238,7 @@ impl Workspace {
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
+            win: self.win_of(subject),
         };
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -2332,8 +2341,13 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "allowed": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Allowed, .. })),
             "denied": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Denied, .. })),
             "answered": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Answered, .. })),
-            "declined": count(|row| matches!(row, Row::Notice { notice: ottospace_core::transcript::Notice::Declined, .. })),
+            "declined": count(|row| matches!(row, Row::Answer { verdict: ottospace_core::chat_page::Verdict::Declined, .. })),
             "quoted": count(|row| matches!(row, Row::Answer { message: Some(_), .. })),
+            // The user's last answer, if here: how bright its mark is (`level`) and its `count`.
+            "win": view.rows.iter().find_map(|row| match row {
+                Row::Answer { win: Some(win), .. } => Some(json!({ "level": win.level, "count": win.count })),
+                _ => None,
+            }),
             "withdrawn": count(|row| matches!(row, Row::Answer { verdict: chat_page::Verdict::Withdrawn, stale: false, .. })),
             "stale": count(|row| matches!(row, Row::Answer { stale: true, .. })),
         })
