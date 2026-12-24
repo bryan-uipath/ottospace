@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::diff_comments::{DiffComment, MAX_COMMENT, overlaps};
+use super::editor::Target;
 use super::{Action, Effect, Model, PaneId};
 use crate::caret::Caret;
 use crate::edit::Field;
@@ -210,8 +211,9 @@ impl Model {
                 self.mark_input.as_mut().filter(|_| typed.is_some_and(|typed| typed.id == id))
             {
                 *tall = !*tall;
-                if *tall {
-                    self.editor_comment(effects);
+                // The editor open on a message: the field alone, bigger.
+                if *tall && self.editing.is_none() {
+                    self.editor_start(Target::Comment, effects);
                 }
             }
             return;
@@ -683,6 +685,14 @@ mod tests {
             let view = &m.viewers[&pane];
             assert!(view.top <= 35 && 35 < view.top + 10, "from {away}: {}", view.top);
         }
+        // The same in the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        for key in ["x", "h"] {
+            m.update(scrolled(0));
+            keys(&mut m, key);
+            let view = &m.viewers[&pane];
+            assert!(view.top <= 35 && 35 < view.top + 10, "by {key}: {}", view.top);
+        }
     }
 
     #[test]
@@ -720,6 +730,11 @@ mod tests {
             assert_eq!(m.typed_comment(pane).map(|typed| typed.tall), Some(false));
         }
         assert_eq!(field(&m).as_deref(), Some("one\ntwo\ntwo"));
+        // Never kept, nor the others sent, from the editor.
+        act(&mut m, pane, 1, ThreadAct::Tall);
+        assert!(!m.comments_send_takes());
+        m.update(Action::MarkSubmit);
+        assert_eq!((m.diff_comments[0].said.len(), m.edits_comment()), (1, false));
         m.update(Action::MarkSubmit);
         assert_eq!(m.diff_comments[0].said[1], "one\ntwo\ntwo");
 
@@ -736,6 +751,11 @@ mod tests {
         keys(&mut m, "r");
         act(&mut m, pane, 1, ThreadAct::Tall);
         typed(&mut m, "kept too");
+        // No client closes it.
+        let close = Action::Close { pane: Some(pane) };
+        assert!(m.update(close.sent_by(Origin::Socket)).is_empty() && m.edits_comment());
+        assert!(m.update(Action::CloseTab { index: None }.sent_by(Origin::Socket)).is_empty());
+        assert!(m.edits_comment());
         let effects = m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
         assert!(effects.contains(&Effect::Clip { text: "kept too".into() }), "{effects:?}");
         assert!(m.editing.is_none() && m.viewer(DRAFT).is_none());

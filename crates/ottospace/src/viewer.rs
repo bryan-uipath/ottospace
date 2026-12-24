@@ -1246,9 +1246,8 @@ impl Workspace {
     /// How far the editor on a message scrolls with `next` rows past its lines' first, in points: said by its
     /// text, which may be newer than what was last laid out.
     fn draft_max(&self, next: u32) -> f32 {
-        let lines = self.model.viewer_buffer(DRAFT).map_or(0, |buffer| buffer.lines());
         let height = self.viewers.get(&DRAFT).map_or(0., |view| f32::from(view.handle().bounds().size.height));
-        ((lines + END_ROWS + next as usize) as f32 * LINE - height).max(0.)
+        (draft_rows(&self.model, next) as f32 * LINE - height).max(0.)
     }
 
     /// Where the editor on a message breaks its long lines, once its text or its size is another: after a
@@ -3617,20 +3616,21 @@ const KEYS_ROOM: f32 = 240.;
 /// The lines a thread's reply box is tall.
 const REPLY_ROWS: usize = 2;
 
-/// The least and most rows of a comment's bigger field.
-const TALL_ROWS: [usize; 2] = [10, 16];
-
 /// The rows of the editor on a comment: its text's, within the bigger field's.
 fn editor_rows(model: &ottospace_core::model::Model) -> usize {
-    let lines = model.viewer_buffer(DRAFT).map_or(0, |buffer| buffer.lines());
-    let more = model.viewer(DRAFT).map_or(0, |view| view.insets.rows() as usize);
-    (lines + more + END_ROWS).clamp(TALL_ROWS[0], TALL_ROWS[1])
+    let [least, most] = comment_rows(model);
+    draft_rows(model, model.viewer(DRAFT).map_or(0, |view| view.insets.rows())).clamp(least, most)
+}
+
+/// The rows of the editor's text with `next` past its lines' first, and the room under them.
+fn draft_rows(model: &ottospace_core::model::Model, next: u32) -> usize {
+    model.viewer_buffer(DRAFT).map_or(0, |buffer| buffer.lines()) + END_ROWS + next as usize
 }
 
 /// The least and most rows of the comment's field being typed in: ⌃G's is the bigger.
 pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
     let tall = model.panes.iter().any(|pane| model.typed_comment(pane.id).is_some_and(|typed| typed.tall));
-    if tall { TALL_ROWS } else { [REPLY_ROWS, crate::field::ROWS] }
+    if tall { [10, 16] } else { [REPLY_ROWS, crate::field::ROWS] }
 }
 
 /// A thread's colour: who sees it.

@@ -29707,6 +29707,8 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!((&reply["editor"]["target"], &reply["editor"]["keys"]), (&json!("comment"), &json!(true)));
     let [lines, field] = ["2", DRAFT].map(|id| rect(&reply["viewers"][id]["lines_rect"]));
     assert!(within(field, lines), "in the file's view: {field:?} in {lines:?}");
+    // ⌘↵ sends nothing from it.
+    assert_eq!(otto.user_key("cmd-enter")["editor"]["keys"], true);
     // The wheel over it scrolls it, not the file under it.
     let (x, y) = (field[0] + field[2] / 2., field[1] + field[3] / 2.);
     let top = view(&reply, 2)["top"].clone();

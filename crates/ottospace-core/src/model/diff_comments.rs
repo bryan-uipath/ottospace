@@ -740,9 +740,9 @@ impl Model {
         to.task().is_some() && !self.on_worker(to)
     }
 
-    /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments.
+    /// ⌘↵ is Send's: a viewer has the keyboard, and the workspace has comments. Not while one is typed.
     pub fn comments_send_takes(&self) -> bool {
-        self.keyboard_viewer().is_some() && !self.space_comments().is_empty()
+        self.keyboard_viewer().is_some() && !self.edits_comment() && !self.space_comments().is_empty()
     }
 
     /// Send goes to an agent (else the new-task box): what the tray's button says.

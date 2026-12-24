@@ -136,10 +136,10 @@ impl Model {
         }
     }
 
-    /// The comment being typed goes to the editor; while that is open on a message, its field stays.
-    pub(super) fn editor_comment(&mut self, effects: &mut Vec<Effect>) {
-        if self.editing.is_none() {
-            self.editor_start(Target::Comment, effects);
+    /// Typed in on a comment: on show again, had its file been scrolled off it.
+    pub(super) fn editor_typed(&mut self, effects: &mut Vec<Effect>) {
+        if self.edits_comment() {
+            self.comment_typed(effects);
         }
     }
 
@@ -150,7 +150,7 @@ impl Model {
         }
     }
 
-    fn editor_start(&mut self, target: Target, effects: &mut Vec<Effect>) {
+    pub(super) fn editor_start(&mut self, target: Target, effects: &mut Vec<Effect>) {
         let chat = matches!(target, Target::Chat(_));
         let (given, untrusted) = match &target {
             Target::Compose => (self.compose_line().cloned().unwrap_or_default(), self.compose_theirs),
@@ -158,8 +158,7 @@ impl Model {
                 self.chat(subject).map(|chat| (chat.draft.text().to_string(), chat.untrusted)).unwrap_or_default()
             }
             Target::Comment => {
-                let text = self.mark_input.as_ref().and_then(MarkInput::text);
-                (text.map(|text| text.text().to_string()).unwrap_or_default(), false)
+                (self.field_of("comment").map(|field| field.text().to_string()).unwrap_or_default(), false)
             }
         };
         self.editor_view(&given);
@@ -212,19 +211,18 @@ impl Model {
             }
             _ => (None, 0),
         };
+        let (what, gone) = match target {
+            Target::Comment => ("comment", "The comment was left"),
+            _ => ("message", "The message's draft is gone"),
+        };
         match field.map(|field| field.replace_all(text)) {
             Some(true) => {}
-            Some(false) => {
-                let what = if target == Target::Comment { "comment" } else { "message" };
-                said(
-                    self,
-                    &format!("The editor's text was longer than a {what}: its first {limit} characters are kept"),
-                );
-            }
+            Some(false) => said(
+                self,
+                &format!("The editor's text was longer than a {what}: its first {limit} characters are kept"),
+            ),
             None => {
                 effects.push(Effect::Clip { text: text.to_string() });
-                let gone =
-                    if target == Target::Comment { "The comment was left" } else { "The message's draft is gone" };
                 said(self, &format!("{gone}: your text is on the clipboard"));
             }
         }
