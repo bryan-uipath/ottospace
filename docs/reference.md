@@ -1765,7 +1765,7 @@ click between two cards goes to the app.
   another app is in front and under the Curtain (an Undo's does not), so what came while you were
   away is there when you are back. An error or a meeting has no bar: a settings problem stays until
   the file is right, a failure until the next one, or until dismissed.
-- **Past notices**: the bell in the status bar, Past Notices in the palette or a click on `+N more` lists
+- **Past notices**: the bell in the status bar, Past Notices in the palette or the View menu, or a click on `+N more` lists
   the last 50, newest first, each with its time, the dismissed, timed-out and replaced ones too; ↵ or a click copies one's
   whole text. The bell has no badge. Kept until ottospace quits, never on disk; only yours: a socket
   client neither opens the list nor reads it (the state has their count alone).
