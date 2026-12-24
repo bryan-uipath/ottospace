@@ -44,6 +44,8 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// The status bar's sweep and "all clear".
+    AllClear,
     /// The edge between panes, one of them opened or closed.
     PaneSlide,
 }

@@ -352,7 +352,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
    With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
-   here (⌘N) opens the box in that workspace. A worktree the new-task box made for the task is
+   here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
+   Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
    removed (`git worktree remove`, never `--force`; its branch stays, and Undo adds it back):
    kept, and the line says why, while it has uncommitted or untracked changes ("Kept the
    worktree: 3 uncommitted changes"), a terminal is in it, or another task works there. A
@@ -490,7 +491,10 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    request as the CLI asked it, a labelled line per field, and the agent's own words apart.
    `a` allows this one request, `d` denies it, `m` writes a message for the Deny (↵ denies with
    it), `s` shows all of a request cut at 4 KB, which must be seen before `a` works. ↵ does
-   nothing on a card. No "always allow": your Claude Code permission mode (shown in the header)
+   nothing on a card. Answered, its line's mark glows: brighter for each answer in a row, with
+   `5 of 7` once its task needs you no more. The last one sends one sweep along the status bar,
+   which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
+   Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
    Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (long context scrolls in a box
    of its own), its options as rows with their descriptions, and Other…, which

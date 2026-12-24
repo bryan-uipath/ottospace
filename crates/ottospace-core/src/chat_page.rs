@@ -272,7 +272,28 @@ pub enum Row {
         message: Option<String>,
         after: Option<String>,
         stale: bool,
+        /// The user's last answer: its mark glows.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        win: Option<WinMark>,
     },
+}
+
+/// The last answer's mark (`model::wins`): how bright, 1 to 3, its `5 of 7`, and whether it is just
+/// given: only then does it play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WinMark {
+    pub level: usize,
+    pub count: Option<(usize, usize)>,
+    pub fresh: bool,
+}
+
+/// How long after its answer a mark may still play, in milliseconds.
+const WIN_FRESH_MS: u64 = 2000;
+
+impl WinMark {
+    pub fn of(win: &crate::model::wins::Win, now: u64) -> Self {
+        Self { level: win.nth.clamp(1, 3), count: win.count, fresh: now.saturating_sub(win.at) < WIN_FRESH_MS }
+    }
 }
 
 /// What came of a card.
@@ -282,6 +303,8 @@ pub enum Verdict {
     Allowed,
     Denied,
     Answered,
+    /// A question the user would not answer.
+    Declined,
     Withdrawn,
 }
 
@@ -448,6 +471,8 @@ pub struct Look<'a> {
     pub now: u64,
     pub calm: bool,
     pub still: bool,
+    /// This conversation's row with the user's last answer (`model::wins`).
+    pub win: Option<(u64, WinMark)>,
 }
 
 /// The page's view of `t`: the native drawer's rows, decided the same way (`transcript::groups`:
@@ -544,6 +569,9 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         if let Row::Answer { id, verdict: Verdict::Withdrawn, stale, .. } = row {
             *stale = t.turn.as_ref().is_some_and(|turn| *id >= turn.from);
         }
+        if let Row::Answer { id, win, .. } = row {
+            *win = look.win.filter(|(of, _)| of == id).map(|(_, mark)| mark);
+        }
     }
     let (revision, dropped, still) = (t.revision(), t.dropped, look.still);
     // A watched session has no turn: a call running says it is busy.
@@ -604,6 +632,7 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
                 message: None,
                 after: None,
                 stale: false,
+                win: None,
             }
         }
         Entry::Note { note, text } => {
@@ -631,6 +660,19 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             message: None,
             after: None,
             stale: false,
+            win: None,
+        },
+        Entry::Notice(Notice::Declined) => Row::Answer {
+            id,
+            verdict: Verdict::Declined,
+            icon: Icon::Ask,
+            what: String::new(),
+            tool: String::new(),
+            words: "to answer".into(),
+            message: None,
+            after: None,
+            stale: false,
+            win: None,
         },
         Entry::Notice(notice) => Row::Notice { id, notice: notice.clone() },
     })
@@ -652,6 +694,7 @@ fn answer(id: u64, verdict: Verdict, tool: &str, label: &str, said: &transcript:
         message: message.map(clean),
         after: said.after.map(crate::activity::clock),
         stale: false,
+        win: None,
     }
 }
 
@@ -3286,6 +3329,7 @@ mod tests {
             now: 61_000,
             calm: false,
             still: false,
+            win: None,
         }
     }
 
@@ -3305,6 +3349,29 @@ mod tests {
                 Row::Answer { .. } => "answer",
             })
             .collect()
+    }
+
+    /// A question declined is an answered card: it takes the last answer's mark, as the others do.
+    #[test]
+    fn a_declined_question_is_an_answer_with_its_mark() {
+        let shut = |_: u64| false;
+        let mut t = Transcript::default();
+        t.started(false);
+        t.fold(Event::TurnStarted, 0);
+        let mut card = permission(1, "{}");
+        if let Event::Permission { questions, .. } = &mut card {
+            questions.push(crate::ask::tests::question(2, false));
+        }
+        t.fold(card, 1);
+        t.answer(false, 2);
+        let id = t.items().last().unwrap().id;
+        let mark = WinMark { level: 2, count: Some((2, 3)), fresh: true };
+        let shown = view(&t, &Look { win: Some((id, mark)), ..look(&shut, &shut) });
+        let marked = shown.rows.iter().filter_map(|row| match row {
+            Row::Answer { id, verdict, win: Some(win), .. } => Some((*id, *verdict, *win)),
+            _ => None,
+        });
+        assert_eq!(marked.collect::<Vec<_>>(), [(id, Verdict::Declined, mark)]);
     }
 
     /// The last push's rows, around the transcript as of now, are its view made again: a key's
