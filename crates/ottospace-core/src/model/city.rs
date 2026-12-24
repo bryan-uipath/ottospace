@@ -313,11 +313,13 @@ struct Grab {
     folder_was: Option<View>,
 }
 
-/// An empty place on show: a tab with no pane (by its id), or an empty pane.
+/// An empty place on show: a tab with no pane (by its id), or an empty pane; or the side rail's code
+/// panel, whose city is the tab's on show, whatever that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum At {
     Tab(u32),
     Pane(PaneId),
+    Rail,
 }
 
 /// A session's call's station, as its reader names it (a quiet one running sub-agents: `agents`).
@@ -355,13 +357,16 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes; then the
+    /// side rail's code backdrop.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        match &self.layout {
+        let mut places: Vec<At> = match &self.layout {
             None => vec![At::Tab(tab.id)],
             Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
-        }
+        };
+        places.extend(self.side_rail_code_frame().map(|_| At::Rail));
+        places
     }
 
     /// An empty pane, or a city pane: either draws its tab's folder's city.
@@ -404,10 +409,7 @@ impl Model {
     /// pane keeps none), its tab's (opened in a checkout, `open_repo`), its space's (a task's
     /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none.
     pub fn empty_folder(&self, at: At) -> Option<&str> {
-        let tab_id = match at {
-            At::Tab(id) => id,
-            At::Pane(pane) => self.tab_of(pane)?,
-        };
+        let tab_id = self.tab_at(at)?;
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         own.or_else(|| match &tab.space {
@@ -425,6 +427,7 @@ impl Model {
         let empty = match at {
             At::Tab(id) => self.tabs.iter().position(|tab| tab.id == id).is_some_and(|i| self.tree_at(i).is_none()),
             At::Pane(id) => self.is_empty_pane(id),
+            At::Rail => self.side_rail_code_frame().is_some(),
         };
         if !empty {
             return None;
@@ -487,12 +490,7 @@ impl Model {
 
     pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
         let dir = self.empty_folder(at)?;
-        let space = match at {
-            At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
-            At::Pane(pane) => {
-                self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space)
-            }
-        };
+        let space = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space);
         let own: Option<TaskId> = match space {
             Some(Owner::Task { id }) => Some(*id),
             _ => None,
@@ -712,7 +710,7 @@ impl Model {
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
         let behind = self.behind_tab().map(At::Tab);
-        let places = self.empty_places().into_iter().chain(behind);
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Rail).chain(behind);
         places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
@@ -1114,6 +1112,7 @@ impl Model {
         self.cameras.places.retain(|(place, _), _| match place {
             At::Tab(id) => tabs.contains(id),
             At::Pane(id) => panes.contains(id),
+            At::Rail => true,
         });
         let behind = self.behind_tab().map(At::Tab);
         for other in self.empty_places().into_iter().chain(behind).filter(|other| *other != at) {
@@ -1152,6 +1151,7 @@ impl Model {
             At::Pane(pane) => Some(pane),
             At::Tab(tab) if self.tabs.get(self.active).is_some_and(|shown| shown.id == tab) => None,
             At::Tab(_) => return,
+            At::Rail => None,
         };
         if folder {
             if let Some(pane) = pane {
@@ -1193,14 +1193,14 @@ impl Model {
         if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
             return;
         }
-        let Some(base) = self.city_base(at, id) else { return };
+        let Some(base) = self.city_diff_base(at, id) else { return };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             self.review_pick(list, id, effects);
         } else {
             let pane = match at {
                 At::Pane(pane) => Some(pane),
-                At::Tab(_) => None,
+                At::Tab(_) | At::Rail => None,
             };
             self.open_diff(path.clone(), pane, Some(base), effects);
         }
@@ -1222,11 +1222,27 @@ impl Model {
     }
 
     pub fn city_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+        self.base_of(at, id).filter(|(status, _)| *status != crate::review::Status::Removed).map(|(_, base)| base)
+    }
+
+    /// Where the diff a click opens starts. A removed file's too from the rail's list: it has a row there,
+    /// no building.
+    pub fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+        if at == At::Rail { self.base_of(at, id).map(|(_, base)| base) } else { self.city_base(at, id) }
+    }
+
+    /// The change `at`'s city shows, however far it is read.
+    pub fn city_change(&self, at: At) -> Option<&crate::review::Change> {
+        self.changes.get(self.empty_folder(at)?).map(|change| &**change)
+    }
+
+    fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
         let dir = self.empty_folder(at)?;
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
-        let file = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed)?;
-        Some(crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None })
+        let file = files.iter().find(|f| f.path == id)?;
+        let base = crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None };
+        Some((file.status, base))
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
@@ -1237,10 +1253,11 @@ impl Model {
     }
 
     /// The tab place `at` is on.
-    fn tab_at(&self, at: At) -> Option<u32> {
+    pub(super) fn tab_at(&self, at: At) -> Option<u32> {
         match at {
             At::Tab(tab) => Some(tab),
             At::Pane(pane) => self.tab_of(pane),
+            At::Rail => self.tabs.get(self.active).map(|tab| tab.id),
         }
     }
 
@@ -3064,6 +3081,27 @@ src/main.rs:9:loop
         diff(&mut m, at, "Cargo.lock", Origin::User);
         let review = m.review(list).cloned().unwrap_or_default();
         assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
+    }
+
+    /// The side rail's list has a row for a removed file: its click opens its diff, the city's opens none.
+    #[test]
+    fn a_removed_files_row_on_the_side_rail_opens_its_diff() {
+        use crate::model::displays::Display;
+        use crate::model::side_rail::Act;
+        let mut m = with_change();
+        let display = |uid: &str, x| {
+            let frame = crate::ax::Frame::new(x, 0., 1920., 1080.);
+            Display { uid: uid.into(), frame, scale: 2., visible: None }
+        };
+        let displays = vec![display("a", -1920.), display("b", 0.)];
+        m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        let tab = m.empty_places()[0];
+        assert!(m.city_diff_base(At::Rail, "old.rs").is_some() && m.city_diff_base(tab, "old.rs").is_none());
+        assert!(!m.city_changed(At::Rail, "old.rs"), "no building");
+        m.update(Action::CityDiff { at: At::Rail, id: "old.rs".into(), hunk: None }.sent_by(Origin::User));
+        let shown = m.focused.and_then(|p| m.pane(p)).map(|p| p.kind.clone());
+        assert_eq!(shown, Some(Kind::File { path: "/code/app/old.rs".into() }));
     }
 
     /// ⌘P over a checkout's city: its best matches lit, the highlighted one brighter,

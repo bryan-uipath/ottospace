@@ -196,6 +196,7 @@ mod speech_helper;
 mod stall;
 mod status_bar;
 mod strays;
+mod surge;
 mod syntax;
 mod tags;
 mod talk;
@@ -650,6 +651,7 @@ impl AssetSource for Assets {
             "icons/tool-memory.svg" => Some(include_bytes!("../assets/icons/tool-memory.svg")),
             "icons/tool-hooks.svg" => Some(include_bytes!("../assets/icons/tool-hooks.svg")),
             "icons/apps.svg" => Some(include_bytes!("../assets/icons/apps.svg")),
+            "icons/city.svg" => Some(include_bytes!("../assets/icons/city.svg")),
             "icons/codicons/folder.svg" => Some(include_bytes!("../assets/icons/codicons/folder.svg")),
             "icons/codicons/folder-opened.svg" => Some(include_bytes!("../assets/icons/codicons/folder-opened.svg")),
             "icons/codicons/file.svg" => Some(include_bytes!("../assets/icons/codicons/file.svg")),
@@ -1798,8 +1800,6 @@ fn e2e_window() -> Option<(f32, f32)> {
 
 /// How long the `s` key snoozes a task: one hour.
 const SNOOZE_MS: u64 = 3_600_000;
-/// How long a step's information (`Effect::Told`) stays in the toast.
-const TOLD_FOR: Duration = Duration::from_secs(8);
 
 /// Longest a `wait` request may run: 10 minutes.
 const MAX_WAIT_MS: u64 = 600_000;
@@ -2147,7 +2147,11 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A notice whose time is up, or one that came with no frame asked for.
+                        // A card's time, a look each `notice::BAR_MS`.
+                        if ticks.every(15, 0) {
+                            this.run_notice_clocks(window, cx);
+                        }
+                        // A notice that went, or one that came with no frame asked for.
                         if ticks.every(6, 0) && this.notice_changed() {
                             cx.notify();
                         }
@@ -2780,6 +2784,11 @@ impl Workspace {
         if self.side_rail_box_window(window) {
             return self.dispatch_in_main(action, origin, cx);
         }
+        if self.side_rail_opens(&action, window) {
+            let sent = self.dispatch_in_main(action, origin, cx);
+            self.side_rail_main_forward(cx);
+            return sent;
+        }
         // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
         // is not one that stopped.
         if self.quit_done {
@@ -3175,6 +3184,15 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::SaveRailApps { apps } => {
+                    self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
+                }
+                Effect::SaveWindowLayouts { app, layouts } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layouts(app, layouts));
+                }
+                Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
+                // The save it is of failed, and said so.
+                Effect::Surge { .. } => {}
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3903,11 +3921,10 @@ impl Workspace {
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
-        // A save only while one is written; the told line only until it goes.
+        // A save only while one is written; a card's bar only while its time runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told, self.unsaved_texts.due];
+        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -6545,6 +6562,7 @@ impl Workspace {
                 "curtain_frames": self.curtain.frames,
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -13120,6 +13138,7 @@ impl Render for Workspace {
         self.caps_drawn.set(held);
         self.home.borrow_mut().keep_floors(|floor| match floor {
             home::Floor::Main => true,
+            home::Floor::Rail => false,
             // An empty pane's alone: one filled since (a city pane) keeps no hints' bounds.
             home::Floor::Pane(id) => self.model.pane(id).is_some_and(|p| p.kind == Kind::Empty),
         });

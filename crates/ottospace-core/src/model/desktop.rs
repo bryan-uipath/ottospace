@@ -236,6 +236,11 @@ pub fn near(a: Frame, b: Frame) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= 2.)
 }
 
+/// Whether a window at `a` was put at `b`: a size its app would not take is no move of the user's.
+fn put_at(a: Frame, b: Frame) -> bool {
+    (a.x - b.x).abs() <= 2. && (a.y - b.y).abs() <= 2.
+}
+
 /// Whether `app` can be an app's name or bundle id: never a path or a flag.
 pub(super) fn app_named(app: &str) -> bool {
     !(app.trim().is_empty() || app.contains('/') || app.starts_with('-'))
@@ -326,7 +331,7 @@ impl Model {
     }
 
     /// Whether an app pane holds window `id`: a pane's, not the desktop's.
-    fn holds(&self, id: u32) -> bool {
+    pub(super) fn holds(&self, id: u32) -> bool {
         self.panes.iter().any(|pane| matches!(pane.kind, Kind::App { window, .. } if window == id))
     }
 
@@ -402,7 +407,9 @@ impl Model {
             Action::DesktopWindows { mut windows } => {
                 // A window a pane took meanwhile is the pane's.
                 windows.retain(|w| !self.holds(w.id));
+                let was = self.side_rail_user_in();
                 self.desktop.windows = windows;
+                self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
             // Its level already: nothing written.
@@ -470,6 +477,18 @@ impl Model {
         self.desktop.pending.push(Pending { app, region, seen, by_user, reads: 0, placed: None });
     }
 
+    /// A hidden app's windows (none is in the list of those on screen), as a look read them: to be placed.
+    pub(super) fn desktop_unhides(&mut self, look: &crate::slot::Look, windows: &[u32]) {
+        let app = look.bundle.clone().unwrap_or_else(|| look.name.clone());
+        for seen in look.windows.iter().filter(|seen| windows.contains(&seen.window)) {
+            if self.frame_of(seen.window).is_none() {
+                let (id, pid, frame) = (seen.window, seen.pid, seen.frame);
+                let (app, name) = (app.clone(), look.name.clone());
+                self.desktop.windows.push(Window { id, pid, app, name, frame, title: String::new(), front: false });
+            }
+        }
+    }
+
     /// The front window on the desktop of `app` (`AppId`): they are listed front to back.
     pub(super) fn desktop_window(&self, app: &str, bundle: Option<&str>) -> Option<u32> {
         let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
@@ -492,20 +511,55 @@ impl Model {
         }
         // Put there by the last click, and not quite the size asked (a terminal's whole rows): undo still
         // goes back to where it was before that.
-        let there = self.frame_of(id).is_some_and(|f| (f.x - to.x).abs() <= 2. && (f.y - to.y).abs() <= 2.);
-        self.arrange_again(id, to, there, effects);
+        let there = self.frame_of(id).is_some_and(|f| put_at(f, to));
+        self.arrange_again(vec![(id, to)], there, effects);
     }
 
-    /// The user's `id` to `to`, again if `again` (and their last arrangement put it there): Undo still goes
-    /// back to before the first time.
-    fn arrange_again(&mut self, id: u32, to: Frame, again: bool, effects: &mut Vec<Effect>) {
-        let first =
-            |u: &mut Undone| again && u.by_user && matches!(&u.placed[..], [m] if m.window == id && m.frame == to);
+    /// The user's click on an app with a layout: to the front, `to` where its windows go.
+    pub(super) fn app_snapped(
+        &mut self,
+        app: String,
+        bundle: Option<String>,
+        to: Vec<(u32, Frame)>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let app = AppId { named: app, bundle };
+        effects.push(Effect::OpenApp { app: app.bundle.as_ref().unwrap_or(&app.named).clone(), front: true });
+        // As after the last click, but for a size one would not take.
+        let there = to.iter().all(|(id, to)| self.frame_of(*id).is_some_and(|f| put_at(f, *to)));
+        // Clicked as it starts: followed no more, it would fill the display.
+        self.desktop.pending.retain(|p| !p.app.same(&app));
+        self.arrange_again(to, there, effects);
+    }
+
+    /// The user's last arrangement was of `app`'s windows alone, and each is still where it was put.
+    pub(super) fn app_unsnaps(&self, app: &str, bundle: Option<&str>) -> bool {
+        let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
+        let there = |m: &Move| {
+            let window = self.desktop.windows.iter().find(|w| w.id == m.window && w.pid == m.pid);
+            window.is_some_and(|w| app.owns(w) && put_at(w.frame, m.frame))
+        };
+        self.desktop.undo.last().is_some_and(|u| u.by_user && u.placed.iter().all(there))
+    }
+
+    /// The user's windows to their frames, again if `again` (and their last arrangement put them there): Undo
+    /// still goes back to before the first time.
+    fn arrange_again(&mut self, to: Vec<(u32, Frame)>, again: bool, effects: &mut Vec<Effect>) {
+        let first = |u: &mut Undone| {
+            again && u.by_user && u.placed.iter().all(|m| to.iter().any(|(id, f)| m.window == *id && m.frame == *f))
+        };
         let last = self.desktop.undo.pop_if(first);
         let depth = self.desktop.undo.len();
-        self.arrange(vec![(id, to)], true, effects);
-        if let Some(last) = last {
-            self.desktop.undo.truncate(depth);
+        self.arrange(to, true, effects);
+        if let Some(mut last) = last {
+            // And the windows only this time moved, where they were now.
+            let now = self.desktop.undo.drain(depth..).next();
+            for (before, placed) in now.into_iter().flat_map(|now| now.moves.into_iter().zip(now.placed)) {
+                if !last.moves.iter().any(|m| m.window == before.window) {
+                    last.moves.push(before);
+                    last.placed.push(placed);
+                }
+            }
             self.desktop.undo.push(last);
         }
     }
@@ -538,7 +592,7 @@ impl Model {
         last.moves.iter().filter(|m| there(m) && unmoved(m)).cloned().collect()
     }
 
-    fn frame_of(&self, id: u32) -> Option<Frame> {
+    pub(super) fn frame_of(&self, id: u32) -> Option<Frame> {
         self.desktop.windows.iter().find(|w| w.id == id).map(|w| w.frame)
     }
 
@@ -653,7 +707,7 @@ impl Model {
             && !near(at, to)
         {
             placed.put_back = true;
-            self.arrange_again(placed.window, to, true, effects);
+            self.arrange_again(vec![(placed.window, to)], true, effects);
         }
         let settled = pending.placed.as_ref().is_some_and(|p| p.reads >= SETTLE_READS);
         !settled && pending.reads < PENDING_READS
