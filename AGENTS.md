@@ -349,6 +349,8 @@ Design note: `docs/ai/attention/plan.md`.
     Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
+  - State field `counts.task_saves`: tasks whose files are behind the state (`task_store.rs`: written on a thread).
+    A test waits for it before it reads a task's file (`Otto::tasks_on_disk`).
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
     (`owner/name`), `selected`, `destination` (in full) and `said`; and the clone on its way (`repo`,
     `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers
@@ -395,6 +397,9 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
+  - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
+    (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
+    `after` the line). Absent outside a test run: only `editor` says one is open.
   - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
     caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
@@ -431,7 +436,7 @@ Design note: `docs/ai/attention/plan.md`.
     other file is named), `read` how many of those the user ticked and `comments` how many comments they say; `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
-    task has), `rect`, `cone` (it is over a building or a searched folder, lit in the picture), `rests` (at no file: over the one it was last at, its light low), `over` (its turn is over and it needs nothing: dimmed, no light), `trail` (how many faint lines run to files it touched), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
+    task has), `rect`, `cone` (it is over a building or a searched folder, lit in the picture), `rests` (at no file: over the one it was last at, its light low), `over` (its turn is over and it needs nothing: dimmed, no light), `elsewhere` (it works in another worktree of the repository), `trail` (how many faint lines run to files it touched), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
     found files' lights playing now: `flash`, `sweep`, `found`, counts), `behind` (drawn behind its
     tab's panes: each pane that lets it show, `pane` and `opacity`; null in front), `roof` (the open roof's `parts`, how many, and
     how much they show at its size, `shown`, 0 to 1; never a name), `goto` (⌘P's
@@ -495,9 +500,9 @@ Design note: `docs/ai/attention/plan.md`.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
-  - `input_method` (`"mark"`, `"selected"`, or `"commit"`): the input method's words in the field with the
+  - `input_method` (`"mark"`, `"selected"`, or `"commit"`): the input method's words in the field or editor with the
     keyboard, as the user's, as macOS hands them to its handler; the reply is the candidate window's
-    rect (`candidate`), not the state. The page composer's `drawer.page.foot.marked` counts the
+    rect (`candidate`; null in an editor), not the state. The page composer's `drawer.page.foot.marked` counts the
     marked UTF-16 units. Outside a test run only the user's input method types.
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change
