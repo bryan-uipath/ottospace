@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, rgb};
+use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*};
 use ottospace_core::history::Row;
 use ottospace_core::sessions::Found;
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Origin, Section, projects, theme};
 use ottospace_sessions::{ConfigDirs, SessionReader};
 
+use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, home, mark, now_ms, progress, rect, repos, row_meta, sidebar_row};
 
 /// The reader thread (started at the first read), and when it was last asked.

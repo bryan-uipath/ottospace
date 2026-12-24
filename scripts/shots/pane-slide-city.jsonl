@@ -1,0 +1,19 @@
+# A pane opened and closed over the tab's city (`opacity` 0.8): the city keeps showing where a pane is not drawn yet.
+# `--record` films it.
+{"env":{"OTTOSPACE_E2E_WINDOW":"1100x740"}}
+{"write":"home/settings.json","text":"{\"opacity\": 0.8}"}
+{"tree":"repos/app","files":600}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"until":"repos_bar.0"}
+{"cmd":"open_repo","path":"{ROOT}/repos/app"}
+{"cmd":"type","pane":1,"text":"clear; for i in 1 2 3 4 5 6; do printf 'made-up line %s\\n' $i; done; printf 'done\\n'\r"}
+{"cmd":"wait","pane":1,"pattern":"^done$"}
+{"until":"city.picture","exists":true}
+{"settle":2000}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-d","as":"user"}
+{"sleep_ms":1000}
+{"cmd":"key","keys":"cmd-w","as":"user"}
+{"sleep_ms":1000}
+{"record":"stop"}
+{"shot":"closed"}

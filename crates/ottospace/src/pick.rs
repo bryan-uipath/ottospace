@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::PickWindow;
 use ottospace_core::new_window::{self, Recipe};
@@ -15,6 +15,7 @@ use ottospace_core::{Action, Axis, Origin, PaneId, PickItem, Picker, theme};
 use ottospace_mac::{ax, capture, recovery};
 use serde::Deserialize;
 
+use crate::look::rgb;
 use crate::{Hosted, Workspace, config, dialog, picker_title, with_facts};
 
 /// A made-up running app of the fixture: `{"name":"Lumen","windows":[{"window":7,"title":"Inbox"}]}`.

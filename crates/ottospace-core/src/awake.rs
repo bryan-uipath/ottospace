@@ -253,10 +253,11 @@ impl Model {
         ends.into_iter().chain(near).min()
     }
 
-    /// The soonest run that may start by itself: an armed routine's, an armed Later task's.
+    /// The soonest run that may start by itself: an armed routine's, an armed Later task's, a
+    /// sleeping agent's wake.
     fn awake_next(&self) -> Option<u64> {
         let routine = self.routines.next_armed(self.now);
-        routine.into_iter().chain(self.later_armed_next()).min()
+        routine.into_iter().chain(self.later_armed_next()).chain(self.wakes_next()).min()
     }
 
     /// That run, when it is due within `WITHIN_MS`: Auto holds for it.
