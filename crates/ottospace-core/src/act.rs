@@ -19,6 +19,17 @@ pub(crate) const HOLD_MS: u64 = 700;
 pub(crate) const LINGER_MS: u64 = 4_000;
 pub(crate) const FADE_MS: u64 = 300;
 
+/// A gliding cursor's trail reaches back to where it was this long before, in ms, while that is this many
+/// points or more behind it.
+const TRAIL_MS: u64 = 110;
+const TRAIL: f32 = 9.;
+
+/// A mark comes in, and goes, in ms.
+pub(crate) const MARK_IN_MS: u64 = 160;
+pub(crate) const MARK_OUT_MS: u64 = 220;
+/// A wait's mark stays this long after its last look (`ActKept`, a second or so apart).
+const WAIT_HOLD_MS: u64 = 2_500;
+
 /// The wash across a field once typed into, and a reaction's float, in ms.
 pub(crate) const WASH_MS: u64 = 500;
 pub(crate) const FLOAT_MS: u64 = 1_200;
@@ -37,12 +48,14 @@ pub struct Point {
     pub y: f32,
 }
 
-/// Where the cursor comes from or is bound: the robot, the act's target, or the header's address.
+/// Where the cursor comes from or is bound: the robot, the act's target, the header's address, or the
+/// page's top corner, for a use of the whole page with no cursor there yet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
     Robot,
     Target(Rect),
     Header,
+    Corner,
 }
 
 /// An agent's act on a pane: whose, what, where it was aimed when sent (none: no box to aim at,
@@ -56,7 +69,11 @@ pub struct Act {
     pub id: u64,
     pub task: TaskId,
     pub kind: AppUse,
+    /// A click of the right button.
+    pub right: bool,
     pub target: Option<Rect>,
+    /// Where it is bound with no target.
+    pub rest: Place,
     pub at: u64,
     pub from: Vec<(Place, f32)>,
     /// How much of it showed as it set out, 0 to 1: the rest fades in as it glides.
@@ -71,6 +88,10 @@ pub struct Act {
     pub said: Option<(String, u64)>,
     /// The reactions floating off the cursor one after another, each from when.
     pub floats: Vec<(Float, u64)>,
+    /// The mark its task's last act still showed as this began: it goes as the cursor leaves.
+    pub left: Option<Marked>,
+    /// Another task's cursor, there as this began: it fades where it was.
+    pub other: Option<Box<Act>>,
 }
 
 /// A reaction, a small delight: hello as a task's cursor first comes to a pane, cheers as its
@@ -90,14 +111,18 @@ impl Float {
     }
 }
 
-/// `text` as the tag's second line shows it: its first characters on one line, e.g.
+/// `text` as the tag's second line quotes it: its first characters on one line, e.g.
 /// `Hi Ana, the kickoff moved to Tuesday at…`. None if nothing shows.
 pub(crate) fn typed_line(text: &str) -> Option<String> {
     let line = crate::capture::plain(text, MAX_TYPED);
     (!line.is_empty()).then_some(line)
 }
 
-/// What the cursor marks once there: a ring for a press, a wash for typing, a sweep for a scroll,
+/// A mark, what it is round (none: the whole page, or the header), and how much of it shows, 0 to 1.
+pub type Marked = (Mark, Option<Rect>, f32);
+
+/// What the cursor marks once there: a ring for a press, a wash for typing, a sweep for a scroll, the whole
+/// page for a read, a look, a wait,
 /// a key cap for a key, the header's address for a navigation; the act's words at the header for
 /// a target it could not aim at; a cross for a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +130,7 @@ pub enum Mark {
     Ring,
     Wash,
     Sweep,
+    Whole,
     KeyCap,
     Address,
     Words,
@@ -117,6 +143,7 @@ impl Mark {
             Mark::Ring => "ring",
             Mark::Wash => "wash",
             Mark::Sweep => "sweep",
+            Mark::Whole => "whole",
             Mark::KeyCap => "key_cap",
             Mark::Address => "address",
             Mark::Words => "words",
@@ -136,6 +163,12 @@ pub(crate) fn status_line(text: &str) -> Option<String> {
 pub struct Ghost {
     pub at: Point,
     pub mark: Option<Mark>,
+    /// How much of the mark shows, 0 to 1.
+    pub lit: f32,
+    /// Where its trail ends, while it glides and just after.
+    pub trail: Option<Point>,
+    /// The last act's mark, going.
+    pub left: Option<Marked>,
     pub moving: bool,
     /// How much of it shows, 0 to 1.
     pub alpha: f32,
@@ -153,6 +186,7 @@ pub struct Ghost {
 pub struct Spots {
     pub robot: Point,
     pub header: Point,
+    pub corner: Point,
 }
 
 /// A target the cursor can aim at: finite, of no negative size. Anything else is none.
@@ -160,8 +194,8 @@ pub(crate) fn aimable(target: Option<Rect>) -> Option<Rect> {
     target.filter(|r| [r.x, r.y, r.w, r.h].iter().all(|v| v.is_finite()) && r.w >= 0. && r.h >= 0.)
 }
 
-/// The act's words beside the cursor, unless its agent said a status.
-pub fn words(kind: AppUse) -> &'static str {
+/// An act in a word or two, e.g. for its row in the conversation.
+pub(crate) fn words(kind: AppUse) -> &'static str {
     match kind {
         AppUse::Click => "clicked",
         AppUse::Type => "typed",
@@ -181,15 +215,17 @@ pub fn words(kind: AppUse) -> &'static str {
 }
 
 impl Act {
-    /// Where it is bound: its target, else the header.
+    /// Where it is bound: its target, else where it rests.
     pub fn to(&self) -> Place {
-        self.target.map_or(Place::Header, Place::Target)
+        self.target.map_or(self.rest, Place::Target)
     }
 
     /// When its mark goes: its stay after the end, never before it arrived. None while the act runs.
-    fn marked_until(&self) -> Option<u64> {
+    pub(crate) fn marked_until(&self) -> Option<u64> {
         let (_, end) = self.ended?;
-        Some(end.max(self.at.saturating_add(GLIDE_MS)).saturating_add(HOLD_MS))
+        let held = end.max(self.at.saturating_add(GLIDE_MS)).saturating_add(HOLD_MS);
+        let waits = self.kind == AppUse::Wait;
+        Some(if waits { held.max(self.used.saturating_add(WAIT_HOLD_MS)) } else { held })
     }
 
     /// When the cursor starts to fade: `LINGER_MS` after its mark went or the task's last use.
@@ -210,10 +246,32 @@ impl Act {
         self.typed = self.typed.take().filter(|_| ok);
     }
 
-    /// What its tag says at `now`: its agent's status, else the act's words.
-    pub fn words(&self, now: u64) -> &str {
-        let said = self.said.as_ref().filter(|(_, at)| now < at.saturating_add(STATUS_MS));
-        said.map_or(words(self.kind), |(text, _)| text)
+    /// Its agent's status at `now`, while one holds.
+    pub fn said(&self, now: u64) -> Option<&str> {
+        self.said.as_ref().filter(|(_, at)| now < at.saturating_add(STATUS_MS)).map(|(text, _)| text.as_str())
+    }
+
+    /// What it did, its tag's second line: `clicked`, `typed “Lisbon”`, `click failed`.
+    pub fn doing(&self) -> String {
+        let (did, name) = match self.kind {
+            AppUse::Click if self.right => ("right-clicked", "right-click"),
+            AppUse::Click => (words(self.kind), "click"),
+            AppUse::Type => (words(self.kind), "typing"),
+            AppUse::Key => (words(self.kind), "key press"),
+            AppUse::Scroll => (words(self.kind), "scroll"),
+            AppUse::Go => (words(self.kind), "going there"),
+            AppUse::Press => (words(self.kind), "press"),
+            AppUse::Set => ("filled in", "filling in"),
+            AppUse::Read => ("read this pane", "read"),
+            AppUse::Look => ("looked at this pane", "look"),
+            AppUse::Wait => ("waiting", "wait"),
+            other => (words(other), words(other)),
+        };
+        match (self.ended, &self.typed) {
+            (Some((false, _)), _) => format!("{name} failed"),
+            (_, Some(typed)) => format!("{did} “{typed}”"),
+            _ => did.to_string(),
+        }
     }
 
     /// How much of it shows at `now`, 0 to 1: it fades in as it glides, and out as it leaves.
@@ -252,14 +310,31 @@ impl Act {
         }
     }
 
-    fn mark(&self) -> Mark {
+    /// Its mark at `now` and how much of it shows: it comes in once the cursor is there, and goes after its stay.
+    pub(crate) fn marked(&self, now: u64) -> Option<Marked> {
+        let since = |from: u64, ms: u64| (now.saturating_sub(from) as f32 / ms as f32).min(1.);
+        let there = self.at.saturating_add(GLIDE_MS);
+        let lit = since(there, MARK_IN_MS) * (1. - self.marked_until().map_or(0., |until| since(until, MARK_OUT_MS)));
+        (now >= there && self.marked_until().is_none_or(|until| now < until.saturating_add(MARK_OUT_MS)))
+            .then(|| (self.mark(), self.target, lit))
+    }
+
+    /// Another task's cursor at `now`, fading where it was as this act took over: none once gone.
+    pub fn leaving(&self, now: u64, calm: bool, spots: Spots) -> Option<(&Act, Ghost)> {
+        let other = self.other.as_deref()?;
+        let gone = now.saturating_sub(self.at) as f32 / FADE_MS as f32;
+        let was = ghost(other, self.at, calm, spots).filter(|_| !calm && gone < 1.)?;
+        Some((other, Ghost { alpha: was.alpha * (1. - gone), moving: true, float: None, trail: None, ..was }))
+    }
+
+    pub(crate) fn mark(&self) -> Mark {
         match (self.ended, self.target, self.kind) {
             (Some((false, _)), ..) => Mark::Cross,
+            (_, _, kind) if kind.whole() => whole_mark(kind),
             (_, None, AppUse::Go) => Mark::Address,
             (_, None, _) => Mark::Words,
             (_, Some(_), AppUse::Type | AppUse::Set) => Mark::Wash,
             (_, Some(_), AppUse::Key) => Mark::KeyCap,
-            (_, Some(_), AppUse::Scroll) => Mark::Sweep,
             (_, Some(_), _) => Mark::Ring,
         }
     }
@@ -270,6 +345,7 @@ fn point(place: Place, spots: Spots) -> Point {
     match place {
         Place::Robot => spots.robot,
         Place::Header => spots.header,
+        Place::Corner => spots.corner,
         Place::Target(r) => Point { x: r.x + r.w / 2., y: r.y + r.h / 2. },
     }
 }
@@ -291,8 +367,13 @@ fn mix(a: Point, b: Point, at: f32) -> Point {
     Point { x: a.x + (b.x - a.x) * at, y: a.y + (b.y - a.y) * at }
 }
 
-/// The cursor of `act` at `now`. It glides from where it was to the target (`GLIDE_MS`), marks it
-/// until `HOLD_MS` after the act ended, waits there for the next (`LINGER_MS`), and fades
+/// What a use of the whole page marks.
+pub(crate) fn whole_mark(kind: AppUse) -> Mark {
+    if kind == AppUse::Scroll { Mark::Sweep } else { Mark::Whole }
+}
+
+/// The cursor of `act` at `now`. It glides from where it was to the target (`GLIDE_MS`), marks it (the
+/// mark comes in and goes smoothly) until `HOLD_MS` after the act ended, waits there for the next (`LINGER_MS`), and fades
 /// (`FADE_MS`). `calm` (Reduce Motion): at the target at once, and gone at once.
 ///
 /// Meanwhile a wash crosses a field typed into, and a reaction floats off: neither under `calm`.
@@ -303,39 +384,58 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
         ghost.wash = share(act.at.saturating_add(GLIDE_MS), WASH_MS);
     }
     ghost.float = act.floats.iter().find_map(|(float, from)| Some((*float, share(*from, FLOAT_MS)?)));
-    ghost.moving |= ghost.wash.is_some() || ghost.float.is_some();
+    let left = share(act.at, MARK_IN_MS).and_then(|far| act.left.map(|(mark, r, lit)| (mark, r, lit * (1. - far))));
+    ghost.left = left;
+    let tail = mix(start(&act.from, spots), point(act.to(), spots), glided(act.at, now.saturating_sub(TRAIL_MS)));
+    let behind = (ghost.at.x - tail.x).hypot(ghost.at.y - tail.y);
+    ghost.trail = (!calm && behind >= TRAIL).then_some(tail);
+    ghost.moving |= ghost.trail.is_some() || ghost.wash.is_some() || ghost.float.is_some() || left.is_some();
     Some(ghost)
 }
 
-/// `ghost` without its wash and reaction.
+/// `ghost` without its wash, reaction and the last act's mark.
 fn placed(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
-    let to = act.to();
-    let there = act.at.saturating_add(GLIDE_MS);
-    if !calm && now < there {
-        let at = mix(start(&act.from, spots), point(to, spots), glided(act.at, now));
-        let alpha = act.alpha(now);
-        return Some(Ghost { at, mark: None, moving: true, alpha, wash: None, float: None, wake: None });
-    }
-    let at = point(to, spots);
-    let rest = |mark, wake| Ghost { at, mark, moving: false, alpha: 1., wash: None, float: None, wake };
-    let (Some(marked), Some(leaves)) = (act.marked_until(), act.leaves()) else {
-        return Some(rest(Some(act.mark()), None));
+    let to = point(act.to(), spots);
+    let leaves = act.leaves();
+    let rest = Ghost {
+        at: to,
+        mark: None,
+        lit: 0.,
+        trail: None,
+        left: None,
+        moving: false,
+        alpha: 1.,
+        wash: None,
+        float: None,
+        wake: None,
     };
-    if now < marked {
-        return Some(rest(Some(act.mark()), Some(marked)));
+    if calm {
+        let mark = act.marked_until().is_none_or(|until| now < until).then(|| act.mark());
+        let wake = if mark.is_some() { act.marked_until() } else { leaves };
+        return leaves.is_none_or(|leaves| now < leaves).then_some(Ghost { mark, lit: 1., wake, ..rest });
     }
-    if now < leaves {
-        return Some(rest(None, Some(leaves)));
+    if leaves.is_some_and(|leaves| now >= leaves.saturating_add(FADE_MS)) {
+        return None;
     }
-    let alpha = act.alpha(now);
-    (!calm && alpha > 0.).then(|| Ghost { moving: true, alpha, ..rest(None, None) })
+    let there = act.at.saturating_add(GLIDE_MS);
+    let at = mix(start(&act.from, spots), to, glided(act.at, now));
+    let (mark, lit) = act.marked(now).map_or((None, 0.), |(mark, _, lit)| (Some(mark), lit));
+    let fades = leaves.is_some_and(|leaves| now >= leaves);
+    let moving = now < there || (mark.is_some() && lit < 1.) || fades;
+    // Still until its mark goes, then until it fades.
+    let next = act.marked_until().filter(|until| now < *until).or(leaves);
+    Some(Ghost { at, mark, lit, moving, alpha: act.alpha(now), wake: next.filter(|_| !moving), ..rest })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SPOTS: Spots = Spots { robot: Point { x: 300., y: -12. }, header: Point { x: 60., y: -12. } };
+    const SPOTS: Spots = Spots {
+        robot: Point { x: 300., y: -12. },
+        header: Point { x: 60., y: -12. },
+        corner: Point { x: 280., y: 20. },
+    };
     const BOX: Rect = Rect { x: 10., y: 20., w: 100., h: 40. };
 
     fn act(kind: AppUse, target: Option<Rect>) -> Act {
@@ -343,7 +443,9 @@ mod tests {
             id: 1,
             task: 1,
             kind,
+            right: false,
             target,
+            rest: Place::Header,
             at: 1_000,
             from: vec![(Place::Robot, 1.)],
             shows: 1.,
@@ -352,6 +454,8 @@ mod tests {
             typed: None,
             said: None,
             floats: Vec::new(),
+            left: None,
+            other: None,
         }
     }
 
@@ -400,6 +504,17 @@ mod tests {
     }
 
     #[test]
+    fn its_second_line_is_what_it_just_did() {
+        let set = Act { typed: Some("Lisbon".into()), ..act(AppUse::Set, Some(BOX)) };
+        let right = Act { right: true, ..act(AppUse::Click, Some(BOX)) };
+        assert_eq!((set.doing(), right.doing()), ("filled in “Lisbon”".into(), "right-clicked".into()));
+        let mut click = act(AppUse::Click, Some(BOX));
+        assert_eq!(click.doing(), "clicked");
+        click.end(false, 1_010);
+        assert_eq!(click.doing(), "click failed");
+    }
+
+    #[test]
     fn a_failed_act_shows_nothing_typed() {
         for (ok, shown) in [(true, Some("Lisbon")), (false, None)] {
             let mut set = Act { typed: Some("Lisbon".into()), ..act(AppUse::Set, Some(BOX)) };
@@ -427,8 +542,23 @@ mod tests {
         let there = ghost(&click, 1_300, false, SPOTS).unwrap();
         assert_eq!(
             (there.at, there.mark, there.moving, there.wake),
-            (Point { x: 60., y: 40. }, Some(Mark::Ring), false, None)
+            (Point { x: 60., y: 40. }, Some(Mark::Ring), true, None)
         );
+        // The ring comes in, then all is still.
+        let lit = |now| ghost(&click, now, false, SPOTS).map(|g| (g.lit, g.moving)).unwrap();
+        assert_eq!((lit(1_300), lit(1_380), lit(1_300 + MARK_IN_MS)), ((0., true), (0.5, true), (1., false)));
+    }
+
+    /// Behind it while it glides, caught up soon after; none under Reduce Motion.
+    #[test]
+    fn a_trail_follows_its_glide() {
+        let click = act(AppUse::Click, Some(BOX));
+        let tail = |now, calm| ghost(&click, now, calm, SPOTS).unwrap().trail;
+        assert_eq!((tail(1_000, false), tail(1_100, true)), (None, None));
+        assert_eq!(tail(1_100, false), Some(SPOTS.robot));
+        let half = ghost(&click, 1_200, false, SPOTS).unwrap();
+        assert!(half.trail.is_some_and(|tail| tail.x > half.at.x && tail.x < SPOTS.robot.x), "{half:?}");
+        assert_eq!(tail(1_300 + TRAIL_MS, false), None);
     }
 
     #[test]
@@ -436,7 +566,7 @@ mod tests {
         let at = |kind, target| ghost(&act(kind, target), 2_000, false, SPOTS).unwrap().mark.unwrap();
         assert_eq!(at(AppUse::Type, Some(BOX)), Mark::Wash);
         assert_eq!(at(AppUse::Key, Some(BOX)), Mark::KeyCap);
-        assert_eq!(at(AppUse::Scroll, Some(BOX)), Mark::Sweep);
+        assert_eq!((at(AppUse::Scroll, None), at(AppUse::Read, None)), (Mark::Sweep, Mark::Whole));
         assert_eq!(at(AppUse::Go, None), Mark::Address);
         // Nothing to aim at (it vanished): the header, with the act's words.
         assert_eq!(at(AppUse::Type, None), Mark::Words);
@@ -449,8 +579,10 @@ mod tests {
         // It landed at once: the glide still plays, then the hold.
         click.ended = Some((true, 1_010));
         let (marked, middle) = (1_300 + HOLD_MS, Point { x: 60., y: 40. });
-        assert_eq!(ghost(&click, 1_400, false, SPOTS).unwrap().wake, Some(marked));
-        let waits = ghost(&click, marked, false, SPOTS).unwrap();
+        assert_eq!(ghost(&click, 1_500, false, SPOTS).unwrap().wake, Some(marked));
+        let goes = ghost(&click, marked + MARK_OUT_MS / 2, false, SPOTS).unwrap();
+        assert_eq!((goes.mark, goes.lit, goes.moving), (Some(Mark::Ring), 0.5, true));
+        let waits = ghost(&click, marked + MARK_OUT_MS, false, SPOTS).unwrap();
         assert_eq!((waits.at, waits.mark, waits.moving, waits.wake), (middle, None, false, Some(marked + LINGER_MS)));
         let fades = ghost(&click, marked + LINGER_MS + FADE_MS / 2, false, SPOTS).unwrap();
         assert_eq!((fades.at, fades.alpha, fades.moving), (middle, 0.5, true));
@@ -514,7 +646,7 @@ mod tests {
         assert_eq!(said.as_deref(), Some("Filling the form"));
         let click = Act { said: said.map(|said| (said, 1_000)), ..act(AppUse::Click, Some(BOX)) };
         let end = 1_000 + STATUS_MS;
-        assert_eq!((click.words(end - 1), click.words(end)), ("Filling the form", "clicked"));
+        assert_eq!((click.said(end - 1), click.said(end)), (Some("Filling the form"), None));
         assert_eq!(status_line(" \n"), None);
         assert!(status_line(&"é".repeat(500)).unwrap().chars().count() <= MAX_STATUS + 1);
     }

@@ -549,8 +549,8 @@ pub enum Request {
     },
     /// For tests (`OTTOSPACE_E2E`): the user's capture key, pressed by the test. A frozen
     /// picture of a pane (default: the live one, else the focused one) to annotate, as a
-    /// material of the draft in the right bar, which opens. A window the rules ignore is
-    /// refused. With no pane, only the bar opens. Refused outside a test run: no client may ask
+    /// pill of the new-task box, which opens. A window the rules ignore is
+    /// refused. With no pane, only the box opens. Refused outside a test run: no client may ask
     /// for a pane's picture and text.
     CaptureStart {
         #[serde(default)]

@@ -607,6 +607,13 @@ pub struct Task {
         deserialize_with = "crate::handoff::kept"
     )]
     pub handoff: Option<crate::handoff::Handoff>,
+    /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub loads: bool,
+    /// What its agent on a worker said last, at its end: its handoff once the task is brought back
+    /// (`returning.rs`). Only its file has it (`file_json`).
+    #[serde(default, skip_serializing)]
+    pub said: Option<String>,
     /// Its identity colour: an index into the shell's palette of `COLOURS`, given when it is
     /// filed (`colour_for`) and kept, so its badge and tabs look the same after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -722,6 +729,9 @@ impl Task {
         }
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
+        }
+        if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
+            fields.insert("said".into(), said.as_str().into());
         }
         if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
             fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
@@ -1264,6 +1274,8 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            loads: false,
+            said: None,
             extra: Default::default(),
         });
         self.next_id
@@ -1469,6 +1481,13 @@ impl Tasks {
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
                 task.job = None;
             }
+        }
+    }
+
+    /// Its agent started. Here, the user let it load what its folder has, and goes on past what one said there.
+    pub(crate) fn began(&mut self, id: TaskId) {
+        if let Some(task) = self.get_mut(id).filter(|t| t.machine.is_none()) {
+            (task.loads, task.said) = (false, None);
         }
     }
 
@@ -1987,6 +2006,8 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            loads: false,
+            said: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

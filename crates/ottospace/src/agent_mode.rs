@@ -59,6 +59,10 @@ impl WebAct {
         }
     }
 
+    fn right(&self) -> bool {
+        matches!(self, WebAct::Click(_, Button::Right))
+    }
+
     /// What it types, for its ghost cursor's tag.
     fn text(&self) -> Option<String> {
         match self {
@@ -578,7 +582,7 @@ impl Workspace {
         };
         self.page_used(pane, task, window, cx);
         let done = act.done();
-        let tells = Tells { what: act.used(), typed: act.text(), status };
+        let tells = Tells { what: act.used(), right: act.right(), typed: act.text(), status };
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = None;
             let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &|_| Ok(()), &mut sent).await;
@@ -643,7 +647,7 @@ impl Workspace {
         };
         let gate = Arc::new(AtomicBool::new(true));
         self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
-        let (aim, tells) = (target.at, Tells { what, typed: value.clone(), status });
+        let (aim, tells) = (target.at, Tells { what, right: false, typed: value.clone(), status });
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
             let (role, at) = (target.role.as_str(), target.at);
@@ -689,7 +693,7 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         (task, act): (TaskId, u64),
-        Tells { what, typed, status }: Tells,
+        Tells { what, right, typed, status }: Tells,
         target: Option<ottospace_core::Rect>,
         ok: bool,
         window: &Window,
@@ -699,7 +703,7 @@ impl Workspace {
             return;
         }
         let at = now_ms();
-        let started = Action::ActStarted { pane, act, task, what, target, typed, status, at };
+        let started = Action::ActStarted { pane, act, task, what, right, target, typed, status, at };
         self.dispatch(started, Origin::System, window, cx);
         self.dispatch(Action::ActEnded { pane, act, ok, at }, Origin::System, window, cx);
     }
@@ -1711,6 +1715,8 @@ fn mark_sent<T>(asked: &Result<T, String>, act: Option<u64>, aim: Aim) -> Option
 /// What an act's ghost cursor says: the act, what it typed or set, and its agent's status.
 pub(crate) struct Tells {
     pub(crate) what: AppUse,
+    /// A click of the right button.
+    pub(crate) right: bool,
     pub(crate) typed: Option<String>,
     pub(crate) status: Option<String>,
 }

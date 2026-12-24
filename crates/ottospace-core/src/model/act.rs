@@ -1,8 +1,9 @@
 //! The model's side of the ghost cursor (`crate::act`): each pane's last act, from the shell.
 
 use super::{Action, Model};
-use crate::act::{self, Act};
-use crate::agent_mode::Level;
+use crate::Rect;
+use crate::act::{self, Act, Place};
+use crate::agent_mode::{AppUse, Level};
 use crate::features::Feature;
 
 impl Model {
@@ -12,30 +13,13 @@ impl Model {
             return;
         }
         match action {
-            Action::ActStarted { pane, act: id, task, what: kind, target, typed, status, at }
+            Action::ActStarted { pane, act: id, task, what: kind, right, target, typed, status, at }
                 if kind.acts() && self.acts_on(pane) =>
             {
-                let last = self.acts.get(&pane);
                 // An older act told late (its box asked after a newer one's) replaces nothing.
-                if last.is_some_and(|last| last.id > id) {
-                    return;
+                if self.acts.get(&pane).is_none_or(|last| last.id <= id) {
+                    self.act_new(pane, (id, task), (kind, right), (target, typed), status, at);
                 }
-                // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
-                let last = last.filter(|last| last.task == task);
-                let (from, shows) = last.map_or_else(|| (vec![(act::Place::Robot, 1.)], 1.), |last| last.onward(at));
-                // A reaction still floating floats on, and a status not said again holds.
-                let floats = last.map(|last| last.floats.clone()).unwrap_or_default();
-                let said = match status {
-                    Some(status) => act::status_line(&status).map(|status| (status, at)),
-                    None => last.and_then(|last| last.said.clone()),
-                };
-                let (target, typed) = (act::aimable(target), typed.as_deref().and_then(act::typed_line));
-                let (used, ended) = (at, None);
-                let mut act = Act { id, task, kind, target, at, from, shows, used, ended, typed, said, floats };
-                if self.acts_met.insert((pane, task)) {
-                    act.react(act::Float::Hello, at);
-                }
-                self.acts.insert(pane, act);
             }
             Action::ActEnded { pane, act: id, ok, at } => {
                 if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.id == id && act.ended.is_none()) {
@@ -49,6 +33,68 @@ impl Model {
             }
             _ => {}
         }
+    }
+
+    /// `task` used `pane` as a whole at `at` (a read, a wait): its cursor shows it where it is, else at the corner.
+    pub(super) fn act_whole(&mut self, pane: super::PaneId, task: crate::tasks::TaskId, what: AppUse, at: u64) {
+        if self.features.on(Feature::GhostCursor) && what.whole() && what != AppUse::Scroll && self.acts_on(pane) {
+            // The last act's number: the next one told is newer.
+            let id = self.acts.get(&pane).map_or(0, |last| last.id);
+            self.act_new(pane, (id, task), (what, false), (None, None), None, at);
+            if let Some(act) = self.acts.get_mut(&pane) {
+                act.end(true, at);
+            }
+        }
+    }
+
+    /// `task`'s act number `id` on `pane` takes the cursor, from where it is.
+    fn act_new(
+        &mut self,
+        pane: super::PaneId,
+        (id, task): (u64, crate::tasks::TaskId),
+        (kind, right): (AppUse, bool),
+        (target, typed): (Option<Rect>, Option<String>),
+        status: Option<String>,
+        at: u64,
+    ) {
+        let last = self.acts.remove(&pane);
+        let (last, other) = match last {
+            Some(last) if last.task == task => (Some(last), None),
+            other => (None, other.map(|other| Box::new(Act { other: None, ..other }))),
+        };
+        // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
+        let (from, shows) = last.as_ref().map_or_else(|| (vec![(Place::Robot, 1.)], 0.), |last| last.onward(at));
+        // Of the whole page: it stays where it is, if it shows.
+        let rest = match &last {
+            _ if !kind.whole() => Place::Header,
+            Some(last) if shows > 0. => last.to(),
+            _ => Place::Corner,
+        };
+        // A reaction still floating floats on, and a status not said again holds.
+        let said = match status {
+            Some(status) => act::status_line(&status).map(|status| (status, at)),
+            None => last.as_ref().and_then(|last| last.said.clone()),
+        };
+        let left = last.as_ref().and_then(|last| last.marked(at));
+        let stays = last.as_ref().filter(|last| {
+            let marks = last.marked_until().is_none_or(|until| at < until);
+            marks && kind.whole() && last.mark() == act::whole_mark(kind)
+        });
+        let stays = stays.map(|last| (last.from.clone(), last.shows, last.at));
+        let floats = last.map(|last| last.floats).unwrap_or_default();
+        let target = act::aimable(target).filter(|_| !kind.whole());
+        let typed = typed.as_deref().and_then(act::typed_line);
+        let (used, ended) = (at, None);
+        let mut act =
+            Act { id, task, kind, right, target, rest, at, from, shows, used, ended, typed, said, floats, left, other };
+        if self.acts_met.insert((pane, task)) {
+            act.react(act::Float::Hello, at);
+        }
+        // One read after another: the page's outline stays, not lit anew.
+        if let Some((from, shows, at)) = stays {
+            act = Act { from, shows, at, left: None, ..act };
+        }
+        self.acts.insert(pane, act);
     }
 
     /// `task`'s turn ended well at `at`: its cursor cheers on the pane it last acted on.
@@ -86,11 +132,13 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use crate::Rect;
-    use crate::act::{Float, LINGER_MS, Mark};
+    use crate::act::{Float, LINGER_MS, Mark, Place};
     use crate::agent_mode::{AppUse, Level};
     use crate::features::Feature;
     use crate::model::{Action, Kind, Model, Origin};
 
+    const ZERO: crate::act::Point = crate::act::Point { x: 0., y: 0. };
+    const SPOTS: crate::act::Spots = crate::act::Spots { robot: ZERO, header: ZERO, corner: ZERO };
     const BOX: Rect = Rect { x: 1., y: 2., w: 3., h: 4. };
 
     /// A web page at See and act, its pane.
@@ -109,6 +157,7 @@ mod tests {
             act: at,
             task: 1,
             what: AppUse::Click,
+            right: false,
             target: Some(BOX),
             typed: None,
             status: None,
@@ -125,7 +174,7 @@ mod tests {
         let typed = Some("Lisbon".to_string());
         let (what, target) = (AppUse::Type, Some(BOX));
         m.update(
-            Action::ActStarted { pane, act: 200, task: 1, what, target, typed, status: None, at: 200 }
+            Action::ActStarted { pane, act: 200, task: 1, what, right: false, target, typed, status: None, at: 200 }
                 .sent_by(Origin::System),
         );
         assert_eq!((&m.acts[&pane].floats, m.acts[&pane].typed.as_deref()), (&hello, Some("Lisbon")), "it floats on");
@@ -134,8 +183,18 @@ mod tests {
             m.update(Action::AgentLevel { pane: Some(pane), level });
         }
         m.update(
-            Action::ActStarted { pane, act: 300, task: 2, what, target, typed: None, status: None, at: 300 }
-                .sent_by(Origin::System),
+            Action::ActStarted {
+                pane,
+                act: 300,
+                task: 2,
+                what,
+                right: false,
+                target,
+                typed: None,
+                status: None,
+                at: 300,
+            }
+            .sent_by(Origin::System),
         );
         m.update(started(pane, 5_000).sent_by(Origin::System));
         assert_eq!(m.acts[&pane].floats, []);
@@ -163,8 +222,7 @@ mod tests {
         assert_eq!(m.acts[&pane].ended, None);
         m.update(Action::ActEnded { pane, act: 200, ok: false, at: 220 }.sent_by(Origin::System));
         assert_eq!(m.acts[&pane].ended, Some((false, 220)));
-        let spots =
-            crate::act::Spots { robot: crate::act::Point { x: 0., y: 0. }, header: crate::act::Point { x: 0., y: 0. } };
+        let spots = crate::act::Spots { robot: ZERO, header: ZERO, corner: ZERO };
         assert_eq!(crate::act::ghost(&m.acts[&pane], 600, false, spots).and_then(|g| g.mark), Some(Mark::Cross));
     }
 
@@ -173,19 +231,19 @@ mod tests {
         let (mut m, pane) = page();
         let act = |task, at, status: Option<&str>| {
             let (what, status) = (AppUse::Click, status.map(str::to_string));
-            Action::ActStarted { pane, act: at, task, what, target: Some(BOX), typed: None, status, at }
+            Action::ActStarted { pane, act: at, task, what, right: false, target: Some(BOX), typed: None, status, at }
                 .sent_by(Origin::System)
         };
         // Said once, it holds; empty, no more. Another task's cursor says its own.
         for (task, at, status, words) in [
-            (1, 100, Some("Filling the form"), "Filling the form"),
-            (1, 110, None, "Filling the form"),
-            (1, 120, Some(""), "clicked"),
-            (1, 130, Some("Sending it"), "Sending it"),
-            (2, 140, None, "clicked"),
+            (1, 100, Some("Filling the form"), Some("Filling the form")),
+            (1, 110, None, Some("Filling the form")),
+            (1, 120, Some(""), None),
+            (1, 130, Some("Sending it"), Some("Sending it")),
+            (2, 140, None, None),
         ] {
             m.update(act(task, at, status));
-            assert_eq!(m.acts[&pane].words(at), words, "task {task} at {at}");
+            assert_eq!(m.acts[&pane].said(at), words, "task {task} at {at}");
         }
         m.update(Action::ActEnded { pane, act: 140, ok: true, at: 150 }.sent_by(Origin::System));
         let kept = |task, at| Action::ActKept { pane, task, at };
@@ -194,9 +252,37 @@ mod tests {
             m.update(kept(task, at).sent_by(Origin::System));
             assert_eq!(m.acts[&pane].used, used, "task {task} at {at}");
         }
-        let read = Action::AppUsed { task: 2, pane, what: AppUse::Read, refused: None, at: 4_000 };
-        m.update(read.sent_by(Origin::System));
-        assert_eq!(m.acts[&pane].used, 4_000, "a read too");
+        let act = &m.acts[&pane];
+        assert_eq!((act.target, act.other.as_ref().map(|other| other.task)), (Some(BOX), Some(1)), "the other's fades");
+    }
+
+    /// Of the whole page: the cursor stays where it is; none there, it comes in at the corner.
+    #[test]
+    fn a_read_marks_the_whole_page_and_moves_no_cursor() {
+        let (mut m, pane) = page();
+        let used = |what, at| Action::AppUsed { task: 1, pane, what, refused: None, at }.sent_by(Origin::System);
+        m.update(used(AppUse::Read, 100));
+        let act = &m.acts[&pane];
+        assert_eq!((act.to(), act.kind, act.ended), (Place::Corner, AppUse::Read, Some((true, 100))));
+        m.update(started(pane, 1_000).sent_by(Origin::System));
+        m.update(Action::ActEnded { pane, act: 1_000, ok: true, at: 1_000 }.sent_by(Origin::System));
+        m.update(used(AppUse::Wait, 1_500));
+        let act = &m.acts[&pane];
+        assert_eq!((act.to(), act.target), (Place::Target(BOX), None), "where it clicked");
+        assert!(act.left.is_some_and(|(mark, of, _)| mark == Mark::Ring && of == Some(BOX)), "the ring goes");
+        // An act's own use is no mark of the whole; a refused read, none.
+        m.update(used(AppUse::Click, 1_600));
+        let refused = Some("no".to_string());
+        m.update(Action::AppUsed { task: 1, pane, what: AppUse::Read, refused, at: 1_700 }.sent_by(Origin::System));
+        assert_eq!(m.acts[&pane].kind, AppUse::Wait);
+        // Again while the outline shows: it stays lit.
+        let lit = |m: &Model, at| crate::act::ghost(&m.acts[&pane], at, false, SPOTS).map(|g| (g.mark, g.lit));
+        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1.)));
+        m.update(used(AppUse::Read, 2_500));
+        assert_eq!((lit(&m, 2_500), &m.acts[&pane].left), (Some((Some(Mark::Whole), 1.)), &None));
+        // Its cursor gone: the corner again.
+        m.update(used(AppUse::Read, 60_000));
+        assert_eq!(m.acts[&pane].to(), Place::Corner);
     }
 
     /// Its runner is its session's, though the default changed since; a file named as a runner gives no icon.
@@ -235,6 +321,7 @@ mod tests {
                 act: 9,
                 task: 1,
                 what: AppUse::Read,
+                right: false,
                 target: None,
                 typed: None,
                 status: None,

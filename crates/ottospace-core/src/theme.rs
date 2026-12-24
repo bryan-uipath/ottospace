@@ -13,6 +13,8 @@ macro_rules! tokens {
         pub enum Token { #[default] $($name,)* }
 
         const COUNT: usize = [$(Token::$name),*].len();
+        /// Every token.
+        pub const ALL: [Token; COUNT] = [$(Token::$name),*];
 
         impl Theme {
             /// ottospace's own colours.
@@ -103,6 +105,7 @@ tokens! {
     SkylineNew = 0x54aade,
     SkylineCommits = 0x3c326e,
     SkylineMark = 0xa77bea,
+    CityTenanted = 0x1a1830,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
@@ -121,6 +124,16 @@ const DARK_ANSI: [u32; 16] = [
 impl Theme {
     pub const fn hex(&self, token: Token) -> u32 {
         self.ink[token as usize]
+    }
+
+    /// `token`'s colour as a ground words in `TEXT` read on (4.5:1), its hue kept: a ghost cursor's tag.
+    pub fn under_text(&self, token: Token) -> u32 {
+        let colour = self.hex(token);
+        crate::theme_vscode::readable(colour, &[self.hex(TEXT)], 4.5).unwrap_or(colour)
+    }
+
+    pub(crate) fn set(&mut self, token: Token, hex: u32) {
+        self.ink[token as usize] = hex;
     }
 }
 
@@ -376,6 +389,15 @@ mod tests {
             assert!(!IDENTITY[..at].iter().any(|t| hex(*t) == *colour) && !states.contains(colour), "{colour:06x}");
         }
         assert_eq!((identity(Some(1)), identity(Some(200)), identity(None)), (IDENTITY[1], MUTED, MUTED));
+    }
+
+    #[test]
+    fn words_read_on_each_identity_colour_as_a_ground() {
+        let grounds = IDENTITY.map(|token| Theme::DARK.under_text(token));
+        for (at, ground) in grounds.iter().enumerate() {
+            assert!(crate::theme_vscode::contrast(*ground, Theme::DARK.hex(TEXT)) >= 4.5, "{ground:06x}");
+            assert!(!grounds[..at].contains(ground), "{ground:06x} twice");
+        }
     }
 
     #[test]

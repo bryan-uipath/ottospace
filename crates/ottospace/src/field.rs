@@ -51,8 +51,6 @@ pub struct Drawn {
     /// Where the new-task box's content was last drawn, and its dropdown.
     panel: Bounds<Pixels>,
     pub menu: Bounds<Pixels>,
-    /// The new-task box's status line in full, and as it fit its room when last drawn.
-    pub status: (String, String),
     /// A field of several lines (the conversation's composer): its lines wrapped at its width,
     /// every row they wrap into, the first row shown, and what they were shaped from (to shape
     /// again only on a change); and the pointer's last height, to pick the row it is over.
@@ -179,7 +177,7 @@ impl Workspace {
     }
 
     /// What the last paint drew of the field `of`. Each has its own: two can show at once (the
-    /// draft's title in the bar, and a note or the picker's filter).
+    /// box's line, and a note or the picker's filter).
     fn drawn_of(&self, of: &str) -> Shared {
         match of {
             "note" => self.note_field.clone(),
@@ -349,10 +347,6 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    // The draft's title in the bar takes the keyboard by a click on it.
-                    if of == "compose" && this.model.bar_draft().is_some() && !this.model.compose_keys() {
-                        this.dispatch(Action::CaptureTitle, this.input, window, cx);
-                    }
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
                     // A mark's name sits in its row: the row's click would go to the mark, and
@@ -374,11 +368,11 @@ impl Workspace {
                 marked: field.marked(),
                 placeholder: placeholder.into(),
                 accent: theme::accent(self.model.mode()),
-                // The new-task box has several rows; a capture's title in the bar, one.
+                // The new-task box has several rows.
                 rows: match of {
                     "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
-                    "compose" if self.model.bar_draft().is_none() => ROWS,
+                    "compose" => ROWS,
                     _ => 1,
                 },
             })

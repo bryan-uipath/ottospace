@@ -10,9 +10,11 @@
 {"cmd":"app_fixture","name":"Calendar","user":true}
 {"cmd":"act_fixture","pane":2,"target":[60,90,120,32],"status":"Adding the kickoff","pass":"{PASS}"}
 {"until":"act_rects.2.mark","is":"ring"}
+{"until":"act_rects.2.lit","is":1}
 {"shot":"press"}
 {"cmd":"act_fixture","pane":2,"target":[60,170,240,32],"text":"Hi Ana, the kickoff moved to Tuesday at ten","pass":"{PASS}"}
-{"until":"act_rects.2.mark","exists":true}
+{"until":"act_rects.2.mark","is":"wash"}
+{"until":"act_rects.2.lit","is":1}
 {"shot":"set"}
 # Its turn ends well with the cursor still there (the stand-in ends it at the user's next message): 🥂.
 {"click":"talk","at":[0.4,0.915]}

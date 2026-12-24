@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 4 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 5 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -113,7 +113,7 @@ each new token starting at today's value, so nothing changes on screen:
 | `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
-| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground, the text, black or white, the first to pass 4.5:1 |
+| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill. On a light theme (slice 9) the text, black or white where it is not |
 | `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
@@ -146,16 +146,16 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 | Token | Keys, in order | Rule | Else |
 |---|---|---|---|
 | `BACKGROUND` | `editor.background` | opaque | the theme is refused |
-| `TEXT` | `foreground`, `editor.foreground` | words | ours for its kind |
-| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it | mix 5 % |
+| `TEXT` | `foreground`, `editor.foreground` | 5.5:1 on the ground, so a selected row has room | ours for its kind |
+| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it; our colours hold on it (section 4) | mix 5 % |
 | `WELL` | none: halfway from `RAISED` to `BACKGROUND`, as now | | |
-| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED` | mix 12 % |
+| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED`; our colours hold on it | mix 12 %, else the nearest that passes |
 | `SELECTION` | `terminal.selectionBackground`, `editor.selectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground | mix 25 % |
 | `BORDER` | `sideBar.border`, `panel.border`, `editorGroup.border` | under 2:1 | mix 12 % |
-| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1 | mix 25 % |
+| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1; `TEXT` 4.5:1 on it, a hovered button's fill | mix 25 % |
 | `MUTED` | `descriptionForeground`, `sideBar.foreground`, `tab.inactiveForeground` | words | mix 65 % |
 | `PRIMARY` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
-| Terminal ground, text | `terminal.background`, `terminal.foreground` | | `BACKGROUND`, `TEXT` |
+| Terminal ground, text | none: `BACKGROUND`, `TEXT`, so words drawn there are checked once | | |
 
 *Words*: 4.5:1 on `BACKGROUND`, `RAISED`, `WELL` and `SELECTED`, all four. A colour that falls short
 moves in lightness (OKLCH), its hue kept, until it passes. Some sets of grounds allow no such colour (a
@@ -216,6 +216,9 @@ of equals the last. Selectors with a space (`source.json string`) are skipped at
 | `Punctuation` | `punctuation` | none: `TEXT` | none: `TEXT` | none: `TEXT` |
 | `Added`, `Removed`, `Hunk` | none | ours | ours | ours |
 
+A code colour under 2:1 on the ground moves in lightness to 2:1: a file cannot hide code. Else it is the
+author's.
+
 Diffs stay ours: Dark Modern's `markup.inserted` is its number colour and `markup.deleted` its string's,
 so red and green would be lost.
 
@@ -254,7 +257,10 @@ the only sign in light: each state keeps its glyph or word, and needs you is dra
 
 **Holding on any ground.** At load, each of our colours is checked on the same four grounds and moved in
 lightness if short (needs you and error on GitHub Light's selected row, 4.3 and 4.2, move a little): 4.5:1 for words, 3:1 for dots, lines and
-badges. Captured and on hold keep a floor of 2:1. A property test: random theme files, and after the
+badges. What recedes keeps a floor of 2:1 (captured, on hold, sleeping, `SUBTLE`: ours are no higher). Lightened enough, every colour
+is white: a fill on which two states or identities would keep less than half their distance (OKLab) is
+derived instead. On a ground lighter than about `#363636` only the states are held to that (a red task nears an error
+there: its name tells); a dark theme whose ground fails even them is refused. A property test: random theme files, and after the
 grounds settle every pair the UI draws passes and the states stay a least distance apart.
 Over a city behind a see-through pane the ground is not one colour: `code-city/behind-panes.md`'s 0.6 floor
 assumed near-black, so with a lighter dark ground the floor is measured again.
@@ -360,7 +366,7 @@ Each is one PR and works alone.
 | 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; a test that counts colours written by value per file and only goes down, as `OWN_CLOCKS`; each literal becomes a token in the slice that themes it | nothing | the same |
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
 | 4 | The palette in `Theme`; the terminal's reader answers from `look::theme`; a cell's default ground by name; `tone` by index | a phone's ANSI green says green, not cyan | unit tests (an inverse cell, a made-up palette asked by OSC 4) |
-| 5 | `theme_vscode::read`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
+| 5 | `theme_vscode::File`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
 | 6 | `look::theme` from the shared cell (section 1), OSC asked of an open terminal after a switch; the `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
 | 7 | Color Theme…, with preview; installed VS Code themes, light ones left out | the list | e2e with made-up folders |
 | 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
@@ -381,7 +387,7 @@ part of its work.
 3. **Few bundled**: ours as the default, Dark Modern and Dracula; GitHub Light Default with slice 9. The
    rest come from installed VS Code.
 4. **Contrast over the author's colours** for UI words, at 4.5:1. Code and the 16 terminal colours stay as
-   the author chose, but for the least contrast in light terminals. Solarized's UI text then differs from
+   the author chose, but for code under 2:1 and the least contrast in light terminals. Solarized's UI text then differs from
    VS Code's.
 5. **Installed VS Code extensions' folders are read**, read-only: `package.json`, `package.nls.json` and
    theme files alone, only when the list is opened or one of theirs is chosen.

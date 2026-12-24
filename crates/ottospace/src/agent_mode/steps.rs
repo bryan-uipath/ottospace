@@ -333,7 +333,7 @@ impl Run {
         until: Instant,
     ) -> Result<Option<&'static str>, Miss> {
         let mut sent = None;
-        let tells = Tells { what, typed: act.text(), status: self.status.clone() };
+        let tells = Tells { what, right: act.right(), typed: act.text(), status: self.status.clone() };
         let may = |this: &Workspace| {
             this.step_may(self, what)?;
             (Instant::now() < until).then_some(()).ok_or_else(|| "its time was up before it was sent".to_string())

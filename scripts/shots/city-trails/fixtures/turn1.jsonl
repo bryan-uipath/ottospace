@@ -1,0 +1,27 @@
+{"type": "system", "subtype": "init", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "model": "claude-opus-5-5", "permissionMode": "default"}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t0", "name": "Read", "input": {"file_path": "{ROOT}/repos/app/m0/part0/f0.rs"}}]}}
+{"_sleep": 1}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t0", "content": "ok", "is_error": false}]}}
+{"_sleep": 0.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "{ROOT}/repos/app/m2/core/model/part0/f20.rs"}}]}}
+{"_sleep": 1}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok", "is_error": false}]}}
+{"_sleep": 0.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "{ROOT}/repos/app/m4/ui/views/panes/part0/f28.rs"}}]}}
+{"_sleep": 1}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "ok", "is_error": false}]}}
+{"_sleep": 0.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t3", "name": "Edit", "input": {"file_path": "{ROOT}/repos/app/m1/ui/part1/f25.rs", "old_string": "old one\nold two", "new_string": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8"}}]}}
+{"_sleep": 3}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t3", "content": "ok", "is_error": false}]}}
+{"_sleep": 0.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t4", "name": "Read", "input": {"file_path": "{ROOT}/repos/app/m0/part0/f0.rs"}}]}}
+{"_sleep": 1}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t4", "content": "ok", "is_error": false}]}}
+{"_sleep": 0.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "id": "t5", "name": "Edit", "input": {"file_path": "{ROOT}/repos/app/m3/core/part1/f9.rs", "old_string": "old one\nold two", "new_string": "line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8"}}]}}
+{"_sleep": 1}
+{"type": "user", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_result", "tool_use_id": "t5", "content": "ok", "is_error": false}]}}
+{"_sleep": 2.3}
+{"type": "assistant", "session_id": "8f14e45f-ceea-467f-a8d3-0242ac130003", "parent_tool_use_id": null, "message": {"content": [{"type": "text", "text": "Made-up reply."}]}}
+{"type": "result", "subtype": "success", "is_error": false, "total_cost_usd": 0.01, "modelUsage": {"claude-opus-5-5": {"contextWindow": 200000}}}

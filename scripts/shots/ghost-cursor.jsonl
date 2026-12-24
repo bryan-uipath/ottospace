@@ -1,7 +1,7 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
 # The ghost cursor (`ghost_cursor`; the web bundle: --bin its binary): a task's acts on a page
-# served on 127.0.0.1, replayed over the pane, tagged with its agent's icon, number and status: a click rings
-# the button, typing washes across the field, a scroll sweeps the page's middle. Its pass: the
+# served on 127.0.0.1, replayed over the pane, tagged with its agent's icon, number and status: a read outlines
+# the page, a click rings the button, typing washes across the field, a scroll sweeps the page's middle. Its pass: the
 # stand-in's (`FAKE_SAY_PASS`).
 {"cmd":"task_new","line":"book the flight"}
 {"section":"tasks"}
@@ -17,14 +17,20 @@
 {"cmd":"key","keys":"enter","as":"user"}
 {"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"BUTTON"}
 {"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.1.ref","as":"FIELD"}
+{"until":"act_rects.2.mark","is":"whole"}
+{"until":"act_rects.2.lit","is":1}
+{"shot":"read"}
 {"cmd":"web_click","pane":2,"ref":"{BUTTON}","status":"Finding a flight to Lisbon","pass":"{PASS}"}
 {"until":"act_rects.2.mark","is":"ring"}
+{"until":"act_rects.2.lit","is":1}
 {"shot":"click"}
 {"cmd":"web_type","pane":2,"ref":"{FIELD}","text":"Lisbon","pass":"{PASS}"}
 {"until":"act_rects.2.mark","is":"wash"}
+{"until":"act_rects.2.lit","is":1}
 {"shot":"type"}
 {"cmd":"web_scroll","pane":2,"dy":200,"pass":"{PASS}"}
 {"until":"act_rects.2.mark","is":"sweep"}
+{"until":"act_rects.2.lit","is":1}
 {"shot":"scroll"}
 {"until":"act_rects.2","is":null,"timeout_ms":9000}
 {"shot":"rest"}

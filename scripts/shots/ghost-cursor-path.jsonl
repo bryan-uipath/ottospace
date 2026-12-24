@@ -1,5 +1,5 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
-# The ghost cursor over a run of acts (--record): one path from act to act, never back to the robot,
+# The ghost cursor over a run of acts (--record): a read of the page, then one path from act to act, never back to the robot,
 # also when a click takes its own button away; then it waits, and fades.
 {"cmd":"task_new","line":"book the flight"}
 {"section":"tasks"}
@@ -16,14 +16,19 @@
 {"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"BUTTON"}
 {"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.1.ref","as":"FIELD"}
 {"keep_reply":{"cmd":"app_read","pane":2,"pass":"{PASS}"},"at":"captured.tree.children.2.ref","as":"GONE"}
+{"until":"act_rects.2","is":null,"timeout_ms":9000}
 {"record":"start"}
 {"sleep_ms":300}
+{"cmd":"app_read","pane":2,"pass":"{PASS}"}
+{"sleep_ms":1500}
 {"cmd":"web_click","pane":2,"ref":"{BUTTON}","status":"Finding a flight to Lisbon","pass":"{PASS}"}
 {"sleep_ms":1800}
 {"cmd":"web_type","pane":2,"ref":"{FIELD}","text":"Lisbon","pass":"{PASS}"}
 {"sleep_ms":1800}
 {"cmd":"web_click","pane":2,"ref":"{GONE}","status":"Closing the offer","pass":"{PASS}"}
 {"sleep_ms":1800}
+{"cmd":"app_read","pane":2,"pass":"{PASS}"}
+{"sleep_ms":1500}
 {"cmd":"web_click","pane":2,"ref":"{BUTTON}","pass":"{PASS}"}
 {"sleep_ms":6500}
 {"record":"stop"}

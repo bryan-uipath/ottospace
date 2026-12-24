@@ -108,6 +108,11 @@ impl Model {
                         self.hosts.ended = Some(result);
                         (host.provider, true)
                     }
+                    HostAsk::Access(host, _) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
+                        // Its new greeting says what it allows now.
+                        self.hosts.failed = result.err().map(|why| (host, format!("Access not changed: {why}")));
+                        return;
+                    }
                     _ => return,
                 };
                 // Well or not, the list says what is there now; a making's only where one is on show (the
@@ -193,20 +198,40 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } => {
+                    Said::Hello {
+                        os,
+                        arch,
+                        runners,
+                        aliases,
+                        policy_rev,
+                        offline_limit,
+                        moves,
+                        gives,
+                        limits,
+                        full,
+                    } => {
+                        w.full = full;
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        (w.offline_limit, w.moves, w.limits) = (offline_limit, moves, limits);
+                        (w.offline_limit, w.moves, w.gives, w.limits) = (offline_limit, moves, gives, limits);
                         (w.link, w.vitals) = (Link::Up, None);
                         let there = |t: &crate::tasks::Task| t.machine == Some(worker);
                         for chat in &mut self.chats {
                             if chat.subject.task().and_then(|id| self.tasks.get(id)).is_some_and(there) {
                                 chat.transcript.limits.relinked();
                             }
+                        }
+                        // One picked before it said it gives all of itself.
+                        let waits = |t: &&crate::tasks::Task| {
+                            there(t) && t.undone() && t.alias.is_none() && t.job.is_none() && t.started_at.is_none()
+                        };
+                        let waiting: Vec<TaskId> = self.tasks.list.iter().filter(waits).map(|t| t.id).collect();
+                        for id in waiting.into_iter().filter(|_| full) {
+                            self.keep_alias(id);
                         }
                     }
                     // A disk of no size is none said; never more free than its size.
@@ -247,6 +272,8 @@ impl Model {
             Action::RunHere { .. } => {}
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
+            Action::TaskBack { task } => self.task_back(task, effects),
+            Action::WorkBack { task, back } => self.work_back(task, back, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
@@ -277,14 +304,20 @@ impl Model {
 
     /// A task moved to a worker names its folder by the alias the worker grants: its repository's
     /// name (a worktree's: its repository's), as a tagged line's does (`file_titled`). Back here,
-    /// a repository this Mac has needs none.
+    /// a repository this Mac has needs none. In no folder: the worker's home, if it gives all of itself.
     fn keep_alias(&mut self, task: TaskId) {
-        if self.tasks.get(task).is_some_and(|t| t.machine.is_none() && t.repo.is_some()) {
-            return self.tasks.set_alias(task, None);
+        let Some(t) = self.tasks.get(task) else { return };
+        let home = t.alias.as_deref() == Some(workers::HOME_ALIAS);
+        if home || (t.machine.is_none() && t.repo.is_some()) {
+            self.tasks.set_alias(task, None);
         }
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
+        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && w.full);
         let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
         let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
+        // Never for one that names a folder not found.
+        let full = full && t.dir().is_none() && not_found(&t.title).is_none();
+        let alias = alias.or_else(|| full.then(|| workers::HOME_ALIAS.to_string()));
         self.tasks.set_alias(task, alias);
     }
 
@@ -310,6 +343,9 @@ impl Model {
         }
         let w = self.worker_named(name).ok_or_else(|| format!("no machine named {name}: see `machines`"))?;
         let draft = self.draft_knowing(line, known, true);
+        if let Some(name) = not_found(&draft.title).filter(|_| draft.repo.is_none()) {
+            return Err(format!("{} has no {name}", w.name));
+        }
         self.worker_takes(w, draft.repo.as_deref(), draft.agent.as_deref()).map(|()| w.id)
     }
 
@@ -334,9 +370,13 @@ impl Model {
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.undone() && t.dir().is_some()) else {
             return false;
         };
+        // Its work on its way back: lost if it began here without it.
+        if self.move_holds(task) {
+            return false;
+        }
         match &t.job {
-            Some(j) => j.stage.not_there() && !j.stopped,
-            None => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
+            Some(j) if j.stage != crate::workers::JobState::Ended => j.stage.not_there() && !j.stopped,
+            _ => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
         }
     }
 
@@ -399,6 +439,7 @@ impl Model {
             arch: std::env::consts::ARCH.into(),
             state: if mine.is_empty() { "online" } else { "busy" },
             folders: self.remote_repos(),
+            full_access: false,
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
@@ -408,8 +449,8 @@ impl Model {
             disk: disk(here.disk),
             lease_left: None,
         };
-        // A job the worker has, or may (a `Start` unanswered): not one refused, gone or stopped.
-        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
+        // A job the worker has, or may (a `Start` unanswered): not one refused, ended or stopped.
+        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && j.resumes());
         let worker = |(at, w): (usize, &Worker)| {
             // Its load while up only: the last reading is stale once its link is lost.
             let up = w.vitals.as_ref().filter(|_| w.link == Link::Up);
@@ -422,6 +463,7 @@ impl Model {
                 arch: workers::arch_word(&w.arch),
                 state: w.state(now).word(),
                 folders: w.aliases.clone(),
+                full_access: w.full,
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
@@ -460,7 +502,8 @@ impl Model {
         let provider = |key: &str| self.workers_reach.providers.get(key);
         match ask {
             HostAsk::Connect(id) => {
-                let cloning = self.hosts.cloning.as_ref().is_some_and(|at| at.id == id.id);
+                let cloning =
+                    [&self.hosts.cloning, &self.hosts.granting].into_iter().flatten().any(|at| at.id == id.id);
                 self.hosts.connecting.is_none() && !cloning && self.host_fits(id).is_some()
             }
             HostAsk::Create(key) => {
@@ -472,10 +515,16 @@ impl Model {
                 let same = |at: &HostId| at.id == id.id;
                 let busy = self.workers.iter().any(|w| w.host.as_ref().is_some_and(same) && self.worker_in_use(w));
                 let connecting = self.hosts.connecting.as_ref().is_some_and(|(at, _)| same(at))
-                    || self.hosts.cloning.as_ref().is_some_and(same);
+                    || self.hosts.cloning.as_ref().is_some_and(same)
+                    || self.hosts.granting.as_ref().is_some_and(same);
                 provider(&id.provider).is_some_and(|p| p.delete.is_some())
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
+            }
+            HostAsk::Access(id, full) => {
+                let worker = self.host_worker(id).filter(|w| w.link == Link::Up && w.full != *full);
+                // As a clone: it changes the same policy.
+                worker.is_some() && self.host_clones(id)
             }
             HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
         }
@@ -501,6 +550,11 @@ impl Model {
                 self.hosts.failed = None;
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
+            }
+            HostAsk::Access(host, full) => {
+                self.hosts.failed = None;
+                self.hosts.granting = Some(host.clone());
+                effects.push(Effect::HostAccess { host, full });
             }
             HostAsk::Remove(worker) => self.remove_worker(worker, effects),
         }
@@ -593,6 +647,7 @@ impl Model {
     /// deleted, no other clone on a machine.
     pub fn host_clones(&self, host: &HostId) -> bool {
         self.hosts.cloning.is_none()
+            && self.hosts.granting.is_none()
             && self.workers_reach.providers.contains_key(&host.provider)
             && self.hosts.find(host).is_some_and(|h| h.ready)
             // By its id alone: two providers may list the same machine.
@@ -769,7 +824,8 @@ impl Model {
                 1 => " · 1 folder".to_string(),
                 n => format!(" · {n} folders"),
             };
-            (w.name.as_str(), format!("{}{folders}", w.state(self.now).word()))
+            let full = if w.full { " · full access" } else { "" };
+            (w.name.as_str(), format!("{}{folders}{full}", w.state(self.now).word()))
         })
     }
 
@@ -779,10 +835,10 @@ impl Model {
     }
 
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
-    /// there too, else the only one shared. A folder of this Mac the user took is not there: none.
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine given: its home.
     pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
         // Not `compose_folder`: that asks for this very folder.
-        if self.taken_named().is_some() {
+        if self.taken_named().is_some() || worker.full {
             return None;
         }
         let at = self.box_shared_place().0;
@@ -832,6 +888,12 @@ impl Model {
         }
         let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
         let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
+        // One it names, not found, or this Mac's: never the home folder in its place.
+        let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
+        let named = named.filter(|_| alias.is_none());
+        if let Some(named) = named.as_ref().filter(|_| worker.full) {
+            return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
+        }
         let why = workers::unfit(worker, &ask)?;
         // Its folder is there: what is missing is the agent.
         if alias.is_some_and(|alias| worker.shares(alias)) {
@@ -859,6 +921,11 @@ impl Model {
     }
 }
 
+/// A `>name` left in the title: no folder of that name was found.
+fn not_found(title: &str) -> Option<String> {
+    title.split_whitespace().find_map(|word| crate::compose::name(word, '>')).map(|name| format!(">{name}"))
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -883,6 +950,8 @@ pub(super) mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            gives: true,
+            full: false,
             limits: false,
             host: None,
         }
@@ -1292,6 +1361,7 @@ pub(super) mod tests {
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
+            full: false,
             os: Os::Windows,
             arch: "aarch64".into(),
             runners: vec![RunnerId::Claude, RunnerId::Codex],
@@ -1299,6 +1369,7 @@ pub(super) mod tests {
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
         };
         // Another worker's word for it is refused, whole.
@@ -1840,6 +1911,94 @@ pub(super) mod tests {
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
     }
 
+    /// All of a machine given to its agents: asked in its row, the user's alone; its greeting says it took.
+    #[test]
+    fn a_machine_is_given_whole_by_the_user_and_takes_a_task_with_no_repository() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let by = Box::new(m.workers_reach.providers["lab"].clone());
+        let (name, status) = ("up".to_string(), "x".to_string());
+        let host = crate::hosts::Host { id: id.clone(), name, os: Os::Linux, ready: true, status };
+        m.update(Action::HostsRead { provider: "lab".into() }.sent_by(Origin::User));
+        m.update(Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) }.sent_by(Origin::System));
+        m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
+        let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
+        assert_eq!(menu(&m), [Item::FullAccess]);
+        let full = HostAsk::Access(id.clone(), true);
+        let yes = Action::HostDo { ask: full.clone() };
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert!(m.update(yes.clone().sent_by(Origin::User)).is_empty(), "never unasked");
+        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::Socket));
+        assert_eq!(m.hosts.asked, None, "the user's alone");
+        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::User));
+        assert!(menu(&m).is_empty(), "its question shows");
+        assert!(m.update(yes.clone().sent_by(Origin::Socket)).is_empty());
+        assert_eq!(m.update(yes.sent_by(Origin::User)), [Effect::HostAccess { host: id.clone(), full: true }]);
+        assert!(!m.host_clones(&id) && !m.host_may(&HostAsk::Connect(id.clone())), "one change at a time");
+        let done = |result| Action::HostDone { ask: full.clone(), result }.sent_by(Origin::System);
+        m.update(done(Err("no".into())));
+        assert_eq!(m.hosts.failed, Some((id.clone(), "Access not changed: no".into())));
+        // No repository: refused before, its home after.
+        let unfit = |m: &Model| m.worker_takes(&m.workers[0], None, None);
+        assert!(unfit(&m).is_err());
+        let hello = |full: bool| {
+            let said = Said::Hello {
+                os: Os::Linux,
+                arch: "x86_64".into(),
+                runners: vec![RunnerId::Claude],
+                aliases: vec!["app".into()],
+                full,
+                policy_rev: 2,
+                offline_limit: 0,
+                moves: true,
+                gives: true,
+                limits: true,
+            };
+            Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
+        };
+        m.update(hello(true));
+        let w = &m.workers[0];
+        assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
+        assert_eq!((unfit(&m), menu(&m)), (Ok(()), vec![Item::AskFirst]));
+        for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
+            m.update(Action::OpenCompose { text: line.into() });
+            m.update(Action::ComposeSubmit { open: false });
+            let task = m.tasks.list.last().unwrap();
+            assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some(alias)), "{line}");
+            assert!(m.agent_start(&Subject::Task(task.id)).is_some());
+        }
+        // A folder it names that is not there: never its home instead.
+        m.update(Action::OpenCompose { text: "fix it %atlas >nope".into() });
+        let count = m.tasks.list.len();
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(m.tasks.list.len(), count);
+        let known = crate::compose::Known::default();
+        for line in ["fix it >nope", "fix >nope, then test", "fix it >nope."] {
+            assert!(m.suggest_check(line, "atlas", &known).unwrap_err().ends_with("no >nope"), "{line}");
+            m.update(Action::OpenCompose { text: format!("{line} %atlas") });
+            m.update(Action::ComposeSubmit { open: false });
+            assert_eq!(m.tasks.list.len(), count, "{line}");
+        }
+        // Picked for a task filed here in no folder, by its row or an Ask: its home; back here, none.
+        let task = m.tasks.list[count - 2].id;
+        let t = m.tasks.get_mut(task).unwrap();
+        (t.machine, t.alias, t.repo) = (None, None, None);
+        for (machine, alias) in [(Some(WorkerId(9)), Some("~")), (None, None)] {
+            m.update(Action::TaskMachine { task, machine }.sent_by(Origin::User));
+            assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), alias);
+        }
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        m.update(hello(false));
+        assert!(unfit(&m).is_err() && !m.workers[0].shares("~"), "taken back");
+        // Picked before it said so: its home once it does.
+        m.update(Action::TaskMachine { task, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
+        assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), None);
+        m.update(hello(true));
+        assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), Some("~"));
+    }
+
     #[test]
     fn a_tag_in_the_users_line_picks_the_worker_and_is_kept() {
         let mut m = paired();
@@ -2234,6 +2393,7 @@ pub(super) mod tests {
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
         let hello = Said::Hello {
+            full: false,
             os: Os::Windows,
             arch: "x".into(),
             runners: vec![],
@@ -2241,6 +2401,7 @@ pub(super) mod tests {
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
         };
         m.update(said(hello));

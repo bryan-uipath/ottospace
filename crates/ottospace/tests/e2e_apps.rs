@@ -2020,9 +2020,10 @@ fn a_notice_moves_no_hosted_window_and_floats_over_a_live_one() {
     let card = &shown["toast"]["cards"][0];
     // A click on the card's words does nothing, and the keys still go to the app. The pointer glides
     // there first: a jump into a panel is heard as an entry, not a move, and points at nothing.
+    // The words are the card's first third: its two buttons take the rest.
     let (x, y) = global(&shown, rect(&card["rect"]).expect("the card"));
-    glide(x - 60., y);
-    click_at(x - 60., y, false);
+    glide(x - 140., y);
+    click_at(x - 140., y, false);
     let keys = || canary.call(json!({"cmd": "state"}))["windows"][0]["keys"].clone();
     press("keystroke \"q\"");
     wait_or("the key in the app", || keys().to_string(), || keys().as_array()?.iter().any(|k| k == "q").then_some(()));
@@ -2851,8 +2852,9 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             let children = || node["children"].as_array()?.iter().find_map(|child| top(child, on));
             if node["ref"] == on { node["frame"]["y"].as_f64() } else { children() }
         }
-        let g =
-            wait_for("its ghost cursor", || Some(state()["act_rects"][&id].clone()).filter(|g| g["typed"] == typed));
+        // A read's is of the whole window, with no target.
+        let of = |g: &Value| g["typed"] == typed && !g["target"].is_null();
+        let g = wait_for("its ghost cursor", || Some(state()["act_rects"][&id].clone()).filter(of));
         let (target, shown) = (rect(&g["target"]).expect("its target"), rect(&state()["shown"][&id]).expect("shown"));
         let tip = [0, 1].map(|i| g["cursor"][i].as_f64().expect("a tip"));
         let inside = |[x, y]: [f64; 2], r: [f64; 4]| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];

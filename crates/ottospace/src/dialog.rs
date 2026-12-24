@@ -18,13 +18,23 @@ pub const INNER_RADIUS: f32 = 8.;
 
 /// Two layers: a tight dark one that lifts the edge, a wide soft one under the panel.
 pub fn shadow() -> Vec<BoxShadow> {
-    let layer = |opacity, y, blur| BoxShadow {
+    layers([(0.55, 2., 6.), (0.45, 18., 48.)])
+}
+
+/// As `shadow`, of a small thing just over a page: a ghost cursor's tag.
+pub fn lift() -> Vec<BoxShadow> {
+    layers([(0.28, 1., 3.), (0.24, 4., 14.)])
+}
+
+/// Each layer's opacity, drop and blur.
+fn layers(layers: [(f32, f32, f32); 2]) -> Vec<BoxShadow> {
+    let layer = |(opacity, y, blur)| BoxShadow {
         color: black().opacity(opacity),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
     };
-    vec![layer(0.55, 2., 6.), layer(0.45, 18., 48.)]
+    layers.map(layer).to_vec()
 }
 
 /// A floating panel: raised, rounded, bordered in `border`, with the shared shadow.
