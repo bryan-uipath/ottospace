@@ -1425,12 +1425,15 @@ mod cef_pages {
                 callback: Option<&mut RunContextMenuCallback>,
             ) -> ::std::os::raw::c_int {
                 let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
+                // The frame is let go first: cancelling may come back to it.
+                let place = (params.xcoord().into(), params.ycoord().into());
+                let refused = self.painter.frame.borrow_mut().presses.refuses(place);
+                if refused {
+                    callback.cancel();
+                    return 1;
+                }
                 let (origin, view) = {
-                    let mut frame = self.painter.frame.borrow_mut();
-                    if frame.presses.refuses((params.xcoord().into(), params.ycoord().into())) {
-                        callback.cancel();
-                        return 1;
-                    }
+                    let frame = self.painter.frame.borrow();
                     (frame.origin, frame.view)
                 };
                 // Not while quitting: its window may be gone.
