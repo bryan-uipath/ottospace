@@ -10135,8 +10135,11 @@ impl Otto {
     /// The user starts a listed task's agent: a click on its row (the Tasks section is open),
     /// then on Start agent.
     fn start_task(&self, task: u64) -> Value {
-        // Its row moves as sessions are listed: clicked again if another's took the click.
+        // Its row moves as sessions are listed: clicked again if another's took the click, which closed the list.
         self.wait_for("the task's conversation", |o| {
+            if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+                o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+            }
             o.user_click(at(o.control(&format!("task:{task}")), 0.3, 0.3));
             (o.call(json!({"cmd": "state"}))["state"]["talk"]["task"] == task).then_some(())
         });
