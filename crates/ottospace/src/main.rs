@@ -1390,6 +1390,8 @@ struct Workspace {
     /// Where ⌘⌘ has got to, and the double taps heard (`counts.double_cmds`).
     cmd_taps: ottospace_core::double_cmd::Taps,
     double_cmds: u64,
+    /// The pages opened again by themselves (`pages_lost`; `counts.page_reopens`).
+    page_reopens: u64,
     /// Stay awake's power assertions (`awake`), the hold they make, and in a test run the holds made (`counts.awake_holds`).
     awake: ottospace_mac::power::Keeper,
     awake_held: ottospace_core::awake::Hold,
@@ -2416,6 +2418,7 @@ impl Workspace {
             redraws: 0,
             cmd_taps: Default::default(),
             double_cmds: 0,
+            page_reopens: 0,
             awake: Default::default(),
             awake_held: Default::default(),
             awake_holds: 0,
@@ -2637,6 +2640,7 @@ impl Workspace {
                         this.chat_page_heard(window, cx);
                         this.box_page_heard(window, cx);
                         this.ask_page_heard(window, cx);
+                        this.pages_lost();
                         cx.notify();
                         // Let the display link coalesce background chat paints while typing elsewhere.
                         let draw = this.chat_page_shown()
@@ -6614,6 +6618,7 @@ impl Workspace {
                 "redraws": self.redraws,
                 // ⌘⌘ double taps heard (`modifier_flags`).
                 "double_cmds": self.double_cmds,
+                "page_reopens": self.page_reopens,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
                 "auth_asks": self.curtain.asks,
@@ -13136,6 +13141,7 @@ impl Render for Workspace {
         // The new-task box's page (`chat_page::task_box`).
         let compose_start = Instant::now();
         self.box_page_sync(cx);
+        self.pages_await();
         let compose_us = compose_start.elapsed().as_micros() as u64;
         // The cell on this display's pixel grid: again once the window moves to another scale.
         self.cell = terminal::cell_size(window);

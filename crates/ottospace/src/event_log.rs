@@ -230,6 +230,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "listen_quiet" => &["bundle", "pids", "buffers"],
         // A page of ours whose renderer ended (`web::PageStop`): its kind and why; never its address.
         "page_stopped" => &["page", "stop", "end"],
+        // A page Chromium stopped painting, opened again (`Workspace::pages_lost`): which kind.
+        "page_lost" => &["page"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
@@ -578,6 +580,7 @@ mod tests {
             ("listen_audio_filter", json!({ "bundle": "us.zoom.xos", "pids": 3 })),
             ("listen_quiet", json!({ "bundle": "us.zoom.xos", "pids": 1, "buffers": 0 })),
             ("page_stopped", json!({ "page": "report", "stop": "webrtc", "end": { "how": "exited", "code": 77 } })),
+            ("page_lost", json!({ "page": "talk" })),
             ("listen_counts", json!({ "bundle": "us.zoom.xos", "buffers": 500, "loud": 0, "lines": 0 })),
             ("listen_failed", json!({ "why": "no_format", "up_min": 130, "ports": 1504 })),
             ("whisper_failed", json!({ "model": "base.en" })),
