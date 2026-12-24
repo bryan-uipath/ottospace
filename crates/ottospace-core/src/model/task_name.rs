@@ -191,11 +191,12 @@ mod tests {
                 dots: Some(crate::layout::Rect { x: 0., y: 0., w: 1., h: 1. }),
                 keys: false,
             });
-            assert!(m.row_menu_action(Some(0)).is_some(), "{row:?}: no menu");
             m.update(Action::RowMenuChoose { index: Some(0) });
             assert_eq!(m.mode(), Mode::Mark, "{row:?}: no name typed");
             // ⌘↵ and the message's keys are not the conversation's meanwhile.
             assert!(m.talk.as_ref().is_some_and(|talk| talk.open && !talk.keys));
+            m.update(Action::TalkKeys { on: true }.sent_by(Origin::Socket));
+            assert!(m.talk.as_ref().is_some_and(|talk| !talk.keys), "nor by a client's ⌘L");
         };
         rename(&mut m, ListRow::Task(id).into());
         m.update(Action::FieldEdit { edit: Edit::Insert("Snooze focus".into()) });
@@ -208,8 +209,17 @@ mod tests {
         rename(&mut m, MenuOf::Tab(tab));
         m.update(Action::MarkCancel);
         rename(&mut m, ListRow::Task(id).into());
-        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::MarkLeave);
         assert!(m.mark_input.is_none());
         assert_ne!(m.mode(), Mode::Talk);
+        // Nor does another name's Esc, later.
+        m.update(Action::TaskRename { id });
+        m.update(Action::MarkCancel);
+        assert_ne!(m.mode(), Mode::Talk);
+        // The user's own ⌘L ends the typing and goes to the conversation.
+        m.update(Action::TalkKeys { on: true });
+        rename(&mut m, ListRow::Task(id).into());
+        m.update(Action::TalkKeys { on: true });
+        assert_eq!(m.mode(), Mode::Talk);
     }
 }

@@ -162,11 +162,11 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(wins|all_clear)(\.rs|/)                                          all_clear_once|its_card_and_answers|permission_card|question_card
 /src/(.*/)?quick_look(\.rs|/)                                               picture_shows|viewer|native_conversation
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
-/src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|renamed_while_its_conversation|the_cup_in_the_status_bar
+/src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
 /src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
 /src/(.*/)?(explorer|explorer_pane|review|review_pane|tour)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
-/src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row|renamed_while_its_conversation
+/src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
 /src/(.*/)?place_box\.rs                                                     place_box|new_task|empty|overlay_panels
 /src/(.*/)?(settings|config|features)(\.rs|/)                                settings|feature|font|marks_file|projects_section|routines_section|routines_run|skills_section|changes_section|history_section

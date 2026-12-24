@@ -7794,7 +7794,7 @@ impl Workspace {
         // And for a mark that waits: a click on another row's pencil starts that one.
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
-            self.dispatch(Action::MarkCancel, self.input, window, cx);
+            self.dispatch(Action::MarkLeave, self.input, window, cx);
         }
     }
 

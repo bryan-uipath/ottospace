@@ -2027,7 +2027,7 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
 /// The name is typed in the row, and ↵ gives the conversation the keyboard back.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_task_is_renamed_while_its_conversation_has_the_keyboard() {
+fn a_task_is_renamed_in_its_row_from_its_right_click_in_its_conversation() {
     let home = user_folder("rename-in-chat", r#"{"conversation_view":"native"}"#);
     let bin = home.join("bin");
     fake_agents(&bin, &home.join("sessions"));
@@ -2039,17 +2039,26 @@ fn a_task_is_renamed_while_its_conversation_has_the_keyboard() {
     otto.start_task(1);
     let mode = |o: &Otto, want: &str| (o.call(json!({"cmd": "state"}))["mode"] == want).then_some(());
     otto.wait_for("the conversation to have the keyboard", |o| mode(o, "talk"));
-    let p = at(otto.control("task:1"), 0.5, 0.3);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
-    }
-    let item = rect(&otto.drawn()["row_menu"]["items"][0]["rect"]);
-    let reply = otto.user_click(at(item, 0.5, 0.5));
-    assert_eq!(reply["state"]["mark_input"]["type"], "task", "{}", reply["mode"]);
+    let rename = |o: &Otto| {
+        let p = at(o.control("task:1"), 0.5, 0.3);
+        for action in ["down", "up"] {
+            o.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let item = rect(&o.drawn()["row_menu"]["items"][0]["rect"]);
+        let reply = o.user_click(at(item, 0.5, 0.5));
+        assert_eq!(reply["state"]["mark_input"]["type"], "task", "{}", reply["mode"]);
+    };
+    rename(&otto);
     let reply = otto.user_key("m a d e space u p enter");
     let t = &reply["state"]["tasks"]["list"][0];
     assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("made up"), Some(true)), "{t}");
     assert_eq!(reply["mode"], "talk", "typing goes on in the conversation");
+    // A press on nothing (the bar, under its one row) ends the typing; the conversation gets no keys.
+    rename(&otto);
+    let row = otto.control("task:1");
+    let reply = otto.user_click([row[0] + row[2] / 2., row[1] + row[3] + 120.]);
+    assert_eq!(reply["state"]["mark_input"], Value::Null);
+    assert_ne!(reply["mode"], "talk");
 }
 
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal
