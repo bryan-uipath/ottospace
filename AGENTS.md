@@ -199,6 +199,9 @@ Design note: `docs/ai/attention/plan.md`.
   `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
   Keychain item in a cookie import (a web pane's ⋯), read only under `OTTOSPACE_E2E`; a test
   run that names none lists no profile and gets no key, never the user's Chrome or Keychain.
+- `OTTOSPACE_KEY_WAIT` (a file) stands for a Keychain prompt over this Mac's worker key: the load waits
+  until that file is there, read only under `OTTOSPACE_E2E`; a test run keeps the key in a file, never the Keychain.
+  Every Keychain call of the app goes through `keychain::call`, off the main thread, which logs it (`keychain`).
 - `OTTOSPACE_CLIPBOARD_IMAGE` (a made-up image file) is what the test run's stand-in clipboard
   holds as an image (⌘V attaches it), read only under `OTTOSPACE_E2E`; a test run never reads the
   user's clipboard. Pasted images are kept in `<home>/images` (a test names `OTTOSPACE_HOME`).
