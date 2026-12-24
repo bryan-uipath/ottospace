@@ -693,6 +693,8 @@
   function askEl(a) {
     const d = ctl(el("div", "c8-card wait"), "talk:chat-ask");
     d.dataset.ticket = a.ticket;
+    // All but its buttons: scrolls whole in a pane too short for its parts' least heights.
+    const top = d.appendChild(el("div", "c8-body"));
     const press = (e, act, tab, row) => { e.dataset.ask = act; if (tab != null) e.dataset.tab = tab; if (row != null) e.dataset.row = row; return e; };
     if (a.tabs.length) {
       const tabs = el("div", "c8-tabs");
@@ -704,23 +706,26 @@
         tabs.appendChild(t);
       });
       tabs.appendChild(press(ctl(el("span", "c8-tab rev" + (a.review ? " on" : ""), "Review"), "talk:chat-ask-tab:" + a.tabs.length), "tab", a.tabs.length));
-      d.appendChild(tabs);
+      top.appendChild(tabs);
       const prog = el("div", "c8-prog");
       a.tabs.forEach(([, done], n) => prog.appendChild(el("i", done ? "done" : !a.review && n === a.tab ? "on" : null)));
-      d.appendChild(prog);
+      top.appendChild(prog);
     }
     // The question is its last block; what comes before it, context in a scroll box of its own.
     if (a.context && a.context.length) {
       const c = ctl(el("div", "c8-ctx say"), "talk:chat-ask-context");
-      blocks(c, a.context, { n: 0, codes: 0, bare: true });
-      d.appendChild(c);
+      c.dataset.asked = a.ticket + ":" + a.tab + ":context";
+      blocks(c, a.context, { bare: true });
+      top.appendChild(c);
     }
-    const q = el("div", "c8-q", a.asked ? null : a.title);
-    if (a.asked) { const t = el("div", "say"); blocks(t, a.asked, { n: 0, codes: 0, bare: true }); q.appendChild(t); }
+    // Words no block could be made of (a very long line) are plain, in the same scroll box.
+    const q = el("div", "c8-q"), t = q.appendChild(el("div", a.asked ? "say" : "say plain", a.asked ? null : a.title));
+    t.dataset.asked = a.ticket + ":" + a.tab;
+    if (a.asked) blocks(t, a.asked, { bare: true });
     q.appendChild(el("small", null, a.of + (a.more ? " · " + a.more + " more waiting" : "")));
-    d.appendChild(q);
+    top.appendChild(q);
     // A task decision's proof, above its options.
-    if (a.proof) { const p = shelf(a.proof, true); p.classList.add("c8-proof"); d.appendChild(p); }
+    if (a.proof) { const p = shelf(a.proof, true); p.classList.add("c8-proof"); top.appendChild(p); }
     const opts = el("div", "c8-opts");
     a.rows.forEach((r, n) => {
       const id = "talk:chat-ask:" + a.tab + ":" + n;
@@ -758,7 +763,7 @@
       o.appendChild(el("span"));
       opts.appendChild(o);
     });
-    d.appendChild(opts);
+    top.appendChild(opts);
     const f = el("div", "c8-foot");
     f.appendChild(el("span", "hint", a.hint));
     f.appendChild(press(ctl(el("span", "c8-btn", a.decline), "talk:chat-ask-decline"), "decline"));
@@ -1366,9 +1371,8 @@
     const was = foot.querySelector(".field .text"), top = was ? was.scrollTop : 0;
     const req = foot.querySelector(".c8-req"), reqTop = req ? req.scrollTop : 0;
     const hand = foot.querySelector(".handoff"), handTop = hand ? hand.scrollTop : 0;
-    const ctx = foot.querySelector(".c8-ctx"), ctxTop = ctx ? ctx.scrollTop : 0;
-    const askOf = a => a ? a.ticket + ":" + a.tab : "", sameAsk = foot.dataset.asks === askOf(ask);
-    foot.dataset.asks = askOf(ask);
+    // A question's scroll boxes: its context, and its own words.
+    const boxes = () => [...foot.querySelectorAll("[data-asked]")], tops = boxes().map(b => [b.dataset.asked, b.scrollTop]);
     foot.classList.toggle("asking", !!(f && ask));
     foot.textContent = "";
     if (!f) return;
@@ -1392,17 +1396,18 @@
     }
     if (ask) {
       foot.appendChild(askEl(ask));
-      // Its context's scroll kept while the same question shows.
-      const c = foot.querySelector(".c8-ctx");
-      if (c && sameAsk) c.scrollTop = ctxTop;
-      // A long card scrolls its rows: the cursor's kept in view.
+    }
+    // Once all is laid out: their scroll kept while the same question shows, and the cursor's row in view.
+    const settle = () => {
+      for (const b of boxes()) { const was = tops.find(([of]) => of === b.dataset.asked); if (was) b.scrollTop = was[1]; }
       const cur = foot.querySelector(".c8-opts .cur");
       if (cur) cur.scrollIntoView({ block: "nearest" });
-    }
+    };
     // Nothing to write or say (a session another terminal writes): no empty box, as the native composer.
     const bare = !f.task && !f.draft && !f.editing && !f.placeholder && !f.hint && !f.start && !f.queue && f.mic == null && !f.chips.length && !f.images.length;
-    if (bare && !card) return;
+    if (bare && !card) return settle();
     foot.appendChild(composerEl(f));
+    settle();
     // The field's scroll kept across redraws, and the caret scrolled into it: a long draft's end shows.
     const box = foot.querySelector(".field .text"), c = box && box.querySelector(".caret");
     if (!box) return;
@@ -2000,9 +2005,11 @@
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows, .c8-menu");
+        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body");
         const by = scroll.contains(e) ? clip : asksBox.contains(e) ? asksBox.getBoundingClientRect() : list ? list.getBoundingClientRect() : view;
-        const top = Math.max(r.top, by.top), bottom = Math.min(r.bottom, by.bottom);
+        // A question's rows are cut by their own scroll and by the card's.
+        const whole = list && list.matches(".c8-opts") ? list.parentElement.getBoundingClientRect() : by;
+        const top = Math.max(r.top, by.top, whole.top), bottom = Math.min(r.bottom, by.bottom, whole.bottom);
         const left = Math.max(r.left, by.left), right = Math.min(r.right, by.right);
         if (bottom - top > 1 && right - left > 1) out.push([e.dataset.control, left, top, right - left, bottom - top]);
       }
@@ -2067,6 +2074,7 @@
 
   // The dock's presses: each control acts on the press, as the native ones, and the field keeps
   // the keyboard; a press in the text places the caret there (the app's draft), a drag selects.
+  foot.addEventListener("scroll", report, { capture: true, passive: true });
   let dragging = false, dragAt = null;
   // A link in the question on show: the app opens the one it parsed there, by number.
   const askLink = (a, how) => ask && post({ t: "ask_link", ticket: ask.ticket, tab: ask.tab, n: +a.dataset.link, ...how });

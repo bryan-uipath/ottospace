@@ -905,8 +905,6 @@ impl FieldElement {
             }
             if event.pressed_button == Some(MouseButton::Left) {
                 shared.borrow_mut().pointer_y = event.position.y;
-            }
-            if event.pressed_button == Some(MouseButton::Left) {
                 workspace.update(cx, |this, cx| this.field_drag(event.position.x, window, cx));
             }
         });
@@ -917,16 +915,12 @@ impl FieldElement {
 }
 
 /// With ⌥ held over the workspace, the new-task box, drawn natively or by its page, outlines what a
-/// click would reference. ⌥ let go, or pressed, with the pointer still: the outline follows the key.
+/// click would reference. ⌥ alone, the pointer still: the root's `on_modifiers_changed`.
 pub(crate) fn listen_pointing(workspace: &Entity<Workspace>, window: &mut Window) {
     let of = workspace.clone();
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble {
             of.update(cx, |this, cx| this.compose_hover(event.position, event.modifiers.alt, cx));
         }
-    });
-    let of = workspace.clone();
-    window.on_modifiers_changed(move |event: &gpui::ModifiersChangedEvent, _, cx| {
-        of.update(cx, |this, cx| this.compose_hover(this.hover_at, event.modifiers.alt, cx));
     });
 }

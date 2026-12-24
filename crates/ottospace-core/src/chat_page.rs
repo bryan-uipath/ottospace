@@ -3179,10 +3179,6 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
 
 /// A `talk:` control the page's composer draws now, by the native id after `talk:`.
 fn foot_control(foot: &Foot, name: &str) -> bool {
-    // A row of the `@` list, while it shows.
-    if let Some(n) = name.strip_prefix("mention:").and_then(|n| n.parse::<usize>().ok()) {
-        return foot.mention.as_ref().is_some_and(|list| n < list.rows.len());
-    }
     let n = |prefix: &str| name.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok());
     let queue = foot.queue.as_ref();
     let brief = foot.brief.as_ref();
@@ -3217,6 +3213,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
             brief.is_some_and(|b| b.open && b.links.get(i as usize).is_some_and(|l| l.linked))
         }
         _ if let Some(i) = n("suggest:") => (i as usize) < foot.chips.len(),
+        _ if let Some(i) = n("mention:") => foot.mention.as_ref().is_some_and(|list| (i as usize) < list.rows.len()),
         _ => false,
     }
 }

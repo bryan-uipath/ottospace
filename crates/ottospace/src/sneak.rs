@@ -164,7 +164,8 @@ impl Controls {
                 clip: Some(frame(*clip)),
                 key: key.clone(),
             };
-        self.0.borrow().controls.iter().map(target).collect()
+        // A question's context only scrolls: no label.
+        self.0.borrow().controls.iter().filter(|(id, _)| *id != "talk:chat-ask-context").map(target).collect()
     }
 }
 

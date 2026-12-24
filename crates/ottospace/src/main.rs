@@ -969,7 +969,6 @@ enum Mark {
     ToastNewTask(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// The new-task box's Switch, while it is pinned to another space.
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
     Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
@@ -12523,6 +12522,8 @@ impl Workspace {
             .on_modifiers_changed(cx.listener(|this, _, window, cx| {
                 this.modifiers_changed(window, cx);
                 this.link_hover_at(window.mouse_position(), window.modifiers().platform, cx);
+                // The box's outline follows ⌥ with the pointer still.
+                this.compose_hover(this.hover_at, window.modifiers().alt, cx);
             }))
             .map(|root| self.command_actions(root, cx))
             // On the root, so a selection drag keeps going over other panes.

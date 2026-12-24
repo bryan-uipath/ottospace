@@ -1154,9 +1154,7 @@ impl Workspace {
             });
         let mut ask_json = serde_json::to_value(&ask).unwrap_or(Value::Null);
         // The question's markdown: the block that asks, and the context before it.
-        if let Some(((context, asked), _)) =
-            ask.as_ref().filter(|a| !a.review).and_then(|a| self.asked(subject, a.ticket, a.tab))
-        {
+        if let Some(((context, asked), _)) = ask.as_ref().and_then(|a| self.asked(subject, a.ticket, a.tab)) {
             (ask_json["context"], ask_json["asked"]) = (context, asked);
         }
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
@@ -2022,7 +2020,7 @@ impl Workspace {
                 }
             }
             Ask::QuestionLink { ticket, tab, n, cmd, menu } => {
-                let at = self.sent_at(host).and_then(|mut sent| sent.menu_at.take().filter(|_| menu));
+                let at = self.sent_at(host).filter(|_| menu).and_then(|mut sent| sent.menu_at.take());
                 let target = self.asked(subject, ticket, tab).and_then(|(_, links)| links.into_iter().nth(n));
                 match (target, at) {
                     (Some(target), Some(at)) => self.open_row_menu_at(MenuOf::Link(target, None), at, window, cx),
