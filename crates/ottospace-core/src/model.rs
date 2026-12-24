@@ -5876,7 +5876,7 @@ pub enum Effect {
         app: String,
         level: crate::agent_mode::Level,
     },
-    /// The user's pick of a city's layers: write `city_layer` and `city_commits` in the settings file.
+    /// The user's pick of a city's layers: write `city_layer`, `city_commits` and `city_prs` in the settings file.
     SaveCityLayers {
         layers: crate::city_layers::Layers,
     },
@@ -9954,6 +9954,15 @@ impl Model {
         }
         let focus = crate::sneak_apps::focuses(&role);
         effects.push(Effect::PressApp { pane, path, role, at, focus });
+    }
+
+    /// The user's click on a pull request, its link `url`: a web pane, with `browser` the browser.
+    fn pr_open(&mut self, url: Option<String>, browser: bool, effects: &mut Vec<Effect>) {
+        match url {
+            Some(url) if browser => effects.push(Effect::OpenPr { url }),
+            Some(url) => self.link_open(url, None, false, effects),
+            None => {}
+        }
     }
 
     /// A web page opens in a pane beside `pane` (the clicked one), or with `browser` in the browser.

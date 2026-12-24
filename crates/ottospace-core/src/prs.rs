@@ -172,6 +172,19 @@ impl Pr {
         self.status_check_rollup.iter().flatten().map(|check| (check, check.outcome()))
     }
 
+    /// Two letters of who opened it, for its disc: `ada-lovelace` is `AL`, `grace` `GR`, a bot by its own name.
+    pub fn initials(&self) -> String {
+        let login = self.author.as_ref().map_or("", |author| &author.login);
+        let login = login.strip_prefix("app/").unwrap_or(login);
+        let mut parts = login.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty());
+        let (first, second) = (parts.next().unwrap_or_default(), parts.next());
+        let letters: String = match second {
+            Some(second) => first.chars().take(1).chain(second.chars().take(1)).collect(),
+            None => first.chars().take(2).collect(),
+        };
+        letters.to_uppercase()
+    }
+
     pub fn summary(&self) -> Summary {
         let outcomes: Vec<Outcome> = self.outcomes().map(|(_, outcome)| outcome).collect();
         let failed = outcomes.iter().filter(|o| **o == Outcome::Fail).count();
@@ -521,6 +534,21 @@ mod tests {
             status_check_rollup: Some(checks),
             ..Pr::default()
         }
+    }
+
+    /// The files' own read fills the open list's by number; one it does not name has none.
+    #[test]
+    fn a_read_of_the_files_alone_fills_the_open_ones() {
+        let mut open = parse(r#"[{"number":7,"title":"a"},{"number":8}]"#).unwrap();
+        let files = r#"[{"number":7,"author":{"login":"ada-lovelace","is_bot":false},
+            "files":[{"path":"a.rs","additions":3,"deletions":1,"changeType":"MODIFIED"}]},{"number":9}]"#;
+        with_files(&mut open, parse(files).unwrap());
+        assert_eq!((open[0].title.as_deref(), open[0].initials().as_str()), (Some("a"), "AL"));
+        let file = Touched { path: "a.rs".into(), additions: 3, deletions: 1 };
+        assert_eq!(open[0].files, Some(vec![file]));
+        assert_eq!((open[1].files.as_ref(), open[1].initials().as_str()), (None, ""));
+        let by = |login: &str| Pr { author: Some(Login { login: login.into() }), ..Default::default() }.initials();
+        assert_eq!([by("grace"), by("app/dependabot"), by("x")], ["GR", "DE", "X"]);
     }
 
     #[test]

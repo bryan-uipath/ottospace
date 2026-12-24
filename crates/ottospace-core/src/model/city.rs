@@ -557,10 +557,7 @@ impl Model {
     /// The task whose space `at`'s tab is in, if one's.
     fn city_task(&self, at: At) -> Option<TaskId> {
         let tab = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id))?;
-        match tab.space {
-            Owner::Task { id } => Some(id),
-            _ => None,
-        }
+        tab.space.task()
     }
 
     /// The checkouts whose agents `at`'s city of `dir` shows: `dir`, and on a repository's own folder each of
@@ -575,13 +572,13 @@ impl Model {
         let own = self.city_task(at);
         let dirs = self.city_dirs(at, dir);
         // A task's space: its own task, and those that joined it working in this checkout (one
-        // may name another, `tidy >web`); elsewhere, every task of the checkout.
+        // may name another, `tidy >web`); elsewhere, every task of `dirs`.
         let members = own.map(|id| self.members(&Owner::Task { id }));
         // The checkout a task of this city works in; none for another's.
         let works = |task: TaskId| {
             let from = self.task_worktree(task).filter(|from| dirs.contains(from));
             match &members {
-                Some(_) if Some(task) == own => Some(dir),
+                Some(_) if Some(task) == own => Some(self.task_worktree(task).unwrap_or(dir)),
                 Some(members) => from.filter(|_| members.contains(&task)),
                 None => from,
             }
@@ -655,7 +652,8 @@ impl Model {
         // chat decides for its own task (idle or asking: no badge, though its file was just written).
         // The sessions drawn here (by a task, or as one no task has): a pane's agent that is one of
         // them shows by it, not twice.
-        let mut drawn: Vec<&crate::sessions::Found> = Vec::new();
+        // Each with the checkout it works in.
+        let mut drawn: Vec<(&crate::sessions::Found, &str)> = Vec::new();
         let in_terminal = (self.at_work.iter()).filter_map(|s| {
             let task = self.tasks.adopter(&s.runner, &s.id).filter(|task| task.member_of.is_none())?;
             let from = works(task.id)?;
@@ -664,24 +662,23 @@ impl Model {
         });
         let in_terminal: Vec<(TaskId, Agent)> = (in_terminal.collect::<Vec<_>>().into_iter())
             .map(|(task, agent, s)| {
-                drawn.push(s);
+                drawn.push((s, agent.from));
                 (task, agent)
             })
             .collect();
         tasks.extend(in_terminal);
         // Those that need the person, as `needs_you` counts them: a task of this checkout under
         // Needs you, not snoozed, drawn at work or not, over the file it was last at.
-        let needing = |task: TaskId| works(task).filter(|_| self.task_waits(task));
         let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
             .filter(|t| !tasks.iter().any(|(id, _)| *id == t.id))
             .filter_map(|t| {
-                let from = needing(t.id)?;
+                let from = works(t.id).filter(|_| self.task_waits(t.id))?;
                 Some((t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_files_last(t.id), None, from)))
             })
             .collect();
         tasks.extend(waiting);
         for (task, agent) in &mut tasks {
-            agent.needs = needing(*task).is_some();
+            agent.needs = self.task_waits(*task);
             if agent.needs {
                 (agent.line, agent.edited) = (self.task_asks(*task), None);
             }
@@ -704,24 +701,25 @@ impl Model {
         let cards = self.sessions_waiting();
         let needs = |s: &crate::sessions::Found| cards.iter().any(|(runner, id)| (runner, id) == (&s.runner, &s.id));
         let here = |s: &crate::sessions::Found| dirs.iter().find(|from| **from == s.repo).copied();
-        let free: Vec<&crate::sessions::Found> =
-            (self.at_work.iter()).filter(|s| here(s).is_some() && !self.tasks.adopted(&s.runner, &s.id)).collect();
-        let waits: Vec<&crate::sessions::Found> = (self.found.iter())
-            .filter(|s| here(s).is_some() && needs(s) && !self.tasks.adopted(&s.runner, &s.id))
-            .filter(|s| !free.iter().any(|f| (&f.runner, &f.id) == (&s.runner, &s.id)))
+        let own_way = |s: &crate::sessions::Found| here(s).filter(|_| !self.tasks.adopted(&s.runner, &s.id));
+        let free: Vec<(&crate::sessions::Found, &str)> =
+            (self.at_work.iter()).filter_map(|s| Some((s, own_way(s)?))).collect();
+        let waits: Vec<(&crate::sessions::Found, &str)> = (self.found.iter())
+            .filter(|s| needs(s) && !free.iter().any(|(f, _)| (&f.runner, &f.id) == (&s.runner, &s.id)))
+            .filter_map(|s| Some((s, own_way(s)?)))
             .collect();
         drawn.extend(free.iter().copied());
-        let at_work = free.into_iter().map(|s| {
+        let at_work = free.into_iter().map(|(s, from)| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            let agent = self.session_agent(s, who, None, here(s).unwrap_or(dir));
+            let agent = self.session_agent(s, who, None, from);
             match needs(s) {
                 true => Agent { needs: true, line: self.session_asks(s), edited: None, ..agent },
                 false => agent,
             }
         });
-        let waiting = waits.iter().map(|s| {
+        let waiting = waits.iter().map(|(s, from)| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            Agent::waiting(who, None, self.session_files_last(s), self.session_asks(s), here(s).unwrap_or(dir))
+            Agent::waiting(who, None, self.session_files_last(s), self.session_asks(s), from)
         });
         let sessions = at_work.chain(waiting);
         // An agent CLI in one of our panes, working in this checkout, no session of it on show
@@ -733,13 +731,13 @@ impl Model {
             Some(at) => {
                 // Nor a call's member's.
                 let member = |t: &crate::tasks::Task| t.session.as_ref().is_some_and(|link| link.id == at.id);
-                drawn.iter().chain(&waits).any(|s| s.id == at.id)
+                drawn.iter().chain(&waits).any(|(s, _)| s.id == at.id)
                     || cards.iter().any(|(_, id)| *id == at.id)
                     || self.tasks.members.iter().any(member)
             }
-            None => drawn.iter().chain(&waits).any(|s| s.runner == p.runner && s.cwd == p.cwd),
+            None => drawn.iter().chain(&waits).any(|(s, _)| s.runner == p.runner && s.cwd == p.cwd),
         };
-        // In this checkout, not one listed below it (a worktree inside it).
+        // In one of these checkouts, not another listed below it.
         let inside = |cwd: &str| self.checkout_at(cwd).filter(|from| dirs.contains(from));
         let mine = |pane: PaneId| match own {
             None => true,
@@ -777,13 +775,8 @@ impl Model {
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
         // chat's while a city follows its file (held a while), else the one it was last read at.
         let colour_of = |s: &crate::sessions::Found| self.tasks.adopter(&s.runner, &s.id).and_then(|task| task.colour);
-        // The checkout a session drawn works in: its task's, or its own.
-        let from_of = |s: &crate::sessions::Found| {
-            let task = self.tasks.adopter(&s.runner, &s.id);
-            task.and_then(|task| works(task.id)).or_else(|| here(s)).unwrap_or(dir)
-        };
-        let lit = lit.chain(drawn.iter().flat_map(|s| {
-            let (colour, from) = (colour_of(s), from_of(s));
+        let lit = lit.chain(drawn.iter().flat_map(|&(s, from)| {
+            let colour = colour_of(s);
             let held: Vec<Lit> = match self.followed(s) {
                 Some(t) => {
                     t.files_held(now).into_iter().map(|(label, running)| Lit { label, colour, running, from }).collect()
@@ -794,16 +787,15 @@ impl Model {
         }));
         // Its sub-agents' files too, in its colour: they may work in another worktree of the
         // repository, whose file a building here has by name (the last two parts of its path).
-        let subs = drawn.iter().flat_map(|s| {
-            let (colour, from) = (colour_of(s), from_of(s));
+        let subs = drawn.iter().flat_map(|&(s, from)| {
+            let colour = colour_of(s);
             s.sub_files.iter().map(move |label| Lit { label, colour, running: true, from })
         });
         let lit = lit.chain(subs);
         let view = self.city_view(at);
         // A followed session's reads and searches too, keyed by its runner and id.
-        let followed = drawn.iter().filter_map(|s| {
+        let followed = drawn.iter().filter_map(|&(s, from)| {
             let t = self.followed(s).filter(|t| t.pulse() == Pulse::Running)?;
-            let from = from_of(s);
             Some((format!("{}:{}", s.runner, s.id), colour_of(s), t, from, below(&s.cwd, from)))
         });
         let working = chats.iter().filter(|(.., transcript, _)| transcript.pulse() == Pulse::Running);
@@ -1333,9 +1325,10 @@ impl Model {
     }
 
     /// Whether `at`'s city of `dir` shows its repository's open pull requests (`city_prs`): its own folder's,
-    /// in no task's space (as `city_dirs`), while it shows no change of its own to review.
+    /// in no task's space (as `city_dirs`), with no review list of it on that tab (its change alone shows).
     fn has_prs(&self, at: At, dir: &str) -> bool {
-        self.city_layers.prs && self.city_task(at).is_none() && self.repos.iter().any(|repo| repo.path == dir)
+        let own = self.city_task(at).is_none() && self.repos.iter().any(|repo| repo.path == dir);
+        own && self.city_layers.prs && self.review_list_on(dir, self.tab_at(at)).is_none()
     }
 
     fn city_prs(&self, at: At, dir: &str) -> Vec<&crate::prs::Pr> {
@@ -1349,8 +1342,8 @@ impl Model {
 
     /// The repositories whose cities on show want their pull requests' files (`has_prs`): the shell reads them.
     pub fn city_prs_wanted(&self) -> Vec<String> {
-        let shown = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
-        let dirs = shown.filter_map(|at| self.empty_folder(at).filter(|dir| self.has_prs(at, dir)));
+        let dirs =
+            self.empty_places().into_iter().filter_map(|at| self.empty_folder(at).filter(|dir| self.has_prs(at, dir)));
         let mut dirs: Vec<String> = dirs.map(String::from).collect();
         dirs.sort_unstable();
         dirs.dedup();
@@ -2709,21 +2702,10 @@ src/main.rs:9:loop
         m.tasks.get_mut(1).unwrap().worktree = Some("/code/app-fix".into());
         assert_eq!(m.task_worktree(1), Some("/code/app-fix"));
         let session = |id: &str, repo: &str| crate::sessions::Found {
-            runner: "claude".into(),
-            id: id.into(),
-            cwd: repo.into(),
-            repo: repo.into(),
-            started: Some(1),
-            len: None,
-            last_activity: Some(2),
-            active: true,
             station: Some("files".into()),
             label: Some("src/lib.rs".into()),
-            title: None,
-            model: None,
             held: true,
-            subagents: 0,
-            sub_files: Vec::new(),
+            ..crate::model::tests::session("claude", id, repo, true, 2)
         };
         m.at_work = vec![session("s1", "/code/app-fix"), session("s2", "/code/web")];
         m.update(Action::SpaceOpen { space: Owner::Home });
@@ -2742,6 +2724,11 @@ src/main.rs:9:loop
         m.update(Action::OpenRepo { path: "/code/web".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
         assert_eq!((dir(&m), from(&m)), (Some("/code/web"), vec![("/code/web", Some("src/lib.rs"))]));
+        // Its task's own space, on the repository's folder: from the worktree it works in all the same.
+        m.update(Action::SpaceOpen { space: Owner::Task { id: 1 } });
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Close { pane: None });
+        assert_eq!((dir(&m), from(&m)[0]), (Some("/code/app"), ("/code/app-fix", Some("src/main.rs"))));
     }
 
     /// A repository's own city has its open pull requests, those whose files are read, the newest first; a

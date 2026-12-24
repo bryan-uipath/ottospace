@@ -21,6 +21,8 @@ const RECHECK: Duration = Duration::from_secs(5 * 60);
 struct Job {
     repo: String,
     checkouts: Vec<(String, String)>,
+    /// Each pull request's files and who opened it too (its city shows them).
+    files: bool,
 }
 
 /// What a read came to.
@@ -42,6 +44,8 @@ pub struct Reader {
     chat: Option<String>,
     /// The repositories with a review list on show at the last look: as `chat`.
     reviewed: Vec<String>,
+    /// Those last read with their files.
+    filed: std::collections::HashSet<String>,
 }
 
 impl Reader {
@@ -65,17 +69,19 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, last: HashMap::new(), seen: HashMap::new(), open: false, chat: None, reviewed: Vec::new() }
+        let (last, seen, filed) = Default::default();
+        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed }
     }
 
     /// Asks for each repository of `repos` (path, checkouts) that is due (`prs::due`) and on github.com.
     /// `listed`: the Repos section is open; `chat`: the open chat's repository; `reviewed`: those with
-    /// a review list on show.
+    /// a review list on show; `cities`: those whose own city is, wanting the files: read at once if last read without.
     pub fn ask(
         &mut self,
         listed: bool,
         chat: Option<&str>,
         reviewed: Vec<String>,
+        cities: &[String],
         repos: Vec<(String, Vec<(String, String)>)>,
         now: u64,
     ) {
@@ -86,16 +92,22 @@ impl Reader {
             let opened = (listed && !was_listed)
                 || (chat == Some(repo.as_str()) && was_chat.as_deref() != chat)
                 || (self.reviewed.contains(&repo) && !was_reviewed.contains(&repo));
-            let changed = self.seen.get(&repo).is_some_and(|seen| *seen != checkouts);
+            let files = cities.contains(&repo);
+            let changed =
+                self.seen.get(&repo).is_some_and(|seen| *seen != checkouts) || (files && !self.filed.contains(&repo));
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
             self.last.insert(repo.clone(), now);
             self.seen.insert(repo.clone(), checkouts.clone());
+            match files {
+                true => self.filed.insert(repo.clone()),
+                false => self.filed.remove(&repo),
+            };
             if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
                 .is_some_and(|config| prs::on_github(&config))
             {
-                let _ = self.jobs.send(Job { repo, checkouts });
+                let _ = self.jobs.send(Job { repo, checkouts, files });
             }
         }
     }
@@ -147,6 +159,15 @@ fn branch_prs(gh: &Path, repo: &str, name: &str) -> Option<Vec<Pr>> {
     prs::parse(&said.out).ok()
 }
 
+/// Each open pull request's files and who opened it. Apart from the list's own read, which a slow or failed
+/// one of these must not fail: none then.
+fn files(gh: &Path, repo: &str) -> Option<Vec<Pr>> {
+    let mut list = command(gh);
+    list.current_dir(repo).args(["pr", "list", "--state", "open", "--limit", "100", "--json", "number,files,author"]);
+    let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).ok().filter(|said| said.ok)?;
+    prs::parse(&said.out).ok()
+}
+
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
 /// requests (gh, in the repository's folder).
 fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
@@ -182,7 +203,10 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     if !said.ok {
         return Err("gh could not list pull requests");
     }
-    let open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    let mut open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    if let Some(files) = job.files.then(|| files(gh, &job.repo)).flatten() {
+        prs::with_files(&mut open, files);
+    }
     // Each linked worktree's branch, all its pull requests (`prs::nothing_to_merge`): a failed
     // read is none, unknown, never "no pull request".
     for branch in branches.iter_mut().filter(|branch| branch.path != job.repo) {
