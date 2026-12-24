@@ -9,6 +9,7 @@ pub mod ax_press;
 pub mod ax_tree;
 pub mod capture;
 pub mod context_menu;
+pub mod cursor;
 pub mod display;
 pub mod hotkey;
 pub mod icon;

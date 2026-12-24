@@ -99,7 +99,8 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    not the Dock, menus, notifications, a clear overlay that fills a display, or a raised window
    that cannot be read: those are looked through),
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
-4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it; the
+4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it;
+   the pointer a cross over every app (`ottospace_mac::cursor`); the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a
    click takes it, a drag its box, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and

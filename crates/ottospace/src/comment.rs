@@ -136,6 +136,9 @@ impl Workspace {
     pub(crate) fn comment_overlay(&mut self, on: bool, cx: &mut Context<Self>) {
         if std::env::var_os("OTTOSPACE_E2E").is_none() {
             hotkey::comment_keys(on);
+            if !on {
+                ottospace_mac::cursor::restore();
+            }
         }
         let session = self.comments.session + u64::from(on);
         let fixture = self.comments.fixture.take();
@@ -185,6 +188,10 @@ impl Workspace {
         let queued = std::mem::take(&mut self.comments.queued);
         for input in key.map(Input::Key).into_iter().chain(queued) {
             self.comment_input(input, window, cx);
+        }
+        // The panels never make ottospace the active app: their own cursor would not show.
+        if self.model.comment.is_some() && std::env::var_os("OTTOSPACE_E2E").is_none() {
+            ottospace_mac::cursor::cross();
         }
         // Then where the pointer is: after a button let go (its release may not be here yet), its
         // move since is no drag.
