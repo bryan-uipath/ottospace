@@ -422,10 +422,12 @@ impl Model {
     /// Or a question card's "Other…" does: the editor has the draft, not it. None while the editor has the keyboard.
     pub fn talk_typing(&self) -> bool {
         let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        // Its draft's, or over it as its own conversation is gone (`editor_shown`).
+        let edited = |chat: &Chat| self.edits(&chat.subject) || self.editor_shown();
         let free = |chat: &Chat| {
             let btw = chat.btw.as_ref().is_some_and(|btw| btw.keys);
-            !btw && (chat.answers_other()
-                || ((chat.transcript.cards.is_empty() || chat.deny) && !self.edits(&chat.subject)))
+            !btw && !self.editor_keys()
+                && (chat.answers_other() || ((chat.transcript.cards.is_empty() || chat.deny) && !edited(chat)))
         };
         keys && !self.editor_keys() && self.shown_draft_chat().is_some_and(free)
     }
@@ -445,6 +447,8 @@ impl Model {
             Some(("address", _)) => true,
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
+            // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
+            Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.
             // A Deny's words (`chat.deny`): the user's, for the agent alone.
             Some(("talk", _)) => {

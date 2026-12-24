@@ -157,8 +157,8 @@ impl Workspace {
                     let file = path.rsplit_once('/').map_or(path.as_str(), |(_, file)| file);
                     let lines = count.as_ref().filter(|_| *area == Area::Branch).map(|(add, del)| {
                         let n = |text: String, colour| div().text_xs().text_color(rgb(colour)).child(text);
-                        let add = (*add > 0).then(|| n(format!("+{add}"), Status::Added.colour()));
-                        let del = (*del > 0).then(|| n(format!("−{del}"), Status::Removed.colour()));
+                        let add = (*add > 0).then(|| n(format!("+{add}"), crate::look::change(Status::Added)));
+                        let del = (*del > 0).then(|| n(format!("−{del}"), crate::look::change(Status::Removed)));
                         div().flex_none().flex().gap_1().children(add).children(del)
                     });
                     let tick = crate::review_pane::done_box(("change-done", at), done).on_click(cx.listener(
@@ -436,6 +436,6 @@ fn tint(area: Area, status: Status) -> u32 {
     match (area, status) {
         (Area::Untracked, _) => hex(theme::COMPOSE),
         (_, Status::Renamed) => hex(theme::VISUAL),
-        _ => status.colour(),
+        _ => crate::look::change(status),
     }
 }
