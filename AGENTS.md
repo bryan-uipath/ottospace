@@ -215,6 +215,7 @@ Design note: `docs/ai/attention/plan.md`.
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
   `counts.report_opens` (test runs only) counts the HTML reports the user's ▤ opened (`Effect::OpenReport`); a test run opens none.
   `counts.web_file_picks` (test runs only) counts the file pickers web pages would have opened; a test run shows none.
+  `counts.web_menus` (test runs only) counts the browser's menus the user's right-clicks would have opened; a test run shows none.
   `counts.browser_opens` (test runs only) counts the pages the user's title menu opened in the browser
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its

@@ -5183,8 +5183,8 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                Request::WebClick { pane, node, button } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), pass, reply, window, cx);
                     continue;
                 }
                 Request::WebType { pane, node, text, replace } => {
@@ -6505,6 +6505,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_menus": web::MENUS.load(std::sync::atomic::Ordering::Relaxed),
                 "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,

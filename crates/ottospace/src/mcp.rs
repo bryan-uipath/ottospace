@@ -157,7 +157,7 @@ const TOOLS: [Tool; 50] = [
         name: "web_click",
         about: "Click web node `ref` of `app_read`'s tree (See and act).",
         cmd: Some("web_click"),
-        args: &[PANE, REF],
+        args: &[PANE, REF, ("button", "string", "left, or right: the page's own menu", false)],
     },
     Tool {
         name: "web_type",
@@ -172,7 +172,7 @@ const TOOLS: [Tool; 50] = [
     },
     Tool {
         name: "web_steps",
-        about: "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+        about: "Run up to 20 steps in a page, each once its target is ready. Stops at a failure: which, why, the page. Untrusted.",
         cmd: Some("web_steps"),
         args: &[PANE, ("steps", "steps", "", true), ("timeout_ms", "integer", "", false)],
     },
@@ -515,7 +515,7 @@ fn tools() -> Vec<Value> {
                     "steps" => json!({"type":"array", "items":{"type":"object", "required":["do"], "properties":{
                         "do":{"enum":["click", "type", "key", "wait", "read", "snapshot", "requests"]},
                         "target":{"type":"object", "description":"{role, name (part), exact, within: target} or {ref}"},
-                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "key":{"type":"string"},
+                        "text":{"type":"string"}, "replace":{"type":"boolean"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
                     }}}),
                     "whom" => json!({"anyOf": [
@@ -1155,7 +1155,7 @@ mod tests {
                         // An evidence kind and role are words of their own.
                         _ if *name == "kind" => json!("tests"),
                         _ if *name == "role" => json!("after"),
-                        _ if *name == "region" => json!("left"),
+                        _ if matches!(*name, "region" | "button") => json!("left"),
                         "rect" => json!([0, 0, 800, 600]),
                         "integer" => json!(1),
                         "boolean" => json!(true),
