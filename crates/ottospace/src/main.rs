@@ -1549,7 +1549,7 @@ struct Workspace {
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
     pr_threads: pr_threads::Reader,
-    /// Reads `projects_dir` while the Projects section is open.
+    /// Reads the notes folder while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
@@ -2271,7 +2271,7 @@ impl Workspace {
         let links_only = settings.calendar_notify_for == Some(ottospace_core::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
-        let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
+        let projects = Action::SetProjects { on: config::notes_dir().is_some(), listed: Vec::new(), areas: Vec::new() };
         model.update(projects.sent_by(Origin::System));
         let routines = Action::SetRoutines {
             dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
@@ -6490,7 +6490,7 @@ impl Workspace {
             // The Repos section: each repository's name with where its heading was laid out
             // (`header`), and its checkouts (`rows`: `path`, `branch`, `default`, `label`, `row`).
             "repos_bar": self.repos_bar(),
-            // The Projects section (`projects`): `on` while `projects_dir` is set, and each row in
+            // The Projects section (`projects`): `on` while there is a notes folder, and each row in
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
             // project's title or path: those are the user's.
             "projects_bar": self.projects_bar(),
@@ -13186,6 +13186,7 @@ impl Render for Workspace {
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
                     | Mark::Skill(_)
+                    | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
