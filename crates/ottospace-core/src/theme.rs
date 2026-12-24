@@ -135,10 +135,13 @@ impl Theme {
         self.ink[token as usize]
     }
 
-    /// `token`'s colour as a ground words in `TEXT` read on (4.5:1), its hue kept: a ghost cursor's tag.
-    pub fn under_text(&self, token: Token) -> u32 {
+    /// `token`'s colour as a ground, its hue kept, and light words that read on it (4.5:1): a ghost
+    /// cursor's tag. Light in a light theme too: its background's colour there.
+    pub fn light_on(&self, token: Token) -> (u32, u32) {
+        let light = |ink: Token| crate::theme_vscode::contrast(self.hex(ink), 0);
+        let words = self.hex(if light(TEXT) > light(BACKGROUND) { TEXT } else { BACKGROUND });
         let colour = self.hex(token);
-        crate::theme_vscode::readable(colour, &[self.hex(TEXT)], 4.5).unwrap_or(colour)
+        (crate::theme_vscode::readable(colour, &[words], 4.5).unwrap_or(colour), words)
     }
 
     pub(crate) fn set(&mut self, token: Token, hex: u32) {
@@ -402,10 +405,13 @@ mod tests {
 
     #[test]
     fn words_read_on_each_identity_colour_as_a_ground() {
-        let grounds = IDENTITY.map(|token| Theme::DARK.under_text(token));
-        for (at, ground) in grounds.iter().enumerate() {
-            assert!(crate::theme_vscode::contrast(*ground, Theme::DARK.hex(TEXT)) >= 4.5, "{ground:06x}");
-            assert!(!grounds[..at].contains(ground), "{ground:06x} twice");
+        for (theme, light) in [(Theme::DARK, TEXT), (Theme::LIGHT, BACKGROUND)] {
+            let tags = IDENTITY.map(|token| theme.light_on(token));
+            for (at, (ground, words)) in tags.iter().enumerate() {
+                assert_eq!(*words, theme.hex(light), "light words");
+                assert!(crate::theme_vscode::contrast(*ground, *words) >= 4.5, "{ground:06x}");
+                assert!(!tags[..at].contains(&(*ground, *words)), "{ground:06x} twice");
+            }
         }
     }
 

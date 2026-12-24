@@ -30,8 +30,8 @@ Its pointer is a plain triangle in the task's colour, rounded, with a soft shado
 its colour and no rim: not the user's own pointer. A trail follows its glide, as the editor's caret's (`glide.rs`): a
 streak back to where it was 110 ms before, caught up at the end; none under Reduce Motion.
 
-Its tag is centred under it (over it at the pane's foot), white on the task's colour, deepened where white would
-not read (`Theme::under_text`), with a dialog's shadow. Two lines, each cut to fit, never wrapped:
+Its tag is centred under it (over it at the pane's foot), light words on the task's colour in every theme,
+deepened where they would not read (`Theme::light_on`), with a dialog's shadow. Two lines, each cut to fit, never wrapped:
 
 ```
 ✳ T1 Finding a flight      whose, and its status (none: the task's title)

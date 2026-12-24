@@ -250,20 +250,24 @@ struct Tag {
     about: String,
     /// What it just did.
     doing: String,
+    /// Its ground, the task's colour, and its words'.
     colour: Hsla,
+    ink: Hsla,
 }
 
 impl Workspace {
     fn ghost_tag(&self, act: &act::Act, now: u64) -> Tag {
         let (own, runner) = self.model.act_face(act.task);
         let task = self.model.tasks.get(act.task);
+        let (ground, ink) = crate::look::theme().light_on(theme::identity(task.and_then(|task| task.colour)));
         Tag {
             own: own.map(str::to_string),
             picture: runner.map(|runner| runner.spec().icon),
             number: ottospace_core::tasks::number(act.task),
             about: act.said(now).or(task.map(|task| task.title.as_str())).unwrap_or_default().to_string(),
             doing: act.doing(),
-            colour: colour(crate::look::theme().under_text(theme::identity(task.and_then(|task| task.colour)))),
+            colour: colour(ground),
+            ink: colour(ink),
         }
     }
 }
@@ -473,7 +477,7 @@ fn ghost_layer(
     let left = (middle - wide / 2.).min(room + 4. - wide).max(4.);
     let (under, above) = (f32::from(p.y) + TAG_UNDER, f32::from(p.y) - TAG_OVER - TAG_HIGH);
     let top = (under + (above - under) * over).max(4.);
-    let ink = colour(theme::TEXT);
+    let ink = tag.ink;
     // As wide as the wider of its two looks, so no words are cut on the way from one to the other.
     let full = motion.place.from[0].max(motion.place.to[0]).min(room) - 2. * TAG_PAD.0;
     let aside = (wide - 2. * TAG_PAD.0 - full) / 2.;
