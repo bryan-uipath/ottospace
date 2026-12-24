@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::displays::Display;
+use super::rail_review::{Reading, Reads, Step};
 use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -102,6 +103,10 @@ pub enum Act {
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
     /// opens, comes over the apps on it, or closes. The user's.
     Code,
+    /// The change read on the code backdrop. The user's.
+    Review(Step),
+    /// The diff open there was read. The shell's.
+    Read { of: Reads, read: crate::viewer::Read },
     /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
     Covered,
     /// `app` pinned to the rail, or unpinned. The user's.
@@ -132,6 +137,8 @@ pub struct SideRail {
     /// The code backdrop is open, and over the apps on its display.
     code: bool,
     code_front: bool,
+    /// The change read on it.
+    pub(super) reading: Reading,
     /// A pinned app's menu is open.
     menu: Option<Menu>,
     /// What the user chose of where each app's windows go (`window_layouts`).
@@ -238,6 +245,12 @@ impl SideRail {
     /// What is open beside it by a click closes.
     fn shut(&mut self) {
         (self.grid, self.menu) = (false, None);
+    }
+
+    /// The settings' `rail_tree` and `rail_city`.
+    pub(super) fn read_as(&mut self, settings: &crate::settings::Settings) {
+        self.reading.tree = settings.rail_tree.unwrap_or(true);
+        self.reading.city = settings.rail_city.unwrap_or(true);
     }
 
     /// The settings' `rail_apps`: the first `APPS`, each once, none that is no app's name.
@@ -537,9 +550,12 @@ impl Model {
 
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
-            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
+            Act::Pointer { .. } | Act::Covered | Act::Seen { .. } | Act::Read { .. } => {
+                (origin != Origin::System).then_some(SHELLS_ALONE)
+            }
             Act::Pin
             | Act::Code
+            | Act::Review(_)
             | Act::Box { .. }
             | Act::App { .. }
             | Act::Snap { .. }
@@ -578,6 +594,8 @@ impl Model {
                 }
             }
             Act::Covered => self.side_rail.code_front = false,
+            Act::Review(step) => self.rail_step(step, effects),
+            Act::Read { of, read } => self.rail_read(of, read, effects),
             Act::Seen { look } => {
                 let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
                 if let Some(menu) = self.side_rail.menu.as_mut() {

@@ -1082,7 +1082,7 @@ impl Workspace {
         if chat.deny {
             (placeholder, hint) = ("".into(), "");
         }
-        let editing = self.model.edits(subject).then(|| self.editing_words());
+        let editing = self.model.edits(subject).then(|| "In the editor…".to_string());
         let open = self.model.draft_open(subject);
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
         let keyed = talk && !chat.deny && !chat.answers_other();
