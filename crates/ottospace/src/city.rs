@@ -4681,7 +4681,11 @@ fn agents(
         // The task's letters on a disc ringed in its colour.
         discs.push(Box::new(move |window, cx| {
             glass(window, rect, 2., lit);
-            let ink = ottospace_core::strata::mix(crate::look::hex(agent.colour), crate::look::hex(theme::TEXT), 0.55);
+            let ink = ottospace_core::strata::mix(
+                crate::look::on_dark::hex(agent.colour),
+                crate::look::on_dark::hex(theme::TEXT),
+                0.55,
+            );
             let mono = shape(&agent.mono, Hsla::from(rgb(ink)), ICON * 0.4, window);
             let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(8.)), px(16.), window, cx);
         }));
