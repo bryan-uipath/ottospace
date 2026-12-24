@@ -841,12 +841,14 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
 }
 
 /// `patch`, the diff of `path` between `revs`, with the code in it that only moved, found over their
-/// whole change (its lines alone, `-U0`). A change too large, or git too slow: as it is.
+/// whole change (its lines alone, `-U0`). A change too large, or git too slow: as it is. It reads files
+/// nobody opened: by no filter the repository names (`git_unfiltered`), and into no submodule.
 fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch) -> review::Patch {
-    let mut diff = crate::child::git_read(Path::new(top));
+    let Some(mut diff) = crate::child::git_unfiltered(Path::new(top)) else { return patch };
     // Paths as they are, whatever the user's git says of them.
     diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
-    diff.args(["--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "-M"]).args(revs).arg("--");
+    diff.args(["--no-textconv", "--ignore-submodules=all", "--submodule=short"]);
+    diff.args(["--src-prefix=a/", "--dst-prefix=b/", "-U0", "-M"]).args(revs).arg("--");
     let said = crate::child::run(diff, DIFF_TIME, DIFF_BYTES);
     let Some(said) = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES) else { return patch };
     let files = review::parse_all(&said.out);
@@ -4403,8 +4405,14 @@ mod tests {
         git(&["config", "diff.noprefix", "true"]);
         write("from.rs", &format!("fn one() {{}}\n\n{moved}\nfn two() {{}}\n"));
         write("to.rs", "fn three() {}\n");
+        write("other.txt", "one\n");
+        write(".gitattributes", "other.txt filter=own\n");
         git(&["add", "."]);
         git(&["commit", "-q", "-m", "one"]);
+        // A filter the repository names, on a file not opened: never run.
+        let ran = top.join("ran");
+        git(&["config", "filter.own.clean", &format!("touch '{}'; cat", ran.display())]);
+        write("other.txt", "two\n");
         write("from.rs", "fn one() {}\n\nfn two() {}\n");
         write("to.rs", &format!("fn three() {{}}\n\npub {moved}"));
         let roots = vec![top.to_string_lossy().into_owned()];
@@ -4428,6 +4436,7 @@ mod tests {
         let (moved, patch) = read("from.rs");
         assert_eq!(moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(), [(true, 5)]);
         assert!(!patch.rows.iter().any(moves::stood));
+        assert!(!ran.exists(), "the repository's filter ran");
     }
 
     #[test]
