@@ -61,6 +61,12 @@ impl Patch {
         (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
     }
 
+    /// The last row of each change of `hunks`.
+    pub fn ends(&self) -> Vec<u32> {
+        let ends = |n: &usize| self.rows[*n].changed() && !self.rows.get(n + 1).is_some_and(Row::changed);
+        (0..self.rows.len()).filter(ends).map(|n| n as u32).collect()
+    }
+
     /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
     /// `CONTEXT` rows beside a change.
     pub fn stretches(&self) -> Vec<[u32; 2]> {
@@ -515,6 +521,10 @@ pub const CONFLICTED: &str = ":conflicted";
 pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
 pub const LAST_COMMIT: &str = "HEAD~1";
+/// A review's first page, not a diff: its pull request's description, `Base::from` its record once read.
+pub const BRIEF: &str = ":brief";
+/// What that page is called.
+pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
 /// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
@@ -533,6 +543,13 @@ pub fn moved_base(base: &str, head: &str) -> String {
     if base == LAST_COMMIT { format!("{head}~1") } else { base.to_string() }
 }
 
+impl Base {
+    /// A review's brief, not a diff.
+    pub fn is_brief(&self) -> bool {
+        self.base == BRIEF
+    }
+}
+
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
 pub fn commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -549,9 +566,10 @@ pub enum Listing {
     Unlisted,
 }
 
-/// What the list's cursor is on: a file, by path, or the folded generated files' row.
+/// What the list's cursor is on: the brief, a file, by path, or the folded generated files' row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Brief,
     File(String),
     Generated,
 }
@@ -559,6 +577,8 @@ pub enum Pick {
 /// One row of the list as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
+    /// Its pull request's description, the first page to read.
+    Brief,
     /// A folder's heading (`""` is the checkout's top: none drawn).
     Folder(String),
     /// A file, by index into the listing's files; `away`: a test placed by its code, out of its folder.
@@ -597,9 +617,53 @@ impl Change {
     }
 }
 
+/// What was on show of a file's changes in a diff from the list, while it is as `of` (`File::seen`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub of: String,
+    pub changes: Vec<[u32; 2]>,
+    pub rows: std::collections::BTreeSet<u32>,
+}
+
+impl Seen {
+    /// Which changes were on show, every row of each, in one view or over several.
+    pub fn whole(&self) -> Vec<bool> {
+        let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
+        self.changes.iter().map(all).collect()
+    }
+}
+
+/// A file of a review list, or its brief, as a page to read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    /// Its row in the list.
+    pub row: usize,
+    pub pick: Pick,
+    /// The lines it changes.
+    pub size: u32,
+    pub done: bool,
+    /// Each of its changes, whether it was on show; none: its diff was not open yet.
+    pub seen: Vec<bool>,
+}
+
+impl Page {
+    /// Its file's path, or what the brief is called.
+    pub fn name(&self) -> &str {
+        match &self.pick {
+            Pick::File(path) => path,
+            _ => BRIEF_NAME,
+        }
+    }
+
+    /// How many of its changes were on show.
+    pub fn seen(&self) -> usize {
+        self.seen.iter().filter(|seen| **seen).count()
+    }
+}
+
 /// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
 /// cursor and ticks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
@@ -607,12 +671,10 @@ pub struct Review {
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
-}
-
-impl Default for Review {
-    fn default() -> Self {
-        Review { change: Default::default(), selected: None, open: false, bracket: None }
-    }
+    /// By path, what was on show of each file's changes.
+    pub seen: std::collections::BTreeMap<String, Seen>,
+    /// Its checkout has a pull request: its description is the first row.
+    pub brief: bool,
 }
 
 impl Review {
@@ -631,6 +693,7 @@ impl Review {
         let files = self.files();
         let (groups, made) = order(files);
         let mut rows = Vec::new();
+        rows.extend((self.brief && !files.is_empty()).then_some(Entry::Brief));
         for (dir, ats) in groups {
             if !dir.is_empty() {
                 rows.push(Entry::Folder(dir.clone()));
@@ -649,6 +712,7 @@ impl Review {
     /// What row `row` picks: none for a folder's heading.
     pub fn pick(&self, row: &Entry) -> Option<Pick> {
         match row {
+            Entry::Brief => Some(Pick::Brief),
             Entry::Folder(_) => None,
             Entry::File { at, .. } => Some(Pick::File(self.files().get(*at)?.path.clone())),
             Entry::Generated { .. } => Some(Pick::Generated),
@@ -662,7 +726,7 @@ impl Review {
     }
 
     /// The next row (`forward`) or the previous one from the selected one (none selected: the
-    /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
+    /// first or the last), headings skipped; `files`: the next page to read. `None`: none that way.
     pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
         self.step_from(self.selected.as_ref(), forward, files)
     }
@@ -671,7 +735,7 @@ impl Review {
         let rows = self.rows();
         let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
         let at = from.and_then(|s| picks.iter().position(|p| p == s));
-        let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
+        let wanted = |pick: &&Pick| !files || **pick != Pick::Generated;
         let found = match (at, forward) {
             (Some(at), true) => picks[at + 1..].iter().find(wanted),
             (Some(at), false) => picks[..at].iter().rev().find(wanted),

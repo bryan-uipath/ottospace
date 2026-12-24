@@ -496,18 +496,27 @@ pub(crate) fn tooltip(text: SharedString, tip: Tip) -> Div {
 /// then `text`; the caller adds what it offers and ×. An error's `!` sits in a filled circle: no
 /// cross beside the text that could read as the ×.
 pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl IntoElement) -> Div {
+    notice_frame(level).items_center().gap(px(theme::SPACE_2)).child(notice_mark(level, glyph)).child(text)
+}
+
+/// A notice's glyph in its level's colour.
+pub(crate) fn notice_mark(level: notice::Level, glyph: &'static str) -> Div {
     let ink = rgb(theme::notice(level));
     let mark = div().flex_none().text_color(ink).child(glyph);
-    let mark = match level {
+    match level {
         notice::Level::Error => {
             let round = mark.size(px(13.)).rounded_full().flex().items_center().justify_center();
             round.bg(ink).text_color(rgb(theme::RAISED)).font_weight(FontWeight::BOLD)
         }
         _ => mark,
-    };
+    }
+}
+
+/// A notice's neutral card, its left edge in the level's colour.
+pub(crate) fn notice_frame(level: notice::Level) -> Div {
     // An element has one border colour, so the edge is another over it, as round, its left border alone.
     let edge = div().absolute().left_0().top(px(-1.)).bottom(px(-1.)).right(px(-1.));
-    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(ink);
+    let edge = edge.rounded(px(theme::RADIUS_MD)).border_l(px(3.)).border_color(rgb(theme::notice(level)));
     div()
         .relative()
         .rounded(px(theme::RADIUS_MD))
@@ -516,14 +525,10 @@ pub(crate) fn notice_line(level: notice::Level, glyph: &'static str, text: impl 
         .border_color(rgb(theme::BORDER_STRONG))
         .px(px(theme::SPACE_3))
         .flex()
-        .items_center()
-        .gap(px(theme::SPACE_2))
         .bg(rgb(theme::RAISED))
         .text_size(px(theme::TEXT_XS))
         .text_color(rgb(theme::TEXT))
         .child(edge)
-        .child(mark)
-        .child(text)
 }
 
 /// How far across a divider its grab reaches: a pane's border and padding on each side (3 points),

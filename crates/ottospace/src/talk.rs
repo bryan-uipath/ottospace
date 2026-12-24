@@ -266,15 +266,19 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
-            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder; a fix of the settings
+            // (`SettingsDispatch`), in theirs.
+            Some(task) => [crate::config::routines_dir(), crate::config::settings_dir()]
+                .into_iter()
+                .flatten()
+                .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());
@@ -646,13 +650,6 @@ impl Workspace {
                 let act = match name {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
-                    "chat-ask-show-all" => {
-                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown, tab) {
-                            self.toggle_ask_context(subject, ticket, q, cx);
-                        }
-                        return true;
-                    }
                     _ if let Some(tab) = tab => ottospace_core::ask::Act::Show { tab },
                     _ => match row {
                         Some(act) => act,
@@ -661,9 +658,8 @@ impl Workspace {
                 };
                 Action::TalkAsk { ticket, act }
             }
-            // The editor and the card under it: the keyboard goes there.
-            ("talk", "editor-terminal" | "editor-card", _) => {
-                self.editor_click(name == "editor-terminal", window, cx);
+            ("talk", "editor-terminal", _) => {
+                self.editor_click(window, cx);
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
@@ -709,7 +705,6 @@ impl Workspace {
             ("talk", "offer-resume", _) => Action::TalkResume { on: true },
             ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
             ("talk", "offer-wake", _) => Action::TalkWake,
-            ("talk", "chat-btw", _) => Action::BtwOpen,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
             ("talk", _, _) if let Some(id) = name.strip_prefix("btw-use:").and_then(|id| id.parse().ok()) => {
@@ -1603,7 +1598,7 @@ impl Workspace {
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.is_native(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.

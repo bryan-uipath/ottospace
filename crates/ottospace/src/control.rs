@@ -747,10 +747,13 @@ pub enum Request {
     /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. With `ghost_cursor` on, a
     /// test run's state gives each pane's ghost cursor drawn (`act_rects`: `cursor`, `target`, `to`,
     /// `mark`; null outside a test run) and `counts.ghost_frames`, the frames its glides asked for.
+    /// `button`: `left` or `right`, for the page's own menu; it shows none, the reply's `note` says so.
     WebClick {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
+        #[serde(default)]
+        button: ottospace_core::web_steps::Button,
     },
     /// Text typed into the field `ref`, focused first: at most 4000 characters; never a password field.
     /// `replace`: in place of what it holds (empty: cleared).

@@ -5,8 +5,8 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent,
-    Window, actions, div, prelude::*, px, rgba,
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
+    actions, div, prelude::*, px, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -21,7 +21,7 @@ use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
 
 use crate::look::rgb;
-use crate::{Mark, Tooltip, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
+use crate::{Mark, Workspace, ax_debug, collect, config, float_panel, ns_view, rect, viewer};
 
 actions!(ottospace, [CommentAnywhere]);
 
@@ -630,32 +630,6 @@ impl Workspace {
     /// The composer's 💬 shows: `subject`'s agent takes images here.
     pub(crate) fn composer_comments(&self, subject: &Subject) -> bool {
         self.model.chat_room(subject) != Err(ottospace_core::model::chat::IMAGES_NOT_HERE)
-    }
-
-    /// The composer's 💬: comment mode for this conversation, as the user's click; the block
-    /// clicked joins its draft as a picture with its note.
-    pub(crate) fn composer_comment(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.composer_comments(subject) {
-            return None;
-        }
-        let face = crate::ui::Button::Ghost(crate::ui::Face::Icon("icons/comment.svg"));
-        let button = crate::ui::button("talk-comment", face, crate::ui::State::Rest)
-            .child(self.controls.mark("talk:talk-comment"))
-            .tooltip(|_, cx| {
-                AnyView::from(
-                    cx.new(|_| Tooltip("Comment on any window: its picture and text join the message".into())),
-                )
-            })
-            // On the press, as the mic: the field keeps the keyboard.
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.error = this.comment_start(this.input, true, window, cx).err();
-                    cx.notify();
-                }),
-            );
-        Some(button.into_any_element())
     }
 
     /// A panel's click or wheel, for the main window's next tick.

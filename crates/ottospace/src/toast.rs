@@ -4,8 +4,8 @@
 //! has a level's edge and glyph, an optional title, one line of text, up to three actions and ×.
 //! Pointed at, a card shows its whole text, wrapped, and grows upward as tall as that takes.
 //! Generic: what a card says is its caller's (`notices` for the app's notices).
-//! A card's line is `ui::notice_line`. Over a live app's window each card is drawn in a floating
-//! panel of its own instead (`float_panel`), so a click between two goes to the app.
+//! A card's line is `ui::notice_line` (open over its buttons, `ui::notice_frame`). Over a live app's window
+//! each card is drawn in a floating panel of its own instead (`float_panel`), so a click between two goes to the app.
 
 use std::rc::Rc;
 
@@ -20,6 +20,8 @@ use crate::ui;
 /// How wide a card is, and the gap to the window's edge and between cards, in points.
 const WIDTH: f32 = 380.;
 const GAP: f32 = 8.;
+/// The narrowest card that holds a settings problem's two buttons beside its glyph and ×.
+pub(crate) const TWO: f32 = 320.;
 /// How far a card slides in from the right as it comes.
 const SLIDE: f32 = 24.;
 /// A card's height, and a title's line on top of it; "+N more"'s.
@@ -54,6 +56,8 @@ pub(crate) struct Card {
     pub(crate) bar: Option<f32>,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
+    /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
+    pub(crate) over: bool,
     /// Its ×, made with `button`.
     pub(crate) close: Stateful<Div>,
     /// Invisible children that note where it is drawn.
@@ -78,12 +82,26 @@ fn card(card: Card) -> Div {
         .children(card.title.map(|title| crate::cut_text(title).font_weight(gpui::FontWeight::SEMIBOLD)));
     let mut actions = card.actions;
     actions.truncate(ACTIONS);
+    let words = words.child(line);
+    let drawn = if card.open && card.over {
+        // The buttons stay in a row at the foot, where they are at rest: a resting card less its border.
+        let foot = div().h(height - px(2.)).flex().items_center().gap(px(theme::SPACE_2));
+        let foot = foot.child(ui::notice_mark(card.level, card.glyph)).child(div().flex_1());
+        ui::notice_frame(card.level)
+            .flex_col()
+            .child(words.flex_none().pt(px(OPEN_PAD)))
+            .child(foot.children(actions).child(card.close))
+    } else {
+        ui::notice_line(card.level, card.glyph, words)
+            // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
+            .map(|this| if card.open { this.min_h(height).items_end().py(px(OPEN_PAD)) } else { this.h(height) })
+            .children(actions)
+            .child(card.close)
+    };
     // Occluded: a click on its body does not reach the pane under it.
-    let drawn = ui::notice_line(card.level, card.glyph, words.child(line))
+    let drawn = drawn
         .occlude()
         .w_full()
-        // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
-        .map(|this| if card.open { this.min_h(height).items_end().py(px(OPEN_PAD)) } else { this.h(height) })
         .child(pointed(card.on_hover))
         .shadow(vec![BoxShadow {
             color: black().opacity(0.55),
@@ -91,8 +109,6 @@ fn card(card: Card) -> Div {
             blur_radius: px(18.),
             spread_radius: px(-4.),
         }])
-        .children(actions)
-        .child(card.close)
         .children(card.bar.map(|left| {
             let bar =
                 div().h_full().w(relative(left)).bg(gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7));

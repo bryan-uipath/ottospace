@@ -16,7 +16,7 @@ macro_rules! tokens {
 
         impl Theme {
             /// ottospace's own colours.
-            pub const DARK: Theme = Theme { ink: [$($dark),*] };
+            pub const DARK: Theme = Theme { ink: [$($dark),*], ansi: DARK_ANSI };
         }
     };
 }
@@ -96,13 +96,27 @@ tokens! {
     SyntaxFunction = 0xffb900,
     SyntaxPunctuation = 0xd4d4d8,
     SyntaxHunk = 0x51a2ff,
+    SkylineGrew = 0x3ecf96,
+    SkylineShrank = 0xf45c80,
+    SkylineEven = 0x686e96,
+    SkylineOld = 0xcd5caa,
+    SkylineNew = 0x54aade,
+    SkylineCommits = 0x3c326e,
+    SkylineMark = 0xa77bea,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Theme {
     ink: [u32; COUNT],
+    /// A terminal's 16 colours: black, red, green, yellow, blue, magenta, cyan, white, then bright.
+    pub ansi: [u32; 16],
 }
+
+const DARK_ANSI: [u32; 16] = [
+    0x3f3f46, 0xff6467, 0x00d492, 0xffb900, 0x51a2ff, 0xc27aff, 0x00d3f2, 0xd4d4d8, //
+    0x71717b, 0xff8484, 0x5ee9b5, 0xffd230, 0x8ec5ff, 0xdab2ff, 0x53eafd, 0xfafafa,
+];
 
 impl Theme {
     pub const fn hex(&self, token: Token) -> u32 {

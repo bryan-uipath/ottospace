@@ -52,7 +52,7 @@ pub struct History {
     pub clipped: HashMap<String, (usize, usize)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
     Hotspots(std::num::NonZeroUsize),

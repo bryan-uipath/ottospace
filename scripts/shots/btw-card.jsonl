@@ -1,4 +1,4 @@
-# btw: a question card mid-turn; the composer's foot offers "btw" (⌘⇧K, on its hover) for a
+# btw: a question card mid-turn; ⌘⇧K opens "btw", a
 # side question to the running agent. (Before: no btw.)
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"add a cache >app"}
