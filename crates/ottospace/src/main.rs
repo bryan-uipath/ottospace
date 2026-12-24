@@ -7629,7 +7629,8 @@ impl Workspace {
             self.sneak_key(event, window, cx);
             return;
         }
-        if self.model.mark_input.is_some() {
+        // A comment typed in the editor: its keys are the editor's, below.
+        if self.model.mark_input.is_some() && !self.model.editor_keys() {
             self.mark_key(event, window, cx);
             return;
         }
@@ -12012,6 +12013,7 @@ Open the conversation (⌘⇧R)"
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 _ => ("GO TO", "a mark's letter · esc cancels"),
             },
