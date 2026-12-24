@@ -9,7 +9,7 @@ use ottospace_agents::Untrusted;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{Moved, Work, WorkerId};
 use ottospace_link::msg::{JobId, ToMain, ToWorker};
-use ottospace_moves::take::{self, Snapshot, Whose};
+use ottospace_moves::take::{self, Snapshot};
 
 /// How long a worker may take to answer an offer or a part.
 const ANSWERS: Duration = Duration::from_secs(120);
@@ -73,7 +73,7 @@ impl Moves {
         let at = dir.clone();
         let stage = Stage::Git;
         self.going.push(Going { job: job.clone(), task, worker, dir, alias, name, policy_rev, stage, asked });
-        self.git(job, move || Step::Snapshot(take::snapshot(&at, Whose::User)));
+        self.git(job, move || Step::Snapshot(take::snapshot(&at)));
         None
     }
 
@@ -137,7 +137,7 @@ impl Moves {
             (ToMain::Has { commits, .. }, Stage::Offered(work)) => {
                 let (dir, has, job) = (g.dir.clone(), commits.clone(), g.job.clone());
                 self.git(job, move || {
-                    let made = take::pack(&dir, Whose::User, &work, &has);
+                    let made = take::pack(&dir, &work, &has);
                     Step::Pack(work, made)
                 });
                 (None, None)

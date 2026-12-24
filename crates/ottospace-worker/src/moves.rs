@@ -1,11 +1,11 @@
-//! A main's move of a task here, stage by stage (plan §11). Its git is `ottospace_moves`'.
+//! A main's move of a task here or back, stage by stage (plan §11). Its git is `ottospace_moves`'.
 
 use ottospace_link::msg::JobId;
 use ottospace_moves::land::Incoming;
 use ottospace_worker_core::jobs::Spec;
 
 /// A main's move, one at a time. `n`: this move's number: what a thread says of an older one is dropped.
-/// `path`: the shared folder its commits were asked of; the pack lands there alone.
+/// `path`: the shared folder its commits were asked of; the pack lands there alone, or is of it.
 pub(crate) struct Move {
     pub(crate) n: u64,
     pub(crate) job: JobId,
@@ -22,4 +22,25 @@ pub(crate) enum Stage {
         spec: Box<Spec>,
         stopped: bool,
     },
+    /// git takes an ended job's work, asked for as `ask` on connection `link`, past `commits`. `stale`: an agent began in its
+    /// folder meanwhile, or it was asked again past others: what git read does not go.
+    Taking {
+        ask: u64,
+        link: u64,
+        commits: Vec<String>,
+        stale: bool,
+    },
+    /// Its pack goes back, part `n` sent last.
+    Giving {
+        ask: u64,
+        pack: Vec<u8>,
+        n: u32,
+    },
+}
+
+impl Stage {
+    /// git is at it on a thread: another waits. One only sent or received gives way.
+    pub(crate) fn busy(&self) -> bool {
+        !matches!(self, Stage::Coming(_) | Stage::Giving { .. })
+    }
 }

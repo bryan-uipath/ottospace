@@ -276,6 +276,10 @@ pub enum Input {
     },
     /// Ask for the account's usage windows, with no turn: answered by `Event::Windows`.
     ReadLimits,
+    /// Go on in another permission mode, from now (`RunnerSpec::structured.set_mode`).
+    SetPermission {
+        mode: ottospace_core::agents::Permission,
+    },
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.

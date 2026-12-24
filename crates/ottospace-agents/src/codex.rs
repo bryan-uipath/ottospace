@@ -860,6 +860,7 @@ impl Wire for Codex {
             }
             Input::ReadLimits => Ok(vec![self.request("account/rateLimits/read", Value::Null, Asked::Limits)]),
             Input::SetModel { .. } => Err(Refused("Codex takes no model change yet")),
+            Input::SetPermission { .. } => Err(Refused("Codex takes no permission mode")),
         }
     }
 }

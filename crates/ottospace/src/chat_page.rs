@@ -35,11 +35,37 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
-/// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
+/// The page's colours, from the theme: the stylesheets write none of their own but veils and shadows.
+fn theme_vars() -> String {
+    let vars = [
+        ("surface", theme::BACKGROUND),
+        ("raised", theme::RAISED),
+        ("overlay", theme::SELECTED),
+        ("hover", theme::BORDER_STRONG),
+        ("border", theme::BORDER),
+        ("border-2", theme::BORDER_STRONG),
+        ("fg", theme::TEXT),
+        ("fg-2", theme::Token::TextSoft),
+        ("muted", theme::MUTED),
+        ("subtle", theme::Token::Subtle),
+        ("brand-hi", theme::PRIMARY),
+        ("run", theme::RUNNING),
+        ("ok", theme::DONE),
+        ("warn", theme::NEEDS_YOU),
+        ("err", theme::ERROR),
+        ("command", theme::COMMAND),
+        ("app", theme::APP),
+        ("merged", theme::MERGED),
+    ];
+    vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token))).concat()
+}
+
+/// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{TOOL_ICONS}}", &tool_icons())
+        .replace("{{THEME}}", &theme_vars())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
@@ -266,10 +292,7 @@ fn runs_json(text: &str, marks: &[crate::highlight::Mark]) -> Value {
     let (mut runs, mut at) = (Vec::new(), 0);
     for (range, token) in marks {
         runs.push(json!([text.get(at..range.start), null]));
-        runs.push(json!([
-            text.get(range.clone()),
-            format!("#{:06x}", crate::look::hex(crate::highlight::colour(*token)))
-        ]));
+        runs.push(json!([text.get(range.clone()), chat_page::css(crate::highlight::colour(*token))]));
         at = range.end;
     }
     runs.push(json!([text.get(at..), null]));
@@ -982,6 +1005,7 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
+        let switch_mode = self.model.mode_chip(subject).filter(|_| talk);
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
@@ -1013,7 +1037,8 @@ impl Workspace {
             switch: talk && self.model.talk_switch(subject),
             effort: self.model.effort_chip(subject).filter(|_| talk),
             picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
-            mode,
+            mode: switch_mode.clone().or(mode),
+            mode_switch: switch_mode.is_some(),
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
             comment: self.composer_comments(subject),
@@ -1309,6 +1334,7 @@ impl Workspace {
             "working": view.working,
             "said": view.said,
             "still": view.still || quiet,
+            "quiet": quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
@@ -2085,6 +2111,7 @@ impl Workspace {
                     self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
                 }
             }
+            Ask::Mode => self.open_row_menu(MenuOf::Permission(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -2493,6 +2520,21 @@ mod tests {
         let page = document("abc");
         assert!(page.contains("default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'"));
         assert!(!page.contains("{{"), "every part filled in");
+        // Its colours are the theme's (`theme_vars`): a stylesheet writes only the wins' neon.
+        let css =
+            concat!(include_str!("../assets/conversation/mockup.css"), include_str!("../assets/conversation/page.css"));
+        let code: String = css.split("/*").map(|part| part.split_once("*/").map_or(part, |(_, code)| code)).collect();
+        let hex = |rest: &'static str| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
+            let word = &rest[..end];
+            (matches!(word.len(), 3 | 4 | 6 | 8) && word.bytes().all(|b| b.is_ascii_hexdigit())).then_some(word)
+        };
+        let own: Vec<_> = code.leak().split('#').skip(1).filter_map(hex).collect();
+        assert_eq!(own, ["22e6ff", "eafcff", "a45cff", "ff2e97"], "a colour by value: name it in `theme_vars`");
+        for used in page.split("var(--").skip(1) {
+            let name = used.split([')', ',']).next().unwrap();
+            assert!(page.contains(&format!("--{name}:")), "--{name} has no value");
+        }
         // Model text goes in as text: the script never writes markup.
         let script = include_str!("../assets/conversation/page.js");
         for refused in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"] {

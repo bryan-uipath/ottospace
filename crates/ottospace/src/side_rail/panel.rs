@@ -488,6 +488,6 @@ fn paint_place(at: Bounds<Pixels>, lit: bool, alpha: f32, window: &mut Window) {
         path.move_to(corner + point(px(0.), arm * y));
         path.line_to(corner);
         path.line_to(corner + point(arm * x, px(0.)));
-        stroke(window, path, gpui::white().opacity(0.85 * alpha));
+        stroke(window, path, colour(theme::TEXT).opacity(0.85 * alpha));
     }
 }
