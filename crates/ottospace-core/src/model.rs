@@ -395,16 +395,6 @@ impl Confirm {
     }
 }
 
-/// Where the new-task box is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Host {
-    /// The drawer, in its new-task state: the workspace stays in use beside it.
-    Drawer,
-    /// The title of the draft in the drawer's collecting state.
-    Bar,
-}
-
 /// A new-task line put aside, with what its tags pointed at.
 #[derive(Clone, Debug, PartialEq)]
 struct KeptDraft {
@@ -456,17 +446,6 @@ struct Taken {
     place: String,
     /// The repository a `./` or `../` folder was in.
     repo: Option<String>,
-}
-
-/// `status` with its trailing ` · ` parts left off, last first, until `fits` says it fits; then
-/// the first, what ↵ does, cut after a word with `…`. Never inside a word.
-/// `↵ starts @claude in app · ⌘⇧↵ later · Esc` → `↵ starts @claude in app · ⌘⇧↵ later` → `↵ starts @claude…`.
-pub fn fit_status(status: &str, fits: impl Fn(&str) -> bool) -> String {
-    let parts: Vec<&str> = status.split(" · ").collect();
-    let words: Vec<&str> = parts[0].split(' ').collect();
-    let kept = (1..=parts.len()).rev().map(|n| parts[..n].join(" · "));
-    let cut = (1..words.len()).rev().map(|n| format!("{}…", words[..n].join(" ")));
-    kept.chain(cut).find(|text| fits(text)).unwrap_or_else(|| parts[0].into())
 }
 
 /// How many repositories the drawer offers as picks.
@@ -1185,6 +1164,11 @@ pub enum Action {
         notice: crate::notice::Kind,
         text: String,
     },
+    /// The toast got a notice at `at` (ms since 1970): kept for the bell's menu. The shell's alone.
+    NoticeSaid {
+        notice: crate::notice::Notice,
+        at: u64,
+    },
     /// Enter visual mode on the focused terminal, or leave it.
     ToggleVisual,
     LeaveVisual,
@@ -1533,6 +1517,14 @@ pub enum Action {
         comment: u32,
         text: String,
     },
+    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
+    TourOffered {
+        task: TaskId,
+        /// The checkout reviewed.
+        checkout: String,
+        stops: Vec<tour::Stop>,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -1818,6 +1810,8 @@ pub enum Action {
     ComposeComplete,
     /// Esc: close the dropdown if it is open, else the box.
     ComposeEscape,
+    /// Closes the box while nothing draws it, an open list with it: its line is kept for its next opening.
+    ComposeAside,
     /// ↑ or ↓: move the dropdown's highlight. With no dropdown, to the line's start or end.
     ComposeMove {
         delta: i32,
@@ -2215,10 +2209,10 @@ pub enum Action {
         delta: i32,
     },
     /// The capture key: freeze a picture of a pane (default: the live one, else the focused
-    /// one) and annotate it, as a material of the draft in the right bar. The bar opens if it
+    /// one) and annotate it, as a pill of the new-task box. The box opens if it
     /// is closed, with `draft` as its name; the new-task box's line moves there. A live app is
     /// parked first. `facts`: what the shell read of the panes on show. `images`: pictures are
-    /// kept. With no pane to capture, only the bar opens.
+    /// kept. With no pane to capture, only the box opens.
     /// `word`: letters and digits made up by the shell for this draft (see `Collection::word`).
     /// Only the user starts a capture: it takes a picture of a pane, and reads its text.
     CaptureStart {
@@ -2241,6 +2235,8 @@ pub enum Action {
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
         motion: Vec<crate::motion::Moment>,
+        /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
+        at: u64,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -2353,17 +2349,11 @@ pub enum Action {
     AnnotateLeave {
         title: bool,
     },
-    /// Annotate a capture of the draft again, by its number, if its pane is on show.
-    CaptureEdit {
-        material: u32,
-    },
     /// Take a capture out of the draft.
     CaptureRemove {
         material: u32,
     },
-    /// × or Esc on the draft in the bar: it goes, after a question if it holds captures.
-    CaptureCancel,
-    /// The answer to that question.
+    /// The answer to Esc's question on a box with captures.
     CaptureDiscard {
         yes: bool,
     },
@@ -2605,6 +2595,10 @@ pub enum Action {
     ReviewDone {
         pane: PaneId,
         row: usize,
+    },
+    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    ReviewTour {
+        pane: PaneId,
     },
     /// Row `row` of the Changes section marked done, or not: its box, or Space.
     ChangesDone {
@@ -4275,7 +4269,6 @@ impl Action {
             | Action::MarkEdit { .. }
             | Action::ListMarkEdit { .. }
             | Action::CaptureStart { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
             | Action::BugStart { .. }
@@ -4382,6 +4375,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::LeaveVisual
             | Action::SetRepos { .. }
@@ -4429,6 +4423,7 @@ impl Action {
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -4448,6 +4443,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -4562,7 +4558,6 @@ impl Action {
             | Action::AnnotateNote { .. }
             | Action::AnnotateLeave { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -4843,6 +4838,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
@@ -5116,6 +5112,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
@@ -5291,6 +5288,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::ToggleVisual
             | Action::LeaveVisual
@@ -5330,6 +5328,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -5349,6 +5348,7 @@ impl Action {
             | Action::FieldEdit { .. }
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -5420,9 +5420,7 @@ impl Action {
             | Action::AnnotateRemove
             | Action::AnnotateNote { .. }
             | Action::AnnotateLeave { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
@@ -5739,6 +5737,11 @@ pub enum Effect {
     HostCreate {
         provider: String,
         by: Box<crate::settings::Provider>,
+    },
+    /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
+    HostAccess {
+        host: crate::hosts::HostId,
+        full: bool,
     },
     /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
     HostDelete {
@@ -6768,6 +6771,7 @@ mod sending;
 pub mod slots;
 pub mod themes;
 pub mod threads;
+pub mod tour;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -7203,6 +7207,9 @@ pub struct Model {
     /// leaves them out of the bar (`notice::shown`).
     #[serde(skip)]
     pub notice_hidden: Vec<crate::notice::Notice>,
+    /// The notices the toast had: other people's text among them, never in the state.
+    #[serde(skip)]
+    pub notice_log: crate::notice::Log,
     /// The key reference's `Known` group is open.
     #[serde(skip)]
     pub keys_known_open: bool,
@@ -7281,7 +7288,7 @@ pub struct Model {
     clone_last: Option<String>,
     /// What a mark waits for, while one has the keyboard. Also a workbook's name being typed.
     pub mark_input: Option<MarkInput>,
-    /// The draft in the right bar, while there is one: `compose` is its title.
+    /// What the new-task box holds of captures, if any: `compose` is its title.
     pub capture: Option<Collection>,
     /// Comment mode, while it is on (`model::comment`).
     pub comment: Option<comment::Comment>,
@@ -7802,6 +7809,7 @@ impl Default for Model {
             key_use: KeyUse::default(),
             wins: wins::Wins::default(),
             notice_hidden: Vec::new(),
+            notice_log: Default::default(),
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
@@ -8131,6 +8139,9 @@ impl Model {
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+            // It may send the agent a message under the user's name.
+            Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
             Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
@@ -8237,6 +8248,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
@@ -8407,6 +8419,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
@@ -8528,6 +8541,13 @@ impl Model {
                 }) =>
             {
                 Some(desktop::USERS_ALONE)
+            }
+            // The bell's menu says paths and meetings' titles.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. } => Some(crate::notice::LOG_USERS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices) =>
+            {
+                Some(crate::notice::LOG_USERS)
             }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
@@ -8844,7 +8864,11 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
-            Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
+            Action::CloseCompose
+            | Action::ComposeEscape
+            | Action::ComposeAside
+            | Action::ComposeSubmit { .. }
+            | Action::ComposeEnter
                 if self.composing()
                     && !self.compose_theirs
                     && self.capture.is_none()
@@ -9012,7 +9036,7 @@ impl Model {
         }
     }
 
-    /// Whether the action types in, draws on, adds or drops the capture draft in the right bar.
+    /// Whether the action types in, draws on, adds or drops the new-task box's captures.
     /// What the shell tells of a capture (its picture, its text, what is open) is not among them.
     fn drafts(&self, action: &Action) -> bool {
         match action {
@@ -9025,6 +9049,7 @@ impl Model {
             | Action::ComposeEnter
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -9039,10 +9064,8 @@ impl Model {
             | Action::ComposeAttach { .. }
             | Action::ComposeRef { .. }
             | Action::ComposePick { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureTitle
             | Action::AnnotatePress { .. }
             | Action::AnnotateDrag { .. }
@@ -9086,11 +9109,17 @@ impl Model {
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
         }
+        // The past notices open from the menu bar too: under what covers the window they would take its keys.
+        let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
+        let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
+        let covered = covered || self.cookie_import.is_some();
+        if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
+            return Some("something else has the keyboard");
+        }
         // The new-task box has the keyboard, as the picker does: what is behind it waits, and
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
         // or in visual mode.
-        // A draft in the right bar is not a box: the workspace stays in use beside it.
         let modal = self.compose_modal();
         // The palette opens over nothing that has the keyboard, and holds it as the picker does.
         let opens = matches!(
@@ -9112,14 +9141,10 @@ impl Model {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
-        // The draft's title or a picture taking the keyboard is the box opening, in the bar.
+        // The draft's title or a picture taking the keyboard is the box opening.
         let opens = matches!(
             action,
-            Action::OpenCompose { .. }
-                | Action::RoutineNew
-                | Action::AgentDraft { .. }
-                | Action::CaptureTitle
-                | Action::CaptureEdit { .. }
+            Action::OpenCompose { .. } | Action::RoutineNew | Action::AgentDraft { .. } | Action::CaptureTitle
         );
         // ⌘⇧N opens the box as ⌘N does; over an open one it makes an empty one the note
         // (`quick_open`), but not under the palette or the picker.
@@ -9272,9 +9297,7 @@ impl Model {
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
-        // A capture draft's title is in the bar, not the drawer.
-        let boxed = self.composing() && self.compose_host() == Some(Host::Drawer);
-        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || boxed;
+        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || self.composing();
         // Home before the step: what the user makes there is a new workspace's (`settle_home`).
         let home = spaces::HomeStep {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
@@ -9286,6 +9309,14 @@ impl Model {
         if let Some(uses) = self.key_use_step(&sent) {
             if self.refusal(&sent.action, origin).is_none() {
                 self.key_use = uses;
+            }
+            return Vec::new();
+        }
+        // Nor is a notice the toast got.
+        if let Action::NoticeSaid { notice, at } = &sent.action {
+            // The user's own made-up one too is not taken.
+            if origin == Origin::System {
+                self.notice_log.add(notice.clone(), *at);
             }
             return Vec::new();
         }
@@ -9388,6 +9419,7 @@ impl Model {
         self.settle_pr_threads();
         self.settle_pr_replies();
         self.settle_diff_comments();
+        self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
@@ -9415,7 +9447,7 @@ impl Model {
         self.settle_page_uses(&mut effects);
         self.count_stops(&effects);
         self.settle_preview();
-        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
+        // Comment mode first: its end ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
@@ -9579,13 +9611,6 @@ impl Model {
             {
                 Action::TaskFromLine { line, known, open: false, body, by }
             }
-            // The same for the draft in the bar, which can be added while the picker, the key
-            // reference or visual mode has the keyboard: the task is filed, the view stays.
-            Action::ComposeSubmit { open: true }
-                if self.bar_draft().is_some() && self.waits(&Action::TaskGo { id: None }).is_some() =>
-            {
-                Action::ComposeSubmit { open: false }
-            }
             action => action,
         };
         // The picker has the keyboard. Pane and bar actions wait until it closes, so a
@@ -9618,7 +9643,6 @@ impl Model {
                     | Action::ToggleVisual
                     | Action::ToggleAxOverlay
                     | Action::CaptureStart { .. }
-                    | Action::CaptureEdit { .. }
                     | Action::CaptureTitle
                     | Action::CaptureBack
                     | Action::BugStart { .. }
@@ -9689,7 +9713,6 @@ impl Model {
                 | Action::ToggleVisual
                 | Action::LeaveList
                 | Action::CaptureStart { .. }
-                | Action::CaptureEdit { .. }
                 | Action::CaptureTitle
                 | Action::CaptureBack
                 | Action::TaskTalk { .. }
@@ -10183,6 +10206,7 @@ impl Model {
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
+            Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -10553,8 +10577,8 @@ impl Model {
             Action::ComposeSubmit { open } if self.quick.is_some() => self.quick_submit(open, effects),
             // Not under the key reference or the quit question: the field is hidden there.
             Action::FieldEdit { .. } if self.field().is_none() => {}
-            // To the field that has the keyboard: more than one can be open (the draft's title in
-            // the right bar beside a note, a filter or a mark's name).
+            // To the field that has the keyboard: more than one can be open (the box's line
+            // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
@@ -10644,14 +10668,23 @@ impl Model {
                 }
             },
             // Under the key reference the box is hidden: Esc is the reference's there.
-            Action::ComposeEscape if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeEscape | Action::ComposeAside if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeAside if self.compose.is_none() => {}
+            Action::ComposeAside if self.capture.is_some() => {
+                self.compose_picker = None;
+                self.capture_cancel(effects);
+            }
+            Action::ComposeAside => {
+                self.put_compose_aside();
+                self.keys_back(effects);
+            }
             Action::ComposeEscape => {
                 if self.picker_menu().is_some() {
                     self.compose_picker = None;
                 } else if self.dropdown().is_some() {
                     self.menu = Menu { key: self.menu_key(), dismissed: true, moved: None };
                 } else if self.capture.is_some() {
-                    // The draft's title: Esc is the bar's ×; again, "yes" to its question.
+                    // The box with captures: Esc asks; again, "yes" to its question.
                     self.capture_cancel(effects);
                 } else if self.compose_placed() {
                     // At an empty place's foot: Esc blurs it, its line kept for the next look.
@@ -10769,8 +10802,7 @@ impl Model {
             Action::ComposeMore { marks } => self.picker_more(marks),
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
-            // From the box, and not over a draft in the bar: the capture key's draft is the bar's.
-            Action::ComposePen if self.composing() && self.capture.as_ref().is_none_or(|bar| bar.boxed) => {
+            Action::ComposePen if self.composing() => {
                 self.compose_pen = true;
                 effects.push(Effect::PenStart);
             }
@@ -11531,7 +11563,8 @@ impl Model {
             Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
-            | Action::NoticeDismiss { .. } => {}
+            | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. } => {}
             Action::ToggleVisual => {
                 if self.visual.is_some() {
                     self.leave_visual(effects);
@@ -11899,6 +11932,7 @@ impl Model {
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
@@ -11948,8 +11982,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion } => {
-                self.bug_start(word, size, (controls, panes), picture, motion, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
+                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -11998,18 +12032,11 @@ impl Model {
             Action::AnnotateRedo => drop(self.marks_mut().map(capture::Marks::redo)),
             Action::AnnotateRemove => drop(self.marks_mut().map(capture::Marks::remove)),
             Action::AnnotateNote { keep } => drop(self.marks_mut().map(|marks| marks.end_note(keep))),
-            Action::AnnotateLeave { title } if self.pen_marking() => self.pen_done(title, effects),
             Action::AnnotateLeave { title } => {
-                if let Some(draft) = self.capture.as_mut().filter(|draft| draft.annotating.is_some()) {
-                    draft.stop_annotating();
-                    draft.typing = title;
-                    // The title is ottospace's own: an app that is live in another pane gives way.
-                    if title {
-                        self.leave(effects);
-                    }
+                if self.pen_marking() {
+                    self.pen_done(title, effects);
                 }
             }
-            Action::CaptureEdit { material } => self.capture_edit(material, effects),
             Action::CaptureRemove { material } => {
                 if let Some(draft) = &mut self.capture
                     && draft.remove(material)
@@ -12017,7 +12044,6 @@ impl Model {
                     effects.push(Effect::CaptureDropped { draft: draft.draft.clone(), material: Some(material) });
                 }
             }
-            Action::CaptureCancel => self.capture_cancel(effects),
             // An answer to the question only: not a way to drop a draft unasked.
             Action::CaptureDiscard { yes: true } if self.capture.as_ref().is_some_and(|draft| draft.asked) => {
                 self.capture_drop(effects)
@@ -13370,8 +13396,8 @@ impl Model {
         self.leave(effects);
         self.list = None;
         // The drawer shows one thing: the new task being written gives way, kept for the box's
-        // next opening. A capture's draft is not the drawer's to close.
-        if self.compose_host() == Some(Host::Drawer) {
+        // next opening.
+        if self.compose.is_some() {
             self.put_compose_aside();
         }
         // A session no task has is looked at where the user is: its
@@ -13692,14 +13718,6 @@ impl Model {
         compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true))
     }
 
-    /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
-    /// place on the home screen while it shows, else over the workspace. `None`: it is not open.
-    pub fn compose_host(&self) -> Option<Host> {
-        // The box's own ✎ draft keeps it the drawer's.
-        let host = if self.capture.as_ref().is_some_and(|bar| !bar.boxed) { Host::Bar } else { Host::Drawer };
-        self.compose.as_ref().map(|_| host)
-    }
-
     /// Opens the new-task box with `text`. `kept`: an empty one takes back the line a
     /// conversation put aside.
     pub(crate) fn open_box(&mut self, text: String, kept: bool, effects: &mut Vec<Effect>) {
@@ -13732,13 +13750,12 @@ impl Model {
     }
 
     /// The box is drawn centred over the dimmed panes, not in the drawer: the user's ⌘N.
-    /// Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
         // are centred too.
         // Nor beside the side rail, on the other display.
-        self.compose_host() == Some(Host::Drawer) && !self.pen_marking() && !self.side_rail_box()
+        self.compose_modal() && !self.side_rail_box()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -14183,7 +14200,7 @@ impl Model {
             Some(_) if !self.compose_elsewhere() => BINDS_TOO,
             _ => "",
         };
-        // ⌃G only where it edits this line: not a capture's title in the bar.
+        // ⌃G only where it edits this line.
         let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
@@ -14538,7 +14555,10 @@ impl Model {
         let alias = match machine {
             Some(id) => {
                 let worker = self.workers.iter().find(|w| w.id == id);
-                worker.zip(draft.repo.as_deref()).map(|(w, name)| self.alias_there(w, name).to_string())
+                worker.and_then(|w| match draft.repo.as_deref() {
+                    Some(name) => Some(self.alias_there(w, name).to_string()),
+                    None => w.full.then(|| crate::workers::HOME_ALIAS.to_string()),
+                })
             }
             None => draft.repo.clone().filter(|_| path.is_none()),
         };
@@ -16487,7 +16507,7 @@ impl Model {
     }
 
     /// A field by whose it is: `picker`, `note`, `mark` or `compose`. Two can show at once
-    /// (the draft's title in the bar, and a note or a filter), so the shell asks for each by name.
+    /// (the box's line, and a note or a filter), so the shell asks for each by name.
     pub fn field_of(&self, of: &str) -> Option<&Field> {
         match of {
             "picker" => self.picker.as_ref().map(|picker| &picker.query),
@@ -17356,6 +17376,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
+    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    pub fn reviews_repo(&self, repo: &Repo) -> bool {
+        let of = |root: &str| repo.checkouts().iter().any(|c| c.path == root);
+        let mut shown = self.shown_panes().into_iter().filter_map(|id| self.pane(id));
+        shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
+    }
+
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
     pub fn checkout_pr(&self, path: &str) -> Option<&crate::prs::Pr> {
         let (prs, branch) = self.checkout_prs(path)?;
@@ -18131,6 +18158,7 @@ mod tests {
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
         Action::NoticeDismiss { .. },
+        Action::NoticeSaid { .. },
         Action::KeysKnown,
         Action::ToggleVisual,
         Action::LeaveVisual,
@@ -18197,6 +18225,7 @@ mod tests {
         Action::SetKnown { .. },
         Action::SetTerminals { .. },
         Action::ComposeEscape,
+        Action::ComposeAside,
         Action::ComposeMove { .. },
         Action::ComposeAccept { .. },
         Action::ComposeFolderClear,
@@ -18216,6 +18245,7 @@ mod tests {
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
+        Action::TourOffered { .. },
         Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
@@ -18347,9 +18377,7 @@ mod tests {
         Action::AnnotateRemove,
         Action::AnnotateNote { .. },
         Action::AnnotateLeave { .. },
-        Action::CaptureEdit { .. },
         Action::CaptureRemove { .. },
-        Action::CaptureCancel,
         Action::CaptureDiscard { .. },
         Action::CaptureTitle,
         Action::CaptureBack,
@@ -18391,6 +18419,7 @@ mod tests {
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
+        Action::ReviewTour { .. },
         Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
@@ -18727,6 +18756,7 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
+            full: false,
             limits: false,
             host: None,
         }
@@ -18891,6 +18921,7 @@ mod tests {
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
             Action::SetTerminals { terminals: Vec::new(), home: None },
             Action::ComposeEscape,
+            Action::ComposeAside,
             Action::ComposeMove { delta: 1 },
             Action::ComposeAccept { index: 0 },
             Action::ComposeFolderClear,
@@ -18918,6 +18949,7 @@ mod tests {
             },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
@@ -19025,6 +19057,7 @@ mod tests {
                 panes: Vec::new(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -19051,9 +19084,7 @@ mod tests {
             Action::AnnotateRemove,
             Action::AnnotateNote { keep: true },
             Action::AnnotateLeave { title: false },
-            Action::CaptureEdit { material: 1 },
             Action::CaptureRemove { material: 1 },
-            Action::CaptureCancel,
             Action::CaptureDiscard { yes: true },
             Action::CaptureTitle,
             Action::CaptureBack,
@@ -19119,6 +19150,7 @@ mod tests {
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
+            Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
@@ -19266,6 +19298,10 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::NoticeSaid {
+                notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
+                at: 0,
+            },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerSaid {
@@ -20033,6 +20069,48 @@ mod tests {
         )
     }
 
+    #[test]
+    fn the_bells_menu_lists_what_the_toast_said_to_the_user_alone_and_a_row_copies_it() {
+        use crate::notice::{Kind, Notice};
+        use crate::row_menu::MenuOf;
+        let mut m = Model::default();
+        let open =
+            |m: &mut Model, by| m.update(Action::RowMenu { row: MenuOf::Notices, dots: None, keys: true }.sent_by(by));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none(), "nothing said yet");
+        let long = format!("Not a repository: /made-up/{}", "a".repeat(200));
+        for (at, text) in [(0, "Made app-fix"), (60_000, long.as_str())] {
+            let notice = Notice { kind: Kind::Refused, text: text.into() };
+            // Only the shell's word is taken; it ends no mode and has no effect.
+            for by in [Origin::Socket, Origin::User] {
+                m.update(Action::NoticeSaid { notice: notice.clone(), at }.sent_by(by));
+            }
+            assert_eq!(m.update(Action::NoticeSaid { notice, at }.sent_by(Origin::System)), []);
+        }
+        open(&mut m, Origin::Socket);
+        assert!(m.row_menu().is_none(), "a client's");
+        // From the menu bar with the palette open: not under it, taking its ↵.
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none() && m.palette.is_some(), "under the palette");
+        m.update(Action::ClosePalette.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        let (_, items) = m.row_menu().expect("the menu");
+        let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!((lines.len(), lines[1].as_str()), (2, "00:00  Made app-fix"));
+        assert!(lines[0].starts_with("00:01  Not a repository") && lines[0].ends_with('…'));
+        // One that comes meanwhile moves no row. The newest was picked: copied whole.
+        let late = Notice { kind: Kind::Told, text: "late".into() };
+        m.update(Action::NoticeSaid { notice: late, at: 120_000 }.sent_by(Origin::System));
+        // Nor do so many that the log drops the rows listed.
+        for n in 0..crate::notice::LOG_MOST {
+            let notice = Notice { kind: Kind::Told, text: format!("step {n}") };
+            m.update(Action::NoticeSaid { notice, at: 180_000 }.sent_by(Origin::System));
+        }
+        assert_eq!(m.row_menu().map(|(_, now)| now), Some(items));
+        assert_eq!(m.update(Action::RowMenuChoose { index: None }), [Effect::Clip { text: long }]);
+    }
+
     /// Every action from every origin. The origin decides, not the action: only the user's own
     /// move ends sneak mode, and only the user takes the keyboard from under its labels.
     #[test]
@@ -20273,6 +20351,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
@@ -20377,6 +20456,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -20453,7 +20534,7 @@ mod tests {
                     | Action::AxModeOff { .. } => false,
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
-                    Action::NoticeDismiss { .. } => false,
+                    Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -20555,14 +20636,14 @@ mod tests {
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
         let box_controls = vec![
             control("c0", 0.),
-            control("pick:worktree", 30.),
+            control("compose-start", 30.),
             control("picker:#", 60.),
             control("snapshot:0", 90.),
         ];
         let client = Action::Sneak { targets: box_controls.clone() };
         assert_eq!(m.refusal(&client, Origin::Socket), Some(crate::sneak::BOX_USERS), "the user is typing");
         assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
-        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "compose-start").is_some()), (None, true));
         assert_eq!(label_of(&m, "snapshot:0").map(|l| l.len()), Some(2), "it drops the snapshot");
         m.update(Action::LeaveSneak);
         assert_eq!(m.mode(), Mode::Compose);
@@ -23056,7 +23137,7 @@ mod tests {
         new_workspace(&mut m);
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "half".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
         m.update(Action::SelectTab { index: 0 }.sent_by(Origin::Socket));
         assert_eq!((m.active, m.compose_line().cloned()), (1, Some("half".into())));
         m.update(Action::SelectTab { index: 0 });
@@ -25720,20 +25801,20 @@ mod tests {
     fn the_box_is_the_drawers_new_task_state() {
         let mut m = Model::default();
         // Nothing open: the drawer shows itself, in its new-task state.
-        assert!(m.welcome() && m.compose_host().is_none());
+        assert!(m.welcome() && m.compose.is_none());
         m.update(Action::OpenCompose { text: "tidy up".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
         // ⌘⇧↵ files it for later: the box closes. Nothing is open but a task: no welcome.
         m.update(Action::ComposeSubmit { open: false });
-        assert_eq!((m.tasks.list.len(), m.compose_host(), m.mode(), m.welcome()), (1, None, Mode::Normal, false));
+        assert_eq!((m.tasks.list.len(), m.compose.is_some(), m.mode(), m.welcome()), (1, false, Mode::Normal, false));
         // ↵ adds and starts: its conversation opens, so the box goes.
         m.update(Action::OpenCompose { text: "start me".into() });
         m.update(Action::ComposeEnter);
-        assert_eq!((m.compose_host(), m.talk.as_ref().and_then(|talk| talk.task.task())), (None, Some(2)));
+        assert_eq!((m.compose.is_some(), m.talk.as_ref().and_then(|talk| talk.task.task())), (false, Some(2)));
         // With a pane showing it is the drawer too.
         term(&mut m);
         m.update(Action::OpenCompose { text: "over panes".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
     }
 
     #[test]
@@ -25985,6 +26066,20 @@ mod tests {
         );
     }
 
+    /// A box nothing draws closes in one key, an open list with it; its line is there at the next ⌘N.
+    #[test]
+    fn a_box_closed_unseen_keeps_its_line() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert!(m.picker_menu().is_some());
+        assert_eq!(m.refusal(&Action::ComposeAside, Origin::Socket), Some(spaces::BOX_TYPING));
+        m.update(Action::ComposeAside);
+        assert!(m.compose.is_none() && m.picker_menu().is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(line(&m), "fix zoom");
+    }
+
     /// The pickers' choices go aside with the line, and come back with it.
     #[test]
     fn the_pickers_choices_go_aside_and_back_with_the_line() {
@@ -26146,21 +26241,6 @@ mod tests {
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         // In small letters, as the settings take it.
         assert_eq!(m.picker_default().as_deref(), Some("ana"));
-    }
-
-    #[test]
-    fn a_status_line_too_long_leaves_off_its_trailing_keys_never_part_of_a_word() {
-        let said = "↵ starts @claude in your home folder · ⌘⇧↵ later · Esc";
-        let room = |n: usize| move |text: &str| text.chars().count() <= n;
-        assert_eq!(fit_status(said, room(80)), said);
-        assert_eq!(fit_status(said, room(50)), "↵ starts @claude in your home folder · ⌘⇧↵ later");
-        assert_eq!(fit_status(said, room(40)), "↵ starts @claude in your home folder");
-        // Then what ↵ does, after a word; with room for no word, the shell cuts it.
-        assert_eq!(fit_status(said, room(30)), "↵ starts @claude in your home…");
-        assert_eq!(fit_status(said, room(1)), "↵ starts @claude in your home folder");
-        let mut m = Model::default();
-        m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!(fit_status(&m.compose_status().unwrap_or_default(), room(12)), "↵ start");
     }
 
     #[test]
@@ -26357,7 +26437,7 @@ mod tests {
         );
         assert_eq!(m.task_tags(task), ">app · @codex · 1 path · 1 skill");
         // Filed: the box closes.
-        assert_eq!(m.compose_host(), None);
+        assert!(m.compose.is_none());
         // A line filed from outside brings what was read for it, and leaves what the box knows
         // alone: the line the user is typing keeps its tags.
         m.update(Action::OpenCompose { text: "mine $deploy".into() });
@@ -29297,7 +29377,7 @@ mod tests {
         // The drawer shows one thing: opening a conversation closes the new task being written.
         m.update(Action::OpenCompose { text: "half".into() });
         started(&mut m, Action::TaskTalk { id: 1 });
-        assert_eq!((m.compose_host(), m.talk.as_ref().map(|talk| talk.open)), (None, Some(true)));
+        assert_eq!((m.compose.is_some(), m.talk.as_ref().map(|talk| talk.open)), (false, Some(true)));
         // The line is kept: the box opened empty takes it back; one opened with text leaves it.
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));
@@ -31386,6 +31466,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
@@ -31490,6 +31571,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)

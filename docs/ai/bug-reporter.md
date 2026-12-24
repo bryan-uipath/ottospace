@@ -61,7 +61,9 @@ same fenced brief, the same new-worktree path the new-task box takes.
   time, no text);
 - inside a fenced block, the animations of the 10 seconds before the report's key (`motion.rs`,
   [motion.md](motion.md)): each one's fixed name, whether it started, restarted, ended, was cut or gave up
-  and why, its pane's number and how long before the key. Read at the key, not at Send.
+  and why, its pane's number and how long before the key. Read at the key, not at Send;
+- inside a fenced block, the toast's last 10 notices, each its kind, its words and how long before the
+  key: one that went before the report is still in it. Never a meeting's.
 
 Everything read of ottospace is fenced and labelled untrusted exactly as capture briefs are
 (`<<<captured WORD …>>>`, every line `| `, a made-up WORD), and `brief.json` carries it under
@@ -73,7 +75,8 @@ The frozen picture is a picture of the window: it can show meeting titles, a tra
 terminal's text, anything ottospace draws at that moment. It is the user's own act and stays on
 this machine, in the materials folder, for the agent they start. App panes (other apps' windows)
 are blanked by default: the pane's content, not its header (the window's title), nor a capture
-draft's picture of an app in the right bar. The structure snapshot, the log and the animations hold no text.
+draft's picture of an app in the right bar. The structure snapshot, the log and the animations hold no text; the notices do
+(a path, a workspace's or task's name).
 
 ## What is in the core, what in the shell
 

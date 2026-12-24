@@ -32,7 +32,9 @@ use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
-use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
+use ottospace_core::model::city::{
+    At, CameraStep, Glimpse, Reviewed, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who,
+};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::Status;
 use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
@@ -141,6 +143,12 @@ const RISES: (f32, f32, f32) = (0.115, 56., 100.);
 const SUB_RISES: f32 = 0.6;
 /// How bright the light of one at no file is, over the file it was last at.
 const RESTS: f32 = 0.35;
+/// How much shows of an agent whose turn is over.
+const OVER: f32 = 0.45;
+/// The lines from an agent to the files it touched: faint, under everything it does now.
+const TRAIL: f32 = 0.55;
+/// How much shows of a changed file's beam and dot once the user read it.
+const READ: f32 = 0.5;
 /// The most sub-agents drawn for an agent, each a small icon this wide, this far apart in a row.
 const SUBS: usize = 8;
 const SUB_ICON: f32 = 18.;
@@ -878,6 +886,8 @@ struct Place {
     cursor_beam: Option<[f32; 4]>,
     /// The changes layer's dots the last paint drew (`lod::Tree::change_dots`), window points.
     change_dots: Vec<(lod::Dot, [f32; 2])>,
+    /// Of `pins`: how many of files read, and how many comments they say.
+    pin_marks: [usize; 2],
     /// The changed files' names the last paint drew on beams (`city_labels::pins`), and whose
     /// (each pin's strongest file): placed first in the next paint.
     pins: usize,
@@ -1030,6 +1040,12 @@ struct Floating {
     subs: Vec<FloatSub>,
     /// It needs the person (`Agent::needs`): its radar pings round it.
     needs: bool,
+    /// Its turn is over (`Agent::over`): dimmed, no light on its file.
+    over: bool,
+    /// The files it was at (`Agent::last`): a faint line to each it is not at now.
+    trail: Vec<String>,
+    /// The lines its edit adds and removes, after its line (`Agent::edited`).
+    edited: Option<(usize, usize)>,
 }
 
 impl Floating {
@@ -1081,6 +1097,9 @@ struct Icon {
     tool: Option<&'static str>,
     /// The green and red rows of code on its roof; none with no rows there.
     rows: Option<[usize; 2]>,
+    /// Its turn is over, and how many faint lines run to files it touched.
+    over: bool,
+    trail: usize,
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1828,7 +1847,7 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "rests": i.rests, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
+                    "over": i.over, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
@@ -1874,10 +1893,11 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
-            // The commits behind it: the front row's bars and how much they show; the one under the pointer.
+            // The commits behind it: the front row's bars, those that touched the change and how much they show; the one under the pointer.
             "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, wall)| serde_json::json!({
                 "bars": ranges.lines.len(),
                 "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
+                "related": ranges.lines.iter().map(|bar| bar.related).sum::<u32>(),
                 "shown": wall.shown,
                 "hovered": place.and_then(|place| place.bar),
             })),
@@ -1887,7 +1907,7 @@ impl Drawn {
             }),
             "changes": made.filter(|made| !made.key.changes.is_empty()).map(|made| {
                 let painted = place.map_or(&[][..], |place| &place.change_dots[..]);
-                let pins = place.map_or(0, |place| place.pins);
+                let pins = place.map_or((0, [0, 0]), |place| (place.pins, place.pin_marks));
                 changes(made, [x, y, w, h], place.and_then(|place| place.cursor_beam), painted, pins)
             }),
         })
@@ -1903,7 +1923,7 @@ fn changes(
     [x, y, w, h]: [f32; 4],
     cursor: Option<[f32; 4]>,
     painted: &[(lod::Dot, [f32; 2])],
-    pins: usize,
+    (pins, [read, comments]): (usize, [usize; 2]),
 ) -> serde_json::Value {
     use ottospace_core::review::Status;
     let count = |of: &[Status], status: Status| of.iter().filter(|s| **s == status).count();
@@ -1924,7 +1944,7 @@ fn changes(
         (painted.iter()).map(|(d, at)| serde_json::json!({ "kind": d.status, "at": at, "files": d.files })).collect();
     let by = |of: &[Status]| serde_json::json!({ "added": count(of, Status::Added), "modified": count(of, Status::Modified), "renamed": count(of, Status::Renamed), "removed": count(of, Status::Removed) });
     serde_json::json!({
-        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots, "pins": pins,
+        "listed": by(&listed), "lit": by(&drawn), "glows": glows, "dots": dots, "pins": pins, "read": read, "comments": comments,
         "spots": lit.iter().map(|(s, at)| serde_json::json!({ "kind": s, "at": at })).collect::<Vec<_>>(),
         "cursor": cursor,
     })
@@ -2200,11 +2220,12 @@ impl Workspace {
         };
         let cursor = city.cursor.map(String::from);
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
+        let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
         let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
         let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
-        let floating: Vec<Floating> = (city.agents.iter())
+        let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
                 let at = placed(Some(&plan), &folder, agent.at, &agent.near);
                 let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
@@ -2213,6 +2234,13 @@ impl Workspace {
                     Some(at) => (false, Some(at)),
                     None => last().map_or((false, None), |at| (!agent.needs, Some(at))),
                 };
+                // One whose work is over, none of its files in the city: nowhere to stand.
+                if agent.over && at.is_none() {
+                    return None;
+                }
+                let touched = agent.last.iter().filter_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
+                let trail: Vec<String> = touched.collect();
+                let (over, edited) = (agent.over, agent.edited);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
@@ -2262,6 +2290,9 @@ impl Workspace {
                             sent_at,
                             subs,
                             needs,
+                            over,
+                            trail,
+                            edited,
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -2289,6 +2320,9 @@ impl Workspace {
                             sent_at,
                             subs,
                             needs,
+                            over,
+                            trail,
+                            edited,
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -2316,12 +2350,22 @@ impl Workspace {
                             sent_at,
                             subs,
                             needs,
+                            over,
+                            trail,
+                            edited,
                         }
                     }
                 })
             })
             .collect();
         drop(badges);
+        // Of those whose work is over, the newest tasks' alone.
+        let mut past = floating.iter().filter(|a| a.over).count().saturating_sub(ottospace_core::model::city::MAX_OVER);
+        floating.retain(|a| {
+            let gone = a.over && past > 0;
+            past -= usize::from(gone);
+            !gone
+        });
         // Each place once, one agent's colour (as `perches` draws it): one more there renders nothing.
         let mut perched: Vec<(String, u32)> = Vec::new();
         // One that needs the person first: its amber wins a shared roof.
@@ -2339,8 +2383,8 @@ impl Workspace {
             own.chain(subs).map(|(at, colour, work)| (at, crate::look::on_dark::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         // None behind panes, as no names are.
-        let ranges = self.city.commits.of(city.dir).filter(|_| self.city_ranged(at));
-        let ranges = ranges.cloned().map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
+        let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
+        let ranges = ranges.map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
@@ -2572,7 +2616,19 @@ impl Workspace {
                 let cursor = cursor.as_deref();
                 let goto = (&goto[..], goto_selected.as_deref());
                 with_asked_camera(&drawn, floor, || {
-                    paint(&drawn, floor, hints, &floating, &running, &glimpses, cursor, goto, &markers, window, cx)
+                    paint(
+                        &drawn,
+                        floor,
+                        hints,
+                        &floating,
+                        &running,
+                        &glimpses,
+                        (cursor, &reviewed),
+                        goto,
+                        &markers,
+                        window,
+                        cx,
+                    )
                 })
             },
         );
@@ -3746,7 +3802,7 @@ fn paint(
     floating: &[Floating],
     running: &[String],
     glimpses: &[Glimpse],
-    cursor: Option<&str>,
+    (cursor, reviewed): (Option<&str>, &Reviewed),
     goto: (&[String], Option<&str>),
     markers: &[(String, usize)],
     window: &mut Window,
@@ -3944,6 +4000,12 @@ fn paint(
     // own place (`lod::Tree::change_dots`); under the agents' beams. Sized by lines changed.
     // None while the city rises: its boxes grow on the GPU, the dots would float over them.
     let mut change_dots = Vec::new();
+    let mark_of = |m: &lod::Member| -> (bool, usize) {
+        if reviewed.is_empty() {
+            return (false, 0);
+        }
+        member_path(made, *m).and_then(|path| reviewed.get(path).copied()).unwrap_or_default()
+    };
     let dots =
         if !made.key.dots || made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
     for dot in dots {
@@ -3951,7 +4013,9 @@ fn paint(
         let r = dot_radius(&dot);
         // The bigger, the more see-through: a large one never hides the city under it.
         // And fading as its building comes near (`lod::DOT_FADE_PT`): the building takes over.
-        let alpha = (0.95 - (r - 3.) / 6. * 0.45) * dot.fade;
+        // One whose files are all read steps back.
+        let read = dot.members.iter().all(|m| mark_of(m).0);
+        let alpha = (0.95 - (r - 3.) / 6. * 0.45) * dot.fade * if read { READ } else { 1. };
         let colour = Hsla::from(rgb(crate::look::change(dot.status)));
         crate::dial::disc(window, at, r * 2.6, colour.opacity(0.22 * alpha));
         crate::dial::disc(window, at, r, colour.opacity(alpha));
@@ -3960,6 +4024,8 @@ fn paint(
     // Each changed file's name on a beam from its place, the largest changes first, clear of the
     // names already drawn; where none fits, its dot alone (a hover names it).
     let mut named_pins = Vec::new();
+    // Of those named: how many read, and their comments.
+    let mut pin_marks = [0, 0];
     // Painted after every beam (the cursor's too): no beam crosses a name.
     let mut pin_labels: Vec<(gpui::ShapedLine, [f32; 4])> = Vec::new();
     // Also while the camera moves, as the dots: a name never blinks out mid-zoom.
@@ -3974,14 +4040,17 @@ fn paint(
         // An open roof's file is named over the city: no pin on its code.
         let open = |m: &lod::Member| matches!(m, lod::Member::File(i) if made.scene.opened(*i) > 0.);
         wanted.retain(|d| !d.members.iter().any(open));
-        wanted.sort_by_key(|d| (!has(d), !kept(d), std::cmp::Reverse(d.lines)));
+        let of = |d: &lod::Dot| d.members.first().map(mark_of).unwrap_or_default();
+        // One still to be read before one that was.
+        wanted.sort_by_cached_key(|d| (!has(d), of(d).0, !kept(d), std::cmp::Reverse(d.lines)));
         wanted.truncate(SHAPED);
-        let texts: Vec<String> = (wanted.iter())
-            .map(|d| d.members.first().and_then(|m| member_path(made, *m)).unwrap_or_default())
-            .map(|p| p.rsplit('/').next().unwrap_or_default().to_string())
+        let lines: Vec<gpui::ShapedLine> = (wanted.iter())
+            .map(|d| {
+                let path = d.members.first().and_then(|m| member_path(made, *m)).unwrap_or_default();
+                let text = pin_text(path.rsplit('/').next().unwrap_or_default(), of(d));
+                shape(&text, rgb(if of(d).0 { theme::MUTED } else { theme::TEXT }).into(), theme::TEXT_2XS, window)
+            })
             .collect();
-        let lines: Vec<gpui::ShapedLine> =
-            texts.iter().map(|t| shape(t, Hsla::from(rgb(theme::TEXT)), theme::TEXT_2XS, window)).collect();
         let anchors: Vec<([f32; 2], [f32; 2])> = (wanted.iter().zip(&lines))
             .map(|(d, line)| ([d.at[0] * w, d.at[1] * h], [f32::from(line.width) + 8., theme::TEXT_2XS + 4.]))
             .collect();
@@ -4006,7 +4075,19 @@ fn paint(
         for (d, _, r) in &placed {
             let foot = bounds.origin + point(px(d.at[0] * w), px(d.at[1] * h));
             let end = bounds.origin + point(px(r[0] + r[2] / 2.), px(r[1] + r[3]));
-            paint_beam(window, foot, end, Hsla::from(rgb(crate::look::change(d.status))).opacity(0.6), 1., 0., false);
+            let (read, comments) = of(d);
+            let strength = if read { 0.6 * READ } else { 0.6 };
+            paint_beam(
+                window,
+                foot,
+                end,
+                Hsla::from(rgb(crate::look::change(d.status))).opacity(strength),
+                1.,
+                0.,
+                false,
+            );
+            pin_marks[0] += usize::from(read);
+            pin_marks[1] += comments;
         }
         named_pins = placed.iter().filter_map(|(d, ..)| d.members.first().copied()).collect();
         pin_labels = placed.into_iter().map(|(_, line, r)| (line.clone(), r)).collect();
@@ -4172,7 +4253,7 @@ fn paint(
         (place.tiles, place.bar) = (tiles, bar);
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
-        (place.change_dots, place.pins, place.pin_keys) = (change_dots, pins, named_pins);
+        (place.change_dots, place.pins, place.pin_keys, place.pin_marks) = (change_dots, pins, named_pins, pin_marks);
         (place.goto_lit, place.goto_beams, place.goto_selected) = (goto_lit, goto_beams, goto_selected);
         (place.fade, place.first_ms, place.fell_back) = (fade, first_ms, false);
         (place.icons, place.hovered_agent, place.glimmer) = (icons, hovered_agent, glimmer);
@@ -4196,7 +4277,12 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
     let at = made.plan.index(id)?;
-    made.scene.blocks.iter().position(|block| block.place == Some(at))
+    // The folders' boxes (the ground first), then the buildings, each in the places' order (`scene::layout`).
+    let folder = |place: usize| made.plan.places[place].group;
+    let blocks = &made.scene.blocks;
+    let split = blocks.partition_point(|block| block.place.is_none_or(folder));
+    let (from, half) = if folder(at) { (0, &blocks[..split]) } else { (split, &blocks[split..]) };
+    half.binary_search_by_key(&Some(at), |block| block.place).ok().map(|i| from + i)
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no
@@ -4415,12 +4501,21 @@ fn cursor_member(made: &Made, id: &str) -> Option<lod::Member> {
 }
 
 /// A dot's file's path from the checkout's top.
-fn member_path(made: &Made, m: lod::Member) -> Option<String> {
+fn member_path(made: &Made, m: lod::Member) -> Option<&str> {
     match m {
         lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
             .and_then(|p| made.plan.places.get(p))
-            .map(|p| p.id.trim_end_matches('/').to_string()),
-        lod::Member::Removed(k) => made.tree.removed_path(k).map(str::to_string),
+            .map(|p| p.id.trim_end_matches('/')),
+        lod::Member::Removed(k) => made.tree.removed_path(k),
+    }
+}
+
+/// A changed file's name as its pin says it: `✓ store.rs  2 comments`.
+fn pin_text(name: &str, (read, comments): (bool, usize)) -> String {
+    let tick = if read { "✓ " } else { "" };
+    match comments {
+        0 => format!("{tick}{name}"),
+        n => format!("{tick}{name}  {}", ottospace_core::model::pr_post::counted(n)),
     }
 }
 
@@ -4428,7 +4523,7 @@ fn member_path(made: &Made, m: lod::Member) -> Option<String> {
 fn dot_names(made: &Made, dot: &lod::Dot) -> String {
     let name = |m: &lod::Member| {
         let path = member_path(made, *m)?;
-        Some(if matches!(m, lod::Member::Removed(_)) { format!("deleted {path}") } else { path })
+        Some(if matches!(m, lod::Member::Removed(_)) { format!("deleted {path}") } else { path.to_string() })
     };
     let names: Vec<String> = dot.members.iter().filter_map(name).collect();
     match &names[..] {
@@ -4556,7 +4651,13 @@ fn agents(
     let Some(camera) = made.scene.camera else { return (Vec::new(), false) };
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let to_window = |p: [f32; 3]| camera.project(p).map(|(x, y)| bounds.origin + point(px(x * w), px(y * h)));
-    let boxes: Vec<Option<usize>> = floating.iter().map(|agent| block_of(made, agent.at.as_deref()?)).collect();
+    let on = |agent: &Floating| block_of(made, agent.at.as_deref()?);
+    // One whose work is over gives its roof to one at work there.
+    let taken: HashSet<usize> = floating.iter().filter(|a| !a.over).filter_map(on).collect();
+    let stays = |agent: &Floating| !agent.over || on(agent).is_some_and(|i| !taken.contains(&i));
+    let shown: Vec<(&Floating, &Vec<Option<usize>>)> =
+        floating.iter().zip(sub_boxes).filter(|(agent, _)| stays(agent)).collect();
+    let boxes: Vec<Option<usize>> = shown.iter().map(|(agent, _)| on(agent)).collect();
     let (calm, now) = (crate::dial::calm(), Instant::now());
     let side = gpui::size(px(ICON), px(ICON));
     let mut gliding = false;
@@ -4593,10 +4694,10 @@ fn agents(
     // Every disc over every light: painted once all are placed.
     let mut discs: Vec<Box<dyn FnOnce(&mut Window, &mut gpui::App) + '_>> = Vec::new();
     // Each icon's line to write, and where its sub-agents' row ends.
-    let mut lines: Vec<(usize, &str, Pixels)> = Vec::new();
+    let mut lines: Vec<(usize, &Floating, &str, Pixels)> = Vec::new();
     // Sub-agents already put beside each building: the next goes past them.
     let mut beside: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for ((agent, blocks), mark) in floating.iter().zip(sub_boxes).zip(&marks) {
+    for ((agent, blocks), mark) in shown.into_iter().zip(&marks) {
         let Some(end) = to_window(mark.at) else { continue };
         let block = mark.over.and_then(|i| made.scene.blocks.get(i));
         let foot = block.and_then(|block| to_window(block.top()));
@@ -4636,7 +4737,24 @@ fn agents(
             motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
         // Its light on its roof, amber when it needs the person.
         let lit = Hsla::from(rgb(agent.light()));
-        if let Some((roof, pool)) = mark.over.and_then(|i| on_roof(i, POOL)) {
+        // A faint line to each file it touched (one whose work is over: to its own too), under every light.
+        let mut ends: Vec<usize> = agent.trail.iter().filter_map(|id| block_of(made, id)).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        ends.retain(|i| agent.over || Some(*i) != mark.over);
+        let ends = ends.into_iter().filter_map(|i| to_window(made.scene.blocks[i].top()));
+        let ends: Vec<Point<Pixels>> = ends.filter(|end| bounds.contains(end)).collect();
+        let faint = colour.opacity(if agent.over { TRAIL * OVER } else { TRAIL });
+        let mut lines_out = PathBuilder::stroke(px(1.));
+        for end in &ends {
+            lines_out.move_to(shown);
+            lines_out.line_to(*end);
+            crate::dial::disc(window, *end, 2.5, faint);
+        }
+        if !ends.is_empty() {
+            crate::dial::stroke(window, lines_out, faint);
+        }
+        if let Some((roof, pool)) = mark.over.filter(|_| !agent.over).and_then(|i| on_roof(i, POOL)) {
             let open = glided.open * if agent.rests { RESTS } else { 1. };
             shine(window, shown, ICON / 2., (roof, &pool), lit, open, !paged(mark.over) && !agent.needs);
         }
@@ -4692,9 +4810,10 @@ fn agents(
         }
         // The task's letters on a disc ringed in its colour.
         discs.push(Box::new(move |window, cx| {
-            glass(window, rect, 2., lit);
+            let seen = if agent.over { OVER } else { 1. };
+            glass(window, rect, 2., lit, seen);
             let ink = ottospace_core::strata::mix(crate::look::hex(agent.colour), crate::look::hex(theme::TEXT), 0.55);
-            let mono = shape(&agent.mono, Hsla::from(rgb(ink)), ICON * 0.4, window);
+            let mono = shape(&agent.mono, Hsla::from(rgb(ink)).opacity(seen), ICON * 0.4, window);
             let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(8.)), px(16.), window, cx);
         }));
         let (task, key, cone) = (agent.task, agent.key.clone(), foot.is_some() && !agent.rests);
@@ -4757,7 +4876,7 @@ fn agents(
             }
             let tool = sub.station.and_then(|station| crate::dial::tool(station, sub.act));
             discs.push(Box::new(move |window, cx| {
-                glass(window, small, 1.5, colour);
+                glass(window, small, 1.5, colour, 1.);
                 if let Some((station, tool)) = sub.station.zip(tool) {
                     paint_tool(window, cx, small.center(), SUB_ICON * 0.7, tool, hue(station));
                 }
@@ -4794,7 +4913,7 @@ fn agents(
         // Not on its way: it names where it comes to. Of those sharing a roof, only what one asks.
         let alone = mark.fan.1 == 1 || agent.needs;
         if let Some(line) = agent.line.as_deref().filter(|_| alone && glided.open > 0.5) {
-            lines.push((icons.len(), line, below));
+            lines.push((icons.len(), agent, line, below));
         }
         let subagents = agent.subagents;
         icons.push(Icon {
@@ -4818,24 +4937,36 @@ fn agents(
             needs: agent.needs,
             rows: rows.map(|(counts, _)| counts),
             tool,
+            over: agent.over,
+            trail: ends.len(),
         });
     }
     discs.into_iter().for_each(|paint| paint(window, cx));
-    // Each call's line, the sidebar's, beside its disc (clear of its light), under it at no file: inside
+    // Each call's line beside its disc (clear of its light), under it at no file: inside
     // the picture and clear of every disc and line, else not written.
     let mut taken: Vec<Bounds<Pixels>> =
         icons.iter().flat_map(|icon: &Icon| icon.subs.iter().map(|sub| sub.rect).chain([icon.rect])).collect();
     // What asks of the person first: no other line takes its room.
     lines.sort_by_key(|(n, ..)| !icons[*n].needs);
-    for (n, line, below) in lines {
+    for (n, agent, line, below) in lines {
         let (rect, cone) = (icons[n].rect, icons[n].cone);
         // What one asks of the person: on amber, cut to a glance.
         let asks = icons[n].needs;
         let ink = if asks { rgb(theme::BACKGROUND).into() } else { Hsla::from(rgb(theme::TEXT)).opacity(0.85) };
         let cut = if asks { ottospace_core::ax::truncate(line, ASKS) } else { line.to_string() };
         let text = shape(&cut, ink, theme::TEXT_XS, window);
+        // An edit's lines after it, as a diff counts them.
+        let mut texts = vec![text];
+        for (sign, n, hue) in
+            agent.edited.into_iter().flat_map(|(a, r)| [("+", a, theme::ADDED), ("−", r, theme::REMOVED)])
+        {
+            if n > 0 {
+                texts.push(shape(&format!(" {sign}{n}"), rgb(hue).into(), theme::TEXT_XS, window));
+            }
+        }
         let pad = px(4.);
-        let size = gpui::size(text.width + pad * 2., px(CAPTION));
+        let wide = texts.iter().fold(px(0.), |wide, text| wide + text.width);
+        let size = gpui::size(wide + pad * 2., px(CAPTION));
         let beside = rect.center().y - size.height / 2.;
         let right = point(rect.right() + px(STATION / 2. + 4.), beside);
         let left = point(rect.left() - px(6.) - size.width, beside);
@@ -4852,7 +4983,11 @@ fn agents(
             Hsla::from(rgb(theme::SELECTED)).opacity(0.85)
         };
         window.paint_quad(fill(at, back).corner_radii(px(4.)));
-        let _ = text.paint(at.origin + point(pad, px(1.)), px(CAPTION - 2.), window, cx);
+        let mut from = at.origin + point(pad, px(1.));
+        for text in &texts {
+            let _ = text.paint(from, px(CAPTION - 2.), window, cx);
+            from.x += text.width;
+        }
         taken.push(at);
         icons[n].caption = Some(at);
     }
@@ -4960,15 +5095,16 @@ fn paint_tool(window: &mut Window, cx: &gpui::App, at: Point<Pixels>, side: f32,
     let _ = window.paint_svg(bounds, crate::dial::tool_icon(tool), Default::default(), hue, cx);
 }
 
-/// An agent's disc: dark glass, its ring lit in `colour`.
-fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
+/// An agent's disc: dark glass, its ring lit in `colour`; `seen` under 1, faded.
+fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla, seen: f32) {
+    let colour = colour.opacity(seen);
     let halo = rect.dilate(px(line * 1.5));
     window.paint_quad(
         gpui::outline(halo, colour.opacity(0.22), gpui::BorderStyle::Solid)
             .corner_radii(halo.size.width / 2.)
             .border_widths(px(line * 1.5)),
     );
-    let stop = |colour, at| gpui::linear_color_stop(rgb(colour), at);
+    let stop = |colour, at| gpui::linear_color_stop(Hsla::from(rgb(colour)).opacity(seen), at);
     let light = crate::look::theme().is_light();
     let [top, foot] = if light { [theme::BACKGROUND, theme::SELECTED].map(crate::look::hex) } else { GLASS };
     window.paint_quad(
@@ -5177,6 +5313,13 @@ fn beacon(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_files_pin_says_read_and_its_comments() {
+        assert_eq!(pin_text("a.rs", (false, 0)), "a.rs");
+        assert_eq!(pin_text("a.rs", (true, 1)), "✓ a.rs  1 comment");
+        assert_eq!(pin_text("a.rs", (false, 3)), "a.rs  3 comments");
+    }
 
     /// A rise waits at its start for its first frame, plays once over `RISE`, and never again:
     /// not though its city has yet to show.
