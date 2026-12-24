@@ -2326,7 +2326,6 @@ impl Workspace {
             let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
             // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
             themes::carry_out(&mut model, &effects);
-            ottospace_mac::window::appearance(look::theme().is_light());
             let settings = effects.iter().find_map(|effect| match effect {
                 Effect::ApplySettings { settings } => Some(settings.as_ref()),
                 _ => None,

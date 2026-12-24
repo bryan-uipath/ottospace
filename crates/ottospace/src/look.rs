@@ -3,11 +3,12 @@
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-use ottospace_core::theme::{Theme, Token};
+use ottospace_core::review::Status;
+use ottospace_core::theme::{self, Theme, Token};
 
 /// What `rgb` takes.
 pub(crate) trait Ink {
-    fn hex(self) -> u32;
+    fn of(self, theme: &Theme) -> u32;
 }
 
 static LIVE: AtomicPtr<Theme> = AtomicPtr::new(std::ptr::null_mut());
@@ -29,25 +30,25 @@ pub(crate) fn id() -> usize {
 }
 
 impl Ink for Token {
-    fn hex(self) -> u32 {
-        theme().hex(self)
+    fn of(self, theme: &Theme) -> u32 {
+        theme.hex(self)
     }
 }
 
 impl Ink for u32 {
-    fn hex(self) -> u32 {
+    fn of(self, _: &Theme) -> u32 {
         self
     }
 }
 
 /// A token's number, for what mixes it or hands it to another crate.
 pub(crate) fn hex(token: Token) -> u32 {
-    token.hex()
+    token.of(theme())
 }
 
 /// As `gpui::rgb`, of a token too: `rgb(theme::MUTED)`.
 pub(crate) fn rgb(ink: impl Ink) -> gpui::Rgba {
-    gpui::rgb(ink.hex())
+    gpui::rgb(ink.of(theme()))
 }
 
 /// Black for a shadow or a dim, thinner on a light ground: `veil().opacity(0.5)`.
@@ -60,35 +61,33 @@ pub(crate) fn sheen() -> gpui::Hsla {
     if theme().is_light() { gpui::black() } else { gpui::white() }
 }
 
-/// The code city's colours: ours under a light theme, as its lights are made for a dark ground
-/// (`docs/ai/theming.md`, slice 10).
-pub(crate) mod city {
-    use super::{Ink, Theme, Token, theme};
+/// A change's colour in a list: the city's (one change, one colour), but in light, where that is
+/// made for a dark ground, the theme's. Modified is blue in both: amber is "needs you".
+pub(crate) fn change(status: Status) -> u32 {
+    match status {
+        _ if !theme().is_light() => status.colour(),
+        Status::Added => hex(theme::ADDED),
+        Status::Modified | Status::Renamed => hex(theme::PRIMARY),
+        Status::Removed => hex(theme::REMOVED),
+    }
+}
+
+/// The colours of what stays dark under a light theme, ours then: the code city, whose lights are made
+/// for a dark ground (`docs/ai/theming.md`, slice 10), and the Curtain.
+pub(crate) mod on_dark {
+    use super::{Ink, Theme, Token};
+
+    fn theme() -> &'static Theme {
+        Some(super::theme()).filter(|theme| !theme.is_light()).unwrap_or(&Theme::DARK)
+    }
 
     pub(crate) fn hex(token: Token) -> u32 {
-        let theme = theme();
-        if theme.is_light() { Theme::DARK.hex(token) } else { theme.hex(token) }
+        token.of(theme())
     }
 
     /// As `look::rgb`.
-    pub(crate) fn rgb(ink: impl CityInk) -> gpui::Rgba {
-        gpui::rgb(ink.city())
-    }
-
-    pub(crate) trait CityInk {
-        fn city(self) -> u32;
-    }
-
-    impl CityInk for Token {
-        fn city(self) -> u32 {
-            hex(self)
-        }
-    }
-
-    impl CityInk for u32 {
-        fn city(self) -> u32 {
-            self.hex()
-        }
+    pub(crate) fn rgb(ink: impl Ink) -> gpui::Rgba {
+        gpui::rgb(ink.of(theme()))
     }
 }
 

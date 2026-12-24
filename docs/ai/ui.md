@@ -40,7 +40,7 @@ A colour written by value (`0x18181b`, `black()`) is one no theme can change: a 
 counts them by file, and the counts only go down.
 
 A shadow or a dim is `look::veil()`, black, weaker under a light theme; the light on a top edge is
-`look::sheen()`. The code city draws with `look::city::rgb`: under a light theme it keeps our dark.
+`look::sheen()`. The code city draws with `look::on_dark::rgb`: under a light theme it keeps our dark.
 
 ## Components
 

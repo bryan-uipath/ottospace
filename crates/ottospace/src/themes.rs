@@ -146,7 +146,10 @@ fn files<'a>(
 pub(crate) fn carry_out(model: &mut Model, effects: &[Effect]) {
     for effect in effects {
         match effect {
-            Effect::ApplyTheme { theme } => look::set(theme.as_ref().clone()),
+            Effect::ApplyTheme { theme } => {
+                look::set(theme.as_ref().clone());
+                ottospace_mac::window::appearance(theme.is_light());
+            }
             Effect::ReadTheme { theme: of } => {
                 let theme = match of {
                     Choice::Installed(id) => read_installed(id),
@@ -167,7 +170,6 @@ impl Workspace {
         let was = look::id();
         carry_out(&mut self.model, effects);
         if look::id() != was {
-            ottospace_mac::window::appearance(look::theme().is_light());
             self.web.chat_hosts().into_iter().for_each(|host| self.theme_page(host));
         }
     }

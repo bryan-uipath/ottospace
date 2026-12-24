@@ -705,7 +705,7 @@ impl Workspace {
                     .flex_none()
                     .w(px(10.))
                     .text_xs()
-                    .text_color(rgb(file.status.colour()))
+                    .text_color(rgb(crate::look::change(file.status)))
                     .child(file.status.letter()),
             )
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))

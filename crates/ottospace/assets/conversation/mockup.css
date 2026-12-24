@@ -11,7 +11,7 @@
 /* The drawer frame: scanlines + a faint vignette, the retro part. */
 .drawer { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .drawer.after::after { content: ""; pointer-events: none; position: absolute; inset: 0;
-  background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--fg) 1.8%, transparent) 0 1px, transparent 1px 3px); }
+  background: repeating-linear-gradient(0deg, color-mix(in srgb, var(--sheen) 1.8%, transparent) 0 1px, transparent 1px 3px); }
 .stream { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 
 
@@ -38,7 +38,7 @@
 .led.fail, .pips span.fail { background: var(--err); box-shadow: 0 0 5px color-mix(in srgb, var(--err) 90%, transparent); }
 .calls { border-top: 1px solid var(--border); padding: 4px 0; }
 .call { display: grid; grid-template-columns: 14px 14px 1fr auto; gap: 10px; align-items: start; padding: 4px 12px; }
-.call:hover { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.call:hover { background: color-mix(in srgb, var(--sheen) 3%, transparent); }
 .call .ic { width: 14px; height: 14px; margin-top: 3px; color: var(--muted); }
 .call:hover .ic { color: var(--brand-hi); }
 .call .desc { font-size: 13px; color: var(--fg-2); min-width: 0; }
@@ -251,6 +251,8 @@
 .c8-btn.deny:hover { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, transparent); }
 .c8-btn.prim { color: var(--surface); background: var(--brand-hi); border-color: var(--brand-hi); font-weight: 600; box-shadow: 0 0 14px -5px color-mix(in srgb, var(--brand-hi) 90%, transparent); }
 .c8-btn.prim kbd { color: rgba(0,0,0,.55); border-color: rgba(0,0,0,.25); }
+/* Light: the button's fill is dark, its words light. */
+@container style(--sheen: black) { .c8-btn.prim kbd { color: var(--surface); border-color: color-mix(in srgb, var(--surface) 50%, transparent); } }
 .c8-btn.off { opacity: .35; cursor: default; box-shadow: none; }
 .c8-btn.off:hover { background: transparent; }
 .c8-note { margin: 0 12px; display: flex; align-items: center; gap: 8px; border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); border-radius: 6px; background: var(--surface);
@@ -278,7 +280,7 @@
 .c8-qctx { padding: 0 12px; font-size: 12.5px; color: var(--muted); }
 .c8-opts { padding: 2px 0 6px; }
 .c8-opt { display: grid; grid-template-columns: 18px 14px minmax(0,1fr) auto; gap: 10px; align-items: start; padding: 6px 12px; border-left: 2px solid transparent; cursor: pointer; }
-.c8-opt:hover { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.c8-opt:hover { background: color-mix(in srgb, var(--sheen) 3%, transparent); }
 .c8-opt.cur { background: var(--overlay); border-left-color: var(--brand-hi); }
 .c8-opt .n { font: 10px/16px var(--mono); color: var(--subtle); border: 1px solid var(--border-2); border-radius: 3px; text-align: center; height: 18px; margin-top: 1px; }
 .c8-opt.cur .n { color: var(--brand-hi); border-color: color-mix(in srgb, var(--brand-hi) 40%, transparent); }
@@ -294,7 +296,7 @@
 .c8-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); }
 .c8-foot .hint { flex: 1; min-width: 0; font: 11px var(--mono); color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .c8-rv { display: grid; grid-template-columns: 84px minmax(0,1fr) auto; gap: 10px; align-items: baseline; padding: 7px 12px; border-left: 2px solid transparent; cursor: pointer; }
-.c8-rv:hover { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.c8-rv:hover { background: color-mix(in srgb, var(--sheen) 3%, transparent); }
 .c8-rv .k { font: 10px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--subtle); }
 .c8-rv .v { font-size: 13px; color: var(--fg-2); }
 .c8-rv .v i { font-style: normal; color: var(--warn); }

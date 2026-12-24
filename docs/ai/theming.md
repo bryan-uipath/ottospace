@@ -273,7 +273,7 @@ one is loaded again on a switch. An agent is still told the dark values. Unmarke
 as far from the theme's (`palette::on_ground`), fog and the grid's cyan with them; folder hues stay. A picture's key
 holds the theme (`look::id`), so a switch draws it again; an inspected roof's lines are read again. Synthwave keeps
 its lights, its black ground moves the same way, or it is a black hole in a lighter theme. Light needs its own: folder hues sit at lightness 0.34 with lighter edges, made for black,
-and glass and glows add light. Until then (as built, 8b: `look::city`) the whole city, names, their backings and the fill round it
+and glass and glows add light. Until then (as built, 8b: `look::on_dark`) the whole city, names, their backings and the fill round it
 in its pane included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
 
 **Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.

@@ -125,7 +125,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 /* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. */
 body.clear, body.clear .drawer, body.clear .hdr { background: transparent; }
 /* The transcript's cards too, a faint lift: the city shows under them as under the rest. The composer stays raised. */
-body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say code { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say code { background: rgba(255,255,255,.04); }
 body.clear .say pre code, body.clear .diffcard { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }
@@ -245,7 +245,7 @@ body.calm * { transition: none !important; }
 .hdr .faces > .fmark, .hdr .faces .more, .fswitch .frow { cursor: pointer; }
 .hdr .faces .more { font: 11px var(--mono); color: var(--muted); padding: 0 4px; border-radius: 3px; }
 .hdr .faces .more:hover, .fswitch .frow:hover { background: var(--overlay); }
-.fswitch { position: absolute; top: 100%; left: 0; margin-top: 4px; width: 300px; max-width: calc(100vw - 28px); z-index: 4; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.fswitch { position: absolute; top: 100%; left: 0; margin-top: 4px; width: 300px; max-width: calc(100vw - 28px); z-index: 4; background: var(--raised); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / calc(.5 * var(--shade))); }
 .fswitch .rows { max-height: 260px; overflow-y: auto; padding: 4px 0; }
 .fswitch .frow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font: 12px var(--sans); }
 .fswitch .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
@@ -400,6 +400,8 @@ body.still .seal.in { animation: none; }
 /* Your last answer's mark: neon, each in a run brighter than the last; one ring out as it lands. */
 .win { --w: #22e6ff; --g: 5px; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
   font: 700 9px/1 var(--mono); color: #eafcff; border: 1.5px solid var(--w); box-shadow: 0 0 var(--g) var(--w); }
+/* Light: its glyph is not read in neon. */
+@container style(--sheen: black) { .win { color: var(--fg); } }
 .win.l2 { --w: #a45cff; --g: 8px; }
 .win.l3 { --w: #ff2e97; --g: 12px; }
 .win.in { animation: win .42s cubic-bezier(.2,1.3,.4,1); }
