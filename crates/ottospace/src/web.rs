@@ -21,6 +21,9 @@ pub(crate) struct Seen {
 /// The file pickers web pages would have opened in a test run, which shows none (`counts.web_file_picks`).
 pub(crate) static FILE_PICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The right-click menus the user would have been shown in a test run, which shows none (`counts.web_menus`).
+pub(crate) static MENUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// The pointer over a web pane, as its page gets it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Pointer {
@@ -371,6 +374,9 @@ mod cef_pages {
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
         stopped: Option<PageStop>,
+        /// The last right press was a task's (`Pages::devtools`), and whether the page then left it to the
+        /// browser's menu, refused (`Menus`). None: the user's, whose menu opens.
+        task_menu: Option<bool>,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
     }
@@ -1410,7 +1416,7 @@ mod cef_pages {
         impl ContextMenuHandler {
             // A right-click's menu: the page's entries (Back, Reload, Copy, Inspect…) in AppKit's
             // menu, the one chosen handed back. A test run shows none: AppKit's menu would take the
-            // keyboard and wait for the user's hand.
+            // keyboard and wait for the user's hand. Nor does a task's right-click, for the same reason.
             fn run_context_menu(
                 &self,
                 browser: Option<&mut Browser>,
@@ -1421,9 +1427,17 @@ mod cef_pages {
             ) -> ::std::os::raw::c_int {
                 let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
                 let (origin, view) = {
-                    let frame = self.painter.frame.borrow();
+                    let mut frame = self.painter.frame.borrow_mut();
+                    if let Some(refused) = &mut frame.task_menu {
+                        *refused = true;
+                        callback.cancel();
+                        return 1;
+                    }
                     (frame.origin, frame.view)
                 };
+                if std::env::var_os("OTTOSPACE_E2E").is_some() {
+                    super::MENUS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 // Not while quitting: its window may be gone.
                 if view.is_null() || QUIT.get().is_some() || std::env::var_os("OTTOSPACE_E2E").is_some() {
                     callback.cancel();
@@ -2628,6 +2642,12 @@ mod cef_pages {
             y: f32::from(at.y) as i32,
             modifiers: flags(modifiers) | held.map_or(0, button_flag),
         };
+        // Their own right-click (⌃-click too): its menu opens, whatever a task's last one did.
+        if let Pointer::Press { button, .. } = pointer
+            && (button == MouseButton::Right || modifiers.control)
+        {
+            page.frame.borrow_mut().task_menu = None;
+        }
         if page.frame.borrow().drag.is_some() {
             return drag(&page.frame, &host, pointer, &event);
         }
@@ -2874,6 +2894,9 @@ mod cef_pages {
                 let mut frame = page.frame.borrow_mut();
                 frame.guard.task_at = Some(std::time::Instant::now());
                 frame.guard.users = false;
+                if params["type"] == "mousePressed" && params["button"] == "right" {
+                    frame.task_menu = Some(false);
+                }
             }
             if page.tools.is_none() {
                 page.tools = host
@@ -2893,6 +2916,12 @@ mod cef_pages {
                 return None;
             }
             Some(answer)
+        }
+
+        /// Whether pane `pane`'s page left a task's last right-click to the browser's menu, refused.
+        pub(crate) fn menu_refused(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.frame.borrow().task_menu == Some(true))
         }
 
         /// A task's script goes to pane `pane`'s page now (`sent`), or has just answered: a navigation
@@ -3808,6 +3837,7 @@ mod cef_pages {
             asks: 0,
             laid: false,
             stopped: None,
+            task_menu: None,
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

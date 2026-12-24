@@ -22,12 +22,23 @@ pub const NESTED_MOST: usize = 4;
 /// The most nodes named when a target is more than one.
 pub const NAMED_MOST: usize = 5;
 
+/// The mouse button of a click. Right: the page's own menu, never the browser's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Button {
+    #[default]
+    Left,
+    Right,
+}
+
 /// One step, by its `do`. e.g. `{"do":"click","target":{"role":"menuitem","name":"Debug"}}`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
     Click {
         target: Target,
+        #[serde(default)]
+        button: Button,
         #[serde(default)]
         timeout_ms: Option<u64>,
     },
@@ -285,6 +296,21 @@ mod tests {
         assert_eq!(one(&page, &target(r#"{"role":"menu"}"#)).map(|node| node.reference), Ok(Some(4)));
         assert!(one(&page, &target(r#"{"name":"Cancel"}"#)).is_err_and(|why| why.starts_with("2 nodes fit")));
         assert!(one(&page, &target(r#"{"name":"Nowhere"}"#)).is_err_and(|why| why.starts_with("no node")));
+    }
+
+    #[test]
+    fn a_click_is_left_unless_it_says_right() {
+        let button = |json: &str| match step(json) {
+            Step::Click { button, .. } => button,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(button(r#"{"do":"click","target":{"ref":3}}"#), Button::Left);
+        assert_eq!(button(r#"{"do":"click","target":{"ref":3},"button":"right"}"#), Button::Right);
+        for bad in
+            [r#"{"do":"click","target":{"ref":3},"button":"middle"}"#, r#"{"do":"key","key":"tab","button":"right"}"#]
+        {
+            assert!(serde_json::from_str::<Step>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

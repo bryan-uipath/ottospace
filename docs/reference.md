@@ -2485,7 +2485,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   field, a disabled control or the window's own buttons, and not while you are in the pane or your
   sneak labels it (also MCP tools). A web pane has the same robot and grant, for every task:
   `app_read` answers with the page's accessibility tree from the browser (and its address), or
-  one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click`,
+  one subtree (`root`: a node's `ref`; `query`: part of a node's name), `app_look` with a picture of the page. At See and act a task acts on the page: `web_click` (left, or right for the page's own menu, never the browser's),
   `web_type` (never a password field), `web_key`, `web_scroll`, `web_go` (also MCP tools; the
   agent's CLI asks you before each, as its permission mode says). With `web_devtools`, also at See and act,
   `web_console` reads the page's errors and warnings (addresses without their query), `web_network`

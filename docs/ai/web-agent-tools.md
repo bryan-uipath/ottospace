@@ -74,6 +74,10 @@ A list is declared, never script (`web_eval`'s limits stand): `click`, `type`, `
   (`Undone::early`: no such node, disabled, covered, not drawn, a field that lost the keys as it got them); once an event was sent, never.
   A field that has the keys already may be covered (an editor's own text area: click the editor first).
   A page over 20,000 nodes is cut: there only a ref is clicked.
+- **Right-click** (`button: "right"`, `web_click` too): the page's own menu, its items then clicked as any
+  node. A page that leaves it to the browser's (`run_context_menu`) gets it cancelled, never AppKit's menu, which
+  takes the keyboard and waits for a hand; the result's `note` says so. Whose menu it is: the last right
+  press's (`Frame::task_menu`), so the user's own right-click keeps theirs.
 - **Requests**: never a body: one is forgotten on a navigation or a change of Develop, and a list may run on
   after either.
 - **Caps**: 20 steps, 5 pictures, 500 nodes read, 5 s a step unless named, 30 s in all (60 at most).

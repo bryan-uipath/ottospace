@@ -17717,6 +17717,101 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A task's own page of `body` (`web_open`), ready for its `web_steps`: the app, the pane, its pass, and
+/// the folder to remove.
+fn tasks_page(name: &str, body: &str) -> (Otto, u64, String, PathBuf) {
+    let port = page_server(body);
+    let (root, record, mut env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
+    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools,ghost_cursor".into()));
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with(name, &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let file = record.join("pass");
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let url = format!("http://127.0.0.1:{port}/");
+    let page = otto.call(json!({"cmd": "web_open", "pass": pass, "url": url}))["pane"].as_u64().unwrap();
+    (otto, page, pass, root)
+}
+
+/// One `web_steps` right-clicks an element with a menu of its own and clicks an item of it; the ghost
+/// cursor marks the right-click as any click, and no menu of the browser's was asked for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_steps_right_click_opens_the_pages_own_menu_in_chromium() {
+    let (otto, page, pass, root) = tasks_page(
+        "web-right-click",
+        "<button id=node>Made-up node</button><div id=menu></div><p id=log>log:</p><script>\
+         const at = id => document.getElementById(id), log = t => at('log').textContent += ' ' + t;\
+         at('node').onclick = () => log('left');\
+         at('node').oncontextmenu = e => { e.preventDefault(); log(e.isTrusted ? 'right' : 'synthetic');\
+         at('menu').innerHTML = '<div role=menu><button role=menuitem id=i>Toggle breakpoint</button></div>';\
+         at('i').onclick = () => { log('item'); at('menu').innerHTML = ''; }; };\
+         document.onkeydown = e => { if (e.key === 'Escape') { log('escape'); at('menu').innerHTML = ''; } };</script>",
+    );
+    let run =
+        |steps: Value| otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    let right = json!({"do": "click", "button": "right", "target": {"role": "button", "name": "Made-up node"}, "timeout_ms": 20000});
+    let gone = json!({"do": "wait", "target": {"role": "menuitem"}, "gone": true});
+    let ran = run(json!([
+        right, {"do": "click", "target": {"role": "menuitem", "name": "Toggle breakpoint"}}, gone,
+        right, {"do": "wait", "target": {"role": "menuitem"}}, {"do": "key", "key": "escape"}, gone,
+        {"do": "read", "target": {"name": "log:"}},
+    ]));
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let steps = &ran["captured"]["steps"];
+    assert!(steps[7]["tree"].to_string().contains("log: right item right escape"), "{ran}");
+    assert_eq!((&steps[0]["note"], &steps[3]["note"]), (&Value::Null, &Value::Null), "the page took it: {ran}");
+    let alone = run(json!([right]));
+    assert_eq!((&alone["ok"], &alone["failed"]), (&json!(true), &Value::Null), "{alone}");
+    otto.wait_for("the ghost's ring", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["act_rects"][page.to_string()]["mark"] == "ring").then_some(())
+    });
+    assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["web_menus"], 0);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A task's right-click on a page with no menu of its own opens none, and its result says so
+/// (`web_steps`, `web_click`); the user's own right-click there still asks for the browser's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_web_right_click_never_opens_the_browsers_menu_in_chromium() {
+    let (otto, page, pass, root) =
+        tasks_page("web-no-menu", "<h1>Made-up plain page</h1><button>Made-up button</button>");
+    let menus = || otto.call(json!({"cmd": "state"}))["counts"]["web_menus"].as_u64().unwrap();
+    let says = |said: &Value, whole: &Value| {
+        assert!(said["note"].as_str().is_some_and(|note| note.contains("no menu of its own")), "{whole}");
+    };
+    let target = json!({"role": "button", "name": "Made-up button"});
+    let steps = json!([
+        {"do": "click", "button": "right", "target": target, "timeout_ms": 20000}, {"do": "click", "target": target},
+    ]);
+    let ran = otto.raw(&json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps}).to_string());
+    assert_eq!((&ran["ok"], &ran["failed"]), (&json!(true), &Value::Null), "{ran}");
+    let done = &ran["captured"]["steps"];
+    says(&done[0], &ran);
+    assert_eq!(done[1]["note"], Value::Null, "a left click: {ran}");
+    let click = json!({"cmd": "web_click", "pane": page, "ref": done[0]["ref"], "button": "right", "pass": pass});
+    let clicked = otto.raw(&click.to_string());
+    assert_eq!((&clicked["ok"], &clicked["done"]), (&json!(true), &json!("click")), "{clicked}");
+    says(&clicked, &clicked);
+    assert_eq!(menus(), 0, "none for the task");
+    // The user's, on the same page after it.
+    let p = at(otto.bounds(&[page])[0], 0.5, 0.7);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    otto.wait_for("the user's menu", |_| (menus() == 1).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A page on show opens its file picker, in a narrow pane too (Chromium refuses one
 /// under 400x300). Off show none opens over the user: hidden with a click's picker still to come, or
 /// recorded by a task's agent.
