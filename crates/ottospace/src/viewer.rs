@@ -28,6 +28,7 @@ use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
+use ottospace_core::pr_threads::Side;
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -281,6 +282,7 @@ struct Part {
     y: f32,
     who: Option<SharedString>,
     words: SharedString,
+    title: bool,
 }
 
 /// The box to answer the thread in focus, or the field of the comment `typed` and who will see it.
@@ -986,6 +988,12 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
 /// `comment_at` on rows all of the file's own, `was` where it was.
 fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&review::Patch>) -> Option<[u32; 2]> {
     use ottospace_core::model::diff_comments::{anchor, anchor_alone};
+    // A tour's stop, not placed yet: by its line, the old side's in a file the change deletes.
+    if let (true, Some([line, _]), Some(patch)) = (c.tour && c.quote.is_empty(), c.lines, patch) {
+        let on = |side| ottospace_core::pr_threads::rows_of([(side, line); 2], &patch.rows);
+        let gone = !patch.rows.iter().any(|row| matches!(row, review::Row::Line { new: Some(_), .. }));
+        return on(if gone { Side::Left } else { Side::Right });
+    }
     if !c.for_pr() {
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
         return same.or_else(|| anchor(&c.quote, texts, was));
@@ -2509,7 +2517,7 @@ impl Workspace {
         folded.sort_by_key(|c| c.rows[1]);
         let chips = folded
             .into_iter()
-            .map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c, self.model.resolving(c)), colour(c.to)))
+            .map(|c| (c.id, c.rows[1], c.said.len(), Label::of(c, &self.model), colour(c.to)))
             .collect();
         ThreadsOver { workspace: cx.entity(), pane: id, insets: self.insets_drawn(id), chips }
     }
@@ -2794,7 +2802,9 @@ impl Workspace {
                 };
                 let lines = rows.and_then(|rows| self.rows_lines(pane, rows));
                 let on = rows.and_then(|rows| self.rows_on(pane, rows));
-                ottospace_core::model::diff_comments::Anchored { id: c.id, rows, lines, on }
+                let quote = rows.filter(|_| c.quote.is_empty()).and_then(|rows| self.row_texts(pane, Some(rows)));
+                let quote = quote.unwrap_or_default();
+                ottospace_core::model::diff_comments::Anchored { id: c.id, rows, lines, on, quote }
             })
             .filter(|to| {
                 let was = self.model.diff_comments.iter().find(|c| c.id == to.id);
@@ -3280,6 +3290,8 @@ const BOX_SIDE: f32 = 7.;
 const LABEL_GAP: f32 = 8.;
 /// Words with less room than this take that of who wrote them.
 const NARROW: f32 = 120.;
+/// A tour's stop's title.
+const TITLE: gpui::FontWeight = gpui::FontWeight::SEMIBOLD;
 /// An inset's words, in the interface's font.
 const WORDS_FONT: &str = ".SystemUIFont";
 /// A row's padding at each side; an inset has none: its floor runs to the pane's edges.
@@ -3318,10 +3330,11 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let new = typed.filter(|typed| threads.iter().all(|c| c.id != typed.id));
     let gutter = if threads.is_empty() && new.is_none() { None } else { gutter(model, id, body) };
     let Some(gutter) = gutter else { return Vec::new() };
-    let shaped = |text: &str, room: Option<f32>| {
+    let shaped_as = |text: &str, room: Option<f32>, title: bool| {
+        let font = gpui::font(WORDS_FONT);
         let run = gpui::TextRun {
             len: text.len(),
-            font: gpui::font(WORDS_FONT),
+            font: if title { gpui::Font { weight: TITLE, ..font } } else { font },
             color: gpui::Hsla::default(),
             background_color: None,
             underline: None,
@@ -3330,8 +3343,9 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         let (text, size) = (SharedString::from(text.to_string()), window.rem_size() * 0.75);
         window.text_system().shape_text(text, size, &[run], room.map(px), None).unwrap_or_default()
     };
-    let rows = |text: &str, room: f32| -> usize {
-        shaped(text, Some(room)).iter().map(|line| line.wrap_boundaries().len() + 1).sum::<usize>().max(1)
+    let shaped = |text: &str, room| shaped_as(text, room, false);
+    let rows_as = |text: &str, room: f32, title| -> usize {
+        shaped_as(text, Some(room), title).iter().map(|line| line.wrap_boundaries().len() + 1).sum::<usize>().max(1)
     };
     // `120–134`, or `120` where the gutter has no room for both.
     let before = model.viewer(id).is_some_and(|view| view.before);
@@ -3371,10 +3385,10 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
         // The last words written again are in the field.
         let said = &said[..said.len() - usize::from(typed.is_some_and(|typed| !typed.adds)).min(said.len())];
         let (mut y, mut parts): (f32, Vec<Part>) = (0., Vec::new());
-        let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32| {
-            let tall = rows(words, room) as f32 * LINE;
+        let part = |y: &mut f32, who: Option<SharedString>, words: &str, room: f32, title: bool| {
+            let tall = rows_as(words, room, title) as f32 * LINE;
             *y += tall;
-            Part { y: *y - tall, who, words: words.to_string().into() }
+            Part { y: *y - tall, who, words: words.to_string().into(), title }
         };
         for (n, words) in said.iter().enumerate() {
             // With no room for names, another's are before their words.
@@ -3384,28 +3398,33 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
                 words.clone()
             };
             let said_by = named.then(|| who(n));
+            // A tour's stop: its title, then its text.
+            let stop = on.filter(|c| c.tour && n == 0).and_then(|_| words.split_once('\n'));
+            let (words, text) = stop.map_or((words.as_str(), None), |(title, text)| (title, Some(text)));
+            let title = text.is_some();
             // The first words' first line leaves who sees it its room; the lines under it are whole.
             let beside = label.width(|text| shaped(text, None).iter().map(|line| f32::from(line.width())).sum());
             let short = room - if n == 0 && beside > 0. { beside + 12. } else { 0. };
-            let first = shaped(words, Some(short.max(LINE)));
+            let first = shaped_as(words, Some(short.max(LINE)), title);
             let at = first.first().map_or(words.len(), |line| match line.wrap_boundaries().first() {
                 Some(b) => line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index,
                 None => line.len(),
             });
             let (head, rest) = words.split_at(at);
             if n > 0 || rest.trim().is_empty() {
-                parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }));
+                parts.push(part(&mut y, said_by, words, if n == 0 { short } else { room }, title));
             } else {
-                parts.push(part(&mut y, said_by, head.trim_end(), short));
-                parts.push(part(&mut y, None, rest.trim_start(), room));
+                parts.push(part(&mut y, said_by, head.trim_end(), short, title));
+                parts.push(part(&mut y, None, rest.trim_start(), room, title));
             }
+            parts.extend(text.map(|text| part(&mut y, None, text, room, false)));
             y += if n + 1 < said.len() { BETWEEN } else { 0. };
         }
         let foot = (typed.is_some() || focus == Some(id)).then(|| {
             let at = y + if parts.is_empty() { 0. } else { BETWEEN };
             let field = typed.and_then(|_| model.field_of("comment")).map(|field| {
                 let [least, most] = comment_rows(model);
-                rows(field.text(), room - BOX_SIDE * 2.).clamp(least, most)
+                rows_as(field.text(), room - BOX_SIDE * 2., false).clamp(least, most)
             });
             // The box, and under a field who sees it.
             // Not the user's to write in: no box.
@@ -3427,7 +3446,7 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     let threads = threads.into_iter().filter(|c| !c.folded || typed.is_some_and(|typed| typed.id == c.id));
     let threads = threads.map(|c| {
         let to = typed.filter(|typed| typed.id == c.id).map_or(c.to, |typed| typed.to);
-        open(c.id, c.rows, &c.said, Label::of(c, model.resolving(c)), colour(to), Some(c))
+        open(c.id, c.rows, &c.said, Label::of(c, model), colour(to), Some(c))
     });
     threads.chain(new).collect()
 }
@@ -3462,9 +3481,13 @@ struct Label {
 }
 
 impl Label {
-    fn of(c: &DiffComment, resolving: bool) -> Self {
+    fn of(c: &DiffComment, model: &ottospace_core::model::Model) -> Self {
+        if let Some((at, of)) = model.tour_stop(c.id) {
+            let state = if c.outdated { "outdated" } else { "" };
+            return Label { to: format!("Tour {at} of {of}").into(), state: state.into() };
+        }
         let state = match c.to {
-            _ if resolving => {
+            _ if model.resolving(c) => {
                 if c.github.as_ref().is_some_and(|on| on.resolved) {
                     "reopening…"
                 } else {
@@ -3682,6 +3705,7 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
     let parts = said.parts.iter().flat_map(|part| {
         let who = placed(SIDE + text, part.y).text_color(rgb(theme::MUTED)).font_weight(gpui::FontWeight::SEMIBOLD);
         let words = placed(said.at[0], part.y).w(px(said.at[1])).text_color(rgb(theme::TEXT));
+        let words = words.when(part.title, |words| words.font_weight(TITLE));
         [
             part.who.clone().map(|by| {
                 let who = if by == AGENT { who.text_color(rgb(colour(Audience::Agent))) } else { who };
@@ -3840,15 +3864,18 @@ impl gpui::UniformListDecoration for ThreadsOver {
             over.extend(rows.into_iter().map(|(_, on)| on));
             over
         });
-        div()
+        // The list puts this at its scrolled origin: back to the view's own.
+        let view = div()
+            .absolute()
+            .left(-scroll.x)
+            .top(-scroll.y)
             .size_full()
-            .relative()
             .overflow_hidden()
             .font_family(WORDS_FONT)
             .text_xs()
             .line_height(px(LINE))
-            .children(over)
-            .into_any_element()
+            .children(over);
+        div().size_full().relative().child(view).into_any_element()
     }
 }
 
@@ -4607,6 +4634,7 @@ mod tests {
             quote: vec!["+/// Made up.".into(), "+pub fn a() {".into()],
             lines: Some([1, 2]),
             outdated: false,
+            tour: false,
             github: None,
             spot: None,
         };
