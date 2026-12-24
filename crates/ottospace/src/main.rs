@@ -9376,7 +9376,13 @@ impl Workspace {
                     (false, Some(space)) => format!("diff · {space}"),
                     (false, None) => "diff".into(),
                 };
-                format!("{} · {said}", viewer::name_and_dir(path).0)
+                let moved = self.model.viewer(pane.id).map_or(&[][..], |view| view.moved());
+                let moved = match ottospace_core::moves::count(moved) {
+                    0 => String::new(),
+                    1 => " · 1 line moved".into(),
+                    n => format!(" · {n} lines moved"),
+                };
+                format!("{} · {said}{moved}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
@@ -11942,7 +11948,12 @@ Open the conversation (⌘⇧R)"
         let past = self.model.viewer_past().map(|(forward, path)| {
             format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
         });
-        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
+        // At moved code: where `go` goes.
+        let moved = self.model.viewer_moved().map(|(file, line)| match file {
+            Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
+            None => format!("go: line {line}"),
+        });
+        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];

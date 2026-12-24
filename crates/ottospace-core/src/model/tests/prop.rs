@@ -2540,6 +2540,7 @@ const MAKERS: &[Make] = &[
         Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffMoved { pane: g.file_pane(), at: g.rng.below(80) as u32 },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
@@ -2553,7 +2554,27 @@ const MAKERS: &[Make] = &[
             6 => Read::Broken,
             7 | 8 => {
                 let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
-                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
+                // Moved code at a change: its other half at another, or in a second file.
+                let other = g.rng.coin().then(|| g.file_path());
+                let half = |away, at: u32, to: u32, file| crate::moves::Moved {
+                    rows: [at, at + 3],
+                    away,
+                    at,
+                    lines: 4,
+                    edited: 0,
+                    line: at,
+                    to,
+                    file,
+                    from: None,
+                    name: None,
+                };
+                let mut moved = Vec::new();
+                if g.rng.coin() {
+                    moved.push(half(true, 18, 38, other.clone()));
+                    moved.extend(other.is_none().then(|| half(false, 38, 18, None)));
+                }
+                let hunks = vec![18, 38, 58];
+                Read::Diff { rows: 80, hunks, added: 3, removed: 1, cut: false, gone: false, folds, moved }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
