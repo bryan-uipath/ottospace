@@ -133,7 +133,8 @@ impl Watched {
 /// The function at `address` and its library, as `name (library)`; never a path. In a library
 /// without its own names (Chromium's) it is the nearest exported one, as `sample` says it.
 pub fn function_at(address: u64) -> String {
-    let mut info = DlInfo { file: std::ptr::null(), base: std::ptr::null(), name: std::ptr::null(), address: std::ptr::null() };
+    let mut info =
+        DlInfo { file: std::ptr::null(), base: std::ptr::null(), name: std::ptr::null(), address: std::ptr::null() };
     // A return address may be the next function's first: the call is before it.
     let at = address.saturating_sub(1);
     if unsafe { dladdr(at as *const c_void, &mut info) } == 0 {
@@ -170,7 +171,10 @@ mod tests {
         let watched = told.recv().unwrap();
         let holds = || watched.stack(|| true).into_iter().map(function_at).any(|name| name.contains("held_here"));
         // It may not have got there yet.
-        assert!((0..200).any(|_| holds() || { std::thread::sleep(std::time::Duration::from_millis(10)); false }));
+        assert!((0..200).any(|_| holds() || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            false
+        }));
         assert!(watched.stack(|| false).is_empty());
         assert!(Watched::this().stack(|| true).is_empty(), "never its own");
         release.send(()).unwrap();

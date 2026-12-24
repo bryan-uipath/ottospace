@@ -10270,6 +10270,41 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A drag in comment mode draws a box where the tree has no block: outlined on the window it began
+/// on, taken when the button goes up; ottospace's own window too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_takes_a_box_dragged_where_there_is_no_block() {
+    let home = user_folder("comment-drag", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("comment-drag", &env);
+    let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
+    let window = json!({"id": 4244, "frame": frame, "app": "Made-up Canvas", "title": "Board",
+        "tree": {"role": "AXWindow", "frame": frame}});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    assert_eq!(input(json!({"at": [300, 250]}))["state"]["comment"]["outline"], Value::Null);
+    input(json!({"press": [300, 250]}));
+    // Past the window's right edge: cut to it.
+    let drawn = input(json!({"at": [950, 400]}))["state"]["comment"]["outline"].clone();
+    assert_eq!(drawn["window"], 4244, "{drawn}");
+    assert_eq!(drawn["frame"], json!({"x": 300.0, "y": 250.0, "w": 600.0, "h": 150.0}));
+    let taken = input(json!({"release": [700, 400]}));
+    assert_eq!((&taken["mode"], &taken["state"]["comment"]), (&json!("compose"), &Value::Null), "{}", taken["state"]);
+    otto.user_key("f i x space i t");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let material = &brief["materials"][0];
+    assert!(material["captured"].to_string().contains("Made-up Canvas"), "{material}");
+    assert_eq!(material["annotations"].as_array().map(Vec::len), Some(1), "the box drawn: {material}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Comment mode over an Electron app's window (Slack's): its tree is one web area
 /// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
 /// read again once it fills, and a message is outlined; the mode ends and it goes off.

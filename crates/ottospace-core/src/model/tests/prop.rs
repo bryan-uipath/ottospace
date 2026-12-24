@@ -3794,6 +3794,10 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
+    |g| {
+        let mut at = || [g.rng.pick(&[5.0, 30.0, 150.0, 700.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        Action::CommentDraw { from: at(), to: at() }
+    },
     |_| Action::CommentTake,
     |_| Action::CommentEnd,
     SLOT_MAKERS[0],

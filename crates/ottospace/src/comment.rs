@@ -5,8 +5,8 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px,
-    rgba,
+    AnyElement, AnyView, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent,
+    Window, actions, div, prelude::*, px, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -40,12 +40,15 @@ pub(crate) struct FixtureWindow {
     pub(crate) filled: Option<Node>,
 }
 
-/// The user's hand over the panels, in a test run (`comment_input`): the pointer at, a key, a click.
+/// The user's hand over the panels, in a test run (`comment_input`): the pointer at, a key, a
+/// click, the button down and up (between them the pointer draws a box).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Input {
     At([f64; 2]),
     Key(Key),
+    Press([f64; 2]),
+    Release([f64; 2]),
     /// `left` takes, `right` ends.
     Click(Click),
 }
@@ -81,6 +84,8 @@ pub(crate) struct Comments {
     /// Where the pointer was last looked under, and the ticks since.
     last: Option<[f64; 2]>,
     since: u32,
+    /// Where the button went down, while it is: that window stays the one looked at.
+    pressed: Option<[f64; 2]>,
     /// The window last found under it, its facts read once while the pointer stays on it.
     known: Option<ScreenWindow>,
     /// The window whose facts are being read (id, frame).
@@ -188,11 +193,34 @@ impl Workspace {
         }
     }
 
-    /// The user's hand in comment mode: the pointer, a key, a click.
+    /// The user's hand in comment mode: the pointer, a key, a click, a drag.
     pub(crate) fn comment_input(&mut self, input: Input, window: &Window, cx: &mut Context<Self>) {
+        // The take under way is of what was let go on: the pointer goes on without it.
+        if self.comments.taking && !matches!(input, Input::Key(Key::Escape) | Input::Click(Click::Right)) {
+            return;
+        }
+        match (input, self.comments.pressed) {
+            (Input::Press(at), _) => {
+                self.comments.pressed = None;
+                self.comment_input(Input::At(at), window, cx);
+                self.comments.pressed = Some(at);
+                return;
+            }
+            (Input::At(to) | Input::Release(to), Some(from)) => {
+                self.comments.pressed = None;
+                self.comment_input(Input::At(from), window, cx);
+                self.dispatch(Action::CommentDraw { from, to }, Origin::User, window, cx);
+                self.comment_drawn(cx);
+                match input {
+                    Input::Release(_) => self.comment_input(Input::Click(Click::Left), window, cx),
+                    _ => self.comments.pressed = Some(from),
+                }
+                return;
+            }
+            _ => {}
+        }
         // A click takes what is under it now: a dialog may have come over a still pointer.
         if input == Input::Click(Click::Left)
-            && !self.comments.taking
             && let Some(at) = self.comments.last.take()
         {
             self.comment_input(Input::At(at), window, cx);
@@ -209,7 +237,7 @@ impl Workspace {
             Input::Key(Key::Escape) | Input::Click(Click::Right) => Action::CommentEnd,
             Input::Key(Key::Up) => Action::CommentWiden,
             Input::Key(Key::Down) => Action::CommentNarrow,
-            Input::Click(Click::Left) if self.comments.taking => return,
+            Input::Press(_) | Input::Release(_) => return,
             Input::Click(Click::Left) => match self.own_outlined() {
                 Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
                 _ => Action::CommentTake,
@@ -626,8 +654,8 @@ impl Workspace {
     }
 
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
-    /// on the main display what the keys do. A click takes it, a right click or Esc ends, the
-    /// wheel sizes it.
+    /// on the main display what the keys do. A click takes it, a drag takes the box drawn, a right
+    /// click or Esc ends, the wheel sizes it.
     fn draw_comment_panel(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cover) = self.comments.covers.get(at).copied() else { return div().into_any_element() };
         // Drawn from where the panel is, not where it was asked to be: macOS may keep a window
@@ -658,7 +686,7 @@ impl Workspace {
         let words: String = match (refining, reading) {
             (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
-            (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
+            (false, false) => "Comment · click a block or drag a box · ↑↓ size · Esc".into(),
         };
         // While its tree is refined, in place of an outline that would be wrong: the window under
         // the pointer framed, dashed, and a 🧐 beside the pointer.
@@ -683,6 +711,8 @@ impl Workspace {
             let y = (if y + 10. + ROOM > cover.y + cover.h { y - 10. - ROOM } else { y + 10. }) - origin.y;
             div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
         });
+        let on_screen =
+            move |p: Point<Pixels>| [origin.x + f64::from(f32::from(p.x)), origin.y + f64::from(f32::from(p.y))];
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -705,7 +735,22 @@ impl Workspace {
             .cursor_crosshair()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Left), cx)),
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.comment_queue(Input::Press(on_screen(e.position)), cx)
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                    this.comment_queue(Input::Release(on_screen(e.position)), cx)
+                }),
+            )
+            // Let go over another display: macOS still tells the panel pressed.
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                    this.comment_queue(Input::Release(on_screen(e.position)), cx)
+                }),
             )
             .on_mouse_down(
                 MouseButton::Right,

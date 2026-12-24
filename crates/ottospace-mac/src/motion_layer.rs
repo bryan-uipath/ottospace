@@ -98,9 +98,8 @@ impl Motions {
                 if was.is_some_and(|(_, was)| was == mark) {
                     continue;
                 }
-                let plays = was.is_some_and(|(_, was)| {
-                    (&was.tracks, was.secs, was.once) == (&mark.tracks, mark.secs, mark.once)
-                });
+                let plays = was
+                    .is_some_and(|(_, was)| (&was.tracks, was.secs, was.once) == (&mark.tracks, mark.secs, mark.once));
                 let layer = was.map_or_else(
                     || {
                         let layer = CAShapeLayer::new();
@@ -130,7 +129,11 @@ impl Motions {
 impl Motions {
     /// How many marks move now: `show`'s, their animations not over.
     pub(crate) fn moving(&self) -> usize {
-        self.marks.borrow().values().filter(|(layer, _)| layer.animationKeys().is_some_and(|keys| !keys.is_empty())).count()
+        self.marks
+            .borrow()
+            .values()
+            .filter(|(layer, _)| layer.animationKeys().is_some_and(|keys| !keys.is_empty()))
+            .count()
     }
 }
 
