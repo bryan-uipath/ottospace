@@ -2039,11 +2039,14 @@ impl Model {
                 }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
+                let mut answered = false;
                 for event in events {
+                    let ends = matches!(event, Event::TurnFinished { .. });
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
                         chat.transcript.fold(event, at);
                     }
+                    answered |= ends && super::rounds::answer_in(&chat.transcript);
                 }
                 // Its agent gone: the agent's view again. The list closes once none of it runs.
                 if !chat.transcript.live {
@@ -2060,6 +2063,10 @@ impl Model {
                 }
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
                     self.switch_model_next(&subject, effects);
+                }
+                // Before the queue's next turn, or an exit in the batch: either may be cut.
+                if answered && let Some(id) = subject.task() {
+                    self.call_answered(id);
                 }
                 if ended && let Some(id) = subject.task() {
                     self.handover_go(id, true, effects);

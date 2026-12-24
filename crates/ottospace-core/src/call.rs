@@ -115,7 +115,7 @@ pub struct Call {
     pub began: u64,
     #[serde(default)]
     pub ended: Option<u64>,
-    /// The mediator's turn ended with an answer: its session may go (a move to a machine and back), not this.
+    /// A turn of the mediator's ended with an answer: its session may go (a move to a machine and back), not this.
     #[serde(default)]
     pub answered: bool,
 }
@@ -174,8 +174,9 @@ impl Call {
         for seat in &mut self.members {
             seat.task = seat.task.filter(|id| member(*id));
         }
-        self.answered &= self.phase == Phase::Over;
         match self.phase {
+            // Answered, a later turn of its agent's cut by the quit.
+            Phase::Answer if self.answered => self.end(Phase::Over, "stopped", self.began),
             Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "ottospace quit", self.began),
             Phase::Over => self.end(Phase::Over, "stopped", self.began),
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),

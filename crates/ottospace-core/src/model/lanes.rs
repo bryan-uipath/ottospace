@@ -909,6 +909,53 @@ mod tests {
         assert_eq!(m.call_phase(1), Some(Phase::Over));
     }
 
+    /// Its answer counts though its next turn, a queued message's, is cut; also one in the batch of its exit.
+    #[test]
+    fn an_answer_counts_whatever_comes_next() {
+        let answers = |m: &mut Model, more: Vec<Event>| {
+            for (member, said) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+                says(m, member.clone(), said);
+                gone(m, member);
+            }
+            system(m, Action::Tick { now: 60_000 });
+            up(m, HOST);
+            system(m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_500 });
+            if more.is_empty() {
+                typed(m, "and add a test");
+                m.update(Action::TalkSend);
+            }
+            let text = Event::Text { text: crate::transcript::Text::new("Fixed.") };
+            let end = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+            system(m, Action::AgentEvents { task: HOST, events: [vec![text, end], more].concat(), at: 1_600 });
+        };
+        let (mut m, _) = working();
+        answers(&mut m, Vec::new());
+        assert_eq!(m.call_phase(1), Some(Phase::Answer), "the queued message's turn runs");
+        gone(&mut m, HOST);
+        assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
+        let (mut m, _) = working();
+        answers(&mut m, vec![Event::Exited { code: Some(1), signal: None, details: false }]);
+        gone(&mut m, HOST);
+        assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
+    }
+
+    /// Paused by a quit, then gone on with in the mediator's own session: at work, then answered.
+    #[test]
+    fn a_paused_call_gone_on_with_is_answered() {
+        let (mut m, _) = working();
+        for (member, said) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+            says(&mut m, member.clone(), said);
+            gone(&mut m, member);
+        }
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_500 });
+        assert_eq!(m.call_phase(1), Some(Phase::Answer));
+        says(&mut m, HOST, "Fixed.");
+        assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
+    }
+
     /// A member's tab says where it works; the state never waits on a chat that is not there.
     #[test]
     fn a_members_tab_names_its_worktree() {

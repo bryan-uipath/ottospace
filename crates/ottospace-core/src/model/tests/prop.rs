@@ -1139,7 +1139,9 @@ impl Gen<'_> {
         let members = (0..1 + self.rng.below(5)).map(|_| seat(self)).collect();
         let phases =
             [Phase::Filed, Phase::Filed, Phase::Apart, Phase::Closing, Phase::Answer, Phase::Over, Phase::Paused];
-        Call { phase: self.rng.pick(&phases), answered: self.rng.coin(), ..Call::new(members) }
+        let phase = self.rng.pick(&phases);
+        let answered = matches!(phase, Phase::Answer | Phase::Over) && self.rng.coin();
+        Call { phase, answered, ..Call::new(members) }
     }
 
     fn kept_task(&mut self) -> Task {
@@ -4701,7 +4703,11 @@ fn check_members(m: &Model) -> Result<(), String> {
         ensure!(call.members.iter().filter_map(|m| m.task).all(mine), "task {} calls a task not its member", task.id);
         let begun = !matches!(call.phase, Phase::Filed | Phase::Apart);
         ensure!(!begun || call.members.iter().all(Member::settled), "{:?}, a member not through", call.phase);
-        ensure!(!call.answered || call.phase == Phase::Over, "{:?}, its mediator's answer in", call.phase);
+        ensure!(
+            !call.answered || matches!(call.phase, Phase::Answer | Phase::Over),
+            "{:?}, its mediator's answer in",
+            call.phase
+        );
         // The mediator does not start while they have the task.
         let subject = Subject::Task(task.id);
         ensure!(
