@@ -60,6 +60,19 @@ pub fn windows() -> Vec<Listed> {
     windows
 }
 
+/// Whether another app's ordinary window lies over this process's window `under`.
+pub fn covered(under: u32) -> bool {
+    let me = std::process::id() as i32;
+    let listed = windows();
+    let Some(at) = listed.iter().position(|w| w.id == under) else { return false };
+    let own = listed[at].frame;
+    let over = |w: &Listed| {
+        let on = w.frame.clip(&own);
+        w.layer == 0 && w.pid != me && on.w >= 2. && on.h >= 2.
+    };
+    listed[..at].iter().any(over)
+}
+
 /// The desktop's windows for desktop tools, front to back: an app's own (layer 0), not this
 /// process's nor one in `skip` (ottospace's hosted ones). A title is read, from its app, only of
 /// an app `titled` names; the user is in the front app's first window.

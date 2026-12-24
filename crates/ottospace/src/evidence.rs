@@ -11,6 +11,7 @@ use gpui::{Context, Window};
 use ottospace_core::evidence::{self, Kind, Proof, Role};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
+use ottospace_moves::take::Whose;
 use serde_json::{Value, json};
 
 use crate::{Workspace, child, collect, config, control, now_ms};
@@ -446,57 +447,10 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
     }
 }
 
-/// The tree `git commit -a` would make now: `HEAD`'s tracked files with their changes on disk, as
-/// git stores them (modes, links, submodules, filters). The same files give the same tree,
-/// committed or not (verified, then committed: still current). Built in a copy of the index, so the
-/// user's index and refs are untouched; its blobs are written as `git add` writes them, unreferenced
-/// until a commit, and git's own gc removes them. `None`: no commit, or git cannot say.
+/// The tree `git commit -a` would make now: the same files give the same tree, committed or not (verified,
+/// then committed: still current). `None`: no commit, or git cannot say.
 pub(crate) fn tree(checkout: &Path) -> Option<String> {
-    tree_with(checkout, "--update", std::time::Duration::from_secs(30))
-}
-
-/// `tree`, by `git add <add>`: with `--all`, new files git does not ignore too. Each git at most `within`.
-pub(crate) fn tree_with(checkout: &Path, add: &str, within: std::time::Duration) -> Option<String> {
-    /// Past any real index (a million files is ~100 MB).
-    const MAX_INDEX: u64 = 512 << 20;
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    // The copy goes when this returns, its lock too (a git killed at its deadline leaves one).
-    struct Scratch(std::path::PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-            let _ = std::fs::remove_file(self.0.with_extension("lock"));
-        }
-    }
-    // The user's own config and attributes, as their commit would use: only no fsmonitor or hook started, and
-    // no warning a file (line endings), which past the output's cap would end git.
-    let git = |args: &[&str], index: Option<&Path>| {
-        let mut git = child::git(checkout);
-        for setting in ["core.fsmonitor=false", "core.hooksPath=/dev/null", "core.safecrlf=false"] {
-            git.args(["-c", setting]);
-        }
-        git.arg("--no-optional-locks").args(args);
-        if let Some(index) = index {
-            git.env("GIT_INDEX_FILE", index);
-        }
-        let said = child::run(git, within, 4096).ok().filter(|said| said.ok)?;
-        Some(said.out.trim().to_string())
-    };
-    child::git_head(checkout)?;
-    let index = git(&["rev-parse", "--path-format=absolute", "--git-path", "index"], None)?;
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let copy = Scratch(std::env::temp_dir().join(format!("ottospace-tree-{}-{seq}", std::process::id())));
-    // A regular file of a sane size (a repository's own index could be a link to anything).
-    let meta = std::fs::symlink_metadata(&index).ok().filter(|m| m.is_file() && m.len() <= MAX_INDEX)?;
-    let mut from = std::fs::File::open(&index).ok()?.take(meta.len());
-    let mut to = std::fs::File::create(&copy.0).ok()?;
-    std::io::copy(&mut from, &mut to).ok()?;
-    // The index's own time: git rechecks entries as new as it (a same-size edit in the tick of a
-    // commit); a copy timed now would hide that edit.
-    to.set_modified(meta.modified().ok()?).ok()?;
-    git(&["add", add], Some(&copy.0))?;
-    let tree = git(&["write-tree"], Some(&copy.0))?;
-    (matches!(tree.len(), 40 | 64) && tree.bytes().all(|b| b.is_ascii_hexdigit())).then_some(tree)
+    ottospace_moves::take::tree(checkout, Whose::User, "--update", std::time::Duration::from_secs(30))
 }
 
 /// Where piece `n` of task `task`'s kept copy is.

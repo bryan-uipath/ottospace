@@ -102,7 +102,7 @@ impl Home {
     /// This home, canonical, for `Policy::check` (no folder holds it or is in it). Empty if it
     /// can't be resolved: then the policy grants nothing.
     pub(crate) fn data(&self) -> String {
-        crate::paths::real(&self.dir).unwrap_or_default()
+        ottospace_moves::disk::real(&self.dir).unwrap_or_default()
     }
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
@@ -112,7 +112,7 @@ impl Home {
         #[cfg(not(target_os = "macos"))]
         let configs: Vec<String> = crate::signin::user_dirs()
             .iter()
-            .filter_map(|d| crate::paths::real(d).or_else(|| d.to_str().map(str::to_string)))
+            .filter_map(|d| ottospace_moves::disk::real(d).or_else(|| d.to_str().map(str::to_string)))
             .collect();
         #[cfg(target_os = "macos")]
         let configs = Vec::new();
@@ -122,7 +122,7 @@ impl Home {
     /// `may_grant`, the user's runner config folders given: none held, none holding it.
     fn grantable(&self, folder: &str, configs: &[String]) -> bool {
         use ottospace_core::paths::inside;
-        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        let dir = ottospace_moves::disk::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
         let holds_home = dir.is_none_or(|d| inside(folder, &d));
         let config = configs.iter().any(|c| inside(folder, c) || inside(c, folder));
         !self.holds(folder) && !holds_home && !config
@@ -131,7 +131,7 @@ impl Home {
     /// Whether `path` (canonical) is in this home: its keys, pins, journal, policy and runner
     /// config. No job reads or writes there, whatever folder it was given.
     pub(crate) fn holds(&self, path: &str) -> bool {
-        let dir = crate::paths::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
+        let dir = ottospace_moves::disk::real(&self.dir).or_else(|| self.dir.to_str().map(str::to_string));
         dir.is_some_and(|d| ottospace_core::paths::inside(&d, path))
     }
 
@@ -312,7 +312,7 @@ mod tests {
         let dir = root.join("worker");
         fs::create_dir_all(&dir).unwrap();
         let home = Home { dir: dir.clone() };
-        let r = crate::paths::real(root).unwrap();
+        let r = ottospace_moves::disk::real(root).unwrap();
         let (holds_root, grant_root) = (home.holds(&r), home.may_grant(&r));
         let inner = format!("{r}/worker/runners/claude");
         let (holds_inner, grant_inner) = (home.holds(&inner), home.may_grant(&inner));
