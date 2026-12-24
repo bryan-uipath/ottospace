@@ -1798,8 +1798,6 @@ fn e2e_window() -> Option<(f32, f32)> {
 
 /// How long the `s` key snoozes a task: one hour.
 const SNOOZE_MS: u64 = 3_600_000;
-/// How long a step's information (`Effect::Told`) stays in the toast.
-const TOLD_FOR: Duration = Duration::from_secs(8);
 
 /// Longest a `wait` request may run: 10 minutes.
 const MAX_WAIT_MS: u64 = 600_000;
@@ -2147,7 +2145,11 @@ impl Workspace {
                             cx.notify();
                         }
                         this.sync_agents(window, cx);
-                        // A notice whose time is up, or one that came with no frame asked for.
+                        // A card's time, a look each `notice::BAR_MS`.
+                        if ticks.every(15, 0) {
+                            this.run_notice_clocks(window, cx);
+                        }
+                        // A notice that went, or one that came with no frame asked for.
                         if ticks.every(6, 0) && this.notice_changed() {
                             cx.notify();
                         }
@@ -3902,11 +3904,10 @@ impl Workspace {
         let (ms, instant) = (loop_ms(), Instant::now());
         let wall = |at: u64| ms + at.saturating_sub(now);
         let soon = |at: Instant| ms + at.saturating_duration_since(instant).as_millis() as u64;
-        // A save only while one is written; the told line only until it goes.
+        // A save only while one is written; a card's bar only while its time runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let told = self.told.as_ref().map(|(_, at)| *at + TOLD_FOR).filter(|end| *end > instant);
-        let instants = [layout, keys, told, self.unsaved_texts.due];
+        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
