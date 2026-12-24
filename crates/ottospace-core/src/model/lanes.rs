@@ -885,6 +885,30 @@ mod tests {
         assert_eq!((m.addressed_words(&HOST), m.everyone(&HOST)), (None, None));
     }
 
+    /// Its answer in, with no session (Codex with `sessions` off; its task back from a machine): the call
+    /// stays over, and a start does not ask for the answer again.
+    #[test]
+    fn a_call_answered_stays_so_without_its_session() {
+        let (mut m, _) = working();
+        says(&mut m, BOB, "N+1 query");
+        says(&mut m, ALICE, "bcrypt cost 14");
+        gone(&mut m, BOB);
+        gone(&mut m, ALICE);
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        says(&mut m, HOST, "Fixed.");
+        gone(&mut m, HOST);
+        assert!(m.tasks.get(1).is_some_and(|task| task.session.is_none()));
+        assert_eq!((m.lanes(&HOST)[0].line.as_str(), board(&m, false).1.note), ("answered", None));
+        let effects = m.update(Action::TalkStart);
+        let told = effects.iter().find_map(|effect| match effect {
+            Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => launch.body.clone(),
+            _ => None,
+        });
+        assert!(told.is_some_and(|told| told.contains("N+1 query") && !told.contains("Do the task now")));
+        assert_eq!(m.call_phase(1), Some(Phase::Over));
+    }
+
     /// A member's tab says where it works; the state never waits on a chat that is not there.
     #[test]
     fn a_members_tab_names_its_worktree() {

@@ -115,16 +115,6 @@ impl Model {
                 .is_some_and(|chat| chat.asked.is_some() && !chat.transcript.items().any(|item| word(&item.entry)))
     }
 
-    /// Task `id`'s own agent just came to the end of a turn with an answer.
-    fn call_answered(&self, id: TaskId) -> bool {
-        let subject = Subject::Task(id);
-        self.chat(&subject).is_some_and(|chat| chat.transcript.live)
-            && self.run_over(id)
-            && self.said_last(id).is_some()
-            && self.turn_cut(id).is_none()
-            && !self.limit_stopped(&subject)
-    }
-
     /// The members are filed, and git is asked for a worktree each, from the task's checkout as it is.
     fn call_begin(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let (now, no_builds) = (self.now, self.low_disk);
@@ -415,6 +405,16 @@ impl Model {
             _ => None,
         });
         said.into_iter().next()
+    }
+
+    /// Task `id`'s own agent just came to the end of a turn with an answer.
+    fn call_answered(&self, id: TaskId) -> bool {
+        let subject = Subject::Task(id);
+        self.chat(&subject).is_some_and(|chat| chat.transcript.live)
+            && self.run_over(id)
+            && self.said_last(id).is_some()
+            && self.turn_cut(id).is_none()
+            && !self.limit_stopped(&subject)
     }
 
     /// The members stopped, then their clean worktrees gone: the mediator starts in the task's checkout.
@@ -905,22 +905,6 @@ pub(super) mod tests {
             let effects = m.update(Action::TalkStart);
             told_all(&m, &effects, &told);
         }
-    }
-
-    /// Its answer in, its session gone (its task back from a machine; Codex with `sessions` off): the call
-    /// stays over, and a start does not ask for the answer again.
-    #[test]
-    fn a_call_answered_stays_so_without_its_session() {
-        let (mut m, _) = mediating();
-        says(&mut m, HOST, "Fixed.");
-        gone(&mut m, HOST);
-        m.tasks.unlink(1);
-        assert_eq!(m.lanes(&HOST)[0].line, "answered");
-        assert_eq!(m.call_board(1).and_then(|board| board.note), None);
-        let started = starts(&m.update(Action::TalkStart));
-        assert_eq!((started.len(), call(&m).phase), (1, Phase::Over));
-        let told = started[0].1.body.clone().unwrap();
-        assert!(told.contains("N+1 query") && !told.contains("Do the task now"), "{told}");
     }
 
     /// It said something first: its session has the posts, and is gone on with (read first), also
