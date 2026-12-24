@@ -347,7 +347,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in
   `duped.json`, with a `reason` saying why the two stay separate. The
   release binary is pinned by version and checksum. Run it locally with
-  `duped check --base origin/main`.
+  `duped check --exclude 'site/*.js' --base origin/main` (those are built from `site-src/`).
 - The Rust build cache: `macos.yml` saves one, on `main` only; its `pr-e2e` runs, `app-windows.yml`,
   `bench.yml`, `hero.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
   (Linux) and `build` keep their own.
@@ -437,5 +437,6 @@ osi 8 and older update from them. Never delete them.
 
 `site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
 landing page), `docs.html` (quickstart and reference) and `shots/` (screenshots of a test
-instance with made-up data). Plain HTML, no build step. README is the same pitch in Markdown:
+instance with made-up data). The home page is built, its outputs committed: change `site-src/`, run
+`site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same pitch in Markdown:
 when a claim changes in one, change the other.

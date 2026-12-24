@@ -30,7 +30,7 @@ broad: done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back
 broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 
 # Read by no e2e test.
-^(docs|site)/|^(README|AGENTS|CLAUDE|DEVELOPMENT|ARCHITECTURE)\.md$|^LICENSE$|^\.gitignore$          -
+^(docs|site|site-src|\.ottospace)/|^(README|AGENTS|CLAUDE|DEVELOPMENT|ARCHITECTURE)\.md$|^LICENSE$|^\.gitignore$          -
 ^\.github/(dependabot\.yml|pull_request_template\.md)$                       -
 ^\.github/(workflows|actions)/                                               -
 ^sdk/                                                                        -
