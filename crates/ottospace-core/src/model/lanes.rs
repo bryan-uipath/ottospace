@@ -383,6 +383,24 @@ impl Model {
         Some((member.name.clone(), self.agent_hex(&member.name)))
     }
 
+    /// Whose request waits at `subject`'s conversation, where none is drawn: `Its agent waits`, `bob and
+    /// alice wait` (a call's, on any tab).
+    pub fn waiting_agents(&self, subject: &Subject) -> Option<String> {
+        let mut agents = self.call_agents(subject);
+        if agents.is_empty() {
+            agents.push(subject.clone());
+        }
+        let waiting: Vec<&Subject> = agents.iter().filter(|of| self.cards_wait(of)).collect();
+        let name = |of: &&Subject| self.asker(of).map_or_else(|| "its agent".to_string(), |(name, _)| name);
+        let names: Vec<String> = waiting.iter().map(name).collect();
+        match &names[..] {
+            [] => None,
+            [_] if self.asker(waiting[0]).is_none() => Some("Its agent waits".into()),
+            [one] => Some(format!("{one} waits")),
+            _ => Some(format!("{} wait", super::rounds::and(&names.iter().map(String::as_str).collect::<Vec<_>>()))),
+        }
+    }
+
     /// Whom a message at the mediator's tab names: `bob`, or `bob and alice`; none of a call at work.
     pub fn everyone(&self, subject: &Subject) -> Option<String> {
         let (_, call) = self.call_of(subject).filter(|(host, c)| subject.task() == Some(*host) && c.phase.waits())?;
@@ -713,6 +731,35 @@ mod tests {
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
         assert_ne!(m.draft_refusal(2, &given(ALICE), None).as_deref(), Some(super::super::drafts::APART));
+    }
+
+    #[test]
+    fn whoever_waits_in_a_call_is_named_on_every_tab() {
+        let (mut m, _) = working();
+        assert_eq!(m.waiting_agents(&HOST), None);
+        card(&mut m, BOB, 1);
+        for tab in [HOST, BOB, ALICE] {
+            assert_eq!(m.waiting_agents(&tab).as_deref(), Some("bob waits"), "{tab:?}");
+        }
+        card(&mut m, ALICE, 1);
+        assert_eq!(m.waiting_agents(&HOST).as_deref(), Some("bob and alice wait"));
+    }
+
+    #[test]
+    fn the_mode_picker_acts_on_the_tabs_agent() {
+        use crate::row_menu::MenuOf;
+        let (mut m, _) = working();
+        show(&mut m, 2);
+        m.update(Action::RowMenu { row: MenuOf::Permission(BOB), dots: None, keys: true });
+        let mode = crate::agents::Permission::Plan;
+        assert_eq!(
+            m.update(Action::RowMenuChoose { index: Some(2) }),
+            [Effect::AgentSetPermission { task: BOB, mode }]
+        );
+        // The mediator's tab writes to everyone: no one agent's menu but its own, which is not up.
+        show(&mut m, 1);
+        m.update(Action::RowMenu { row: MenuOf::Permission(BOB), dots: None, keys: true });
+        assert_eq!(m.row_menu(), None);
     }
 
     #[test]

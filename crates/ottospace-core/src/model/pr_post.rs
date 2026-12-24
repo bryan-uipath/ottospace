@@ -145,7 +145,7 @@ impl Model {
     /// The pull request comments in viewer `pane` may go to: its threads were read there.
     fn viewer_posts(&self, pane: PaneId) -> Option<(Of, bool)> {
         let of = self.viewer_pr(pane).filter(|_| self.posts())?;
-        self.pr_threads.iter().find(|(read, ..)| *read == of).map(|(of, _, mine)| (of.clone(), *mine))
+        self.pr_threads.iter().find(|read| read.of == of).map(|read| (read.of.clone(), read.mine))
     }
 
     /// Where a comment on `lines` of viewer `pane`'s diff would be posted.
@@ -266,7 +266,7 @@ impl Model {
             }
         };
         // As the next read will say, which may fail.
-        let read = self.pr_threads.iter_mut().flat_map(|(_, threads, _)| threads).filter(|t| t.id == thread);
+        let read = self.pr_threads.iter_mut().flat_map(|read| &mut read.threads).filter(|t| t.id == thread);
         read.for_each(|t| (t.resolved, t.turns) = (resolved, turns));
         // In focus it stays open, so `R` takes it back.
         let focused: Vec<u32> = self.viewers.values().filter_map(|view| Some(view.thread?.0)).collect();
@@ -325,7 +325,7 @@ impl Model {
             });
         }
         // Those of its threads read last; none: not known. A cut read (`MAX_THREADS`) misses some.
-        let read = self.pr_threads.iter().find(|(read, ..)| same_pr(read, &of)).map(|(_, threads, _)| threads);
+        let read = self.pr_threads.iter().find(|read| same_pr(&read.of, &of)).map(|read| &read.threads);
         let read = read.filter(|threads| threads.len() < crate::pr_threads::MAX_THREADS);
         let there = |reply: &&Reply| read.is_none_or(|threads| threads.iter().any(|t| t.id == reply.thread));
         let (replies, gone): (Vec<&Reply>, Vec<&Reply>) = drafts.replies.into_iter().partition(there);
@@ -431,7 +431,7 @@ mod tests {
         let (mut m, pane) = viewer();
         let of = m.viewer_pr(pane).unwrap();
         let threads = vec![thread("A", false, &["why?"])];
-        m.update(Action::SetPrThreads { of, threads, mine }.sent_by(Origin::System));
+        m.update(Action::SetPrThreads { of, threads, mine, brief: String::new() }.sent_by(Origin::System));
         placed(&mut m, pane, &[("A", [2, 4])]);
         (m, pane)
     }

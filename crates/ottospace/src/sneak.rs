@@ -62,7 +62,7 @@ pub fn chip() -> Div {
         .rounded_sm()
         .whitespace_nowrap()
         .bg(rgb(theme::SNEAK))
-        .text_color(rgb(theme::BACKGROUND))
+        .text_color(rgb(theme::ON_ACCENT))
         .text_xs()
         // The raised-panel shadow, scaled down for a chip.
         .shadow(vec![BoxShadow {
@@ -469,13 +469,14 @@ impl Workspace {
                     Action::TaskCard { id, ticket: ticket.filter(|_| at < ottospace_core::tasks::PENDING_LINES) }
                 })
             }
-            // A toast card's ×, its offer and Done's New task here, `<n>:close`: the core takes each from the user alone.
+            // A toast card's ×, its offer, a settings problem's Dispatch and Done's New task here, `<n>:close`: the core takes each from the user alone.
             ("toast", _) => {
                 let (at, what) = name.split_once(':').unwrap_or((name, ""));
                 let card = at.parse::<usize>().ok().and_then(|at| self.notice_stack().0.into_iter().nth(at));
                 match (card, what) {
                     (Some(card), "close") => self.dismiss_card(&card, window, cx),
                     (Some(card), "new-task") if self.offers_new_task(&card) => self.new_task_here(window, cx),
+                    (Some(card), "dispatch") => self.dispatch_settings(&card, window, cx),
                     (Some(card), "offer") => {
                         if let Some((offer, _)) = self.notice_offer(&card) {
                             self.take_notice_offer(&card, offer, window, cx);
@@ -602,6 +603,11 @@ impl Workspace {
                     self.open_row_menu(row, true, window, cx);
                 }
                 None
+            }
+            // Its `diff`, by its row's place: what changed since armed.
+            ("routine-diff", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineDiff { name })
             }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
@@ -759,6 +765,10 @@ impl Workspace {
                 }
                 None
             }
+            // A moved block's label in a diff (`diff-moved:3:12`).
+            ("diff-moved", _) => name
+                .split_once(':')
+                .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

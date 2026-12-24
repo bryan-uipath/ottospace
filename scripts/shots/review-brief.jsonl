@@ -1,0 +1,30 @@
+# A review's first page, its pull request's description (`pr_threads`), from a stand-in gh: opened, then read by Space. Made-up words.
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads"}}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    notes: Vec<Note>,\n}\n\nimpl Store {\n    pub fn open(&mut self) {\n        self.check(0);\n        self.notes.sort();\n    }\n\n    pub fn take(&mut self) {\n        self.check(1);\n        self.notes.sort();\n    }\n\n    pub fn count(&mut self) {\n        self.check(2);\n        self.notes.sort();\n    }\n\n    pub fn save(&mut self) {\n        self.check(3);\n        self.notes.sort();\n    }\n\n    pub fn sort(&mut self) {\n        self.check(4);\n        self.notes.sort();\n    }\n\n    pub fn drop_old(&mut self) {\n        self.check(5);\n        self.notes.sort();\n    }\n\n    pub fn find(&mut self) {\n        self.check(6);\n        self.notes.sort();\n    }\n\n    pub fn rename(&mut self) {\n        self.check(7);\n        self.notes.sort();\n    }\n\n    pub fn merge(&mut self) {\n        self.check(8);\n        self.notes.sort();\n    }\n\n    pub fn close(&mut self) {\n        self.check(9);\n        self.notes.sort();\n    }\n\n}\n"}
+{"write": "repos/notes/src/note.rs", "text": "pub struct Note;\n"}
+{"write": "repos/notes/src/say.rs", "text": "pub fn say(kept: usize) {\n    println!(\"{kept}\");\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    notes: Vec<Note>,\n}\n\nimpl Store {\n    pub fn open(&mut self) {\n        self.check(0);\n        self.notes.sort();\n    }\n\n    pub fn take(&mut self) {\n        self.check(1);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n    pub fn count(&mut self) {\n        self.check(2);\n        self.notes.sort();\n    }\n\n    pub fn save(&mut self) {\n        self.check(3);\n        self.notes.sort();\n    }\n\n    pub fn sort(&mut self) {\n        self.check(4);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n    pub fn drop_old(&mut self) {\n        self.check(5);\n        self.notes.sort();\n    }\n\n    pub fn find(&mut self) {\n        self.check(6);\n        self.notes.sort();\n    }\n\n    pub fn rename(&mut self) {\n        self.check(7);\n        self.notes.sort();\n    }\n\n    pub fn merge(&mut self) {\n        self.check(8);\n        self.notes.sort();\n    }\n\n    pub fn close(&mut self) {\n        self.check(9);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n}\n"}
+{"write": "repos/notes/src/note.rs", "text": "/// A note, by its number.\npub struct Note(u32);\n"}
+{"write": "repos/notes/src/say.rs", "text": "pub fn say(kept: usize) {\n    println!(\"{kept} kept\");\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store that says what it kept.\n"}
+{"commit": "repos/notes", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1000}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"until": "reviews.2.status", "is": "read"}
+{"settle": 800}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "state.viewers.3.read.status", "is": "shown"}
+{"settle": 800}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "brief"}
+{"cmd": "key", "keys": "space", "as": "user"}
+{"until": "viewers.3.body", "is": "diff"}
+{"settle": 1200}
+{"shot": "read"}

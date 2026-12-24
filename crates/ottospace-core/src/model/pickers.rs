@@ -4,6 +4,7 @@
 //! or spoken). A tag typed in the line still wins over its picker's; taking a row takes it out.
 //! ⌥↵ on an agent makes it the default (`default_agent`), the user's act alone. The effort's (`!`)
 //! shows beside the agent's while its runner and model take effort levels: `@claude@high` in the line.
+//! Then the permission mode's (`?`), while its runner takes one: never typed, the user's alone.
 
 use serde::Serialize;
 
@@ -30,6 +31,8 @@ pub struct Choices {
     pub default: bool,
     /// The effort's picker, while it shows: `high effort`, `effort` (the CLI's own).
     pub effort: Option<String>,
+    /// The permission mode's picker, while it shows: `plan`, `mode` (the CLI's own).
+    pub permission: Option<String>,
     /// The clock's words: `now`, `at 22:00`. None: this instance keeps no `later.json` (another
     /// one read it).
     pub when: Option<String>,
@@ -85,8 +88,8 @@ fn place_key(row: &Row) -> String {
     format!("\n{}", row.name)
 }
 
-const PICKER_NAMES: [(char, &str); 6] =
-    [('>', "Where"), ('@', "Agent"), ('!', "Effort"), ('~', "When"), ('%', "Machine"), ('#', "Project")];
+const PICKER_NAMES: [(char, &str); 7] =
+    [('>', "Where"), ('@', "Agent"), ('!', "Effort"), ('?', "Mode"), ('~', "When"), ('%', "Machine"), ('#', "Project")];
 
 fn picker_name(mark: char) -> &'static str {
     PICKER_NAMES.iter().find(|(m, _)| *m == mark).map_or("", |(_, name)| name)
@@ -113,12 +116,24 @@ impl Model {
             ('>', place),
             ('@', true),
             ('!', !self.compose_efforts().is_empty()),
+            ('?', self.compose_modes()),
             ('~', timed),
             // One picked and removed since still shows, to pick another.
             ('%', self.box_machines() || self.compose_picked.machine.is_some()),
             ('#', self.compose_offers_project()),
         ];
         shown.into_iter().filter(|(_, on)| *on).map(|(mark, _)| mark).collect()
+    }
+
+    /// The box's agent starts in a permission mode the user can pick. A worker's task: its `Start` carries none.
+    fn compose_modes(&self) -> bool {
+        let runner = self.compose_plan().filter(|_| !self.box_sends()).and_then(|plan| self.agent(&plan.agent).runner);
+        runner.is_some_and(|runner| runner.spec().terminal.mode_flag.is_some())
+    }
+
+    /// The mode the task ↵ files starts in. The user's own ↵ alone: a client's line never starts in a mode they picked.
+    pub(super) fn chosen_permission(&self) -> Option<agents::Permission> {
+        self.compose_picked.permission.filter(|_| self.by_user && self.compose_modes())
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
@@ -152,10 +167,14 @@ impl Model {
         let project = if self.quick.is_some() { self.quick_project() } else { draft.project };
         let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
         let machine = self.compose_pickers().contains(&'%').then_some(machine);
-        Some(Choices { project, place, machine, agent: plan.agent, default, effort, when })
+        let permission = self.compose_pickers().contains(&'?').then(|| match self.compose_picked.permission {
+            Some(mode) => mode.label().into(),
+            None => "mode".into(),
+        });
+        Some(Choices { project, place, machine, agent: plan.agent, default, effort, permission, when })
     }
 
-    /// The box's row of pickers, in the order drawn: where, who, how hard, when, on which machine, and
+    /// The box's row of pickers, in the order drawn: where, who, how hard, in which mode, when, on which machine, and
     /// a project once some task has one.
     pub fn compose_shown(&self) -> Vec<Shown> {
         let (Some(draft), Some(choices)) = (self.compose_draft(), self.compose_choices()) else { return Vec::new() };
@@ -169,6 +188,7 @@ impl Model {
                     Shown { colour, ..shown(label, !choices.default) }
                 }
                 '!' => shown(choices.effort.clone()?, draft.effort.is_some()),
+                '?' => shown(choices.permission.clone()?, self.compose_picked.permission.is_some()),
                 '~' => shown(choices.when.clone()?, self.compose_picked.when != Clock::Now),
                 '%' => match &draft.machine {
                     Some(name) => shown(format!("on {name}"), true),
@@ -271,6 +291,7 @@ impl Model {
             '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
+            '?' => self.compose_picked.permission.map(|mode| mode.label().into()),
             ADD_MENU | ATTACHED_MENU | MORE_MENU => None,
             // Now is the none row.
             '~' => Some(self.compose_picked.when).filter(|when| *when != Clock::Now).map(|when| when.name().into()),
@@ -333,6 +354,10 @@ impl Model {
                 let levels = self.compose_efforts().into_iter().map(|level| row("effort", level, String::new()));
                 std::iter::once(none(&own)).chain(levels).collect()
             }
+            '?' => {
+                let modes = agents::Permission::ALL.map(|mode| row("mode", mode.label().into(), String::new()));
+                std::iter::once(none("default mode")).chain(modes).collect()
+            }
             // Now, then each time still ahead with its local time.
             '~' => {
                 let (now, zone) = (self.now, self.zone);
@@ -374,8 +399,12 @@ impl Model {
                 let shown = self.compose_shown().into_iter().filter(over);
                 shown
                     .map(|shown| {
-                        // Its chip says `effort` for the default: said twice here.
-                        let label = if shown.label == "effort" { "default".into() } else { shown.label };
+                        // Its chip says `effort` or `mode` for the default: said twice here.
+                        let label = if matches!((shown.mark, shown.label.as_str()), ('!', "effort") | ('?', "mode")) {
+                            "default".into()
+                        } else {
+                            shown.label
+                        };
                         row("picker", picker_name(shown.mark).into(), label)
                     })
                     .collect()

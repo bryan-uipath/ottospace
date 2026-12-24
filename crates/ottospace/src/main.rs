@@ -196,6 +196,7 @@ mod speech_helper;
 mod stall;
 mod status_bar;
 mod strays;
+mod surge;
 mod syntax;
 mod tags;
 mod talk;
@@ -933,8 +934,8 @@ enum Mark {
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
-    /// The Tasks rail cell's needs-you dot.
-    TasksDot,
+    /// A section's rail cell's needs-you dot.
+    SectionDot(Section),
     /// The meeting timeline's band, its workday marks (0 start, 1 end), now's tick, its n-th block,
     /// and the marker of blocks before (0) or after (1) it.
     Band,
@@ -969,6 +970,7 @@ enum Mark {
     ToastClose(usize),
     ToastOffer(usize),
     ToastNewTask(usize),
+    ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
@@ -1427,6 +1429,8 @@ struct Workspace {
     rail_cells: Rc<Cell<Option<usize>>>,
     /// The working lines' sweep (`ui::shimmer`): frames while one is drawn.
     sweep: ui::Sweep,
+    /// The waiting dots' breath: frames while one is drawn.
+    breath: ui::Sweep,
     /// The seal of the user's Done, while it plays.
     seals: seal::Seals,
     /// The ghost cursors' frames and wake (`ghost_cursor`).
@@ -2255,6 +2259,8 @@ impl Workspace {
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
         }
+        let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
+        model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
         model.update(Action::SessionsRange { range }.sent_by(Origin::System));
         let settings = &config::get().settings;
@@ -2428,6 +2434,7 @@ impl Workspace {
             chip_line: Rc::default(),
             rail_cells: Rc::default(),
             sweep: ui::Sweep::default(),
+            breath: ui::Sweep::default(),
             seals: seal::Seals::default(),
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
@@ -2793,6 +2800,10 @@ impl Workspace {
         if self.quit_done {
             return Vec::new();
         }
+        // Nothing writes or sends a draft the user cannot see.
+        if origin == Origin::User && self.draft_unseen(&action) {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // Pasted or dictated into the composer: ⌘A is its.
@@ -3034,6 +3045,9 @@ impl Workspace {
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
                 }
+                Effect::AgentSetPermission { task, mode } => {
+                    drop(self.native_input(task, NativeInput::SetPermission(*mode)))
+                }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
                 }
@@ -3177,6 +3191,7 @@ impl Workspace {
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
+                Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
@@ -3186,9 +3201,12 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
-                Effect::SaveWindowLayouts { app, layouts } => {
-                    self.save_list(|| config::save_window_layouts(app, layouts));
+                Effect::SaveWindowLayout { app, layout } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
                 }
+                Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
+                // The save it is of failed, and said so.
+                Effect::Surge { .. } => {}
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3527,6 +3545,8 @@ impl Workspace {
                     apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
+                    let layers = ottospace_core::city_layers::Layers::from_settings(settings);
+                    agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
                 }
                 // The text read at ⌘V, into the pane it was read for.
@@ -5161,8 +5181,8 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                Request::WebClick { pane, node, button } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), pass, reply, window, cx);
                     continue;
                 }
                 Request::WebType { pane, node, text, replace } => {
@@ -6265,7 +6285,9 @@ impl Workspace {
                 self.zooming.tiles.borrow().iter().map(|(id, b)| (id.to_string(), rect(*b))).collect::<BTreeMap<_, _>>()
             }),
             // The Tasks rail cell's needs-you dot (null: not drawn).
-            "tasks_dot": marks.get(&Mark::TasksDot).copied().map(rect),
+            "tasks_dot": marks.get(&Mark::SectionDot(Section::Tasks)).copied().map(rect),
+            // The Routines rail cell's, while one changed since armed (null: not drawn).
+            "routines_dot": marks.get(&Mark::SectionDot(Section::Routines)).copied().map(rect),
             // While a pane is dragged: the pane a drop would land on and the zone of it, both
             // null over anything else. Null with no drag.
             "drag": cx.has_active_drag().then(|| serde_json::json!({
@@ -6481,6 +6503,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_menus": web::MENUS.load(std::sync::atomic::Ordering::Relaxed),
                 "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,
@@ -6511,6 +6534,8 @@ impl Workspace {
                 "city_glides": self.city_glides.get(),
                 // Frames a working line's sweep asked for: none at rest, none under Reduce Motion.
                 "shimmer_frames": self.sweep.frames.get(),
+                // Frames a waiting dot's breath asked for (not the page's, which draws its own): none once none waits, none under Reduce Motion.
+                "breath_frames": self.breath.frames.get(),
                 // Frames an animated picture in a viewer moved on to: none paused, off show or under Reduce Motion.
                 "picture_frames": self.picture_frames,
                 // Frames the editor's caret glide and eased scrolls asked for: none at rest, none under Reduce Motion.
@@ -6552,6 +6577,7 @@ impl Workspace {
                 "curtain_frames": self.curtain.frames,
                 // Test runs only: the times a drop would have moved ottospace's window.
                 "main_moves": self.side_rail.main_moves,
+                "surges": self.side_rail.surges,
                 // Runs of the tick (`cadence`): each frame just after a change, else few at rest.
                 "ticks": self.ticks,
                 "frame_reads": self.hosted.values().map(|h| h.frame_reads).sum::<u64>(),
@@ -6591,6 +6617,7 @@ impl Workspace {
                     "picker:%",
                     "picker:@",
                     "picker:!",
+                    "picker:?",
                     "picker:~",
                     "picker:&",
                     "picker:…",
@@ -8832,8 +8859,8 @@ impl Workspace {
                 self.model
                     .sections()
                     .into_iter()
-                    .any(|s| s.tool() && self.model.section_marked(s))
-                    .then(|| self.needs_you_dot()),
+                    .find(|s| s.tool() && self.model.section_marked(*s))
+                    .map(|s| self.needs_you_dot(s)),
             )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
@@ -8871,20 +8898,21 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
-            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
     }
 
-    /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
-    fn needs_you_dot(&self) -> Div {
+    /// A section's cell's dot while it needs the user (`section_marked`): at the icon's corner, as a
+    /// badge's state dot.
+    fn needs_you_dot(&self, section: Section) -> Div {
         // A 7-point dot centred on the 20-point icon's top right corner.
         let (top, right) = ((RAIL_CELL - 20.) / 2. - 3.5, (RAIL - 20.) / 2. - 3.5);
         let dot = div().absolute().top(px(top)).right(px(right)).size(px(7.)).rounded_full();
         let dot = dot.bg(rgb(theme::task(Group::NeedsYou))).border_1().border_color(rgb(theme::BACKGROUND));
-        dot.child(mark(&self.marks, Mark::TasksDot))
+        dot.child(mark(&self.marks, Mark::SectionDot(section)))
     }
 
     /// The strip over the rail and the section list: the traffic lights, and room to drag the
@@ -9360,7 +9388,13 @@ impl Workspace {
                     (false, Some(space)) => format!("diff · {space}"),
                     (false, None) => "diff".into(),
                 };
-                format!("{} · {said}", viewer::name_and_dir(path).0)
+                let moved = self.model.viewer(pane.id).map_or(&[][..], |view| view.moved());
+                let moved = match ottospace_core::moves::count(moved) {
+                    0 => String::new(),
+                    1 => " · 1 line moved".into(),
+                    n => format!(" · {n} lines moved"),
+                };
+                format!("{} · {said}{moved}", viewer::name_and_dir(path).0)
             }
             // Unsaved changes: a dot after its name.
             Kind::File { path } if self.model.viewer(pane.id).is_some_and(|view| view.dirty) => {
@@ -9924,7 +9958,7 @@ impl Workspace {
             .cursor_pointer()
             .text_xs()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::SNEAK)).child(glyph)))
+            .children((!glyph.is_empty()).then(|| div().flex_none().text_color(rgb(theme::NEEDS_YOU)).child(glyph)))
             .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::TEXT)).child(words))
             .children(count.map(|count| muted().flex_none().child(count)))
             .child(self.controls.mark(format!("task-pending:{id}:{at}")))
@@ -10216,13 +10250,13 @@ impl Workspace {
         let (summary, card) = (pr.summary(), pr.card());
         let number = format!("#{}", summary.number);
         let (sign, color) = match summary.look {
-            Look::Ready => (Some("✓"), theme::PICK),
-            Look::Pending => (Some("●"), theme::SNEAK),
+            Look::Ready => (Some("✓"), theme::DONE),
+            Look::Pending => (Some("●"), theme::WARNING),
             Look::Failing => (Some("●"), theme::ERROR),
             Look::Draft | Look::Open => (None, theme::MUTED),
         };
         let width = 7. * number.len() as f32 + if sign.is_some() { 12. } else { 0. } + if iconed { 16. } else { 4. };
-        let state = if summary.draft { theme::MUTED } else { theme::PICK };
+        let state = if summary.draft { theme::MUTED } else { theme::DONE };
         let icon = svg().path("icons/pull-request.svg").size(px(12.)).flex_none().text_color(rgb(state));
         let icon = iconed.then_some(icon);
         let path = path.to_string();
@@ -10388,7 +10422,7 @@ impl Workspace {
         self.header_under(pane, HEADER_NARROW)
     }
 
-    fn header_under(&self, pane: PaneId, least: f32) -> bool {
+    pub(crate) fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
         width > 1. && width < least
     }
@@ -10429,7 +10463,10 @@ impl Workspace {
             true => 150.,
             false => 80.,
         };
-        let mut room = width - buttons - wide(&title);
+        // A review's box and marks.
+        let (marks, each) = self.meter_marks(id);
+        let meter = if self.model.review_page(id).is_some() { 60. + marks as f32 * each } else { 0. };
+        let mut room = width - buttons - meter - wide(&title);
         let name = self.header_title(id, title, cx);
         let mut fits = |wide: f32| {
             room -= wide;
@@ -10493,9 +10530,10 @@ impl Workspace {
         };
         // The window kept another size than the pane's: say so. In a narrow header the words
         // give way first: they shrink and are cut with an ellipsis.
-        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::SNEAK)));
+        let hint = pane.fit.as_ref().map(|fit| cut_text(fit.label()).text_color(rgb(theme::WARNING)));
         // A retired key in settings.json: flagged here, on the Settings pane, never toasted.
-        let flag = self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::SNEAK)));
+        let flag =
+            self.model.settings_flag(id).map(|flag| cut_text(format!("▲ {flag}")).text_color(rgb(theme::WARNING)));
         // And offer to fit the pane to it, unless a fit would move nothing (the hint says why).
         let word = pane.fit.as_ref().filter(|fit| fit.stuck.is_none()).map(|_| {
             div()
@@ -10545,6 +10583,8 @@ impl Workspace {
                 };
                 div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
             });
+        // A review's: whether its file is read, and which of its changes were seen.
+        let meter = self.review_meter(id, cx);
         // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
@@ -10677,6 +10717,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(meter)
                     .children(sides)
                     .children(folds)
                     .children(edit)
@@ -10779,7 +10820,7 @@ impl Workspace {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
                 Some(url) => match self.web.stopped(id) {
-                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => self.web_body(id, &url, cx),
                 },
                 None => {
@@ -11925,7 +11966,18 @@ Open the conversation (⌘⇧R)"
         let past = self.model.viewer_past().map(|(forward, path)| {
             format!("{} again: {}", if forward { "]c" } else { "[c" }, viewer::name_and_dir(&path).0)
         });
-        let pending = self.model.viewer_pending().or(past).or_else(|| self.model.explorer_pending());
+        // At moved code: where `go` goes.
+        let moved = self.model.viewer_moved().map(|(file, line)| match file {
+            Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
+            None => format!("go: line {line}"),
+        });
+        let pending = self
+            .model
+            .viewer_pending()
+            .or(past)
+            .or(moved)
+            .or_else(|| self.model.explorer_pending())
+            .or_else(|| self.review_hint());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
@@ -12192,7 +12244,7 @@ fn space_breath(calm: bool) -> Option<f32> {
     const PERIOD: u64 = 2_400;
     let turn = (now_ms() % PERIOD) as f32 / PERIOD as f32;
     let still = std::env::var_os("OTTOSPACE_E2E").is_some();
-    (!calm).then(|| if still { 0.7 } else { 0.7 + 0.3 * (turn * std::f32::consts::TAU).cos() })
+    (!calm).then(|| if still { 0.7 } else { ui::breath(turn) })
 }
 
 /// Dropped files' names as text, and how many were not text (not UTF-8).
@@ -13082,12 +13134,13 @@ impl Render for Workspace {
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
-                    | Mark::TasksDot
+                    | Mark::SectionDot(_)
                     | Mark::Tab(_)
                     | Mark::ToastCard(_)
                     | Mark::ToastClose(_)
                     | Mark::ToastOffer(_)
                     | Mark::ToastNewTask(_)
+                    | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
                     | Mark::Heading(..)

@@ -46,6 +46,8 @@ pub struct Patch {
     pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
+    /// The code in it that only moved, by its rows (`moves::mark`).
+    pub moved: Vec<crate::moves::Moved>,
 }
 
 /// The fewest unchanged rows worth folding into one.
@@ -57,6 +59,12 @@ impl Patch {
     pub fn hunks(&self) -> Vec<u32> {
         let starts = |n: &usize| self.rows[*n].changed() && !n.checked_sub(1).is_some_and(|n| self.rows[n].changed());
         (0..self.rows.len()).filter(starts).map(|n| n as u32).collect()
+    }
+
+    /// The last row of each change of `hunks`.
+    pub fn ends(&self) -> Vec<u32> {
+        let ends = |n: &usize| self.rows[*n].changed() && !self.rows.get(n + 1).is_some_and(Row::changed);
+        (0..self.rows.len()).filter(ends).map(|n| n as u32).collect()
     }
 
     /// Its stretches of unchanged rows long enough to fold, first and last row: all but the
@@ -153,6 +161,21 @@ pub fn parse(text: &str) -> Patch {
         (patch.added, patch.removed) = (patch.added + counts.0, patch.removed + counts.1);
     }
     patch
+}
+
+/// `git diff`'s output for many files: each one's path (a removed file's, as it was) and its patch. One
+/// with no line changed, or whose path git had to quote, is left out.
+pub fn parse_all(text: &str) -> Vec<(String, Patch)> {
+    let file = |of: &str| {
+        let named = |start: &str| {
+            let line = of.lines().take_while(|line| !line.starts_with("@@ ")).find_map(|line| line.strip_prefix(start));
+            // A path with a space ends with a tab.
+            line.map(|path| path.trim_end_matches('\t').to_string())
+        };
+        Some((named("+++ b/").or_else(|| named("--- a/"))?, parse(of)))
+    };
+    // Only a file's header starts so: a hunk's line has its sign first.
+    text.split("\ndiff --git ").filter_map(file).collect()
 }
 
 /// Kept if there is room; else the patch is cut.
@@ -365,7 +388,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
-fn generated(path: &str) -> bool {
+pub(crate) fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "Cargo.lock",
         "package-lock.json",
@@ -385,7 +408,9 @@ fn generated(path: &str) -> bool {
     ];
     let name = path.rsplit('/').next().unwrap_or(path);
     NAMES.contains(&name)
-        || [".snap", ".lock", ".min.js", ".min.css", ".pb.go", "_pb2.py"].iter().any(|end| name.ends_with(end))
+        || [".snap", ".lock", ".lock.json", ".min.js", ".min.css", ".pb.go", "_pb2.py"]
+            .iter()
+            .any(|end| name.ends_with(end))
         || name.contains(".generated.")
         || path.split('/').any(|part| part == "__snapshots__")
 }
@@ -492,16 +517,22 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// A routine's file from its text as the user armed it: the copy kept under `Base::from`, its hash.
+pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
 pub const LAST_COMMIT: &str = "HEAD~1";
+/// A review's first page, not a diff: its pull request's description, `Base::from` its record once read.
+pub const BRIEF: &str = ":brief";
+/// What that page is called.
+pub const BRIEF_NAME: &str = "The brief";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`, `CONFLICTED`.
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Base {
     pub root: String,
     pub base: String,
-    /// A rename's old path: its diff is read across both, as a rename.
+    /// A rename's old path: its diff is read across both, as a rename. `ARMED`: the armed text's hash.
     pub from: Option<String>,
     /// Another pull request's commit (`commit_id`) the change ends at, not checked out; none: `HEAD`.
     pub head: Option<String>,
@@ -510,6 +541,13 @@ pub struct Base {
 /// The base a change to another commit `head` is read from: the last commit's is `head`'s parent.
 pub fn moved_base(base: &str, head: &str) -> String {
     if base == LAST_COMMIT { format!("{head}~1") } else { base.to_string() }
+}
+
+impl Base {
+    /// A review's brief, not a diff.
+    pub fn is_brief(&self) -> bool {
+        self.base == BRIEF
+    }
 }
 
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
@@ -528,9 +566,10 @@ pub enum Listing {
     Unlisted,
 }
 
-/// What the list's cursor is on: a file, by path, or the folded generated files' row.
+/// What the list's cursor is on: the brief, a file, by path, or the folded generated files' row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Brief,
     File(String),
     Generated,
 }
@@ -538,6 +577,8 @@ pub enum Pick {
 /// One row of the list as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
+    /// Its pull request's description, the first page to read.
+    Brief,
     /// A folder's heading (`""` is the checkout's top: none drawn).
     Folder(String),
     /// A file, by index into the listing's files; `away`: a test placed by its code, out of its folder.
@@ -576,9 +617,53 @@ impl Change {
     }
 }
 
+/// What was on show of a file's changes in a diff from the list, while it is as `of` (`File::seen`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seen {
+    pub of: String,
+    pub changes: Vec<[u32; 2]>,
+    pub rows: std::collections::BTreeSet<u32>,
+}
+
+impl Seen {
+    /// Which changes were on show, every row of each, in one view or over several.
+    pub fn whole(&self) -> Vec<bool> {
+        let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
+        self.changes.iter().map(all).collect()
+    }
+}
+
+/// A file of a review list, or its brief, as a page to read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    /// Its row in the list.
+    pub row: usize,
+    pub pick: Pick,
+    /// The lines it changes.
+    pub size: u32,
+    pub done: bool,
+    /// Each of its changes, whether it was on show; none: its diff was not open yet.
+    pub seen: Vec<bool>,
+}
+
+impl Page {
+    /// Its file's path, or what the brief is called.
+    pub fn name(&self) -> &str {
+        match &self.pick {
+            Pick::File(path) => path,
+            _ => BRIEF_NAME,
+        }
+    }
+
+    /// How many of its changes were on show.
+    pub fn seen(&self) -> usize {
+        self.seen.iter().filter(|seen| **seen).count()
+    }
+}
+
 /// A review list's state, by pane (`Kind::Review`): its checkout's change, shared, and its own
 /// cursor and ticks.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Review {
     pub change: std::sync::Arc<Change>,
     pub selected: Option<Pick>,
@@ -586,12 +671,10 @@ pub struct Review {
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
-}
-
-impl Default for Review {
-    fn default() -> Self {
-        Review { change: Default::default(), selected: None, open: false, bracket: None }
-    }
+    /// By path, what was on show of each file's changes.
+    pub seen: std::collections::BTreeMap<String, Seen>,
+    /// Its checkout has a pull request: its description is the first row.
+    pub brief: bool,
 }
 
 impl Review {
@@ -610,6 +693,7 @@ impl Review {
         let files = self.files();
         let (groups, made) = order(files);
         let mut rows = Vec::new();
+        rows.extend((self.brief && !files.is_empty()).then_some(Entry::Brief));
         for (dir, ats) in groups {
             if !dir.is_empty() {
                 rows.push(Entry::Folder(dir.clone()));
@@ -628,6 +712,7 @@ impl Review {
     /// What row `row` picks: none for a folder's heading.
     pub fn pick(&self, row: &Entry) -> Option<Pick> {
         match row {
+            Entry::Brief => Some(Pick::Brief),
             Entry::Folder(_) => None,
             Entry::File { at, .. } => Some(Pick::File(self.files().get(*at)?.path.clone())),
             Entry::Generated { .. } => Some(Pick::Generated),
@@ -641,7 +726,7 @@ impl Review {
     }
 
     /// The next row (`forward`) or the previous one from the selected one (none selected: the
-    /// first or the last), headings skipped; `files`: the next file. `None`: none that way.
+    /// first or the last), headings skipped; `files`: the next page to read. `None`: none that way.
     pub fn step(&self, forward: bool, files: bool) -> Option<Pick> {
         self.step_from(self.selected.as_ref(), forward, files)
     }
@@ -650,7 +735,7 @@ impl Review {
         let rows = self.rows();
         let picks: Vec<Pick> = rows.iter().filter_map(|row| self.pick(row)).collect();
         let at = from.and_then(|s| picks.iter().position(|p| p == s));
-        let wanted = |pick: &&Pick| !files || matches!(pick, Pick::File(_));
+        let wanted = |pick: &&Pick| !files || **pick != Pick::Generated;
         let found = match (at, forward) {
             (Some(at), true) => picks[at + 1..].iter().find(wanted),
             (Some(at), false) => picks[..at].iter().rev().find(wanted),
@@ -918,7 +1003,7 @@ index 1111111..2222222 100644
             [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
         let hex = |token| crate::theme::Theme::DARK.hex(token);
         let others: Vec<u32> =
-            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::SNEAK)]).collect();
+            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::NEEDS_YOU)]).collect();
         for ours in [ADDED, MODIFIED, REMOVED] {
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }

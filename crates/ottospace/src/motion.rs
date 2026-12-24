@@ -355,32 +355,10 @@ mod tests {
 
     #[test]
     fn a_new_animation_plays_on_the_clock() {
-        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut paths = Vec::new();
-        files(&src, &mut paths);
-        assert!(paths.len() > 50, "the scan is broken");
-        let mut over = Vec::new();
-        for path in paths {
-            let file = path.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-            let text = std::fs::read_to_string(&path).unwrap();
-            // The calls' names, however they are called.
-            let calls = ["request_animation_frame(", "on_next_frame(", "with_animation(", "with_animations("];
-            let asks: usize = calls.iter().map(|call| text.matches(call).count()).sum();
-            let most = OWN_CLOCKS.iter().find(|(of, _)| *of == file).map_or(0, |(_, most)| *most);
-            if asks > most && file != "motion.rs" {
-                over.push(format!("(\"{file}\", {asks}), was {most}"));
-            }
-        }
+        // The calls' names, however they are called.
+        let calls = ["request_animation_frame(", "on_next_frame(", "with_animation(", "with_animations("];
+        let asks = |text: &str| calls.iter().map(|call| text.matches(call).count()).sum();
+        let over = crate::scratch::over(OWN_CLOCKS, "motion.rs", asks);
         assert!(over.is_empty(), "play a new animation on `motion::Clock` (docs/ai/motion.md): {over:#?}");
     }
 }

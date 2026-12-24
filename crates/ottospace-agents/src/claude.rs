@@ -158,6 +158,8 @@ pub struct Claude {
     models: Vec<String>,
     /// The usage read sent and not answered yet, by its request id.
     limits: Option<String>,
+    /// As `models`, of the mode changes asked.
+    modes: Vec<String>,
     /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
     tally: Tally,
     /// The main agent's calls that set or end a wake, not answered yet: at most `MOST_WAKES`.
@@ -271,6 +273,11 @@ impl Tally {
     }
 }
 
+/// A permission mode's name, if `value` is one.
+fn mode_of(value: &Value) -> Option<String> {
+    value.as_str().filter(|mode| station::is_name(mode)).map(str::to_string)
+}
+
 impl Claude {
     pub fn new() -> Self {
         Self::default()
@@ -314,8 +321,12 @@ impl Claude {
                 Some("init") => emit.push(Event::Started {
                     session: session_of(&record["session_id"]),
                     model: model_of(&record["model"]),
-                    mode: record["permissionMode"].as_str().filter(|mode| station::is_name(mode)).map(str::to_string),
+                    mode: mode_of(&record["permissionMode"]),
                 }),
+                // A mode it went on to by itself (a plan approved), or by a request of ours.
+                Some("status") if let Some(mode) = mode_of(&record["permissionMode"]) => {
+                    emit.push(Event::Started { session: None, model: None, mode: Some(mode) })
+                }
                 Some("compact_boundary") => emit.push(Event::Compaction),
                 Some("api_retry") => {
                     emit.push(Event::Error { kind: code(&record["error"], "api_error"), retrying: true })
@@ -457,6 +468,7 @@ impl Claude {
             }
             Some("control_response") if self.limits_read(&record["response"], emit) => {}
             Some("control_response") if self.model_set(&record["response"], emit) => {}
+            Some("control_response") if self.mode_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
         }
@@ -521,6 +533,21 @@ impl Claude {
             emit.push(Event::Note { text: Untrusted::new(&format!("Model not changed: {why}"), MAX_TEXT) });
         } else if let Some(model) = model_of(&response["response"]["model"]) {
             emit.push(Event::Started { session: None, model: Some(model), mode: None });
+        }
+        true
+    }
+
+    /// The answer to a mode change of ours: the mode it is in now. Seen in 2.1.354: `{subtype:
+    /// success, request_id, response: {mode}}`. False: not one.
+    fn mode_set(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        let Some(at) = self.modes.iter().position(|id| response["request_id"] == id.as_str()) else { return false };
+        self.modes.remove(at);
+        if response["subtype"] != "success" {
+            // Refused (a mode the account or its settings lack): said in the conversation, the old one stays.
+            let why = response["error"].as_str().unwrap_or("refused");
+            emit.push(Event::Note { text: Untrusted::new(&format!("Mode not changed: {why}"), MAX_TEXT) });
+        } else if let Some(mode) = mode_of(&response["response"]["mode"]) {
+            emit.push(Event::Started { session: None, model: None, mode: Some(mode) });
         }
         true
     }
@@ -896,6 +923,16 @@ impl Wire for Claude {
                 let id = format!("ottospace-{}", self.next);
                 self.limits = Some(id.clone());
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_usage", "skip_behaviors": true}})
+            }
+            Input::SetPermission { .. } if !RunnerId::Claude.spec().structured.set_mode => {
+                return Err(Refused("no mode change"));
+            }
+            Input::SetPermission { mode } => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.modes.push(id.clone());
+                let request = json!({"subtype": "set_permission_mode", "mode": mode.id()});
+                json!({"type": "control_request", "request_id": id, "request": request})
             }
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
@@ -1308,6 +1345,31 @@ mod tests {
         let text = Untrusted::new("Model not changed: no access", MAX_TEXT);
         assert_eq!(claude.read(&refused.to_string()).events, [Event::Note { text }]);
         assert_eq!(claude.write(Input::SetModel { model: "--x".into() }), Err(Refused("not a model's id")));
+    }
+
+    #[test]
+    fn a_mode_change_is_a_control_request_and_its_answer_the_mode() {
+        use ottospace_core::agents::Permission;
+        let mut claude = Claude::new();
+        let ask = |claude: &mut Claude, mode| -> Value {
+            serde_json::from_str(&claude.write(Input::SetPermission { mode }).unwrap()[0]).unwrap()
+        };
+        let sent = ask(&mut claude, Permission::Manual);
+        assert_eq!(sent["request"], json!({"subtype": "set_permission_mode", "mode": "manual"}));
+        let response = json!({"subtype": "success", "request_id": sent["request_id"], "response": {"mode": "default"}});
+        let answer = json!({"type": "control_response", "response": response}).to_string();
+        let started = |mode: &str| Event::Started { session: None, model: None, mode: Some(mode.into()) };
+        assert_eq!(claude.read(&answer).events, [started("default")]);
+        assert_eq!(claude.read(&answer).events, [], "answered once");
+        // One it went on to by itself.
+        let status = json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "acceptEdits"});
+        assert_eq!(claude.read(&status.to_string()).events, [started("acceptEdits")]);
+        // Refused: a note, the mode unchanged.
+        let sent = ask(&mut claude, Permission::Auto);
+        let response = json!({"subtype": "error", "request_id": sent["request_id"], "error": "not available"});
+        let text = Untrusted::new("Mode not changed: not available", MAX_TEXT);
+        let refused = json!({"type": "control_response", "response": response}).to_string();
+        assert_eq!(claude.read(&refused).events, [Event::Note { text }]);
     }
 
     /// A message sent mid-turn, as 2.1.332 answers it (probe 2026-11-25): folded into the turn

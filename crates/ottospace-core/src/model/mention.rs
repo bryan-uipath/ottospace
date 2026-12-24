@@ -116,7 +116,7 @@ impl Model {
 
     /// The composer's `@` dropdown while its cursor is in a tag and Esc has not closed it: the
     /// agents of the model menu, the likelier first. Only names a tag reads back as itself.
-    pub fn mention_menu(&self) -> Option<Dropdown> {
+    pub(crate) fn mention_menu(&self) -> Option<Dropdown> {
         let key = self.mention_at()?;
         let subject = self.mention_chat()?.subject.clone();
         let mine = self.mention_of.as_ref() == Some(&subject);
@@ -154,7 +154,7 @@ impl Model {
     }
 
     /// A row's colour, as the model menu draws it: an agent's own (`theme::IDENTITY`), none for a model.
-    pub fn mention_colour(&self, name: &str) -> Option<u8> {
+    pub(crate) fn mention_colour(&self, name: &str) -> Option<u8> {
         let subject = self.mention_chat()?.subject.clone();
         self.mention_agents(&subject).into_iter().find(|to| word(to) == name).and_then(|to| to.colour)
     }

@@ -467,9 +467,14 @@ impl Gen<'_> {
             ),
             9 if self.rng.coin() => MenuOf::Snooze(self.task()),
             9 if self.rng.coin() => MenuOf::Model(Subject::Task(self.task())),
+            9 if self.rng.coin() => MenuOf::Permission(Subject::Task(self.task())),
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => {
+                let places = self.m.empty_places();
+                MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
+            }
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
@@ -1151,6 +1156,7 @@ impl Gen<'_> {
             agent: self.rng.coin().then(|| self.name(AGENTS)),
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
+            permission: self.rng.coin().then(|| self.rng.pick(&agents::Permission::ALL)),
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
@@ -2015,10 +2021,10 @@ const MAKERS: &[Make] = &[
     |_| Action::ComposeSheet,
     // The pickers, the box's own menus (+, its attachments, "…"), and no list's mark.
     |g| {
-        let marks = ['#', '>', '@', '!', '~', '%', '+', '&', '…', '/'];
+        let marks = ['#', '>', '@', '!', '?', '~', '%', '+', '&', '…', '/'];
         Action::ComposePicker { mark: if g.rng.one_in(8) { None } else { Some(g.rng.pick(&marks)) } }
     },
-    |g| Action::ComposeMore { marks: ['>', '!', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
+    |g| Action::ComposeMore { marks: ['>', '!', '?', '~', '%', '/'].into_iter().filter(|_| g.rng.coin()).collect() },
     |g| Action::ComposePickerStep { delta: g.delta() },
     |_| Action::ComposeDefault,
     |_| Action::ComposePen,
@@ -2042,9 +2048,21 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::ComposeRef { target: if g.rng.coin() { Pointed::Pane(g.pane()) } else { Pointed::Tab(g.tab_id()) } },
     |g| {
-        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '~']);
-        let names =
-            ["app", "claude", "codex-gpt-6-astra", "ana", "--yolo", "tonight", "in 1 hour", "high", "max", "atlas"];
+        let mark = g.rng.pick(&['>', '@', '#', '%', '!', '?', '~']);
+        let names = [
+            "app",
+            "claude",
+            "codex-gpt-6-astra",
+            "ana",
+            "--yolo",
+            "tonight",
+            "in 1 hour",
+            "high",
+            "max",
+            "atlas",
+            "plan",
+            "auto",
+        ];
         let name = g.rng.coin().then(|| g.name(&names));
         Action::ComposePick { mark, name }
     },
@@ -2073,6 +2091,12 @@ const MAKERS: &[Make] = &[
         Action::ToggleGroup { heading: g.rng.pick(&[NeedsYou, Running, Later, Done, Sessions]) }
     },
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
+    |g| {
+        let layers = (0..g.rng.below(3)).fold(crate::city_layers::Layers::default(), |layers, _| {
+            layers.picked(g.rng.pick(&crate::city_layers::PICKS))
+        });
+        Action::CityLayers { layers }
+    },
     |g| {
         let until = g.time();
         let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until, hours: 4 }];
@@ -2491,6 +2515,7 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::StartFresh,
     |_| Action::EditSettings,
+    |_| Action::SettingsDispatch { file: "/o/settings.json".into() },
     |g| Action::OpenFile {
         path: g.file_path(),
         axis: g.axis(),
@@ -2541,7 +2566,10 @@ const MAKERS: &[Make] = &[
         }
         Action::ViewerOutline { pane: g.file_pane(), of: std::sync::Arc::new([one, Default::default()]) }
     },
+    |g| Action::ViewerRested { pane: g.file_pane() },
+    |g| Action::DiffChange { pane: g.file_pane(), n: g.rng.below(5) as usize },
     |g| Action::DiffFold { pane: g.file_pane(), at: (!g.rng.one_in(3)).then(|| g.rng.below(60) as u32) },
+    |g| Action::DiffMoved { pane: g.file_pane(), at: g.rng.below(80) as u32 },
     |g| Action::DiffSide { pane: g.file_pane(), before: g.rng.coin() },
     |g| {
         use crate::viewer::Read;
@@ -2555,7 +2583,37 @@ const MAKERS: &[Make] = &[
             6 => Read::Broken,
             7 | 8 => {
                 let folds = (0..g.rng.below(4) as u32).map(|n| [n * 20, n * 20 + 4 + g.rng.below(12) as u32]).collect();
-                Read::Diff { rows: 80, hunks: vec![18, 38, 58], added: 3, removed: 1, cut: false, gone: false, folds }
+                // Moved code at a change: its other half at another, or in a second file.
+                let other = g.rng.coin().then(|| g.file_path());
+                let half = |away, at: u32, to: u32, file| crate::moves::Moved {
+                    rows: [at, at + 3],
+                    away,
+                    at,
+                    lines: 4,
+                    edited: 0,
+                    line: at,
+                    to,
+                    file,
+                    from: None,
+                    name: None,
+                };
+                let mut moved = Vec::new();
+                if g.rng.coin() {
+                    moved.push(half(true, 18, 38, other.clone()));
+                    moved.extend(other.is_none().then(|| half(false, 38, 18, None)));
+                }
+                let hunks = vec![18, 38, 58];
+                Read::Diff {
+                    rows: 80,
+                    hunks,
+                    ends: vec![],
+                    added: 3,
+                    removed: 1,
+                    cut: false,
+                    gone: false,
+                    folds,
+                    moved,
+                }
             }
             _ => Read::Shown { lines: g.rng.below(400) as u32 },
         };
@@ -2782,7 +2840,7 @@ const MAKERS: &[Make] = &[
             more: 0,
             quote: None,
         };
-        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin() }
+        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin(), brief: g.text() }
     },
     |g| {
         let at = g.rng.below(50) as u32;
@@ -3092,6 +3150,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::TalkModel { model: g.rng.pick(&["claude-haiku-5-5", "gpt-6-astra", "--x"]).into() },
     |g| Action::TalkEffort { effort: g.effort() },
+    |g| Action::TalkPermission { mode: g.rng.pick(&agents::Permission::ALL) },
     |g| Action::TalkView { shows: g.rng.pick(&[View::Native, View::Terminal]) },
     |_| Action::TalkRestart,
     |g| Action::TalkResume { on: g.rng.coin() },
@@ -3112,7 +3171,6 @@ const MAKERS: &[Make] = &[
     |g| Action::BtwUse { id: g.btw().1 },
     |_| Action::BtwClose,
     |_| Action::EditorOpen,
-    |g| Action::EditorKeys { on: g.rng.coin() },
     |g| {
         // Nothing (an error), the draft as given, another text, or a hostile one.
         let given = g.m.editing.as_ref().map(|editing| format!("{}\n", editing.given));
@@ -3226,10 +3284,21 @@ const MAKERS: &[Make] = &[
     |g| g.displays(),
     |g| {
         use crate::model::side_rail::Act;
+        use crate::window_layout::Change;
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(15) {
+        Action::SideRail(match g.rng.below(18) {
+            15 => Act::Covered,
+            17 => Act::Seen { look: g.look() },
+            16 => {
+                let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
+                let change = match g.rng.below(2) {
+                    0 => Change::Big(g.rng.pick(&[0., 0.5, 9e9])),
+                    _ => Change::Rank { role: g.rng.pick(&["chat", "main", "x"]).into(), to: g.rng.below(9) },
+                };
+                Act::Shape { app: app.into(), bundle: bundle.map(str::to_string), change, done: g.rng.coin() }
+            }
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3473,6 +3542,7 @@ const MAKERS: &[Make] = &[
         let name = format!("routine-{}", g.rng.below(4));
         Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
     },
+    |g| Action::RoutineDiff { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let notes = (0..g.rng.below(4)).map(|n| Notes {
             name: format!("routine-{n}"),
@@ -3995,6 +4065,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::TaskCard { .. }
             | Action::SessionOpen { .. }
             | Action::HistoryOpen { .. }
@@ -4011,6 +4082,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
+            | Action::RoutineDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).
@@ -5716,6 +5788,7 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => true,
+            MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
@@ -5729,6 +5802,10 @@ fn check(m: &Model) -> Result<(), String> {
             // A task not started, its conversation shown.
             MenuOf::Start(id, _) => {
                 m.talk.as_ref().is_some_and(|talk| talk.task == Subject::Task(*id)) && !m.start_picks(*id).is_empty()
+            }
+            // The shown conversation's agent takes a permission mode.
+            MenuOf::Permission(subject) => {
+                m.talk.as_ref().is_some_and(|talk| talk.task == *subject) && m.talk_modes(subject)
             }
             // A task's Snooze: while its header offers it.
             MenuOf::Snooze(id) => m.finish(&Subject::Task(*id)).is_some_and(|b| b.snooze),
@@ -7154,13 +7231,16 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal, or its time, takes one off the bar, and only a
-        // read of the settings (their line fixed or changed) puts one back. No input: one effect.
+        // A notice is said to the user: only their dismissal, its time, or (the settings' line they
+        // dispatched) an agent that has it takes one off the bar, and only a read of the settings (their
+        // line fixed or changed) puts one back. No input: one effect.
         let dismisses = matches!(&action, Action::NoticeDismiss { notice, .. } if origin == Origin::User
             || (origin == Origin::System && notice.lasts().is_some()));
+        let has_it = matches!(action, Action::SettingsDispatch { .. }) && origin == Origin::User
+            || matches!(action, Action::AgentStarted { .. }) && origin != Origin::Socket;
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            dismisses || reads || m.notice_hidden == hidden,
+            dismisses || has_it || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");
@@ -7891,6 +7971,7 @@ impl Run {
                     | Effect::AgentAnswers { .. }
                     | Effect::AgentInterrupt { .. }
                     | Effect::AgentSetModel { .. }
+                    | Effect::AgentSetPermission { .. }
                     | Effect::StartAgent { .. }
                     | Effect::StopAgent { .. }
             )
@@ -7956,7 +8037,7 @@ impl Run {
                         (&was.target, &now.target),
                         (editor::Target::Chat(Subject::Session { .. }), editor::Target::Chat(Subject::Task(_)))
                     );
-                    moved && (&was.given, was.keys) == (&now.given, now.keys)
+                    moved && was.given == now.given
                 }
                 _ => false,
             };
@@ -8872,7 +8953,7 @@ impl Run {
                     let uuid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
                     let command = match start {
                         agents::Start::New(launch) => launch.command(uuid, None, None),
-                        agents::Start::Resume { runner, session, model, effort } => {
+                        agents::Start::Resume { runner, session, model, effort, .. } => {
                             agents::resume(*runner, session, model.as_deref(), effort.as_deref(), Vec::new())
                         }
                     };
@@ -8965,7 +9046,8 @@ impl Run {
                 | Effect::AgentAnswer { task, .. }
                 | Effect::AgentAnswers { task, .. }
                 | Effect::AgentInterrupt { task }
-                | Effect::AgentSetModel { task, .. } => {
+                | Effect::AgentSetModel { task, .. }
+                | Effect::AgentSetPermission { task, .. } => {
                     // Whom the composer wrote to (a call's tab, or whose card shows); its members, at the
                     // mediator's while they work.
                     let to_all = matches!(action, Action::TalkSend)
@@ -9477,6 +9559,11 @@ impl Run {
                 Effect::SaveTasksView { view } => {
                     ensure!(user && m.tasks_view == *view, "{origin:?} wrote tasks_view {view:?}")
                 }
+                Effect::SaveCityLayers { layers } => {
+                    let pick = |a: Option<&Action>| matches!(a, Some(Action::CityLayers { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
+                    ensure!(user && picked && m.city_layers == *layers, "{origin:?}'s {action:?} wrote {layers:?}")
+                }
                 Effect::SaveAwake { mode, unlocked } => {
                     let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
                     // Its own action, or a row of the ☕ menu that stands for one.
@@ -9500,7 +9587,8 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
-                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
+                Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
+                Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10385,6 +10473,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("when", "crate::later::When"),
         ("outcome", "crate::model::pr_post::Outcome"),
+        ("permission", "agents::Permission"),
         ("then", "crate::later::Then"),
         ("go", "crate::model::call_rows::Go"),
         ("verb", "Verb"),
@@ -10532,6 +10621,10 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    if let Action::CityLayers { layers } = &sent.action {
+        let layers = serde_json::to_string(layers).unwrap_or_default();
+        return format!("city_layers({layers:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::SessionSendDecide { draft, act } = &sent.action {
         let act = format!("crate::chat_page::RowAct::{act:?}");
         return format!(
@@ -10651,7 +10744,8 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. }) {
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+        {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
         }
@@ -10742,6 +10836,10 @@ fn code(sent: &Envelope) -> String {
             }
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            // `mode` is Stay awake's elsewhere.
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
+                out += &format!("agents::Permission::{token}")
+            }
             _ if c.is_uppercase()
                 && !(STRUCTS.contains(&token.as_str()) && text.get(end + 1) == Some(&'{'))
                 && !matches!(token.as_str(), "Some" | "None" | "Ok" | "Err") =>
@@ -10896,6 +10994,11 @@ fn restore_evidence(kept: &str) -> Action {
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn set_routine_arms(kept: &str) -> Action {
     Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn city_layers(layers: &str) -> Action {
+    Action::CityLayers { layers: serde_json::from_str(layers).unwrap() }
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
@@ -11160,6 +11263,39 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A message's ended session opened: History took it in the order of the sessions at work, not newest
+/// first (seed 93, with `ViewerRested`'s maker).
+#[test]
+fn a_messages_ended_session_joins_history_newest_first() {
+    let found = |id: &str, active, last| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        last_activity: Some(last),
+        active,
+        started: None,
+        len: None,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let go = crate::model::call_rows::Go::Session {
+        runner: "claude".into(),
+        id: "s1".into(),
+        found: Some(Box::new(found("s1", false, 201_000_000))),
+    };
+    replay(&[
+        Action::SetHistory { on: true, listed: vec![found("s2", true, 1_000_000)] }.sent_by(Origin::System),
+        Action::CallGo { go }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A snoozed task's conversation, its pane still open, focused: the drawer was on it, the space on no
 /// task (seed 308, with `terminal_open`'s maker).
 #[test]
@@ -11205,6 +11341,28 @@ fn seed_1157_a_tabs_name_being_typed_ends_with_a_threads_act() {
         Action::Split { axis: Axis::Down, kind: Kind::Terminal }.into(),
         Action::TabEdit { tab: Some(1) }.into(),
         Action::Thread { pane: 1, thread: 2, act: ThreadAct::To(Audience::Pr) }.into(),
+    ])
+    .unwrap();
+}
+
+/// A recording started at the clock's last ms ends in its own step (seed 42, with the mode's maker).
+#[test]
+fn a_recording_at_the_clocks_end_starts_and_stops_at_once() {
+    replay(&[
+        Action::TaskAdd {
+            title: "zoom".into(),
+            priority: 9,
+            state: State::Parked,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .into(),
+        Action::Adopt { kind: Kind::Terminal, beside: None, seen: None }.sent_by(Origin::Socket),
+        Action::Tick { now: u64::MAX }.into(),
+        Action::TaskCard { id: 1, ticket: None }.into(),
+        Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::Terminal] }.into(),
+        Action::PickerChoose { index: None }.sent_by(Origin::Socket),
+        Action::PaneRecordStart { pane: 3, task: 1, ms: Some(0) }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }
@@ -16088,4 +16246,38 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     assert!(run.m.undo_offer.is_some());
     run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
     assert_eq!(run.m.undo_offer, None);
+}
+
+#[test]
+fn seed_186_a_question_with_no_options_takes_no_keys_from_the_editor() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![Said::Permission {
+                ticket: 1,
+                tool: "Agent".into(),
+                label: "flicker".into(),
+                detail: Text::new(&"x".repeat(1)),
+                len: 9,
+                cut: true,
+                claim: Text::new(&"x".repeat(0)),
+                questions: vec![crate::ask::tests::question(0, false)],
+            }],
+            at: 5000,
+        }
+        .sent_by(Origin::System),
+    ])
+    .unwrap();
 }

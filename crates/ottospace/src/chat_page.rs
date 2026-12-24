@@ -37,11 +37,37 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
-/// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
+/// The page's colours, from the theme: the stylesheets write none of their own but veils and shadows.
+fn theme_vars() -> String {
+    let vars = [
+        ("surface", theme::BACKGROUND),
+        ("raised", theme::RAISED),
+        ("overlay", theme::SELECTED),
+        ("hover", theme::BORDER_STRONG),
+        ("border", theme::BORDER),
+        ("border-2", theme::BORDER_STRONG),
+        ("fg", theme::TEXT),
+        ("fg-2", theme::Token::TextSoft),
+        ("muted", theme::MUTED),
+        ("subtle", theme::Token::Subtle),
+        ("brand-hi", theme::PRIMARY),
+        ("run", theme::RUNNING),
+        ("ok", theme::DONE),
+        ("warn", theme::NEEDS_YOU),
+        ("err", theme::ERROR),
+        ("command", theme::COMMAND),
+        ("app", theme::APP),
+        ("merged", theme::MERGED),
+    ];
+    vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token))).concat()
+}
+
+/// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{TOOL_ICONS}}", &tool_icons())
+        .replace("{{THEME}}", &theme_vars())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
@@ -90,7 +116,7 @@ const PARTS: [&str; 9] = [
 
 /// How long a conversation's page has to paint it before its cover says it is loading.
 const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-/// And before it counts as stopped (`RendererEnd::Silent`): Reload, with the native cards and composer.
+/// And before it counts as stopped (`RendererEnd::Silent`): Reload.
 const SILENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A test run holds the conversation's page unopened while this file exists (`OTTOSPACE_E2E_PAGE_HOLD`).
@@ -255,13 +281,6 @@ impl Sent {
             (self.keyed, self.echo, self.pushed, self.drew) = (Some(at), None, None, None);
         }
     }
-
-    /// The native field drew the draft: a key's echo, if one waits and the page is not the field.
-    pub(crate) fn echo_native(&mut self) {
-        if let Some(at) = self.keyed.take().filter(|_| self.echo.is_none()) {
-            self.echoes.push(at.elapsed().as_secs_f32() * 1000.);
-        }
-    }
 }
 
 /// `blocks` as the page draws them; each link's target pushed to `links`, its number in the span;
@@ -275,10 +294,7 @@ fn runs_json(text: &str, marks: &[crate::highlight::Mark]) -> Value {
     let (mut runs, mut at) = (Vec::new(), 0);
     for (range, token) in marks {
         runs.push(json!([text.get(at..range.start), null]));
-        runs.push(json!([
-            text.get(range.clone()),
-            format!("#{:06x}", crate::look::hex(crate::highlight::colour(*token)))
-        ]));
+        runs.push(json!([text.get(range.clone()), chat_page::css(crate::highlight::colour(*token))]));
         at = range.end;
     }
     runs.push(json!([text.get(at..), null]));
@@ -492,12 +508,17 @@ fn spread(times: &[f32]) -> Value {
     json!({ "n": sorted.len(), "p50": at(0.5), "p95": at(0.95), "max": sorted[sorted.len() - 1] })
 }
 
-/// What stands in a page's place: a title, what it means, the error, and a button.
+/// The way out while nothing draws a conversation.
+const TERMINAL_HINT: &str = "Choose Terminal in the header to read this conversation in its CLI's own view.";
+/// While it cannot switch (`Model::talk_switchable`): a turn runs, or a request waits.
+const STOP_HINT: &str = "Stop its turn first (Stop, or esc) to choose Terminal in the header.";
+
+/// What stands in a page's place: a title, what it means, the error, and its buttons.
 fn page_notice(
     title: String,
     summary: impl IntoIterator<Item = String>,
     detail: String,
-    button: Option<impl IntoElement>,
+    buttons: impl IntoIterator<Item = gpui::Stateful<Div>>,
 ) -> Div {
     let line = |text: String, color: theme::Token| div().text_sm().text_color(rgb(color)).child(text);
     let detail =
@@ -512,18 +533,27 @@ fn page_notice(
         .child(line(title, theme::TEXT).font_weight(FontWeight::SEMIBOLD))
         .children(summary.into_iter().map(|text| line(text, theme::MUTED)))
         .child(detail)
-        .children(button.map(|button| div().pt_1().flex().child(button)))
+        .child(div().pt_1().flex().gap_2().children(buttons))
 }
 
 impl Workspace {
-    /// A page of ours that stopped, in its place (`pane`; None: the drawer's conversation): what
+    /// A page of ours that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
-    pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_stop_body(
+        &self,
+        pane: Option<PaneId>,
+        subject: Option<&Subject>,
+        stop: PageStop,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
-        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
+        // The shown conversation's own: a kept pane's has them once it is shown.
+        let shown = subject.filter(|_| pane.is_none());
         // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
-        let hint = (stop.webrtc() && conversation)
-            .then_some("Choose Terminal in the header to read this conversation in its CLI's own view.");
+        let hint = shown.filter(|_| stop.webrtc()).and_then(|subject| self.terminal_hint(subject));
+        let kept = if stop.reloads() { "Reload shows its request." } else { "Its request cannot be shown here." };
+        let waiting = subject.and_then(|subject| self.waiting_words(subject, kept));
+        let sends = shown.and_then(|subject| self.start_sends(subject));
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
@@ -531,23 +561,66 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
-        let summary = [Some(stop.summary().to_string()), hint.map(Into::into)];
-        page_notice(stop.title().into(), summary.into_iter().flatten(), stop.detail().into(), reload)
-            .id(("page-stop", pane.unwrap_or(0) as usize))
-            .into_any_element()
+        let start = shown.and_then(|_| self.start_button(cx));
+        let summary = [Some(stop.summary().to_string()), waiting, hint.map(Into::into), sends];
+        page_notice(
+            stop.title().into(),
+            summary.into_iter().flatten(),
+            stop.detail().into(),
+            reload.into_iter().chain(start),
+        )
+        .id(("page-stop", pane.unwrap_or(0) as usize))
+        .into_any_element()
     }
 
-    /// In a conversation's place while Chromium, which draws it, does not run: `why`, and Relaunch if
-    /// starting ottospace `again` may help.
-    pub(crate) fn chromium_off_body(&self, why: &str, again: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// A request waits in `subject`'s conversation, which nothing draws, of its agent or its call's
+    /// others (each named); `then`: how to come to it.
+    fn waiting_words(&self, subject: &Subject, then: &str) -> Option<String> {
+        let who = self.model.waiting_agents(subject)?;
+        Some(format!("{who} for your answer. {then}"))
+    }
+
+    /// How to read `subject` in its CLI's own view. None where it has none (a worker's, a call's).
+    fn terminal_hint(&self, subject: &Subject) -> Option<&'static str> {
+        let busy = self.model.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
+        match self.model.talk_switchable() {
+            true => Some(TERMINAL_HINT),
+            false => (busy && !self.model.on_worker(subject)).then_some(STOP_HINT),
+        }
+    }
+
+    /// The draft that Start agent sends (`Action::TalkStart`), shown before it does.
+    fn start_sends(&self, subject: &Subject) -> Option<String> {
+        let chat = self.model.chat(subject).filter(|chat| chat.transcript.preview)?;
+        let draft = chat.draft.text().trim();
+        (!draft.is_empty()).then(|| format!("Start agent sends what you wrote: {draft}"))
+    }
+
+    /// In `subject`'s conversation's place while Chromium, which draws it, does not run: `why`, and
+    /// Relaunch if starting ottospace `again` may help.
+    pub(crate) fn chromium_off_body(
+        &self,
+        subject: &Subject,
+        why: &str,
+        again: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let relaunch = again.then(|| {
             ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
                 .child(self.controls.mark("chromium-relaunch"))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
         });
-        let summary = "It draws conversations and web pages. Agents run without it.".to_string();
-        page_notice("Chromium is not running".into(), [summary], why.to_string(), relaunch).into_any_element()
+        let summary = [
+            Some("It draws conversations and web pages. Agents run without it.".to_string()),
+            self.waiting_words(subject, "A relaunch ends its turn; Resume session then goes on."),
+            self.terminal_hint(subject).map(Into::into),
+            self.start_sends(subject),
+        ];
+        let summary = summary.into_iter().flatten();
+        // An agent starts, or goes on, without it.
+        let buttons = relaunch.into_iter().chain(self.start_button(cx));
+        page_notice("Chromium is not running".into(), summary, why.to_string(), buttons).into_any_element()
     }
 
     /// Picture `n` of reply `id`, as its click (its sneak label `chat-picture:<key>:<id>:<n>`).
@@ -975,8 +1048,8 @@ impl Workspace {
         Some(chat_page::Place { repo, path: place.path, pr, pr_merged: merged.is_some(), branch, full: place.full })
     }
 
-    /// The composer as the page draws it (`chat_page::Foot`): the native composer's words and
-    /// parts, decided as it decides them; the queue and the brief, the core's. A kept pane's
+    /// The composer as the page draws it (`chat_page::Foot`): its words and
+    /// parts (`composer_words`); the queue and the brief, the core's. A kept pane's
     /// (`host` not `Talk`) is drawn unkeyed, its draft kept: a press focuses its pane.
     /// `subject`: who it writes to (`Model::addressed`), the shown conversation's agent but for a call's card.
     fn chat_page_foot(&self, host: ChatHost, subject: &Subject) -> Option<chat_page::Foot> {
@@ -1007,13 +1080,14 @@ impl Workspace {
                 .collect(),
             _ => Vec::new(),
         };
-        // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
+        // Only while no turn runs, the queue's slot.
         let briefed = self.model.briefing().briefs && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
         let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
+        let switch_mode = self.model.mode_chip(subject).filter(|_| talk && self.model.everyone(subject).is_none());
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
@@ -1023,7 +1097,7 @@ impl Workspace {
             (t.unread_lines(), kinds.join("\n"))
         });
         let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
-        // As the native composer's button (`start_button`): Stop is the header's.
+        // As `start_button`: Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
             (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
                 Some(crate::talk::start_words(resumes).0)
@@ -1050,7 +1124,8 @@ impl Workspace {
             effort: self.model.effort_chip(subject).filter(|_| talk && self.model.everyone(subject).is_none()),
             picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
             to,
-            mode,
+            mode: switch_mode.clone().or(mode),
+            mode_switch: switch_mode.is_some(),
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
             comment: self.composer_comments(subject),
@@ -1354,6 +1429,7 @@ impl Workspace {
             "working": view.working,
             "said": view.said,
             "still": view.still || quiet,
+            "quiet": quiet,
             "clear": clear,
             "calm": crate::dial::calm(),
             "dropped": view.dropped,
@@ -1404,7 +1480,7 @@ impl Workspace {
             sent.asks = asks_text;
         }
         let card = view.card.as_ref().map(|card| card.id()).or_else(|| view.ask.as_ref().map(|ask| ask.id()));
-        if sent.carded.1 != card {
+        if reset || sent.carded.1 != card {
             sent.carded = (sent.serial, card);
         }
         if sent.card != card_text {
@@ -1619,15 +1695,14 @@ impl Workspace {
             return Some(body.when(!shown, |body| body.child(input)).into_any_element());
         }
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
-        // Dictation as the native composer's, over the page: the ring round the field, the strip
+        // Dictation over the page: the ring round the field, the strip
         // floating above the composer.
         let ring = field.zip(self.dictate_ring(crate::dictate::Spot::Reply)).map(|(r, ring)| at(r).child(ring));
         let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, cx)).map(|(r, strip)| {
             let float = at([r[0], r[1] - 40., r[2], 36.]).flex().rounded_md().occlude();
             float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
         });
-        // Files from Finder, while the message can be written: their paths into it, quoted, as the
-        // native composer takes them.
+        // Files from Finder, while the message can be written: their paths into it, quoted.
         let body = body.when(self.model.shown_draft_chat().is_some(), |body| {
             body.on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                 let (paths, unreadable) = crate::dropped_names(dropped.paths());
@@ -1776,7 +1851,7 @@ impl Workspace {
         let ready = self.sent_at(host)?.ready;
         // Its renderer ended: says why, never a blank pane.
         if let Some(stop) = self.web.chat_stopped(host) {
-            return Some(self.page_stop_body(Some(pane), stop, cx));
+            return Some(self.page_stop_body(Some(pane), Some(subject), stop, cx));
         }
         let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());
@@ -2151,6 +2226,7 @@ impl Workspace {
                     self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
                 }
             }
+            Ask::Mode => self.open_row_menu(MenuOf::Permission(to.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {
@@ -2339,7 +2415,7 @@ impl Workspace {
 }
 
 /// The page's state for the socket: never a word, only that it is on and what it drew; in a test
-/// run, its keys' echo times (the native field's too) and its last scroll's frame times.
+/// run, its keys' echo times and its last scroll's frame times.
 pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let rows = sent.view.as_ref().map(|view| {
         let count = |kind: fn(&Row) -> bool| view.rows.iter().filter(|row| kind(row)).count();
@@ -2571,6 +2647,21 @@ mod tests {
         let page = document("abc");
         assert!(page.contains("default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'"));
         assert!(!page.contains("{{"), "every part filled in");
+        // Its colours are the theme's (`theme_vars`): a stylesheet writes only the wins' neon.
+        let css =
+            concat!(include_str!("../assets/conversation/mockup.css"), include_str!("../assets/conversation/page.css"));
+        let code: String = css.split("/*").map(|part| part.split_once("*/").map_or(part, |(_, code)| code)).collect();
+        let hex = |rest: &'static str| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
+            let word = &rest[..end];
+            (matches!(word.len(), 3 | 4 | 6 | 8) && word.bytes().all(|b| b.is_ascii_hexdigit())).then_some(word)
+        };
+        let own: Vec<_> = code.leak().split('#').skip(1).filter_map(hex).collect();
+        assert_eq!(own, ["22e6ff", "eafcff", "a45cff", "ff2e97"], "a colour by value: name it in `theme_vars`");
+        for used in page.split("var(--").skip(1) {
+            let name = used.split([')', ',']).next().unwrap();
+            assert!(page.contains(&format!("--{name}:")), "--{name} has no value");
+        }
         // Model text goes in as text: the script never writes markup.
         let script = include_str!("../assets/conversation/page.js");
         for refused in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"] {

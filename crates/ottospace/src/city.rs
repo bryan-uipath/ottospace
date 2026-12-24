@@ -6,6 +6,7 @@
 
 mod controls;
 mod motions;
+mod ranges;
 mod roof;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -155,14 +156,10 @@ struct Rules {
 
 impl Rules {
     /// As the settings are now.
-    fn live() -> Rules {
+    fn live(layer: Option<strata::Layer>) -> Rules {
         let settings = crate::config::live();
         let exclude = settings.city_exclude.clone().unwrap_or_default().into_iter().collect();
-        Rules {
-            layer: settings.city_layer,
-            exclude,
-            small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default(),
-        }
+        Rules { layer, exclude, small: settings.city_draw.as_ref().map(city_filter::small).unwrap_or_default() }
     }
 }
 
@@ -219,6 +216,8 @@ pub struct Reader {
     /// How many reads came, and how long the last took (µs): for the state of a test run.
     came: usize,
     read_us: Option<u64>,
+    /// The commits behind them.
+    commits: ranges::Commits,
 }
 
 impl Reader {
@@ -240,7 +239,8 @@ impl Reader {
             },
             ottospace_mac::wake::post,
         );
-        Self { jobs, reads, asked: HashMap::new(), wanted, held: HashMap::new(), came: 0, read_us: None }
+        let commits = ranges::Commits::new();
+        Self { jobs, reads, asked: HashMap::new(), wanted, held: HashMap::new(), came: 0, read_us: None, commits }
     }
 
     /// The folders on show, each with what it is asked with: one new, or whose roots changed or
@@ -318,7 +318,7 @@ pub(crate) fn placed(plan: Option<&Atlas>, folder: &str, at: Option<&str>, near:
 /// `city_exclude` left out and `city_draw` drawn: for `city-replay`.
 pub(crate) fn plan_of(dir: &Path) -> Option<Atlas> {
     let roots = [dir.to_string_lossy().into_owned()];
-    read(dir, &roots, &Rules::live(), &mut Kept::default(), &|| false)
+    read(dir, &roots, &Rules::live(crate::config::live().city_layer), &mut Kept::default(), &|| false)
 }
 
 /// What a checkout's last read found, so the next (its agents moved on) reads only what changed:
@@ -610,6 +610,8 @@ struct Key {
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
     /// The open roof's file (a place id) and its lines (`Roof`), drawn on it once near.
     open: Option<(String, Lined)>,
+    /// Its commits, drawn behind it (`city_commits`).
+    ranges: Option<ranges::Ranged>,
 }
 
 /// An open roof's lines as a picture's key holds them: compared by where they are, one read each.
@@ -714,6 +716,7 @@ impl Key {
             perched: Vec::new(),
             worked: Vec::new(),
             open: None,
+            ranges: None,
             ..self.clone()
         }
     }
@@ -807,6 +810,15 @@ pub(crate) struct Ease {
     clock: Clock,
 }
 
+/// An empty place in its controls' names: `tab`, `rail`, or its pane's id.
+pub(crate) fn place_id(at: At) -> String {
+    match at {
+        At::Tab(_) => "tab".into(),
+        At::Rail => "rail".into(),
+        At::Pane(id) => id.to_string(),
+    }
+}
+
 /// The pane a floor is.
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
@@ -842,6 +854,8 @@ struct Place {
     hovered: Option<usize>,
     pointer: Option<Point<Pixels>>,
     beacon: Option<Beacon>,
+    /// The bar of its commits under the pointer.
+    bar: Option<ottospace_core::ranges::At>,
     /// The box whose beam fades in, and since when.
     fading: Option<(usize, Instant)>,
     /// The lit buildings' beams the last paint drew: foot and end.
@@ -1539,6 +1553,9 @@ fn make(
         Some(scene::Open { block, lines: lines.0.clone(), height: 100. * h as f32 / key.scale as f32 })
     });
     scene.open = open;
+    let wall = scene.fit.and_then(|fit| ottospace_core::ranges::Wall::of(&fit, &key.view(), w as f32 / h as f32));
+    let ranged = key.ranges.as_ref().zip(wall);
+    scene.ranges = ranged.map(|(of, wall)| (of.0.clone(), ottospace_core::ranges::Wall { mark: of.1, ..wall }));
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     scene.agent_room = 56. * key.scale as f32 / (100. * h as f32);
@@ -1825,6 +1842,13 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
+            // The commits behind it: the front row's bars and how much they show; the one under the pointer.
+            "ranges": made.and_then(|made| made.scene.ranges.as_ref()).map(|(ranges, wall)| serde_json::json!({
+                "bars": ranges.lines.len(),
+                "commits": ranges.lines.iter().map(|bar| bar.commits).sum::<u32>(),
+                "shown": wall.shown,
+                "hovered": place.and_then(|place| place.bar),
+            })),
             "roof": place.zip(made).and_then(|(place, made)| roof::state(place, made)),
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
@@ -1912,9 +1936,11 @@ impl Workspace {
     /// a read or a picture came.
     pub(crate) fn read_city(&mut self, cx: &mut Context<Self>) {
         let mut roots = None;
-        let exclude = Rules::live();
+        let exclude = Rules::live(self.model.city_layers.ground);
         let mut on_show: HashMap<String, Asked> = HashMap::new();
         let mut floors = HashSet::new();
+        // The folders whose commits stand behind them: on show, and not only behind a tab's panes.
+        let mut ranged = HashSet::new();
         for at in self.city_places() {
             let Some(city) = self.city_for(at) else { continue };
             let floor = self.floor_of(at);
@@ -1928,6 +1954,9 @@ impl Workspace {
                 continue;
             }
             drop(drawn);
+            if self.city_ranged(at) {
+                ranged.insert(city.dir.to_string());
+            }
             let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
             let exclude = exclude.clone();
             let lit = &mut on_show.entry(city.dir.to_string()).or_insert_with(|| (roots, exclude, Vec::new())).2;
@@ -1958,6 +1987,10 @@ impl Workspace {
         let read = self.city.take();
         self.refresh_roofs(&floors, &read, cx);
         let mut redraw = !read.is_empty();
+        // The commits behind each city on show, once its files are: they never hold it up.
+        ranged.retain(|dir| self.city.held.contains_key(dir));
+        self.city.commits.ask(ranged, &read, roots.as_deref().unwrap_or_default());
+        redraw |= self.city.commits.take();
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
@@ -2256,6 +2289,9 @@ impl Workspace {
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
         let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
+        // None behind panes, as no names are.
+        let ranges = self.city.commits.of(city.dir).filter(|_| self.city_ranged(at));
+        let ranges = ranges.cloned().map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
         // Drawn on a live layer of its own.
@@ -2283,6 +2319,7 @@ impl Workspace {
                     rise: 1000,
                     moving,
                     detail_at: 0,
+                    ranges: ranges.clone(),
                     ..asked.clone()
                 };
                 drawn.pictures.contains_key(&want)
@@ -2428,6 +2465,7 @@ impl Workspace {
                     perched: perched.clone(),
                     worked: worked.clone(),
                     open,
+                    ranges: ranges.clone(),
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -2510,14 +2548,12 @@ impl Workspace {
         // The user's pointer moves its camera: a middle drag pans, a left drag past a click
         // turns it, the wheel zooms. A moved one has a quiet way back at its corner. A double
         // click opens the file or folder under it.
-        let id = match floor {
-            Floor::Main => "tab".to_string(),
-            Floor::Rail => "rail".to_string(),
-            Floor::Pane(id) => id.to_string(),
-        };
+        let id = place_id(at);
         let moved = self.model.city_view(at) != View::default();
         let own = self.model.dedicated_city(at);
-        let tools = (own || moved).then(|| self.city_tools(at, &id, own, moved, cx));
+        let small = self.city_drawn.borrow().places.get(&floor).is_none_or(|place| place.small);
+        let tools =
+            (own || moved || !small && self.city_ranges_fit(at)).then(|| self.city_tools(at, &id, own, moved, cx));
         let tour = if own { self.city_tour(at, &id, trail, cx) } else { None };
         div()
             .id(SharedString::from(format!("city-{floor:?}")))
@@ -3084,9 +3120,12 @@ impl Workspace {
             };
             let tile = |p: Option<Point<Pixels>>| p.and_then(|p| place.tiles.iter().rposition(|t| t.contains(p)));
             let dot = |p: Option<Point<Pixels>>| p.and_then(|p| dot_under(&place.change_dots, p));
+            let made = drawn.picture(place);
+            let bar = |p: Option<Point<Pixels>>| p.and_then(|p| ranges::bar_under(made?, p, place.bounds));
             let icon_changed = icon(place.pointer) != icon(pointer)
                 || tile(place.pointer) != tile(pointer)
-                || dot(place.pointer) != dot(pointer);
+                || dot(place.pointer) != dot(pointer)
+                || bar(place.pointer) != bar(pointer);
             let hovered = pointer.and_then(|at| drawn.under(floor, at, home.borrow().hints_at(floor)));
             if let Some(place) = drawn.places.get_mut(&floor) {
                 place.pointer = pointer;
@@ -3124,7 +3163,7 @@ impl Workspace {
     }
 
     /// For the state of a test run: the city of the first empty place on show that draws one
-    /// (the tab, else its empty panes by id, else the side rail's code panel); null with none.
+    /// (the tab, else its empty panes by id, else the side rail's code backdrop); null with none.
     pub(crate) fn city_snapshot(&self) -> serde_json::Value {
         let mut floors: Vec<(Floor, At)> = (self.city_places().into_iter())
             .filter(|at| self.city_for(*at).is_some_and(|city| self.city.held.contains_key(city.dir)))
@@ -3506,6 +3545,17 @@ impl Workspace {
         places.extend(self.city_under.map(|(pane, _)| At::Pane(pane)).filter(|at| !places.contains(at)));
         places.extend(self.model.behind_tab().map(At::Tab));
         places
+    }
+
+    /// Whether commits may stand behind the city at `at`, and its layers menu open: not one behind panes, nor
+    /// the side rail's small one.
+    pub(super) fn city_ranges_fit(&self, at: At) -> bool {
+        let behind = matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab));
+        !behind && at != At::Rail
+    }
+
+    fn city_ranged(&self, at: At) -> bool {
+        self.model.city_layers.commits && self.city_ranges_fit(at)
     }
 
     /// The city `at` draws: an empty place's, or the one under a test run's pane.
@@ -4034,6 +4084,10 @@ fn paint(
         let beam = if folder(i) { None } else { beam_of(i) };
         beacon(made, i, beam, pointer, alpha, bounds, clear, window, cx, &shape)
     });
+    // The sky's: a bar of the commits, only with nothing of the city under the pointer.
+    let clear_sky = hovered.is_none() && hovered_agent.is_none() && over_dot.is_none();
+    let bar = pointer.filter(|p| clear_sky && !moved && bounds.contains(p));
+    let bar = bar.and_then(|p| ranges::name_bar(made, p, bounds, clear, window, cx, &shape));
     let fades = beacon.is_some() && alpha < 1.;
     let animating = fades || gliding || glimmering;
     if animating {
@@ -4054,7 +4108,7 @@ fn paint(
         (made.used, made.painted) = (Instant::now(), true);
     }
     if let Some(place) = drawn.places.get_mut(&floor) {
-        place.tiles = tiles;
+        (place.tiles, place.bar) = (tiles, bar);
         (place.names, place.beacon, place.shown) = (names, beacon, Some(shown));
         (place.fading, place.lit_beams, place.cursor_beam) = (since, lit_beams, cursor_beam);
         (place.change_dots, place.pins, place.pin_keys) = (change_dots, pins, named_pins);
@@ -5229,6 +5283,7 @@ mod tests {
             perched: Vec::new(),
             worked: Vec::new(),
             open: None,
+            ranges: None,
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -5344,6 +5399,7 @@ mod tests {
             perched: Vec::new(),
             worked: Vec::new(),
             open: None,
+            ranges: None,
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -5539,6 +5595,7 @@ mod tests {
             perched: Vec::new(),
             worked: Vec::new(),
             open: None,
+            ranges: None,
         };
         assert!(key.grid());
         let (made, _) =
@@ -5584,6 +5641,7 @@ mod tests {
             perched: Vec::new(),
             worked: Vec::new(),
             open: None,
+            ranges: None,
         };
         let mut last = Layouts::new();
         let mut detail = None;

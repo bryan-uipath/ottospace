@@ -13,6 +13,7 @@ use crate::agent_mode::Level;
 use crate::hosts::Ask;
 use serde::Serialize;
 
+use crate::agents::Permission;
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
@@ -73,6 +74,8 @@ pub enum Item {
     /// The shown task's agent at another effort: 0 none (its own), else the level at this place
     /// less one (`Model::talk_efforts`).
     Effort(u8),
+    /// The shown conversation's agent in another permission mode: its place in `Permission::ALL`.
+    Permission(u8),
     /// The Changes section's branch group read from another base: the choice at this place
     /// (`Model::changes_choices`).
     Base(u8),
@@ -83,7 +86,7 @@ pub enum Item {
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
     TranscriptShow,
-    /// A routine's ⋯: its file in the viewer; or moved to the Trash, after a question.
+    /// A routine's ⋯: its file in the viewer (`OpenDiff` too once changed since armed); or moved to the Trash, after a question.
     RoutineFile,
     DeleteRoutine,
     /// A routine run's ⋯: a new task to talk about it (`Action::RoutineDiscuss`).
@@ -102,6 +105,8 @@ pub enum Item {
     LocalForget,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
+    /// A row of a city's layers menu.
+    CityLayer(crate::city_layers::Pick),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
@@ -192,6 +197,7 @@ impl Item {
             Item::CopyLink => "copy_link",
             Item::Model(_) => "model",
             Item::Effort(_) => "effort",
+            Item::Permission(_) => "permission",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
             Item::Tool(section) => section.name(),
@@ -210,6 +216,7 @@ impl Item {
             Item::ProfileRules => "profile_rules",
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
+            Item::CityLayer(_) => "city_layer",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
@@ -256,6 +263,7 @@ impl Item {
             Item::CopyLink => "Copy link",
             Item::Model(_) => "Model",
             Item::Effort(_) => "Effort",
+            Item::Permission(_) => "Permission mode",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
             Item::Tool(section) => section.label(),
@@ -274,6 +282,7 @@ impl Item {
             Item::ProfileRules => "Agent Permissions…",
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
+            Item::CityLayer(_) => "Layer",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
@@ -314,6 +323,8 @@ pub enum MenuOf {
     Effort(crate::talk::Subject),
     /// A task not started: its agent, repository or worktree, at its conversation's foot, while it shows.
     Start(crate::tasks::TaskId, StartPick),
+    /// A conversation's permission mode, beside its model: open only while that conversation shows.
+    Permission(crate::talk::Subject),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -330,6 +341,8 @@ pub enum MenuOf {
     RowSnooze(crate::tasks::TaskId),
     /// The status bar's ☕.
     Awake,
+    /// The layers button of the city an empty place draws.
+    CityLayers(crate::model::city::At),
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
@@ -433,7 +446,10 @@ impl Model {
             MenuOf::Link(Target::Web(_), _) => &[Item::OpenLink, Item::CopyLink],
             MenuOf::Link(Target::File(_) | Target::Page(_), _) => &[Item::CopyPath],
             MenuOf::Row(ListRow::Routine(name)) if self.routines.listed.iter().any(|r| r.name == *name) => {
-                &[Item::RoutineFile, Item::DeleteRoutine]
+                match self.routines.changed(name) {
+                    Some(_) => &[Item::RoutineFile, Item::OpenDiff, Item::DeleteRoutine],
+                    None => &[Item::RoutineFile, Item::DeleteRoutine],
+                }
             }
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
@@ -473,6 +489,7 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::CityLayers(_) => return crate::city_layers::PICKS.map(Item::CityLayer).to_vec(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
@@ -506,6 +523,11 @@ impl Model {
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of);
                 let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
                 return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
+            }
+            MenuOf::Permission(subject) => {
+                let shown = self.talk_addressed().as_ref() == Some(subject);
+                let count = if shown && self.talk_modes(subject) { Permission::ALL.len() } else { 0 };
+                return (0..count as u8).map(Item::Permission).collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -588,6 +610,13 @@ impl Model {
                     _ => short,
                 }
             }
+            // A mode, the one it is in checked: `✓ auto`.
+            Item::Permission(at) => {
+                let MenuOf::Permission(subject) = &menu.row else { return String::new() };
+                let Some(mode) = Permission::ALL.get(usize::from(at)) else { return String::new() };
+                let on = self.talk_mode(subject).as_deref().and_then(Permission::named) == Some(*mode);
+                format!("{}{}", if on { "✓ " } else { "" }, mode.label())
+            }
             // A level, the task's pick checked; first its own with no pick: `Default · high`.
             Item::Effort(at) => {
                 let MenuOf::Effort(subject) = &menu.row else { return String::new() };
@@ -623,6 +652,7 @@ impl Model {
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            Item::CityLayer(pick) => self.city_layers.label(pick),
             // Its name and level: `Slack · See`.
             Item::DesktopApp(at) => self
                 .desktop
@@ -714,9 +744,11 @@ impl Model {
             MenuOf::Model(_)
             | MenuOf::Effort(_)
             | MenuOf::Start(..)
+            | MenuOf::Permission(_)
             | MenuOf::Snooze(_)
             | MenuOf::Back
             | MenuOf::Awake => true,
+            MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
@@ -841,6 +873,9 @@ impl Model {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
             }
+            (MenuOf::Permission(_), Item::Permission(at)) => {
+                return Some(Action::TalkPermission { mode: *Permission::ALL.get(usize::from(*at))? });
+            }
             (row, Item::MoveTo(at)) => {
                 let task = Self::menu_task(row)?;
                 let to = self.movers(task).get(usize::from(*at))?.id;
@@ -869,6 +904,9 @@ impl Model {
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
+                return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
+            }
             // The app's levels, in the same place, the keys on them if they were here.
             (MenuOf::DesktopApps, Item::DesktopApp(at)) => {
                 let app = self.desktop.listed.get(usize::from(*at))?.0.clone();
@@ -935,6 +973,10 @@ impl Model {
             }
             // The shell starts it as the menu closes (`RoutineDiscuss`: it knows the files' paths).
             (MenuOf::Row(ListRow::RoutineRun(_)), Item::Discuss) => return Some(Action::RowMenuClose),
+            // Waits as the row's `diff` does (visual mode).
+            (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
+                return Some(Action::RoutineDiff { name: name.clone() });
+            }
             // Taken as the menu closes (`agent_colour`).
             (MenuOf::Row(ListRow::Agent(_)), Item::AgentColour(_)) => return Some(Action::RowMenuClose),
             // Its frontmatter set as the menu closes (`front_pick`).
@@ -1020,6 +1062,7 @@ impl Model {
         }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
+            Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::ExplorerOpen { root, axis } => self.explorer_open(root, axis, effects),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -1034,7 +1077,9 @@ impl Model {
             Action::CloneOpen => self.clone_open(effects),
             Action::ChangesBase { base } => self.changes_base(base),
             Action::ChangesPr { number } => self.changes_pick_pr(number),
-            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. }) => self.chat_act(action, effects),
+            action @ (Action::TalkModel { .. } | Action::TalkEffort { .. } | Action::TalkPermission { .. }) => {
+                self.chat_act(action, effects)
+            }
             action @ Action::TaskAwait { .. } => self.finish_act(action, effects),
             // The keyboard goes to the space chosen, as ⌃-'s does: the list gives it up.
             Action::SpaceHistory { steps } => {
@@ -1060,7 +1105,9 @@ impl Model {
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ Action::ProfileRulesOpen { .. } => self.profile_rules_act(action, effects),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
-            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. }) => self.act(action, effects),
+            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. } | Action::CityLayers { .. }) => {
+                self.act(action, effects)
+            }
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
@@ -1072,9 +1119,10 @@ impl Model {
         }
     }
 
-    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane.
+    /// A file pane's path, and whether it is a page an agent opened (`Page::File`). None: no file's pane, a review's brief.
     pub fn title_path(&self, pane: crate::model::PaneId) -> Option<(&str, bool)> {
         match &self.pane(pane)?.kind {
+            Kind::File { .. } if self.viewer(pane).is_some_and(crate::viewer::Viewer::is_brief) => None,
             Kind::File { path } => Some((path, false)),
             Kind::Page { page: crate::model::web::Page::File { path } } => Some((path, true)),
             _ => None,

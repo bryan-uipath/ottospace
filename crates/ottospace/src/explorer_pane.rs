@@ -370,8 +370,8 @@ impl Workspace {
                         });
                         let icon = icon(row.name(), row.dir, row.open, row.link);
                         let tint = row.mark.map(|mark| match mark {
-                            Mark::Modified => theme::SNEAK,
-                            Mark::Added | Mark::Untracked => theme::PICK,
+                            Mark::Modified => theme::MODIFIED,
+                            Mark::Added | Mark::Untracked => theme::ADDED,
                             Mark::Conflicted => theme::ERROR,
                         });
                         let mark = row.mark.zip(tint).map(|(mark, colour)| {
@@ -393,8 +393,8 @@ impl Workspace {
                                 .flex()
                                 .gap_1()
                                 .text_xs()
-                                .children(count(added, "+", theme::PICK))
-                                .children(count(removed, "−", theme::ERROR))
+                                .children(count(added, "+", theme::ADDED))
+                                .children(count(removed, "−", theme::REMOVED))
                         });
                         let control = format!("explorer-row:{id}:{at}");
                         div()
