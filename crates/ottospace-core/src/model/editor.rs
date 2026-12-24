@@ -259,7 +259,10 @@ mod tests {
             questions: vec![crate::ask::tests::question(1, false)],
         };
         events(&mut m, &Subject::Task(two), vec![Event::TurnStarted, ask]);
-        m.update(Action::TalkAsk { ticket: 1, act: crate::ask::Act::Move { down: true } });
+        m.update(Action::TalkAsk {
+            card: m.card_id(&Subject::Task(two), 1),
+            act: crate::ask::Act::Move { down: true },
+        });
         assert!(m.chat(&Subject::Task(two)).is_some_and(|chat| chat.answers_other()));
         assert!(m.editor_keys() && m.field().is_none(), "{:?}", m.field().map(|(of, _)| of));
     }
