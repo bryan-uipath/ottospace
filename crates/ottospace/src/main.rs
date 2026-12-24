@@ -933,10 +933,8 @@ enum Mark {
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
-    /// The Tasks rail cell's needs-you dot.
-    TasksDot,
-    /// The Routines rail cell's dot: one changed since armed.
-    RoutinesDot,
+    /// A section's rail cell's needs-you dot.
+    SectionDot(Section),
     /// The meeting timeline's band, its workday marks (0 start, 1 end), now's tick, its n-th block,
     /// and the marker of blocks before (0) or after (1) it.
     Band,
@@ -6269,9 +6267,9 @@ impl Workspace {
                 self.zooming.tiles.borrow().iter().map(|(id, b)| (id.to_string(), rect(*b))).collect::<BTreeMap<_, _>>()
             }),
             // The Tasks rail cell's needs-you dot (null: not drawn).
-            "tasks_dot": marks.get(&Mark::TasksDot).copied().map(rect),
+            "tasks_dot": marks.get(&Mark::SectionDot(Section::Tasks)).copied().map(rect),
             // The Routines rail cell's, while one changed since armed (null: not drawn).
-            "routines_dot": marks.get(&Mark::RoutinesDot).copied().map(rect),
+            "routines_dot": marks.get(&Mark::SectionDot(Section::Routines)).copied().map(rect),
             // While a pane is dragged: the pane a drop would land on and the zone of it, both
             // null over anything else. Null with no drag.
             "drag": cx.has_active_drag().then(|| serde_json::json!({
@@ -8838,8 +8836,8 @@ impl Workspace {
                 self.model
                     .sections()
                     .into_iter()
-                    .any(|s| s.tool() && self.model.section_marked(s))
-                    .then(|| self.needs_you_dot(Mark::TasksDot)),
+                    .find(|s| s.tool() && self.model.section_marked(*s))
+                    .map(|s| self.needs_you_dot(s)),
             )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
@@ -8877,23 +8875,21 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
-            .children(self.model.section_marked(section).then(|| {
-                self.needs_you_dot(if section == Section::Routines { Mark::RoutinesDot } else { Mark::TasksDot })
-            }))
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
     }
 
-    /// A cell's dot while it needs the user (`section_marked`): at the icon's corner, as a badge's
-    /// state dot. `at`: where it is noted as drawn.
-    fn needs_you_dot(&self, at: Mark) -> Div {
+    /// A section's cell's dot while it needs the user (`section_marked`): at the icon's corner, as a
+    /// badge's state dot.
+    fn needs_you_dot(&self, section: Section) -> Div {
         // A 7-point dot centred on the 20-point icon's top right corner.
         let (top, right) = ((RAIL_CELL - 20.) / 2. - 3.5, (RAIL - 20.) / 2. - 3.5);
         let dot = div().absolute().top(px(top)).right(px(right)).size(px(7.)).rounded_full();
         let dot = dot.bg(rgb(theme::task(Group::NeedsYou))).border_1().border_color(rgb(theme::BACKGROUND));
-        dot.child(mark(&self.marks, at))
+        dot.child(mark(&self.marks, Mark::SectionDot(section)))
     }
 
     /// The strip over the rail and the section list: the traffic lights, and room to drag the
@@ -13091,8 +13087,7 @@ impl Render for Workspace {
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
-                    | Mark::TasksDot
-                    | Mark::RoutinesDot
+                    | Mark::SectionDot(_)
                     | Mark::Tab(_)
                     | Mark::ToastCard(_)
                     | Mark::ToastClose(_)

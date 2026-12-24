@@ -639,8 +639,7 @@ impl Routines {
     /// Whether a cron routine's file changed since it was armed (its row's ◐): it fires nothing
     /// until the user arms it again.
     pub fn any_changed(&self) -> bool {
-        let cron = |r: &&Routine| matches!(r.trigger, Trigger::Cron { .. });
-        self.listed.iter().filter(cron).any(|r| self.armed(r) == Armed::Changed)
+        self.listed.iter().any(|r| matches!(r.trigger, Trigger::Cron { .. }) && self.armed(r) == Armed::Changed)
     }
 
     /// Arms the listed cron routine `name` as its file is now (`on`), or disarms it. An event
