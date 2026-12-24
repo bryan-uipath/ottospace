@@ -1102,6 +1102,9 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
     let mut lines: Vec<Vec<Span>> = (0..rows).map(|_| Vec::new()).collect();
     let offset = content.display_offset as i32;
     let selection = content.selection;
+    // Text made to read in light, once for each pair of colours on show.
+    let light = crate::look::theme().is_light();
+    let mut read = std::collections::HashMap::new();
     for cell in content.display_iter {
         let Some(row) = usize::try_from(cell.point.line.0 + offset).ok().and_then(|r| lines.get_mut(r)) else {
             continue;
@@ -1119,6 +1122,10 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         let plain = ground == Color::Named(NamedColor::Background)
             || matches!(ground, Color::Spec(_)) && bg == crate::look::hex(theme::BACKGROUND);
         let bg = if selected { Some(crate::look::hex(theme::SELECTION)) } else { (!plain).then_some(bg) };
+        if light && !palette::is_drawing(cell.c) {
+            let pair = (fg, bg.unwrap_or(crate::look::hex(theme::BACKGROUND)), cell.flags.contains(Flags::DIM));
+            fg = *read.entry(pair).or_insert_with(|| palette::readable(pair.0, pair.1, pair.2));
+        }
         let bold = cell.flags.contains(Flags::BOLD);
         let italic = cell.flags.contains(Flags::ITALIC);
         let strike = cell.flags.contains(Flags::STRIKEOUT);

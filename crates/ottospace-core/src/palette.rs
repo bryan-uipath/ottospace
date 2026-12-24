@@ -1,6 +1,7 @@
 //! Terminal colours as `0xRRGGBB`, matched to the future-dark UI theme.
 
 use crate::theme::{self, Theme};
+use crate::theme_vscode::{contrast, in_gamut, oklab};
 
 impl Theme {
     /// xterm 256-colour index → colour. 0-15 the theme's, 16-231 a 6×6×6 cube, 232-255 a grey ramp.
@@ -37,6 +38,31 @@ pub fn dim(fg: u32, bg: u32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
+/// Lines, blocks and powerline shapes: a drawing, not words.
+pub fn is_drawing(c: char) -> bool {
+    matches!(c, '\u{2500}'..='\u{259f}' | '\u{e0a0}'..='\u{e0d7}')
+}
+
+/// `fg` in a light terminal: moved in lightness until it reads on `bg` at 4.5:1 (faint text half that),
+/// as VS Code does. A program set to dark prints near-white text, and one that fills its own black
+/// leaves our dark text on it.
+pub fn readable(fg: u32, bg: u32, faint: bool) -> u32 {
+    let least = if faint { 2.25 } else { 4.5 };
+    if contrast(fg, bg) >= least {
+        return fg;
+    }
+    // One of the ends always reads: black or white is 4.58:1 or more on any colour.
+    let [l, a, b] = oklab(fg);
+    let end = if contrast(0, bg) > contrast(0xffffff, bg) { 0. } else { 1. };
+    // Halved, not stepped: a picture in 24-bit colours has thousands of pairs.
+    let (mut short, mut reads) = (l, end);
+    for _ in 0..8 {
+        let mid = (short + reads) / 2.;
+        if contrast(in_gamut(mid, a, b), bg) >= least { reads = mid } else { short = mid }
+    }
+    in_gamut(reads, a, b)
+}
+
 /// `hex`, a grey picked against our own ground, as far from `ground`: `0x111115` is 8 over ours, so it
 /// is 8 over any other.
 pub fn on_ground(hex: u32, ground: u32) -> u32 {
@@ -49,14 +75,30 @@ pub fn on_ground(hex: u32, ground: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{dim, on_ground};
-    use crate::theme::{BACKGROUND, TEXT, Theme};
+    use super::{dim, on_ground, readable};
+    use crate::theme::{BACKGROUND, SELECTION, TEXT, Theme};
+    use crate::theme_vscode::contrast;
 
     #[test]
     fn a_grey_is_as_far_from_another_ground_as_from_ours() {
         assert_eq!(on_ground(0x111115, 0x09090b), 0x111115, "ours is as it was");
         assert_eq!(on_ground(0x111115, 0x282a36), 0x303240);
         assert_eq!((on_ground(0, 0x09090b), on_ground(0xf0f0f0, 0x282a36)), (0, 0xffffff), "within bounds");
+    }
+
+    #[test]
+    fn text_is_read_in_a_light_terminal_on_any_ground() {
+        let light = &Theme::LIGHT;
+        let [ink, ground, selected] = [TEXT, BACKGROUND, SELECTION].map(|token| light.hex(token));
+        assert_eq!(readable(ink, ground, false), ink, "it reads: as it was");
+        // Near-white on white, our dark text on a program's black, and every colour on every other.
+        let mut all: Vec<u32> = (0..=255).step_by(5).map(|n| light.xterm(n)).collect();
+        all.extend([0xf5f5f5, ink, ground, selected, 0x777777, 0]);
+        for (fg, bg) in all.iter().flat_map(|fg| all.iter().map(move |bg| (*fg, *bg))) {
+            let (plain, faint) = (readable(fg, bg, false), readable(fg, bg, true));
+            assert!(contrast(plain, bg) >= 4.5, "{fg:06x} on {bg:06x}: {plain:06x}");
+            assert!(contrast(faint, bg) >= 2.25, "{fg:06x} on {bg:06x}, faint: {faint:06x}");
+        }
     }
 
     #[test]
