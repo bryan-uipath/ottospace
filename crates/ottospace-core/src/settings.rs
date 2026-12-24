@@ -104,6 +104,11 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
+    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default), `"Dark Modern"`,
+    /// `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file. Dark themes only.
+    /// What a colour means (needs you, running, done, an error, whose task) stays the same.
+    #[serde(default)]
+    pub theme: Option<crate::model::themes::Choice>,
     /// Where the Repos section's + makes worktrees, as `<dir>/<repo>/<branch>`. Default: `worktrees`
     /// beside the settings file (`~/.ottospace/worktrees`).
     #[serde(default)]
@@ -874,17 +879,17 @@ impl Watch {
     }
 
     /// What the agent sent to fix `file` is told (`Action::SettingsDispatch`): every problem (the first
-    /// 20), a private key's without its value. `None`: nothing is wrong.
-    pub(crate) fn dispatched(&self, file: &str) -> Option<String> {
-        if self.problems.is_empty() {
+    /// 20) and `theme`'s, a private key's without its value. `None`: nothing is wrong.
+    pub(crate) fn dispatched(&self, file: &str, theme: Option<&String>) -> Option<String> {
+        let all: Vec<&String> = self.problems.iter().chain(theme).collect();
+        if all.is_empty() {
             return None;
         }
         const TOLD: usize = 20;
         let bare = |line: &String| redacted(line.strip_prefix("settings.json: ").unwrap_or(line));
-        let mut problems: Vec<String> =
-            self.problems.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
-        if self.problems.len() > TOLD {
-            problems.push(format!("- and {} more", self.problems.len() - TOLD));
+        let mut problems: Vec<String> = all.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
+        if all.len() > TOLD {
+            problems.push(format!("- and {} more", all.len() - TOLD));
         }
         Some(format!(
             "ottospace's settings file has problems. The user asked you to fix them.\n\n\
@@ -950,15 +955,17 @@ fn problems(text: &str) -> (Settings, Vec<String>) {
         }
         None => wrong.into_iter().map(|line| format!("settings.json: {line}")).collect(),
     };
-    let clean = |line: String| -> String {
-        let mut line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        if let Some((cut, _)) = line.char_indices().nth(MAX_PROBLEM) {
-            line.truncate(cut);
-            line.push('…');
-        }
-        line
-    };
     (settings, said.into_iter().map(clean).collect())
+}
+
+/// A problem as one short line: it may quote the file.
+pub(crate) fn clean(line: String) -> String {
+    let mut line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if let Some((cut, _)) = line.char_indices().nth(MAX_PROBLEM) {
+        line.truncate(cut);
+        line.push('…');
+    }
+    line
 }
 
 /// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
@@ -1251,6 +1258,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         tasks,
         // Read each time they are used.
         windows: _,
+        // Told to the core again on each good read.
+        theme: _,
         worktrees_dir: _,
         clone_dir: _,
         transcripts_dir: _,
@@ -2304,7 +2313,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, calls"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

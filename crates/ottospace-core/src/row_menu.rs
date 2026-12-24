@@ -107,6 +107,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
+    /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
+    Notice(u32),
     /// A task of the space's `▾`: its conversation in front, its workspace on show.
     Task(crate::tasks::TaskId),
     /// An agent's ⋯ in the Agents section: its colour, a place in `theme::IDENTITY`.
@@ -116,6 +118,8 @@ pub enum Item {
     Persona(u8),
     /// The task goes on on the machine at this place of `Model::movers`, its work with it.
     MoveTo(u8),
+    /// A worker's task goes on here, its work with it.
+    BringBack,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -131,6 +135,9 @@ pub enum Item {
     RemoveMachine,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
+    /// Let its agents do anything there, or ask again: its row confirms.
+    FullAccess,
+    AskFirst,
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -173,6 +180,8 @@ impl Item {
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
             Item::DeleteMachine => "delete_machine",
+            Item::FullAccess => "full_access",
+            Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -217,10 +226,12 @@ impl Item {
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::CityLayer(_) => "city_layer",
+            Item::Notice(_) => "notice",
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
             Item::MoveTo(_) => "move_to",
+            Item::BringBack => "bring_back",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -239,6 +250,8 @@ impl Item {
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Remove…",
             Item::DeleteMachine => "Delete…",
+            Item::FullAccess => "Full access…",
+            Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -283,10 +296,12 @@ impl Item {
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::CityLayer(_) => "Layer",
+            Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
             Item::MoveTo(_) => "Move to a machine",
+            Item::BringBack => "Bring back to this Mac",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -343,6 +358,8 @@ pub enum MenuOf {
     Awake,
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
+    /// The status bar's bell: the notices said before (`notice::Log`).
+    Notices,
     /// A space's `· 3 ▾` on the top row: its tasks, to put one in front.
     SpaceTasks(Owner),
     /// The top row's ‹: the spaces back, nearest first.
@@ -465,8 +482,13 @@ impl Model {
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
-            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
-                &[Item::DeleteMachine]
+            MenuOf::Host(id) if !self.hosts.asks_of(id) => {
+                let acts = [
+                    (Item::FullAccess, Ask::Access(id.clone(), true)),
+                    (Item::AskFirst, Ask::Access(id.clone(), false)),
+                    (Item::DeleteMachine, Ask::Delete(id.clone())),
+                ];
+                return acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
@@ -490,6 +512,7 @@ impl Model {
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::CityLayers(_) => return crate::city_layers::PICKS.map(Item::CityLayer).to_vec(),
+            MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
             MenuOf::DesktopApp(_) => return Level::ALL.map(Item::Grant).to_vec(),
             MenuOf::SpaceTasks(of) => return self.space_picks(of).into_iter().map(Item::Task).collect(),
@@ -653,6 +676,7 @@ impl Model {
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             Item::CityLayer(pick) => self.city_layers.label(pick),
+            Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
             Item::DesktopApp(at) => self
                 .desktop
@@ -749,7 +773,7 @@ impl Model {
             | MenuOf::Back
             | MenuOf::Awake => true,
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
-            MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
+            MenuOf::DesktopApps | MenuOf::DesktopApp(_) | MenuOf::Notices => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
@@ -785,6 +809,9 @@ impl Model {
         let open = self.row_menu.take().is_some_and(|menu| menu.row == row);
         if row == MenuOf::DesktopApps {
             self.desktop.listed = self.desktop_apps();
+        }
+        if row == MenuOf::Notices {
+            self.notice_log.list();
         }
         let listed = self.menu_there(&row);
         let selected = match row {
@@ -827,6 +854,7 @@ impl Model {
         }
         match self.row_menu_action(Some(index))? {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
+            Action::TaskBack { task } => self.back_fits(task).err(),
             Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests".into())
@@ -844,7 +872,9 @@ impl Model {
     }
 
     fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {
-        (0..self.movers(id).len().min(u8::MAX.into()) as u8).map(Item::MoveTo)
+        (0..self.movers(id).len().min(u8::MAX.into()) as u8)
+            .map(Item::MoveTo)
+            .chain(self.backs(id).then_some(Item::BringBack))
     }
 
     /// When a Snooze of `how` ends, from now: none for Until it needs you.
@@ -876,6 +906,7 @@ impl Model {
             (MenuOf::Permission(_), Item::Permission(at)) => {
                 return Some(Action::TalkPermission { mode: *Permission::ALL.get(usize::from(*at))? });
             }
+            (row, Item::BringBack) => return Some(Action::TaskBack { task: Self::menu_task(row)? }),
             (row, Item::MoveTo(at)) => {
                 let task = Self::menu_task(row)?;
                 let to = self.movers(task).get(usize::from(*at))?.id;
@@ -903,6 +934,9 @@ impl Model {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
             (MenuOf::ChangesPr, Item::Pr(number)) => return Some(Action::ChangesPr { number: Some(*number) }),
+            (MenuOf::Notices, Item::Notice(n)) => {
+                return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
+            }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -923,6 +957,10 @@ impl Model {
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
+                let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
+                return Some(Action::HostAsk { ask: Some(ask) });
+            }
             (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
@@ -1114,7 +1152,10 @@ impl Model {
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
+            Action::TaskBack { task } => self.task_back(task, effects),
             action @ Action::HostAsk { .. } => self.worker_act(action, effects),
+            // A past notice's words, whole.
+            Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}
         }
     }

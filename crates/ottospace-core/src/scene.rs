@@ -140,7 +140,7 @@ pub struct Scene {
     /// The strata a building is drawn as, in place of its box (`Layer`), by block. Shared with
     /// its layout: a camera move copies none.
     pub layers: Arc<[Layer]>,
-    /// The blocks agents are over and their colours: each drawn with its beam and its roof
+    /// The blocks agents are over and their colours: each drawn tinted, its roof
     /// glowing (the shell's `city_gpu::perch`). Empty: none.
     pub perched: Vec<(usize, u32)>,
     /// Minimum room for the badge and its sub-agent row, as a share of the picture.
@@ -1209,6 +1209,16 @@ mod tests {
     }
 
     /// As the owner's strata: a stub, and a level a commit on it, up to 120.
+    /// The boxes are the ground, the folders, then the buildings, each in the places' order: a place's
+    /// box is found by halving.
+    #[test]
+    fn boxes_are_in_their_places_order_folders_first() {
+        let atlas = many();
+        let blocks = layout(&atlas, &[], 1.5, 0.).blocks;
+        let keys: Vec<_> = blocks.iter().map(|b| (b.place.is_some_and(|p| !atlas.places[p].group), b.place)).collect();
+        assert!(keys.is_sorted() && keys.iter().any(|(building, _)| *building));
+    }
+
     #[test]
     fn a_file_is_as_tall_as_its_commits_stack_in_the_owners_city() {
         assert_eq!((height(0), height(60), height(120), height(u32::MAX)), (0., 0.5, 1., 1.));

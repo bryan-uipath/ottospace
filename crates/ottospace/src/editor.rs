@@ -276,32 +276,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The drawer while the editor has the new-task box's line: its header, then the editor.
-    pub(crate) fn render_compose_editor(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let header = div()
-            .h(gpui::px(crate::TOP_BAR))
-            .flex_none()
-            .px_3()
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child("NEW TASK · EDITING"));
-        div()
-            .id("new-task-drawer")
-            .flex_none()
-            .w(gpui::px(width))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::RAISED))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
-            .child(header)
-            .child(self.editor_body(cx))
-            .into_any_element()
-    }
-
     /// What the state reply says of the editor: what it edits and whether it has the keyboard.
     /// Never the text.
     pub(crate) fn editor_snapshot(&self) -> serde_json::Value {

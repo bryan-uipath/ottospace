@@ -36,9 +36,12 @@ pub struct Agent<'a> {
     pub at: Option<&'a str>,
     /// What its call does to that file (`Transcript::work`): the rows on its roof.
     pub work: Option<crate::transcript::Work>,
-    /// At no file: the checkout's paths its running shell line names (`city_shell::paths`), files
-    /// or folders, relative to it; the shell takes the first that is in the city.
+    /// At no file: the checkout's paths its running shell line names (`city_shell::paths`) or its search
+    /// covers, files or folders, relative to it; the shell takes the first that is in the city.
     pub near: Vec<String>,
+    /// The files it was last at, the newest first: at none of the city's, it stays at the first that is,
+    /// its light low.
+    pub last: Vec<&'a str>,
     /// A call of it runs now (for a session read from its file: a call it started has not ended).
     pub busy: bool,
     /// The sub-agents it runs now (a chat's `Agent`/`Task` calls not ended; none known for a
@@ -48,9 +51,11 @@ pub struct Agent<'a> {
     pub station: Option<Station>,
     /// What that call does, if on files (none: not known).
     pub act: Option<FileAct>,
-    /// That call as the sidebar says it (`talk::call_line` of a chat's `live_label`, a session's
-    /// `Found::doing`): agent text, drawn only, never in the state.
+    /// What that call does to its file (`edits x.rs`), else as the sidebar says it (`talk::call_line` of a chat's `live_label`, a session's
+    /// `Found::doing`); while it needs the person, what it asks: agent text, drawn only, never in the state.
     pub line: Option<String>,
+    /// The lines its edit adds and removes, where `line` says that edit.
+    pub edited: Option<(usize, usize)>,
     /// A session's, read from its file as a chat's while a city follows it (`follows`), caught up.
     pub followed: bool,
     /// The share of its context window used and its level, as the dial says it (none: not known).
@@ -65,28 +70,33 @@ pub struct Agent<'a> {
     /// It needs the person, as `needs_you` counts it (its task under Needs you, not snoozed; a
     /// session no task has, its card's): drawn with its radar, over the file it was last at.
     pub needs: bool,
+    /// Its turn is over and it needs nothing: dimmed, over the file it was last at.
+    pub over: bool,
 }
 
 impl<'a> Agent<'a> {
-    /// One that waits on the person: no call, mood or sub-agent, over the file it was last at.
-    fn waiting(who: Who<'a>, colour: Option<u8>, at: Option<&'a str>) -> Self {
+    /// One that waits on the person (or whose turn is over): no call, mood or sub-agent, over the file it was last at.
+    fn waiting(who: Who<'a>, colour: Option<u8>, last: Vec<&'a str>, line: Option<String>) -> Self {
         Agent {
             who,
             colour,
-            at,
+            at: last.first().copied(),
             work: None,
             near: Vec::new(),
+            last,
             busy: false,
             subagents: 0,
             station: None,
             act: None,
-            line: None,
+            line,
+            edited: None,
             followed: false,
             context: None,
             mood: None,
             sent_at: None,
             subs: Vec::new(),
             needs: true,
+            over: false,
         }
     }
 }
@@ -138,6 +148,9 @@ pub struct GotoLit<'a> {
     pub selected: Option<&'a str>,
 }
 
+/// The most agents whose turn is over a city draws: the newest tasks' that have a building there.
+pub const MAX_OVER: usize = 4;
+
 /// The most of go-to's matches a city lights: the rest are too far down the list to matter.
 pub const GOTO_LIT: usize = 50;
 
@@ -179,6 +192,43 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
     let found = glance.found.iter().filter_map(|word| city_shell::path(word, dir, &base)).filter(|p| !p.is_empty());
     let (id, search) = (format!("{who}:{}", glance.id), glance.search);
     Some(Glimpse { id, search, scope, found: found.collect(), colour })
+}
+
+/// Where an agent at no one file stands, by `Agent::near`: the folders its own search covers (`rg x src`
+/// too), else the paths its shell `line`, run in `from`, names.
+fn stands_near(t: &Transcript, now: u64, line: Option<&str>, dir: &str, from: &str) -> Vec<String> {
+    let search = t.own_glance(now).filter(|glance| glance.search);
+    let scope = search.and_then(|glance| glimpse("", None, glance, dir, from)).map(|glimpse| glimpse.scope);
+    let paths = || line.map(|line| crate::city_shell::paths_from(line, dir, from));
+    scope.filter(|scope| !scope.is_empty()).or_else(paths).unwrap_or_default()
+}
+
+/// An agent's call in a line, on `station`: its own, never a sub-agent's (that is its icon's to say),
+/// or how many it runs. One on a file says what it does there (`edits dialog.rs`), a moment past its end
+/// too, and the lines an edit adds and removes.
+fn says(
+    t: &Transcript,
+    station: Option<Station>,
+    subagents: usize,
+    now: u64,
+) -> (Option<String>, Option<(usize, usize)>) {
+    let on_file = match station {
+        Some(Station::Files) => t.on_file(false, now),
+        None if subagents == 0 => t.on_file(true, now),
+        _ => None,
+    };
+    if let Some((act, label, edited)) = on_file {
+        let name = crate::marks::directory_name(label).unwrap_or_default();
+        return (talk::call_line(&format!("{} {name}", act.verb())), edited);
+    }
+    let line = match station {
+        Some(Station::Agents) | None if subagents > 0 => {
+            Some(format!("{subagents} sub-agent{}", if subagents == 1 { "" } else { "s" }))
+        }
+        _ if subagents > 0 => t.own_call().and_then(|(_, label, _)| talk::call_line(label)),
+        _ => t.live_label().and_then(talk::call_line),
+    };
+    (line, None)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -530,14 +580,13 @@ impl Model {
                     let at = own.filter(|(station, ..)| *station == Station::Files).map(|(_, label, _)| label);
                     (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station), transcript.own_act())
                 };
-                let near =
-                    (shell.filter(|_| at.is_none())).map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
+                let near = stands_near(transcript, now, shell.filter(|_| at.is_none()), dir, "");
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
                 let work = at.and_then(|at| transcript.work(at, now, |by| subs.is_empty() || by.is_none()));
                 let (busy, subagents) = (transcript.calling(), subs.len());
-                let line = transcript.live_label().and_then(talk::call_line);
+                let (line, edited) = says(transcript, station, subagents, now);
                 let who = Who::Task(*task);
                 let (context, mood, followed) = (transcript.context_used(), transcript.mood(now), false);
                 (
@@ -548,17 +597,20 @@ impl Model {
                         at,
                         work,
                         near,
+                        last: transcript.files_last(),
                         busy,
                         subagents,
                         station,
                         act,
                         line,
+                        edited,
                         followed,
                         context,
                         mood,
                         sent_at: transcript.sent_at(),
                         subs,
                         needs: false,
+                        over: false,
                     },
                 )
             })
@@ -586,14 +638,29 @@ impl Model {
         // Those that need the person, as `needs_you` counts them: a task of this checkout under
         // Needs you, not snoozed, drawn at work or not, over the file it was last at.
         let needing = |task: TaskId| works(task) && self.task_waits(task);
-        for (task, agent) in &mut tasks {
-            agent.needs = needing(*task);
-        }
         let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
             .filter(|t| needing(t.id) && !tasks.iter().any(|(id, _)| *id == t.id))
-            .map(|t| (t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_file_last(t.id))))
+            .map(|t| (t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_files_last(t.id), None)))
             .collect();
         tasks.extend(waiting);
+        for (task, agent) in &mut tasks {
+            agent.needs = needing(*task);
+            if agent.needs {
+                (agent.line, agent.edited) = (self.task_asks(*task), None);
+            }
+        }
+        // Those whose turn is over and that need nothing: where each left its work.
+        let left = chats.iter().filter_map(|(task, colour, transcript)| {
+            use crate::tasks::Group;
+            let group = self.tasks.live(*task)?.group();
+            let over = matches!(group, Some(Group::Running | Group::Sleeping | Group::Done)) && !self.snoozed(*task);
+            let files = transcript.files_left();
+            let stays = over && !files.is_empty() && !tasks.iter().any(|(id, _)| id == task);
+            let agent = || Agent::waiting(Who::Task(*task), *colour, files, None);
+            stays.then(|| (*task, Agent { at: None, needs: false, over: true, ..agent() }))
+        });
+        let left: Vec<(TaskId, Agent)> = left.collect();
+        tasks.extend(left);
         tasks.sort_by_key(|(task, _)| *task);
         // A session no task has, at work in this checkout (as its Repos dot says), a task's space
         // too; or one whose card needs the person, at work or not.
@@ -608,11 +675,15 @@ impl Model {
         drawn.extend(free.iter().copied());
         let at_work = free.into_iter().map(|s| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            Agent { needs: needs(s), ..self.session_agent(s, who, None, dir) }
+            let agent = self.session_agent(s, who, None, dir);
+            match needs(s) {
+                true => Agent { needs: true, line: self.session_asks(s), edited: None, ..agent },
+                false => agent,
+            }
         });
         let waiting = waits.iter().map(|s| {
             let who = Who::Session { runner: &s.runner, id: &s.id, title: s.title.as_deref() };
-            Agent::waiting(who, None, self.session_file_last(s))
+            Agent::waiting(who, None, self.session_files_last(s), self.session_asks(s))
         });
         let sessions = at_work.chain(waiting);
         // An agent CLI in one of our panes, working in this checkout, no session of it on show
@@ -647,17 +718,20 @@ impl Model {
                 at: None,
                 work: None,
                 near: Vec::new(),
+                last: Vec::new(),
                 busy: false,
                 subagents: 0,
                 station: None,
                 act: None,
                 line: None,
+                edited: None,
                 followed: false,
                 context: None,
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
                 needs: false,
+                over: false,
             });
         let agents: Vec<Agent> = tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -746,28 +820,31 @@ impl Model {
                 at,
                 work: None,
                 near: Vec::new(),
+                last: Vec::new(),
                 busy,
                 subagents,
                 station,
                 act: None,
                 line,
+                edited: None,
                 followed,
                 context,
                 mood,
                 sent_at: None,
                 subs: sub_files(s),
                 needs: false,
+                over: false,
             };
         };
         let at = t.file_at();
         let from = below(&s.cwd, dir);
-        let near = (t.shell_line().filter(|_| at.is_none()))
-            .map_or_else(Vec::new, |line| crate::city_shell::paths_from(line, dir, &from));
+        let near = stands_near(t, self.now, t.shell_line().filter(|_| at.is_none()), dir, &from);
         // At no file and no path named: over the file it just left, a while.
         let at = at.or_else(|| t.file_held(self.now).filter(|_| near.is_empty()));
         // Its file, read as it is written, says what runs now: an older reading of it does not.
-        let (station, line) = (t.calling_station(), t.live_label().and_then(talk::call_line));
         let (busy, subagents) = (busy || t.calling(), subagents.max(t.subagents()));
+        let station = t.calling_station();
+        let (line, edited) = says(t, station, subagents, self.now);
         // Its file says when it writes, not whether its runner works: no thinking from that alone.
         let mood = t.mood(self.now).filter(|mood| *mood != crate::transcript::Mood::Thinking);
         let (context, sent_at) = (t.context_used(), t.sent_at());
@@ -781,32 +858,55 @@ impl Model {
             at,
             work: at.and_then(|at| t.work(at, self.now, |_| true)),
             near,
+            last: t.files_last(),
             busy,
             subagents,
             station,
             act: t.calling_act(),
             line,
+            edited,
             followed: true,
             context,
             mood,
             sent_at,
             subs,
             needs,
+            over: false,
         }
     }
 
-    /// The file task `id`'s agent was last at: its chat's, else its session's.
-    fn task_file_last(&self, id: TaskId) -> Option<&str> {
-        let chat = self.chat(&Subject::Task(id)).and_then(|chat| chat.transcript.file_last());
-        chat.or_else(|| {
-            let s = (self.found.iter()).find(|s| self.tasks.adopter(&s.runner, &s.id).is_some_and(|t| t.id == id))?;
-            self.session_file_last(s)
+    /// What task `id` asks of the person, in a line: its conversation's open card's question or call, else
+    /// what its last reply needs (`needs_line`). None where neither is known.
+    fn task_asks(&self, id: TaskId) -> Option<String> {
+        let card = self.chat(&Subject::Task(id)).and_then(|chat| chat.transcript.cards.front());
+        let asks = card.map(|card| self.question_shown(id).map_or_else(|| card.wants(), String::from));
+        let asks = asks.or_else(|| self.needs_line(id).map(String::from));
+        talk::call_line(&asks.or_else(|| self.session_asks(self.task_session(self.tasks.live(id)?)?))?)
+    }
+
+    /// The question on show on task `id`'s open card, whole, as its agent wrote it (markdown).
+    pub fn question_shown(&self, id: TaskId) -> Option<&str> {
+        let form = self.chat(&Subject::Task(id))?.transcript.cards.front()?.ask.as_ref()?;
+        let last = form.questions.len().checked_sub(1)?;
+        Some(form.questions[form.cursor.0.min(last)].question.text())
+    }
+
+    /// Why a session waits on the person: its file keeps no question.
+    fn session_asks(&self, s: &crate::sessions::Found) -> Option<String> {
+        self.waiting(&s.runner, &s.id).map(|(_, why)| why.label().to_string())
+    }
+
+    /// The files task `id`'s agent was last at: its chat's, else its session's.
+    fn task_files_last(&self, id: TaskId) -> Vec<&str> {
+        let chat = self.chat(&Subject::Task(id)).map(|chat| chat.transcript.files_last());
+        chat.filter(|files| !files.is_empty()).unwrap_or_else(|| {
+            self.tasks.live(id).and_then(|t| self.task_session(t)).map_or_else(Vec::new, |s| self.session_files_last(s))
         })
     }
 
-    /// The file a session's agent was last at: followed, its transcript's; else as last read.
-    fn session_file_last<'a>(&'a self, s: &'a crate::sessions::Found) -> Option<&'a str> {
-        self.followed(s).map_or_else(|| file_of(s), Transcript::file_last)
+    /// The files a session's agent was last at: followed, its transcript's; else as last read.
+    fn session_files_last<'a>(&'a self, s: &'a crate::sessions::Found) -> Vec<&'a str> {
+        self.followed(s).map_or_else(|| file_of(s).into_iter().collect(), Transcript::files_last)
     }
 
     /// Whether task `id` waits on the person, as `needs_you` counts it: under Needs you, not snoozed.
@@ -1310,7 +1410,8 @@ mod tests {
     }
 
     fn call(id: &str, station: Station, label: &str) -> Event {
-        let (id, tool, label) = (id.into(), "Read".into(), label.into());
+        let tool = if station == Station::Files { "Read" } else { "Bash" }.into();
+        let (id, label) = (id.into(), label.into());
         Event::ToolStart { id, parent: None, tool, station, label, detail: Text::default(), diff: None, gist: None }
     }
 
@@ -1597,17 +1698,20 @@ mod tests {
                 at: Some("src/main.rs"),
                 work: None,
                 near,
+                last: Vec::new(),
                 busy: true,
                 subagents: 0,
                 station: Some(Station::Files),
                 act: None,
                 line: Some("files · src/main.rs".into()),
+                edited: None,
                 followed: false,
                 context: None,
                 mood: None,
                 sent_at: None,
                 subs: Vec::new(),
                 needs: false,
+                over: false,
             }]
         );
         assert_eq!(city.lit, vec![Lit { label: "src/main.rs", colour: None, running: true }]);
@@ -1725,13 +1829,24 @@ mod tests {
             gist: None,
         };
         m.update(Action::Tick { now: 9_000 }.sent_by(Origin::System));
-        let events = vec![Event::WatchFromStart, Event::CaughtUp, cat];
+        let grep = Event::ToolStart {
+            id: "g".into(),
+            parent: None,
+            tool: "Grep".into(),
+            station: Station::Files,
+            label: "src/ui".into(),
+            detail: Text::new(r#"{"pattern":"a","path":"ui"}"#),
+            diff: None,
+            gist: None,
+        };
+        let events = vec![Event::WatchFromStart, Event::CaughtUp, cat, end("c"), grep];
         m.update(
             Action::SessionEvents { runner: "claude".into(), id: "s2".into(), events, at: 9_000 }
                 .sent_by(Origin::System),
         );
         let scopes: Vec<Vec<String>> = city(&m).unwrap().glimpses.iter().map(|g| g.scope.clone()).collect();
-        assert_eq!(scopes, [vec!["src/lib.rs".to_string()]]);
+        assert_eq!(scopes, [vec!["src/lib.rs".to_string()], vec!["src/ui".to_string()]]);
+        assert_eq!(city(&m).unwrap().agents[0].near, ["src/ui"], "its search's folder, from where it started");
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet while its sub-agents
@@ -1843,7 +1958,7 @@ mod tests {
         assert_eq!(near(&m), Some((vec![], false)));
         let lines = [
             ("a", "cd /code/app && cat src/main.rs", vec!["src/main.rs"]),
-            ("b", "cd /code/app && rg -n loop src/model docs", vec!["src/model"]),
+            ("b", "cd /code/app && rg -n loop src/model docs", vec!["src/model", "docs"]),
             ("c", "cd /code/app && git log --oneline -5", vec![]),
             ("d", "cd /code/app && wc -l src/lib.rs src/main.rs", vec!["src/lib.rs", "src/main.rs"]),
         ];
@@ -2170,6 +2285,147 @@ mod tests {
         // b's call ends, then b itself: gone.
         events(&mut m, vec![end("b1"), end("b")]);
         assert_eq!(subs(&m).map(|s| s.len()), Some(1));
+    }
+
+    /// A disc stays with its agent's own work: at no file over the one it was last at, a search over the
+    /// folder it covers, and a sub-agent's file is never its own. Its line says how many run.
+    #[test]
+    fn an_agent_at_no_file_stays_at_its_own_last_one() {
+        let mut m = task_in_app();
+        let start = |id: &str, parent: Option<&str>, tool: &str, station: Station, label: &str, detail: &str| {
+            let (id, parent) = (id.into(), parent.map(str::to_string));
+            let (tool, label, detail) = (tool.into(), label.into(), Text::new(detail));
+            Event::ToolStart { id, parent, tool, station, label, detail, diff: None, gist: None }
+        };
+        type Place = (Option<String>, Option<String>, Vec<String>, Option<String>);
+        let place = |m: &Model| -> Option<Place> {
+            let a = city(m)?.agents.into_iter().next()?;
+            Some((a.at.map(str::to_string), a.last.first().map(|file| file.to_string()), a.near, a.line))
+        };
+        let own = |s: &str| Some(s.to_string());
+        events(&mut m, vec![Event::TurnStarted, start("r", None, "Read", Station::Files, "src/x.rs", "src/x.rs")]);
+        assert_eq!(place(&m).map(|p| p.0), Some(own("src/x.rs")));
+        let grep = r#"{"pattern":"a","path":"/code/app/src"}"#;
+        events(&mut m, vec![end("r"), start("g", None, "Grep", Station::Files, "app/src", grep)]);
+        let (_, last, near, _) = place(&m).unwrap();
+        assert_eq!((last, near), (own("src/x.rs"), vec!["src".to_string()]), "a search is at no one file");
+        events(&mut m, vec![end("g"), start("a", None, "Agent", Station::Agents, "Explore", "")]);
+        events(&mut m, vec![start("a1", Some("a"), "Read", Station::Files, "src/y.rs", "src/y.rs")]);
+        assert_eq!(place(&m), Some((None, own("src/x.rs"), vec![], own("1 sub-agent"))));
+        events(&mut m, vec![end("a1"), end("a")]);
+        let held = place(&m).map(|p| (p.0, p.1));
+        assert_eq!(
+            held,
+            Some((own("src/x.rs"), own("src/x.rs"))),
+            "back at its own: its sub-agent's file left with it"
+        );
+        // Its own shell call beside its sub-agent's read: its line is its own.
+        let explore = start("b", None, "Agent", Station::Agents, "Explore", "");
+        let shell = start("s", None, "Bash", Station::Shell, "cargo", "cargo test");
+        let read = start("b1", Some("b"), "Read", Station::Files, "src/y.rs", "src/y.rs");
+        events(&mut m, vec![explore, shell, read]);
+        assert_eq!(place(&m).and_then(|p| p.3), own("cargo"));
+        events(&mut m, vec![end("b1"), end("b"), end("s")]);
+        // A file of no city's keeps the one before it to stand at.
+        events(&mut m, vec![start("t", None, "Read", Station::Files, "/tmp/x", "/tmp/x")]);
+        assert_eq!(city(&m).map(|c| c.agents[0].last.clone()), Some(vec!["/tmp/x", "src/x.rs"]));
+        // A quick search is seen: its folder a while past its end, until its next call.
+        events(&mut m, vec![end("t"), start("q", None, "Grep", Station::Files, "app/src", grep), end("q")]);
+        let near = |m: &Model| place(m).map(|p| p.2);
+        assert_eq!(near(&m), Some(vec!["src".to_string()]));
+        events(&mut m, vec![start("n", None, "Bash", Station::Shell, "cargo", "cargo test")]);
+        assert_eq!(near(&m), Some(vec![]));
+    }
+
+    /// Its line says what a call does to its file, with the lines an edit changes, a moment past its end too.
+    #[test]
+    fn an_agents_line_says_what_it_does_to_its_file() {
+        let mut m = task_in_app();
+        let start = |id: &str, tool: &str, label: &str, change: Option<[&str; 2]>| Event::ToolStart {
+            id: id.into(),
+            parent: None,
+            tool: tool.into(),
+            station: Station::Files,
+            label: label.into(),
+            detail: Text::default(),
+            diff: change.and_then(|[old, new]| {
+                let input = serde_json::json!({ "file_path": label, "old_string": old, "new_string": new });
+                crate::diff::claude("Edit", &input)
+            }),
+            gist: None,
+        };
+        let says = |m: &Model| city(m).map(|c| (c.agents[0].line.clone(), c.agents[0].edited));
+        let line = |s: &str| Some(s.to_string());
+        events(&mut m, vec![Event::TurnStarted, start("r", "Read", "src/dialog.rs", None)]);
+        assert_eq!(says(&m), Some((line("reads dialog.rs"), None)));
+        events(&mut m, vec![end("r"), start("e", "Edit", "src/dialog.rs", Some(["a", "b\nc"]))]);
+        assert_eq!(says(&m), Some((line("edits dialog.rs"), Some((2, 1)))));
+        events(&mut m, vec![end("e")]);
+        assert_eq!(says(&m), Some((line("edits dialog.rs"), Some((2, 1)))), "a quick edit is read");
+        // The call said is the one that runs, its own lines with it.
+        let first = start("a", "Edit", "src/a.rs", Some(["a", "b"]));
+        let second = start("b", "Edit", "src/dialog.rs", Some(["a", "b\nc"]));
+        events(&mut m, vec![first, second, end("b")]);
+        assert_eq!(says(&m), Some((line("edits a.rs"), Some((1, 1)))));
+        events(&mut m, vec![end("a"), start("g", "Grep", "app/src", None), end("g")]);
+        assert_eq!(says(&m), Some((line("searches src"), None)), "a quick search too");
+        events(&mut m, vec![start("f", "Edit", "src/dialog.rs", Some(["a", "b"])), end("f")]);
+        m.update(Action::Tick { now: 5 + crate::activity::HOLD_MS }.sent_by(Origin::System));
+        assert_eq!(says(&m), Some((None, None)), "a moment, not all the while it thinks");
+        // With no path its label is its tool's name.
+        events(&mut m, vec![start("n", "Grep", "Grep", None)]);
+        assert_eq!(says(&m), Some((line("searches"), None)));
+    }
+
+    /// One whose turn is over and that needs nothing stays, its trail the files it touched; one that
+    /// touched none is gone, and one put on hold too.
+    #[test]
+    fn an_agent_whose_turn_is_over_stays_at_its_work() {
+        let mut m = task_in_app();
+        let read = |id: &str, label: &str| call(id, Station::Files, label);
+        type Seen = Vec<(bool, bool, Vec<String>)>;
+        let seen = |m: &Model| -> Seen {
+            let agents = city(m).map(|c| c.agents).unwrap_or_default();
+            agents.iter().map(|a| (a.over, a.needs, a.last.iter().map(|f| f.to_string()).collect())).collect()
+        };
+        let files = vec!["src/b.rs".to_string(), "src/a.rs".to_string()];
+        events(&mut m, vec![Event::TurnStarted, read("a", "src/a.rs"), end("a"), read("b", "src/b.rs"), end("b")]);
+        assert_eq!(seen(&m), vec![(false, false, files.clone())]);
+        let id = m.tasks.list[0].id;
+        m.tasks.list[0].state = crate::tasks::State::Done;
+        m.chats.iter_mut().for_each(|chat| chat.transcript.live = false);
+        assert_eq!(seen(&m), vec![(true, false, files)]);
+        m.restore_snoozes(vec![(id, u64::MAX)]);
+        assert_eq!(seen(&m), vec![], "snoozed from its header");
+        m.finish.snoozed.clear();
+        m.tasks.list[0].state = crate::tasks::State::Parked;
+        assert_eq!(seen(&m), vec![], "on hold");
+        m.tasks.list[0].state = crate::tasks::State::Done;
+        m.chats.retain(|chat| chat.subject != Subject::Task(id));
+        assert_eq!(seen(&m), vec![], "it touched nothing known");
+    }
+
+    /// What an agent asks, in its line: the question on show, or what it wants to run or use (never
+    /// the JSON of its input).
+    #[test]
+    fn an_agent_that_needs_you_says_what_it_asks() {
+        let mut m = task_in_app();
+        let card = |ticket: u64, tool: &str, detail: &str| Event::Permission {
+            ticket,
+            tool: tool.into(),
+            label: "fetch".into(),
+            detail: Text::new(detail),
+            len: detail.len(),
+            cut: false,
+            claim: Text::default(),
+            questions: Vec::new(),
+        };
+        let line = |m: &Model| city(m).and_then(|c| c.agents[0].line.clone());
+        events(&mut m, vec![Event::TurnStarted, card(1, "Bash", "command: git push\u{202e}")]);
+        let asks = line(&m).unwrap();
+        assert!(asks.starts_with("Wants to run: git push") && !asks.contains('\u{202e}'), "{asks}");
+        events(&mut m, vec![Event::PermissionClosed { ticket: 1 }, card(2, "docs", "input: {\n  \"title\": \"x\"\n}")]);
+        assert_eq!(line(&m).as_deref(), Some("Wants to use docs · fetch"));
     }
 
     /// An agent counts the sub-agents it runs: its `Agent`/`Task` calls not ended (a sub-agent's

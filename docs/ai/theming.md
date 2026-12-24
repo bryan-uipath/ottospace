@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 4 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 7a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -55,23 +55,19 @@ import it, so `rgb(theme::MUTED)` compiles unchanged. The 359 other uses (a `u32
 change by hand; the compiler finds each one. The core's own users of a number (`palette.rs`,
 `chat_page.rs`'s `#rrggbb`, `calendar.rs`) read `Theme::DARK` until their slice.
 
-**Who holds it.** The model holds the theme in use. The shell reads the file and sends
-`Action::ThemeRead`; the core parses it (`theme_vscode::read`, pure, on `serde_json`). A file that
-includes another answers `Effect::ReadThemeFile`, at most 4 deep; the last gives `Effect::ApplyTheme`.
-The shell keeps an `Arc<Theme>` for drawing only, as `config::set_live` does for settings, in two places:
-- a thread-local on the main thread, which the views read;
-- a shared cell (`RwLock<Arc<Theme>>`) for every other thread. There are three: the city's pictures, the
-  terminal's reader, which answers OSC 10, 11, 12 and 4 (`terminal.rs`, `Listener::send_event`), and a
-  terminal's picture or recording (`with_grid`). A thread-local there would answer "dark" for ever.
+**Who holds it.** The model holds which theme is in use (`model/themes.rs`). A bundled one is made at once
+(`Effect::ApplyTheme`). For a file the shell gives the core's reader (`theme_vscode::read`, pure, on `serde_json`) its text and
+that of each include, at most 4 deep (`Effect::ReadThemeFile`), and answers with the theme
+(`Action::ThemeRead`). A file is read again at each save of the settings. The shell draws with `look::theme()`: a pointer to the theme in use, read by any thread (the views,
+the city's pictures, the terminal's reader, which answers OSC 10, 11, 12 and 4). A switch leaks the last one,
+some 500 bytes: a thread may still read it, and its address is the theme's number for what keeps a colour.
 
 *Not chosen:* a global in the core (hidden state, and tests run side by side); `&Theme` passed to every
 builder (1,337 sites, for nothing the lookup lacks); GPUI's `Global` (the free functions in `ui/` have
 no `cx`).
 
-**Cost per frame.** An index into a loaded array where a constant was. In a rough loop on an M4 Pro the
-thread-local costs under 1 ns and `config::live()`'s lock and clone 8 ns. A 240×80 terminal looks up
-about 40,000 colours a frame: some 0.04 ms against 0.3 ms, so views use the first. `scripts/bench` on
-slice 1 is the proof, not this loop.
+**Cost per frame.** One atomic load and an index into an array where a constant was: about what the thread-local
+of an earlier draft cost, under 1 ns. A 240×80 terminal looks up about 40,000 colours a frame. `scripts/bench` is the proof.
 
 **Switching live.** `ApplyTheme` sets the mirror and asks for a frame. What keeps a colour must hear:
 
@@ -110,10 +106,10 @@ each new token starting at today's value, so nothing changes on screen:
 | `MODE_NORMAL` | `PRIMARY` | normal mode's line: a theme's accent may be amber, which is needs you |
 | `PRIMARY`, its name kept | itself | the accent alone: the primary button, links, what is picked |
 | `theme::notice(level)`: `ERROR`, `WARNING`, `MEETING`, `Info` | the same | a toast's left edge and glyph; its card is `RAISED`, its words `TEXT` |
-| `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: a visible change, so in slice 6 |
+| `DONE` | `PICK`, `finish::DONE` | `task`, Done's seal. `finish::DONE` is `#34c38f`: kept as its own token, `Seal`: ours in every theme |
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
-| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground, the text, black or white, the first to pass 4.5:1 |
+| `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill. On a light theme (slice 9) the text, black or white where it is not |
 | `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
@@ -146,16 +142,16 @@ First key that is present and passes; else derived. "Mix n %" is n % text over g
 | Token | Keys, in order | Rule | Else |
 |---|---|---|---|
 | `BACKGROUND` | `editor.background` | opaque | the theme is refused |
-| `TEXT` | `foreground`, `editor.foreground` | words | ours for its kind |
-| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it | mix 5 % |
+| `TEXT` | `foreground`, `editor.foreground` | 5.5:1 on the ground, so a selected row has room | ours for its kind |
+| `RAISED` | `sideBar.background`, `editorWidget.background` | `TEXT` 4.5:1 on it; our colours hold on it (section 4) | mix 5 % |
 | `WELL` | none: halfway from `RAISED` to `BACKGROUND`, as now | | |
-| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED` | mix 12 % |
+| `SELECTED` | `list.inactiveSelectionBackground`, `list.hoverBackground`, `list.activeSelectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground and `RAISED`; our colours hold on it | mix 12 %, else the nearest that passes |
 | `SELECTION` | `terminal.selectionBackground`, `editor.selectionBackground` | `TEXT` 4.5:1 on it; 1.08:1 or more from ground | mix 25 % |
 | `BORDER` | `sideBar.border`, `panel.border`, `editorGroup.border` | under 2:1 | mix 12 % |
-| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1 | mix 25 % |
+| `BORDER_STRONG` | `input.border`, `dropdown.border`, `editorWidget.border` | under 2:1; `TEXT` 4.5:1 on it, a hovered button's fill; 1.2:1 or more from ground and `RAISED`, if any is | mix 25 % |
 | `MUTED` | `descriptionForeground`, `sideBar.foreground`, `tab.inactiveForeground` | words | mix 65 % |
 | `PRIMARY` | `textLink.foreground`, `focusBorder`, `button.background` | words; apart from needs you and error | ours |
-| Terminal ground, text | `terminal.background`, `terminal.foreground` | | `BACKGROUND`, `TEXT` |
+| Terminal ground, text | none: `BACKGROUND`, `TEXT`, so words drawn there are checked once | | |
 
 *Words*: 4.5:1 on `BACKGROUND`, `RAISED`, `WELL` and `SELECTED`, all four. A colour that falls short
 moves in lightness (OKLCH), its hue kept, until it passes. Some sets of grounds allow no such colour (a
@@ -179,7 +175,7 @@ GitHub Light Default 6.8.0. Contrast with the ground in brackets.
 | `WELL` derived | `#1b1b1b` | `#242631` | `#fafbfc` |
 | `SELECTED` | `#343434` derived | `#353747` | `#eceef0` from alpha |
 | `BORDER` | `#2b2b2b` | `#41434d` derived: its `#bd93f9` is 5.9:1 | `#dfe4e9` from alpha |
-| `BORDER_STRONG` | `#3c3c3c` | `#191a21`, darker than the ground | `#d1d9e0` |
+| `BORDER_STRONG` | `#3c3c3c` | derived: its `#191a21` hides on `RAISED` | `#d1d9e0` |
 | `MUTED` | `#9d9d9d` (6.1) | `#8e9fd4` (5.5), moved from `#6272a4` (3.0) | `#59636e` (6.1) |
 | `PRIMARY` | `#4daafc` (6.7) | `#8e9fd4` (5.5), moved from the same `#6272a4` | `#0667d8` (5.3), moved from `#0969da` |
 | `ON_ACCENT` | the ground (6.7) | the ground (5.5) | white (5.3) |
@@ -215,6 +211,9 @@ of equals the last. Selectors with a space (`source.json string`) are skipped at
 | `Function` | `entity.name.function` | `#dcdcaa` | `#50fa7b` | `#6639ba` |
 | `Punctuation` | `punctuation` | none: `TEXT` | none: `TEXT` | none: `TEXT` |
 | `Added`, `Removed`, `Hunk` | none | ours | ours | ours |
+
+A code colour under 2:1 on the ground moves in lightness to 2:1: a file cannot hide code. Else it is the
+author's.
 
 Diffs stay ours: Dark Modern's `markup.inserted` is its number colour and `markup.deleted` its string's,
 so red and green would be lost.
@@ -254,7 +253,10 @@ the only sign in light: each state keeps its glyph or word, and needs you is dra
 
 **Holding on any ground.** At load, each of our colours is checked on the same four grounds and moved in
 lightness if short (needs you and error on GitHub Light's selected row, 4.3 and 4.2, move a little): 4.5:1 for words, 3:1 for dots, lines and
-badges. Captured and on hold keep a floor of 2:1. A property test: random theme files, and after the
+badges. What recedes keeps a floor of 2:1 (captured, on hold, sleeping, `SUBTLE`: ours are no higher). Lightened enough, every colour
+is white: a fill on which two states or identities would keep less than half their distance (OKLab) is
+derived instead. On a ground lighter than about `#363636` only the states are held to that (a red task nears an error
+there: its name tells); a dark theme whose ground fails even them is refused. A property test: random theme files, and after the
 grounds settle every pair the UI draws passes and the states stay a least distance apart.
 Over a city behind a see-through pane the ground is not one colour: `code-city/behind-panes.md`'s 0.6 floor
 assumed near-black, so with a lighter dark ground the floor is measured again.
@@ -266,28 +268,23 @@ assumed near-black, so with a lighter dark ground the floor is measured again.
    `color-mix(in srgb, var(--brand-hi) 28%, transparent)`; veils, shadows and the wins' neon stay.
    `chat_page::theme_vars` writes the variables into the document from the `Theme`. `--run` is apart
    from the accent. The page's own cyan, green, amber and red became the app's.
-2. In slice 6 `window.chat`'s patch carries the variables too. The theme's number joins the page's signature:
-   an idle conversation sends nothing today, and would keep the old colours. The page sets each by
-   `style.setProperty`, which its policy allows (its nonce guards `<style>`, not the script's own writes).
-   Values are made from parsed `u32`s: no text of a theme file reaches the page.
-3. Task colours are sent as `#rrggbb` in each row today. Sent as a place in `IDENTITY` they become
-   `var(--id-3)`, and a switch sends no rows again.
+2. **Done (slice 6a).** The page names tokens, never values: `chat_page::css` gives `var(--t-Done)`, rows and
+   task colours too, so a switch sends no rows. `window.chatTheme` sets every `--t-…` by `style.setProperty`, which
+   its policy allows (its nonce guards `<style>`), as a page loads and at each switch, an idle one too. Values are
+   made from parsed `u32`s: no text of a theme file reaches the page.
 
-First paint: the `data:` URL is made once a run, with the theme of that moment; a later one comes with the
-first patch, before rows.
-
-**Reports.** A marked report is drawn clear over the pane, so a light ground would put its pale text on
-white. The app already puts a sheet of its own before a marked report's (`web.rs`, `open_local`). That sheet
-gains the report's variables (`--fg`, `--line`, `--link`, `--ok-bg` and the rest, not the conversation's)
-and `color-scheme`, each `!important`, or the report's own later `:root` wins. Old reports are covered; an open
+**Reports.** Done for dark themes (slice 6b). A marked report is drawn clear over the pane. The app already puts a
+sheet of its own before a marked report's (`web.rs`, `open_local`); that sheet gains the report's variables
+(`--fg`, `--line`, `--link`, `--ok-bg` and the rest, not the conversation's), each `!important`, or the report's own
+later `:root` wins; `color-scheme` joins them with light themes. Old reports are covered; an open
 one is loaded again on a switch. An agent is still told the dark values. Unmarked pages are never touched.
 
-**The code city.** `Tones` (ground, plates, plain and lit buildings, edges, fog) goes in with each
-picture's job. A dark theme moves the ground and fog to `BACKGROUND`, the rest by the same step in
-lightness. Light needs its own: folder hues sit at lightness 0.34 with lighter edges, made for black,
+**The code city.** Done for dark themes (slice 6b): its greys were picked against our ground, so each stands
+as far from the theme's (`palette::on_ground`), fog and the grid's cyan with them; folder hues stay. A picture's key
+holds the theme (`look::id`), so a switch draws it again; an inspected roof's lines are read again. Synthwave keeps
+its lights, its black ground moves the same way, or it is a black hole in a lighter theme. Light needs its own: folder hues sit at lightness 0.34 with lighter edges, made for black,
 and glass and glows add light. Until then the whole city, names, their backings and the fill round it
 included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
-Synthwave stays itself.
 
 **Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.
 The cube and the grey ramp stay xterm's. Done in slice 4:
@@ -323,7 +320,7 @@ All three are one reader. The setting names one, and a palette command, Color Th
 { "theme": { "dark": "Dracula", "light": "GitHub Light", "follow_system": true } }
 ```
 
-The list shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
+The list (slice 7a) shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
 never written; ↵ writes the setting. A client's request to choose or preview is refused,
 as for features (`Origin::Socket`); an edit of `settings.json` is read as any other setting's is. An agent may propose it like other settings.
 
@@ -360,9 +357,11 @@ Each is one PR and works alone.
 | 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; a test that counts colours written by value per file and only goes down, as `OWN_CLOCKS`; each literal becomes a token in the slice that themes it | nothing | the same |
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
 | 4 | The palette in `Theme`; the terminal's reader answers from `look::theme`; a cell's default ground by name; `tone` by index | a phone's ANSI green says green, not cyan | unit tests (an inverse cell, a made-up palette asked by OSC 4) |
-| 5 | `theme_vscode::read`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
-| 6 | `look::theme` from the shared cell (section 1), OSC asked of an open terminal after a switch; the `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
-| 7 | Color Theme…, with preview; installed VS Code themes, light ones left out | the list | e2e with made-up folders |
+| 5 | `theme_vscode::File`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
+| 6a | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
+| 6b | The city's ground, an inspected roof, reports. Done's seal stays ours: it says done | these follow too | city and report pictures |
+| 7a | Color Theme…, with preview: ours, those bundled, the file the settings name | the list | e2e: highlight, Esc, choose |
+| 7b | Installed VS Code themes in it, light ones left out | more rows | e2e with made-up folders |
 | 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
 | 9 | Light VS Code themes; follow the system | | |
 | 10 | The city in light | | city pictures |
@@ -381,7 +380,7 @@ part of its work.
 3. **Few bundled**: ours as the default, Dark Modern and Dracula; GitHub Light Default with slice 9. The
    rest come from installed VS Code.
 4. **Contrast over the author's colours** for UI words, at 4.5:1. Code and the 16 terminal colours stay as
-   the author chose, but for the least contrast in light terminals. Solarized's UI text then differs from
+   the author chose, but for code under 2:1 and the least contrast in light terminals. Solarized's UI text then differs from
    VS Code's.
 5. **Installed VS Code extensions' folders are read**, read-only: `package.json`, `package.nls.json` and
    theme files alone, only when the list is opened or one of theirs is chosen.

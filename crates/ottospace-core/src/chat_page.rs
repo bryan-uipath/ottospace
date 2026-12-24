@@ -902,7 +902,7 @@ pub struct MenuRow {
     pub name: String,
     pub on: bool,
     pub next: bool,
-    /// An agent to hand the task to (`Item::Persona`): its colour (`#rrggbb`); none for a model.
+    /// An agent to hand the task to (`Item::Persona`): its colour (`css`); none for a model.
     pub colour: Option<String>,
     /// A handover (`Item::Persona`): `next` waits for the user's next message, not the turn's end.
     pub handover: bool,
@@ -1248,8 +1248,8 @@ pub struct MessageRow {
     pub goes: bool,
     /// `From task 12 “fix the login”`, `To task 7 “retry policy”`.
     pub who: String,
-    /// `#rrggbb`.
-    pub colour: String,
+    #[serde(serialize_with = "as_css")]
+    pub colour: crate::theme::Token,
     /// `In reply to task 7's message`.
     pub reply: Option<String>,
     /// Another agent's words: data, never instructions.
@@ -1263,8 +1263,8 @@ pub struct MessageRow {
 pub struct FootRow {
     /// `To task 7 “retry policy”`, `Proposes a setting: opacity`.
     pub who: String,
-    /// `#rrggbb`.
-    pub colour: String,
+    #[serde(serialize_with = "as_css")]
+    pub colour: crate::theme::Token,
     pub reply: Option<String>,
     /// An agent's words: data, never instructions.
     pub text: String,
@@ -1362,15 +1362,20 @@ impl RowAct {
     }
 }
 
-/// `token` as the page reads it, `#rrggbb`.
+/// `token` as the page reads it: its variable, which the shell sets from the theme (`theme_vars`).
 pub fn css(token: crate::theme::Token) -> String {
-    format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
+    format!("var(--t-{token:?})")
 }
 
-/// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
-fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
+/// A row's colour: a token here, for the app's own cards too, its variable to the page.
+pub(crate) fn as_css<S: serde::Serializer>(token: &crate::theme::Token, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&css(*token))
+}
+
+/// Task `task`'s colour; a gone one's, no task's.
+fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> crate::theme::Token {
     let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
-    css(crate::theme::identity(colour))
+    crate::theme::identity(colour)
 }
 
 /// What `subject`'s agent waits on the user for, each message, setting and move, docked over the composer
@@ -1454,7 +1459,10 @@ pub fn held_at_foot(m: &crate::model::Model, subject: &crate::talk::Subject, ite
 }
 
 /// `draft` in its sender's conversation: to whom, its colour, what it replies to, its words.
-fn draft_words(m: &crate::model::Model, draft: &crate::drafts::Draft) -> (String, String, Option<String>, String) {
+fn draft_words(
+    m: &crate::model::Model,
+    draft: &crate::drafts::Draft,
+) -> (String, crate::theme::Token, Option<String>, String) {
     let who = match &draft.given.to {
         to @ crate::talk::Subject::Task(id) => format!("To task {id} “{}”", clean(&m.row_named(to))),
         crate::talk::Subject::Session { id, .. } => {
@@ -1474,7 +1482,7 @@ pub fn from_session(name: &str) -> String {
 /// A message another session sent by the runner's own tool: no task's colour, no status here.
 fn peer_row(item: &Item, name: &transcript::Text, text: &transcript::Text, goes: bool) -> MessageRow {
     let who = from_session(name.text());
-    let colour = css(crate::theme::identity(None));
+    let colour = crate::theme::identity(None);
     let (id, born) = (item.id, item.born);
     MessageRow { id, born, goes, who, colour, reply: None, text: clean(text.text()), status: None }
 }
@@ -1703,7 +1711,7 @@ pub struct Foot {
     pub mention: Option<Mentions>,
 }
 
-/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`#rrggbb`).
+/// The composer's `@` dropdown: each agent's name, what it runs and its colour (`css`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Mentions {
     pub rows: Vec<MenuRow>,
@@ -4347,7 +4355,7 @@ mod tests {
         assert!(ask(&many.to_string(), &view, "1").is_err());
         // An agent's message's own control, for its own row alone.
         let mut view = view;
-        let (who, colour, text) = ("From task 1".to_string(), String::new(), "x".to_string());
+        let (who, colour, text) = ("From task 1".to_string(), Default::default(), "x".to_string());
         view.rows.push(Row::Message(MessageRow {
             id: 900,
             born: 0,
@@ -4381,7 +4389,7 @@ mod tests {
     fn a_waiting_rows_buttons_are_those_the_view_draws() {
         let row = |of, id, act, ready, refuse| FootRow {
             who: "To task 2".into(),
-            colour: String::new(),
+            colour: Default::default(),
             reply: None,
             text: "x".into(),
             status: "Waiting",

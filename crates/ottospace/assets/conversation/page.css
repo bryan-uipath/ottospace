@@ -66,7 +66,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .shot-n { font: 11px var(--mono); color: var(--fg-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 6px; }
 .note, .notice { font: 12px var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notice.move { color: var(--fg-2); white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--border-2); border-left: 2px solid var(--brand-hi); border-radius: 6px; padding: 6px 12px; }
-.notice.move.failed { border-left-color: var(--err); }
+.notice.move.failed, .notice.move.back_failed { border-left-color: var(--err); }
 .uses { display: grid; grid-template-columns: 14px fit-content(40%) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 0 12px; font: 12px var(--sans); color: var(--muted); }
 .uses .ic { width: 14px; height: 14px; color: var(--brand-hi); }
 .uses .app { color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

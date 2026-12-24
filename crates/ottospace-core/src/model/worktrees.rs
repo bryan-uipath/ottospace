@@ -183,10 +183,14 @@ impl Model {
         if task.project.is_some() {
             return task.project.clone();
         }
-        // Its checkout's repository, else the one its worktree was made of (Done removed it).
+        self.task_repo(task).map(|repo| repo.name.clone())
+    }
+
+    /// Its checkout's repository, else the one its worktree was made of (Done removed it).
+    pub(super) fn task_repo(&self, task: &crate::tasks::Task) -> Option<&crate::repos::Repo> {
         let holding = |at: &str| self.repos.iter().find(|repo| paths(repo).any(|path| path == at));
         let made = || task.made.as_ref().and_then(|made| holding(&made.repo));
-        self.task_checkout(task).and_then(holding).or_else(made).map(|repo| repo.name.clone())
+        self.task_checkout(task).and_then(holding).or_else(made)
     }
 
     /// The listed worktree a task's agent moved into, if it did: where it works and starts now.
@@ -314,7 +318,7 @@ impl Model {
         let root = self.repo_dirs.worktrees.clone()?;
         // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
         // Nor on a worker: it runs in the folder shared there.
-        if self.compose_host() != Some(super::Host::Drawer)
+        if self.compose.is_none()
             || self.box_sends()
             || self.compose_folder().is_some()
             || self.compose_routine
@@ -482,21 +486,28 @@ impl Model {
     /// A new task's worktree is made at `path`: the task works there (and its workspace's
     /// default with it, if it is its one task), and its agent starts, unless it went or runs.
     pub(crate) fn worktree_made(&mut self, id: TaskId, path: String, effects: &mut Vec<Effect>) {
-        let Some(task) = self.tasks.there(id) else { return };
+        if self.tasks.there(id).is_none() {
+            return;
+        }
         // A member's brief is its task's.
         let brief = self.tasks.get(self.tasks.host(id)).and_then(|task| task.materials_dir()).map(str::to_string);
-        let was = task.dir().cloned();
-        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
-            self.default_follows(id, &was, Some(path.clone()));
-        }
-        if let Some(task) = self.tasks.get_mut(id) {
-            (task.repo, task.folder, task.bug_saved, task.fresh) = (Some(path), None, false, None);
-        }
+        self.works_at(id, path);
         let subject = super::Subject::Task(id);
         // Nor one the user marked done or put away while git made it.
         let busy = self.talk_live(&subject) || self.starting.iter().any(|(of, _)| *of == subject) || self.put_away(id);
         if let Some(start) = self.agent_start(&subject).filter(|_| !busy) {
             self.launch(subject, start, brief, effects);
+        }
+    }
+
+    /// The task works in its new worktree at `path`, its workspace's default with it.
+    pub(super) fn works_at(&mut self, id: TaskId, path: String) {
+        let was = self.tasks.get(id).and_then(|task| task.dir().cloned());
+        if let Some(was) = was.as_deref().and_then(|dir| self.checkout_at(dir)).map(String::from) {
+            self.default_follows(id, &was, Some(path.clone()));
+        }
+        if let Some(task) = self.tasks.get_mut(id) {
+            (task.repo, task.folder, task.bug_saved, task.fresh) = (Some(path), None, false, None);
         }
     }
 

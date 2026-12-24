@@ -217,7 +217,7 @@ impl Model {
         let Some(line) = task.line.take() else { return };
         // A repository only a worker has (`alias`) is a tag too.
         let mut filed = task.clone();
-        filed.repo = filed.repo.or(filed.alias.take());
+        filed.repo = filed.repo.or(filed.alias.take().filter(|alias| alias != crate::workers::HOME_ALIAS));
         let mut text = String::new();
         for part in parts(&line, &filed) {
             match part {

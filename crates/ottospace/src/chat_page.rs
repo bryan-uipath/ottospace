@@ -37,6 +37,16 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
+/// Each token's value in the theme, by the variable `chat_page::css` names.
+fn theme_values() -> impl Iterator<Item = (String, String)> {
+    theme::ALL.into_iter().map(|token| (format!("--t-{token:?}"), format!("#{:06x}", crate::look::hex(token))))
+}
+
+/// The same for a page already open (`window.chatTheme`).
+pub(crate) fn theme_json() -> Value {
+    Value::Object(theme_values().map(|(name, value)| (name, value.into())).collect())
+}
+
 /// The page's colours, from the theme: the stylesheets write none of their own but veils and shadows.
 fn theme_vars() -> String {
     let vars = [
@@ -59,7 +69,8 @@ fn theme_vars() -> String {
         ("app", theme::APP),
         ("merged", theme::MERGED),
     ];
-    vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token))).concat()
+    let values = theme_values().map(|(name, value)| format!("{name}:{value};"));
+    values.chain(vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token)))).collect()
 }
 
 /// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
@@ -553,13 +564,9 @@ impl Workspace {
         let kept = if stop.reloads() { "Reload shows its request." } else { "Its request cannot be shown here." };
         let waiting = subject.and_then(|subject| self.waiting_words(subject, kept));
         let sends = shown.and_then(|subject| self.start_sends(subject));
-        let reload = stop.reloads().then(|| {
-            ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
-                .child(self.controls.mark(id))
-                // Not the pane's press: focusing a kept pane would move its page before the click.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
-        });
+        let reload = stop
+            .reloads()
+            .then(|| self.reload_button(id, cx, move |this, window, cx| this.page_reload_press(pane, window, cx)));
         let start = shown.and_then(|_| self.start_button(cx));
         let summary = [Some(stop.summary().to_string()), waiting, hint.map(Into::into), sends];
         page_notice(
@@ -570,6 +577,28 @@ impl Workspace {
         )
         .id(("page-stop", pane.unwrap_or(0) as usize))
         .into_any_element()
+    }
+
+    /// A stopped page's Reload, by its control `id`.
+    fn reload_button(
+        &self,
+        id: String,
+        cx: &mut Context<Self>,
+        press: impl Fn(&mut Self, &Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<Div> {
+        ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
+            .child(self.controls.mark(id))
+            // Not the pane's press: focusing a kept pane would move its page before the click.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
+    }
+
+    /// Starts ottospace again, where that may start Chromium.
+    fn relaunch_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
+            .child(self.controls.mark("chromium-relaunch"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
     }
 
     /// A request waits in `subject`'s conversation, which nothing draws, of its agent or its call's
@@ -604,12 +633,7 @@ impl Workspace {
         again: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let relaunch = again.then(|| {
-            ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
-                .child(self.controls.mark("chromium-relaunch"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
-        });
+        let relaunch = again.then(|| self.relaunch_button(cx));
         let summary = [
             Some("It draws conversations and web pages. Agents run without it.".to_string()),
             self.waiting_words(subject, "A relaunch ends its turn; Resume session then goes on."),
@@ -664,7 +688,7 @@ impl Workspace {
         silent.then_some(PageStop { end: RendererEnd::Silent })
     }
 
-    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation),
+    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation; `box`: the new-task box),
     /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
     pub(crate) fn page_stops(&self) -> Value {
         // The drawer's conversation may be shown in its pane: that pane's.
@@ -679,7 +703,10 @@ impl Workspace {
         let kept = kept.into_iter().filter_map(|pane| Some((Some(pane), self.web.chat_stopped(ChatHost::Pane(pane))?)));
         let pages = self.model.panes.iter().filter_map(|p| Some((Some(p.id), self.web.stopped(p.id)?)));
         let stop = |(pane, stop): (Option<PaneId>, PageStop)| json!({ "pane": pane, "stop": stop.kind(), "reload": stop.reloads(), "end": stop.end });
-        Value::Array(talk.into_iter().chain(kept).chain(pages).map(stop).collect())
+        let mut stops: Vec<Value> = talk.into_iter().chain(kept).chain(pages).map(stop).collect();
+        let boxed = self.box_page_stop();
+        stops.extend(boxed.map(|s| json!({ "pane": "box", "stop": s.kind(), "reload": s.reloads(), "end": s.end })));
+        Value::Array(stops)
     }
 
     /// The user's Reload (`Effect::PageReload`): the stopped page closes, and opens again at the
@@ -690,6 +717,11 @@ impl Workspace {
             Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => ChatHost::Pane(pane),
             Some(pane) => return self.web.reopen(pane),
         };
+        self.page_open_again(host);
+    }
+
+    /// The page at `host` closes, and opens again at the next sync, told it all again.
+    fn page_open_again(&self, host: ChatHost) {
         if let Some(mut sent) = self.sent_at(host) {
             *sent = Sent::default();
         }
@@ -1713,6 +1745,17 @@ impl Workspace {
         Some(body.child(input).children(ring).children(strip).into_any_element())
     }
 
+    /// A page's cover begins: drawn again as it says it is loading, and as it counts as stopped.
+    fn cover_waits(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            for wait in [COVER_WAIT, SILENT_WAIT - COVER_WAIT] {
+                cx.background_executor().timer(wait).await;
+                drop(this.update(cx, |_, cx| cx.notify()));
+            }
+        })
+        .detach();
+    }
+
     /// Over `subject`'s page until it painted the conversation at its size: the ground, then
     /// (`COVER_WAIT`) its header, whose Terminal is the way out, and that it is loading. Never a
     /// stretched frame.
@@ -1720,14 +1763,7 @@ impl Workspace {
         let shown = self.chat_page_shown();
         let (loading, begins) = self.drawer.page.borrow_mut().cover(&crate::talk::key(subject), shown);
         if begins {
-            // Drawn again as it says it is loading, and as it counts as stopped.
-            cx.spawn(async move |this, cx| {
-                for wait in [COVER_WAIT, SILENT_WAIT - COVER_WAIT] {
-                    cx.background_executor().timer(wait).await;
-                    drop(this.update(cx, |_, cx| cx.notify()));
-                }
-            })
-            .detach();
+            self.cover_waits(cx);
         }
         let ground = (!shown).then(|| div().absolute().inset_0().bg(rgb(theme::BACKGROUND)))?;
         if !loading {
@@ -1970,6 +2006,7 @@ impl Workspace {
                 self.drawer.page.borrow_mut().loaded();
                 let shown = self.chat_page_subject().is_some();
                 self.web.chat_run(ChatHost::Talk, &format!("window.__shown = {shown}"));
+                self.theme_page(ChatHost::Talk);
                 // Measuring: the page traces too, and pings bound its clock's offset from the app's.
                 if crate::chat_trace::on() {
                     self.web.chat_run(ChatHost::Talk, "window.__trace = true");
@@ -2054,6 +2091,7 @@ impl Workspace {
                         sent.loaded();
                     }
                     self.web.chat_run(host, "window.__shown = true");
+                    self.theme_page(host);
                     continue;
                 }
                 self.chat_page_push(host, &subject);

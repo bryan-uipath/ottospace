@@ -683,7 +683,7 @@ impl Model {
     }
 
     fn starts_unasked(&self, subject: &Subject) -> bool {
-        matches!(self.agent_start(subject), Some((crate::agents::Start::New(launch), _)) if launch.bypass)
+        matches!(self.agent_would(subject), Some((crate::agents::Start::New(launch), _)) if launch.bypass)
     }
 
     /// Task `task`'s agent started (or its session gone on with) if it does not run, as the

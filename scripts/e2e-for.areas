@@ -43,6 +43,8 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/(.*/)?tests(\.rs|/)|^crates/ottospace-core/src/fixtures/   -
 # Nothing makes a call's member yet (#1435).
 ^crates/ottospace-core/src/model/calls\.rs$                                   -
+# Nothing reads a VS Code theme yet (#1549).
+^crates/ottospace-core/src/theme_vscode\.rs$                                   -
 ^crates/ottospace-core/src/model/desktop\.rs$                                an_agent_places_a_window|the_user_grants_an_app
 ^crates/ottospace-(agents|sessions)/tests/(?!fakes/)                         -
 ^crates/ottospace-mac/(examples|swift)/                                      -
@@ -147,12 +149,13 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(pick|apps|new_window|slot|slots|slot_panes|slot_icon|pop_ups|offers|rules|hosted|dialog|app_wheel|same_title)(\.rs|/)   picker|app_pane|slot|new_window|_window_floats|an_offer_splits|offer_chips|told_apart_in_the_offer_list
 /src/(.*/)?(agent_mode|ax|ax_web|web_steps|ax_debug|ax_mode|inspect|inspector|inspector_pane)(\.rs|/) agent_mode|a_tasks_web|inspector|sneak_labels_an_apps|accessibility_mode
 ^crates/ottospace/src/desktop\.rs$                                         windows_lists_the_desktop|an_agent_places_a_window
+/src/(.*/)?(themes|theme_vscode)(\.rs|/)                                    the_theme_follows|color_theme
 /src/(.*/)?(ghost|act)(\.rs|/)                                            ghost_cursor
 /src/(.*/)?mcp(\.rs|/)|^crates/ottospace/tests/fixtures/mcp-tools\.json$   mcp_server|a_task_agents_pass
 ^crates/ottospace-core/src/(call|board|model/(calls|call_box|rounds|lanes))\.rs$                 a_native_conversation|done_on_an_idle_task|^a_calls_|a_members_card_|a_click_on_an_ended
 ^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
-^crates/ottospace-core/src/model/sending\.rs$                              machines|a_handoff|paired_worker
+^crates/ottospace-core/src/model/(sending|returning)\.rs$                      machines|a_handoff|paired_worker
 /src/(model/)?memory\.rs$                                                  saves_its_memory
 /src/(.*/)?evidence(\.rs|/)                                                  task_evidence
 /src/(.*/)?(viewer|viewer_picture|unsaved|diff_comments|kept_comments|threads|pr_comments|pr_post|pr_threads|review_post|markdown|highlight|syntax|recolour|text_runs|caret|buffer|editing|glide|insets|outline|crumbs|moves|vim_change|vim_edit|vim_object|vim_op|vim_repeat)(\.rs|/)|^crates/ottospace/tests/fixtures/(markdown|code)/   viewer|markdown|a_code_file|cmd_click|native_conversation|tool_rows|gif|diff|review_threads|review_is_posted|answers_a_comment|comment_comes_back|unsaved_text|breadcrumbs
@@ -161,7 +164,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(displays|display|fill)(\.rs|/)                                   display|draws_on
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
 /src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
-/src/(.*/)?(explorer|explorer_pane|review|review_pane)(\.rs|/)                        explorer|worktree|review|changes_section
+/src/(.*/)?(explorer|explorer_pane|review|review_pane|tour)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty

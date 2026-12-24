@@ -150,8 +150,13 @@ impl Model {
     }
 
     /// As drawn; one with none, muted.
-    fn agent_hex(&self, name: &str) -> String {
-        crate::chat_page::css(crate::theme::identity(self.colour_named(name)))
+    fn agent_token(&self, name: &str) -> crate::theme::Token {
+        crate::theme::identity(self.colour_named(name))
+    }
+
+    /// As the page reads it.
+    fn agent_css(&self, name: &str) -> String {
+        crate::chat_page::css(self.agent_token(name))
     }
 
     fn mediator(&self, host: TaskId) -> String {
@@ -164,7 +169,7 @@ impl Model {
         let shown = self.lane(subject);
         let lane = |task: TaskId, name: String, (state, line, tip): (HeadState, String, String)| {
             let on = shown == Subject::Task(task);
-            Lane { task, colour: self.agent_hex(&name), name, line, state, on, tip }
+            Lane { task, colour: self.agent_token(&name), name, line, state, on, tip }
         };
         let own = self.host_line(host, call);
         let mediator = lane(host, self.mediator(host), own);
@@ -221,7 +226,7 @@ impl Model {
         let (_, call) = self.call_of(&Subject::Task(host)).filter(|(id, _)| *id == host)?;
         let mediator = self.mediator(host);
         let names: Vec<(String, String)> =
-            call.members.iter().map(|m| (m.name.clone(), self.agent_hex(&m.name))).collect();
+            call.members.iter().map(|m| (m.name.clone(), self.agent_css(&m.name))).collect();
         let mut what = vec![("Call with ".to_string(), None)];
         for (at, (name, colour)) in names.iter().enumerate() {
             let gap = if at == 0 {
@@ -283,7 +288,7 @@ impl Model {
                         [] => "everyone".to_string(),
                         some => super::rounds::and(&some.iter().map(|id| member(*id)).collect::<Vec<_>>()),
                     }),
-                    colour: post.by.map_or(self.muted(), |id| self.agent_hex(member(id))),
+                    colour: post.by.map_or(self.muted(), |id| self.agent_css(member(id))),
                     status,
                     text: post.text.clone(),
                 }
@@ -309,7 +314,7 @@ impl Model {
                 n: None,
                 who: member.name.clone(),
                 to: None,
-                colour: self.agent_hex(&member.name),
+                colour: self.agent_css(&member.name),
                 status: status.into(),
                 text,
             });
@@ -383,7 +388,7 @@ impl Model {
     pub fn asker(&self, of: &Subject) -> Option<(String, String)> {
         let (_, call) = self.call_of(of)?;
         let member = call.member(of.task()?)?;
-        Some((member.name.clone(), self.agent_hex(&member.name)))
+        Some((member.name.clone(), self.agent_css(&member.name)))
     }
 
     /// Whose request waits at `subject`'s conversation, where none is drawn: `Its agent waits`, `bob and

@@ -2,7 +2,7 @@
 //! a handoff and ends, the shell sends the checkout, and only then does the worker start. It is moved once the
 //! worker has it: until then a step that fails leaves the task here, its session its own, its row saying why.
 
-use super::chat::{Handing, Handover, unqueue};
+use super::chat::{Handing, Handover};
 use super::{Effect, Model};
 use crate::features::Feature;
 use crate::sessions::Link;
@@ -113,7 +113,8 @@ impl Model {
             return Err(format!("{} runs an older ottospace: set it up again in Machines", w.name));
         }
         // A worker takes one at a time.
-        if self.sending.iter().any(|m| m.worker == worker && m.task != id) {
+        let back = self.returning.iter().any(|r| r.worker == worker);
+        if back || self.sending.iter().any(|m| m.worker == worker && m.task != id) {
             return Err(format!("another task is moving to {}: try again once it has", w.name));
         }
         Ok(self.alias_there(w, &repo).to_string())
@@ -229,7 +230,7 @@ impl Model {
         self.move_asks.pending = asks;
     }
 
-    fn move_row(&mut self, subject: &Subject, to: &str, stage: MoveStage) {
+    pub(super) fn move_row(&mut self, subject: &Subject, to: &str, stage: MoveStage) {
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.moving(to, stage);
         }
@@ -391,10 +392,7 @@ impl Model {
         }
         self.move_stays(id);
         let subject = Subject::Task(id);
-        if let Some(chat) = self.chat_mut(&subject) {
-            chat.held = true;
-            unqueue(chat);
-        }
+        self.hold_queue(&subject);
         effects.push(Effect::Notice { text: format!("Not moved to {to}: {why}") });
         self.move_row(&subject, to, MoveStage::Failed { why });
     }
@@ -432,7 +430,7 @@ impl Model {
 
     /// Whether its messages wait for the move.
     pub(super) fn move_holds(&self, id: TaskId) -> bool {
-        self.sending.iter().any(|m| m.task == id && m.stage.leaving())
+        self.sending.iter().any(|m| m.task == id && m.stage.leaving()) || self.returning.iter().any(|r| r.task == id)
     }
 
     /// Whether the shell still sends its work: a move stopped meanwhile sends no more.
@@ -451,7 +449,7 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::handoff::Given;
     use crate::model::chat::tests::{events, second, texts, two_live, typed};
@@ -460,10 +458,10 @@ mod tests {
     use crate::transcript::{Entry, Event, Notice, Outcome};
     use crate::workers::{JobState, Link, Os, Work};
 
-    const ATLAS: WorkerId = WorkerId(9);
+    pub(in crate::model) const ATLAS: WorkerId = WorkerId(9);
 
     /// Two live conversations, the shown one's task in a repository `atlas` shares.
-    fn live() -> (Model, Subject, TaskId) {
+    pub(in crate::model) fn live() -> (Model, Subject, TaskId) {
         let mut m = two_live();
         let worker = Worker {
             limits: false,
@@ -480,6 +478,8 @@ mod tests {
             offline_limit: 0,
             host: None,
             moves: true,
+            gives: true,
+            full: false,
         };
         m.update(Action::WorkerPaired { worker }.sent_by(Origin::User));
         let path = "/code/app".to_string();
@@ -496,7 +496,7 @@ mod tests {
         Moved { job: "j".into(), work, commits: 2, files: 3 }
     }
 
-    fn rows(m: &Model, of: &Subject) -> Vec<MoveStage> {
+    pub(in crate::model) fn rows(m: &Model, of: &Subject) -> Vec<MoveStage> {
         let stage = |entry: &Entry| match entry {
             Entry::Notice(Notice::Move { to, stage }) if to == "atlas" => Some(stage.clone()),
             _ => None,
@@ -563,7 +563,7 @@ mod tests {
         }
     }
 
-    fn job(stage: JobState, branch: Option<&str>) -> crate::workers::Job {
+    pub(in crate::model) fn job(stage: JobState, branch: Option<&str>) -> crate::workers::Job {
         crate::workers::Job {
             id: "j".into(),
             worker: ATLAS,
