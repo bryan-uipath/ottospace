@@ -219,7 +219,8 @@ What differs from the above, 2026-12-24:
 - One line at the pane's foot, not a box at the part; no voice gesture.
 - Pointing (⇥ or Point) picks one element, ↑ ↓ what holds it or less; in a picture, how far across and down. No region
   dragged, and in apps alone: ordinary web panes do not have it. The builder gets the part's HTML and its place in the
-  page, quoted as content; the page hears nothing of the click.
+  page, quoted as content; the page hears nothing of the click. The part is found again by its selector when another
+  version loads, or let go if it is gone.
 - **No copy of the data as you enter:** a draft writes the app's real store, and Discard does not put it back.
   It comes with slice 8.
 - Only what you changed yourself is held over a change: typed text, opened details, scroll. A tick is held by its

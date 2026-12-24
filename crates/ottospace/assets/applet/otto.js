@@ -62,13 +62,14 @@
   const mine = new WeakSet();
   addEventListener("input", e => e.isTrusted && mine.add(e.target), true);
   addEventListener("click", e => {
-    const of = e.isTrusted && e.target.closest?.("summary")?.parentElement;
+    const of = e.isTrusted && !pointing && !picks && e.target.closest?.("summary")?.parentElement;
     if (of) mine.add(of);
   }, true);
   // Nothing taken up here yet (it broke, or another edit came first): what was held stays.
   let drew = false;
   // Pointing, in Design: what is under the pointer is outlined, a click picks it and reaches nothing else.
-  let pointing = false, over = null, deep = null, spot = [0, 0], ring = null;
+  // `over` is outlined, `deep` what was under the pointer, `answers` the ask to answer, `picks` a click that picked.
+  let pointing = false, picks = false, over = null, deep = null, answers = 0, spot = [0, 0], ring = null;
   const outline = () => {
     ring?.remove();
     ring = null;
@@ -85,59 +86,68 @@
   const crosshair = document.createElement("style");
   crosshair.textContent = "*{cursor:crosshair!important}";
   const pick = () => {
+    // As text: half an emoji where it was cut is no JSON the app reads.
+    const answer = said => ask("picked", undefined, JSON.stringify([answers, said]).toWellFormed()).catch(() => {});
+    if (!over?.isConnected) return answer(null);
     const tag = over.tagName.toLowerCase(), box = over.getBoundingClientRect(), steps = [];
     const words = (over.getAttribute("aria-label") || over.innerText || (over.matches("[type=button],[type=submit]") && over.value) || over.placeholder || over.alt || "").trim().replace(/\s+/g, " ");
-    for (let at = over; at && at !== document.documentElement; at = at.parentElement) {
-      const same = at.parentElement ? [...at.parentElement.children].filter(of => of.tagName === at.tagName) : [at];
-      const nth = same.length > 1 && !at.id ? `:nth-of-type(${same.indexOf(at) + 1})` : "";
-      steps.unshift(at.tagName.toLowerCase() + (at.id && "#" + at.id) + [...at.classList].map(name => "." + name).join("") + nth);
+    // A selector, from the nearest id down: it finds the part again in the next version.
+    for (let at = over; at !== document.documentElement; at = at.parentElement) {
+      const same = [...at.parentElement.children].filter(of => of.tagName === at.tagName);
+      const nth = same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : "";
+      const names = [...at.classList].slice(0, 2).map(name => "." + CSS.escape(name)).join("");
+      steps.unshift(CSS.escape(at.localName) + (at.id ? "#" + CSS.escape(at.id) : names + nth));
+      if (at.id) break;
     }
     // A picture has no parts to name: where in it.
     const part = (n, from, size) => Math.round(100 * (n - from) / size) + "%";
     const drawn = over.matches("canvas,img,svg,video");
     const at = drawn ? `${part(spot[0], box.left, box.width)} across, ${part(spot[1], box.top, box.height)} down` : "";
     const cut = [...words].slice(0, 30).join("") + ([...words].length > 30 ? "…" : "");
-    const said = { label: cut ? `${tag} “${cut}”` : tag, html: over.outerHTML.slice(0, 1500), path: steps.join(" > "), at };
-    // Half an emoji where it was cut is no JSON the app reads.
-    for (const name in said) said[name] = said[name].toWellFormed();
-    ask("picked", undefined, JSON.stringify(said)).catch(() => {});
+    // The app cuts the HTML: here only so that it can be sent.
+    answer({ label: cut ? `${tag} “${cut}”` : tag, html: over.outerHTML.slice(0, 9999), path: steps.join(" > "), at });
   };
   const point = to => {
     pointing = to;
     to ? document.documentElement.append(crosshair) : crosshair.remove();
   };
-  addEventListener("pointermove", e => {
-    if (!pointing) return;
-    e.stopImmediatePropagation();
-    [over, spot] = [e.target, [e.clientX, e.clientY]];
-    deep = over;
-    outline();
-  }, true);
-  for (const name of ["pointerdown", "pointerup", "mousedown", "mouseup", "mousemove", "click", "dblclick", "auxclick", "contextmenu"]) {
+  // Below a short page is the page.
+  const part = e => e.target === document.documentElement ? document.body : e.target;
+  for (const name of ["pointermove", "pointerdown", "pointerup", "mousedown", "mouseup", "mousemove", "click", "dblclick", "auxclick", "contextmenu"]) {
     addEventListener(name, e => {
-      if (!pointing || !e.isTrusted) return;
+      if (!(pointing || picks) || !e.isTrusted) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (name !== "click") return;
+      if (!pointing) return;
+      if (name === "pointermove") {
+        over = deep = part(e);
+        outline();
+      }
+      // Not `click`: a disabled button has none.
+      if (name !== "pointerup" || e.button !== 0) return;
       // As outlined: ↑ may have taken what holds it.
-      if (deep !== e.target) [over, deep] = [e.target, e.target];
+      if (deep !== part(e)) over = deep = part(e);
       spot = [e.clientX, e.clientY];
       point(false);
+      // The click this release makes comes in the same turn.
+      picks = true;
+      setTimeout(() => picks = false);
       outline();
       pick();
     }, true);
   }
-  for (const name of ["scroll", "resize"]) addEventListener(name, () => over && outline(), true);
-  fixed("__ottoPoint", to => {
+  for (const name of ["scroll", "resize"]) addEventListener(name, outline, true);
+  fixed("__ottoPoint", (to, n) => {
+    answers = n;
     if (to === "on" || to === "off") {
       point(to === "on");
       over = deep = null;
       return outline();
     }
-    if (!over?.isConnected) return;
-    if (to === "wider" && over !== document.body) over = over.parentElement ?? over;
+    if (to.again) over = deep = document.querySelector(to.again);
+    if (to === "wider" && over !== document.body) over = over?.parentElement;
     // Down towards what was under the pointer.
-    if (to === "narrower" && over !== deep) over = [...over.children].find(of => of.contains(deep)) ?? over;
+    if (to === "narrower" && over) over = [...over.children].find(of => of.contains(deep)) ?? over;
     outline();
     if (!pointing) pick();
   });

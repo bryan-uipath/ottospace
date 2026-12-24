@@ -19,7 +19,6 @@ use gpui::{
     AnyElement, Context, IntoElement, MouseButton, ParentElement, Pixels, Point, Styled, Window, div, prelude::*, px,
 };
 use ottospace_agents::build::{self, Heard};
-use ottospace_core::applets::Spot;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews, PointTo};
 use ottospace_core::model::web::Page;
@@ -289,13 +288,8 @@ impl Files {
 }
 
 /// Has an app's page (`otto.js`) outline what is pointed at, or stop.
-fn point_script(to: PointTo) -> &'static str {
-    match to {
-        PointTo::On => "window.__ottoPoint?.('on')",
-        PointTo::Off => "window.__ottoPoint?.('off')",
-        PointTo::Wider => "window.__ottoPoint?.('wider')",
-        PointTo::Narrower => "window.__ottoPoint?.('narrower')",
-    }
+fn point_script(to: &PointTo, n: u64) -> String {
+    format!("window.__ottoPoint?.({}, {n})", serde_json::json!(to))
 }
 
 /// The draft's builder: its process, whether its output ended, and whether it owes an answer.
@@ -442,9 +436,9 @@ impl Workspace {
                     self.design_load(shown.pane, bytes, false, false, window, cx);
                 }
             }
-            DesignJob::Point { to } => {
+            DesignJob::Point { to, n } => {
                 if let Some(shown) = &self.applets.designs.shown {
-                    self.web.applet_run(shown.pane, point_script(*to));
+                    self.web.applet_run(shown.pane, &point_script(to, *n));
                 }
             }
             DesignJob::Stop => {
@@ -454,6 +448,9 @@ impl Workspace {
             }
             DesignJob::Close => {
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
+                if let Some(shown) = &shown {
+                    self.web.applet_run(shown.pane, &point_script(&PointTo::Off, 0));
+                }
                 // The pane may be gone, or never have shown a draft.
                 if let Some(shown) = shown.filter(|s| !s.kept.is_empty() && (s.draft != s.kept || s.tried != s.kept)) {
                     self.design_load(shown.pane, shown.kept, false, false, window, cx);
@@ -595,17 +592,10 @@ impl Workspace {
         }
     }
 
-    /// Pane `pane`'s page drew: one loaded while the user points outlines too.
-    pub(super) fn design_drew(&self, pane: PaneId) {
-        if self.model.design.as_ref().is_some_and(|design| design.pane == pane && design.pointing) {
-            self.web.applet_run(pane, point_script(PointTo::On));
-        }
-    }
-
-    /// Pane `pane`'s page says the user pointed at `spot`.
-    pub(super) fn design_picked(&mut self, pane: PaneId, spot: Spot, window: &Window, cx: &mut Context<Self>) {
+    /// What pane `pane`'s page says to Design, if it is the one in it.
+    pub(super) fn design_told(&mut self, pane: PaneId, news: DesignNews, window: &Window, cx: &mut Context<Self>) {
         if let Some(id) = self.model.design.as_ref().filter(|design| design.pane == pane).map(|design| design.id) {
-            self.dispatch(Action::DesignSaid { id, news: DesignNews::Picked { spot } }, Origin::System, window, cx);
+            self.dispatch(Action::DesignSaid { id, news }, Origin::System, window, cx);
         }
     }
 
@@ -656,11 +646,6 @@ impl Workspace {
                 cx.notify();
             }
         };
-        let hint = match (&design.spot, design.pointing) {
-            (Some(_), _) => "Say what to change about it",
-            (None, true) => "Say what to change about what you click",
-            (None, false) => "Say what to change",
-        };
         // What the comment is about, taken off by a click.
         let about = design.spot.as_ref().map(|spot| {
             let tip = "What the comment is about · ↑ ↓ wider or narrower · click: the whole app again";
@@ -684,10 +669,10 @@ impl Workspace {
             .bg(rgb(theme::BACKGROUND))
             .child(self.controls.mark(format!("design-line:{pane}")))
             .map(|d| match typing {
-                true => d.child(self.render_field_of("design", hint, cx)),
+                true => d.child(self.render_field_of("design", "Say what to change", cx)),
                 false => d
                     .text_color(rgb(theme::MUTED))
-                    .child(hint)
+                    .child("Say what to change")
                     .on_click(cx.listener(move |this, _, window, cx| typed(this, window, cx))),
             });
         let word = |name: &str, label: &'static str, tip: &'static str, act: DesignAct| {

@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Store};
 use ottospace_core::features::Feature;
+use ottospace_core::model::design::DesignNews;
 use ottospace_core::model::web::Page;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, theme};
 
@@ -150,7 +151,7 @@ impl Workspace {
                 self.applets.ready.insert(pane);
                 // The theme may have changed as it loaded.
                 self.web.applet_run(pane, &web::theme_script());
-                self.design_drew(pane);
+                self.design_told(pane, DesignNews::Drew, window, cx);
             }
             // A version loaded in Design: it drew, or why not.
             match (&ask.call, ask.load) {
@@ -158,7 +159,9 @@ impl Workspace {
                 (Ok(Call::Broke { why }), Some(n)) => {
                     self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
                 }
-                (Ok(Call::Picked { spot }), _) => self.design_picked(pane, spot.clone(), window, cx),
+                (Ok(Call::Picked { n, spot }), _) => {
+                    self.design_told(pane, DesignNews::Picked { n: *n, spot: spot.clone() }, window, cx)
+                }
                 _ => {}
             }
             if let Some(dir) = config::applet_data(&id) {

@@ -99,13 +99,12 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// A page's: JSON text. None: no label, or not that.
-    fn read(text: &str) -> Option<Self> {
-        let of: Self = serde_json::from_str(text).ok()?;
+    /// A page's, cut. None: no label.
+    fn cut(of: Self) -> Option<Self> {
         let line = |text: &str, most| crate::ax::truncate(crate::spoken::one_line(text).trim(), most);
         let label = line(&of.label, 60);
         let html = crate::ax::truncate(&of.html, 1500);
-        (!label.is_empty()).then(|| Self { label, html, path: line(&of.path, 400), at: line(&of.at, 40) })
+        (!label.is_empty()).then(|| Self { label, html, path: line(&of.path, 1000), at: line(&of.at, 40) })
     }
 }
 
@@ -118,9 +117,10 @@ pub enum Call {
     Broke {
         why: String,
     },
-    /// The user pointed at this in it (Design).
+    /// What is pointed at in it (Design), its answer to ask `n`. None: that part is not there.
     Picked {
-        spot: Spot,
+        n: u64,
+        spot: Option<Spot>,
     },
     Get {
         key: String,
@@ -160,7 +160,8 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
         Some("picked") => {
-            line["value"].as_str().and_then(Spot::read).map(|spot| Call::Picked { spot }).ok_or(Refused::BadInput)
+            let said = line["value"].as_str().and_then(|text| serde_json::from_str::<(u64, Option<Spot>)>(text).ok());
+            said.map(|(n, spot)| Call::Picked { n, spot: spot.and_then(Spot::cut) }).ok_or(Refused::BadInput)
         }
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
@@ -262,7 +263,6 @@ mod tests {
             r#""op":"get""#,
             r#""op":"broke""#,
             r#""op":"picked","value":"{}""#,
-            r#""op":"picked","value":"{\"label\":\" \",\"html\":\"\",\"path\":\"\",\"at\":\"\"}""#,
             r#""op":"get","key":"""#,
             r#""op":"set","key":"a""#,
             r#""op":"set","key":"a","value":1"#,
@@ -279,8 +279,10 @@ mod tests {
         );
         let spot = serde_json::json!({ "label": "b\n\"Go\"", "html": "x".repeat(9000), "path": "body > b", "at": "" });
         let line =
-            serde_json::json!({ "token": "0123456789abcdef", "id": 7, "op": "picked", "value": spot.to_string() });
-        let Some(Ok(Call::Picked { spot })) = ask(&line.to_string()).map(|ask| ask.call) else { panic!("{line}") };
+            serde_json::json!({ "token": "0123456789abcdef", "id": 7, "op": "picked", "value": format!("[3,{spot}]") });
+        let Some(Ok(Call::Picked { n: 3, spot: Some(spot) })) = ask(&line.to_string()).map(|ask| ask.call) else {
+            panic!("{line}")
+        };
         assert_eq!((spot.label.as_str(), spot.path.as_str()), ("b \"Go\"", "body > b"));
         assert!(spot.html.len() < 1600, "cut");
         let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));

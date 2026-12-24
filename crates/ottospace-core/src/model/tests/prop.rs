@@ -1852,7 +1852,7 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::design::DesignNews;
         let n = g.rng.below(3) as u64;
-        let news = match g.rng.below(7) {
+        let news = match g.rng.below(9) {
             0 => DesignNews::Opened { steps: g.rng.below(3) },
             1 => DesignNews::Shut { why: g.text() },
             2 => DesignNews::Trying { n },
@@ -1861,8 +1861,9 @@ const MAKERS: &[Make] = &[
             5 => DesignNews::Kept,
             6 => {
                 let spot = crate::applets::Spot { label: g.text(), html: g.text(), path: g.text(), at: g.text() };
-                DesignNews::Picked { spot }
+                DesignNews::Picked { n: g.rng.below(6) as u64, spot: g.rng.coin().then_some(spot) }
             }
+            7 => DesignNews::Drew,
             _ => DesignNews::Failed { steps: g.rng.below(3), why: g.text() },
         };
         Action::DesignSaid { id: 1 + g.rng.below(3) as u64, news }

@@ -35591,7 +35591,7 @@ fn apps_section_design_changes_an_app_in_its_pane_and_keeps_or_undoes_it() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("app.json"), r#"{"name": "Made-up page"}"#).unwrap();
     // Says what it shows: its heading, its field, and its button's label.
-    let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><p id=p><input type=button id=b value=Small style="position:fixed;inset:150px auto auto 0;width:300px;height:40px"></p><script type=module>
+    let page = r##"<!doctype html><title>Made up</title><h1>Small</h1><input id=v style="position:fixed;inset:80px auto auto 0;width:300px;height:60px"><p id=p><input type=button id=b value=Small style="position:fixed;inset:150px auto auto 0;width:300px;height:40px"><button disabled style="position:fixed;inset:200px auto auto 0;width:300px;height:40px">Off</button></p><script type=module>
         const [v, b] = [document.querySelector("#v"), document.querySelector("#b")];
         const say = () => otto.store.set("shows", [document.querySelector("h1").textContent, v.value, b.value]);
         v.oninput = say;
@@ -35703,16 +35703,25 @@ done
     pointed("pointing", true, false);
     otto.user_click(button);
     pointed("the button picked", false, true);
-    otto.user_key("up");
-    say("nothing new");
+    // Another version and back: the part is found again.
+    press("before");
+    press("before");
+    settled("the draft again", 1);
+    pointed("the button still", false, true);
+    otto.user_key("up up down");
+    say("nothing");
     settled("a comment about what holds the button", 1);
     pointed("said: about nothing", false, false);
     let asked = std::fs::read_to_string(temp.join("asked")).unwrap();
     let last = asked.lines().last().unwrap();
-    assert!(last.contains("nothing new") && last.contains("body > p#p"), "{last}");
+    assert!(last.contains("nothing") && last.contains("p#p"), "{last}");
     assert!(last.contains("value=") && !last.contains("Pressed"), "{last}");
     press("point");
     pointed("pointing again", true, false);
+    otto.user_click([button[0], button[1] + 50.]);
+    pointed("a disabled button picked", false, true);
+    otto.user_key("tab");
+    pointed("and again", true, false);
     otto.user_key("escape");
     pointed("Esc: not after all, Design still on", false, false);
     shows("the button was not pressed", "Big");
