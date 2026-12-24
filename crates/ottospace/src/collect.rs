@@ -16,7 +16,7 @@ use core_video::pixel_buffer::{CVPixelBuffer, kCVPixelBufferLock_ReadOnly};
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     ObjectFit, PathBuilder, Pixels, SharedString, Size, Stateful, Window, canvas, div, img, point, prelude::*, px,
-    relative, rgb, size, surface,
+    relative, size, surface,
 };
 use ottospace_core::bug as core_bug;
 use ottospace_core::capture::{self, Brief, Content, Facts, MAX_BRIEF_BYTES, Material, Shape, Shot as Lie, Tool};
@@ -25,6 +25,7 @@ use ottospace_core::tasks::{self, Caller, TaskId};
 use ottospace_core::{Action, Kind, Mode, Origin, PaneId, theme};
 use ottospace_mac::{ax, image, process};
 
+use crate::look::rgb;
 use crate::{Frame, Hosted, Workspace, ax_debug, config, control, now_ms, sneak, terminal};
 
 /// The capture key's name once it is registered, e.g. `CTRL-ALT-CMD-SPACE`. Unset: there is none.
@@ -576,7 +577,7 @@ impl Workspace {
                             .as_ref()
                             .map(|image| image.bytes.clone())
                             .or_else(|| encode(pixels.as_ref()?, *scale))?;
-                        let drawn = image::annotate(&png, &kept.annotations, theme::SNEAK, *scale)?;
+                        let drawn = image::annotate(&png, &kept.annotations, crate::look::hex(theme::SNEAK), *scale)?;
                         Some((png, drawn))
                     });
                     let n = kept.n;
@@ -606,6 +607,9 @@ impl Workspace {
             let _ = this.update(cx, |this, cx| {
                 if let Some(err) = failed {
                     this.error = Some(format!("capture: could not keep the brief: {err}"));
+                }
+                if let Some(dir) = task_dir(task, &name) {
+                    this.captures_written(&dir);
                 }
                 // The brief as it was written: a picture that could not be is out of it.
                 if let Some(shown) = this.briefs.get_mut(&task).filter(|shown| shown.name == name) {

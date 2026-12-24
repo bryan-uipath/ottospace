@@ -1,9 +1,8 @@
-# A Read call's row over a native chat, its file a picture outside the task's checkout (as /tmp):
-# the user's click on its path opens it in a viewer beside the conversation (before: the click only
-# opened the row's input). The stand-in `claude` replays chat-file/fixtures.
+# A Read call's row in a conversation: the user's click on its path opens the file in a viewer beside
+# it (before: the click only opened the row's input). The stand-in `claude` replays chat-file/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
 {"cmd":"split","kind":"empty"}
-{"cmd":"task_new","line":"check the shot >app"}
+{"cmd":"task_new","line":"check the retry >app"}
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}

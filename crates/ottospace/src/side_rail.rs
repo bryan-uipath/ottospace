@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px, svg};
 use ottospace_core::ax::Frame;
 use ottospace_core::model::overlay::SLIDE_MS;
 use ottospace_core::model::side_rail::{Act, GRID_CELL, GRID_HEAD, GRID_PAD, SLIVER, Shown, Side, WIDTH};
@@ -17,6 +17,7 @@ use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::{icon, input, wheel};
 
 use crate::ask_panel::test_run;
+use crate::look::rgb;
 use crate::motion::Slide;
 use crate::scrollbar::{Bars, Fade};
 use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};

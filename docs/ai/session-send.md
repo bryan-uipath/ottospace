@@ -20,6 +20,11 @@ Claude Code's own `SendMessage` goes around all of this: it writes to the other 
 with no draft and no key. ottospace cannot stop it, but draws it in the recipient's conversation
 ("From another session “name”", `Event::Peer`), never as the user's words.
 
+Whom a message is from or to is a link, in either transcript: the user's click opens that
+conversation (`Model::message_go`). `SendMessage` gives no session, only the message's `msg_id`: its
+sender is the session whose own file records sending it (`SessionReader::sender`), found also once
+that session ended.
+
 ## Rules it answers to
 
 - **Human attention.** A draft waiting makes its sender's task need the person, so ⌘J lands on its row

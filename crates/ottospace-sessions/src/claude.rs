@@ -196,6 +196,37 @@ impl SessionReader for Claude {
         Some(crate::Process { waits_for: waits_for(&record), id, recorded: holder.recorded, busy })
     }
 
+    /// Its `SendMessage` call's result holds the id: `"toolUseResult":{"success":true,"msg_id":"…"}`.
+    /// A session's name is its folder's and two characters (`curious-spruce-d0`): that folder's files
+    /// first, then the others, newest first.
+    fn sender(&self, name: &str, msg: &str) -> Option<String> {
+        let folder =
+            name.rsplit_once('-').map(|(folder, _)| format!("-{}", folder.chars().map(dash).collect::<String>()));
+        let mut files = Vec::new();
+        for project in self.config_dirs.iter().filter_map(|dir| fs::read_dir(dir.join("projects")).ok()).flatten() {
+            let Ok(project) = project.map(|project| project.path()) else { continue };
+            let slug = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let likely = folder.as_ref().is_some_and(|folder| slug.ends_with(folder));
+            for file in fs::read_dir(&project).into_iter().flatten().flatten().map(|file| file.path()) {
+                if file.extension().is_some_and(|e| e == "jsonl") {
+                    let changed = fs::metadata(&file).and_then(|meta| meta.modified()).ok();
+                    files.push(((likely, changed), file));
+                }
+            }
+        }
+        files.sort_by(|(a, _), (b, _)| b.cmp(a));
+        files.into_iter().find_map(|(_, path)| {
+            let id = path.file_stem()?.to_str().filter(|id| station::is_name(id))?;
+            let mut sent = false;
+            let _ = jsonl::lines(jsonl::open(&path).ok()?, 0, u64::MAX, &mut false, |line| {
+                sent = line.contains(msg)
+                    && serde_json::from_str::<Value>(line).is_ok_and(|r| r["toolUseResult"]["msg_id"] == msg);
+                sent
+            });
+            sent.then(|| id.to_string())
+        })
+    }
+
     /// The name the user gave the session (`custom-title`), else the one Claude Code's own model
     /// gave it (`ai-title`): the last of each near the end of the transcript, where both are repeated.
     fn title(&self, session: &SessionRef) -> Option<String> {
@@ -409,9 +440,15 @@ fn peer(origin: &Value, cursor: &Cursor, emit: &mut impl FnMut(What)) -> bool {
     }
     let shows = cursor.words && origin["senderTaskId"].is_null();
     if let Some(body) = origin["body"].as_str().filter(|_| shows) {
-        emit(What::Peer { name: Text::new(origin["name"].as_str().unwrap_or_default()), text: Text::new(body) });
+        let name = Text::new(origin["name"].as_str().unwrap_or_default());
+        emit(What::Peer { name, text: Text::new(body), msg: message_id(origin) });
     }
     true
+}
+
+/// A peer message's id, from its `origin` (2.1.337 on): a UUID.
+pub fn message_id(origin: &Value) -> Option<String> {
+    origin["msg_id"].as_str().filter(|id| station::is_name(id)).map(str::to_string)
 }
 
 /// How Claude Code's own records written as the user's begin.
@@ -799,13 +836,15 @@ mod tests {
     #[test]
     fn a_peers_message_is_its_own_never_the_users() {
         use ottospace_core::transcript::Text;
-        let origin = serde_json::json!({ "kind": "peer", "name": "bright-beacon", "body": "a <b> & c" });
+        let origin =
+            serde_json::json!({ "kind": "peer", "name": "bright-beacon", "body": "a <b> & c", "msg_id": "aeb7-1" });
         let wrapped = "Another Claude session sent a message:\n<cross-session-message>a</cross-session-message>";
         let own =
             serde_json::json!({ "type": "user", "isMeta": true, "origin": origin, "message": { "content": wrapped } });
         let joined = serde_json::json!({ "type": "attachment", "attachment": {
             "type": "queued_command", "prompt": wrapped, "origin": origin } });
-        let peer = What::Peer { name: Text::new("bright-beacon"), text: Text::new("a <b> & c") };
+        let (name, text) = (Text::new("bright-beacon"), Text::new("a <b> & c"));
+        let peer = What::Peer { name, text, msg: Some("aeb7-1".into()) };
         for mut record in [own, joined] {
             let read = |record: &Value, mut cursor: Cursor| {
                 let mut events = Vec::new();
@@ -819,6 +858,33 @@ mod tests {
             at["origin"]["senderTaskId"] = serde_json::json!("a3b");
             assert_eq!(read(&record, Cursor::with_words()), []);
         }
+    }
+
+    /// A message's sender is the session whose call's result has its id: not the one that got it,
+    /// nor one that quotes it, whichever folder it is in.
+    #[test]
+    fn a_messages_sender_is_found_by_its_id() {
+        let root = std::env::temp_dir().join(format!("ottospace-sender-{}", std::process::id()));
+        let write = |folder: &str, id: &str, record: Value| {
+            let dir = root.join("projects").join(folder);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{id}.jsonl")), format!("{{\"type\":\"mode\"}}\n{record}\n")).unwrap();
+        };
+        let sent =
+            |msg: &str| serde_json::json!({ "type": "user", "toolUseResult": { "success": true, "msg_id": msg } });
+        write("-w-calm-oak", "sender", sent("m-1"));
+        write("-w-other", "renamed", sent("m-2"));
+        write("-w-calm-oak", "a copy", sent("m-1"));
+        write(
+            "-w-calm-oak",
+            "got",
+            serde_json::json!({ "type": "user", "origin": { "kind": "peer", "msg_id": "m-1" } }),
+        );
+        write("-w-calm-oak", "quotes", serde_json::json!({ "type": "user", "toolUseResult": { "stdout": "m-1 m-2" } }));
+        let claude = Claude::new(vec![root.clone()]);
+        let found = ["m-1", "m-2", "m-3"].map(|msg| claude.sender("calm-oak-d0", msg));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(found, [Some("sender".into()), Some("renamed".into()), None]);
     }
 
     /// A prompt's pictures come with its words, only for the watch view's cursor: a picture alone
