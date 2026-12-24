@@ -870,6 +870,7 @@ impl Workspace {
         }
         let id = match floor {
             Floor::Main => "tab".to_string(),
+            Floor::Rail => "rail".to_string(),
             Floor::Pane(id) => id.to_string(),
         };
         let read = button("Read →".into()).relative().child(self.controls.mark(format!("city:read:{id}")));

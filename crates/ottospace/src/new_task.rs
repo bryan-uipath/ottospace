@@ -1003,7 +1003,6 @@ impl Workspace {
                 .hover(|s| s.underline())
                 .child(format!("Switch to {}", self.model.space_title(self.model.space())))
                 .child(self.controls.mark("compose-switch"))
-                .child(crate::mark(&self.marks, crate::Mark::ComposeSwitch))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
