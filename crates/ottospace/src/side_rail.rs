@@ -625,8 +625,8 @@ impl Workspace {
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(crate::cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
-            .children((file.added > 0).then(|| count(format!("+{}", file.added), theme::PICK)))
-            .children((file.removed > 0).then(|| count(format!("−{}", file.removed), theme::ERROR)))
+            .children((file.added > 0).then(|| count(format!("+{}", file.added), theme::ADDED)))
+            .children((file.removed > 0).then(|| count(format!("−{}", file.removed), theme::REMOVED)))
             .children(test_run().then(|| self.controls.mark(format!("side-rail:file-{at}"))));
         let path = file.path.clone();
         row.cursor_pointer().hover(|s| s.bg(rgb(theme::RAISED))).on_click(cx.listener(move |this, _, window, cx| {
