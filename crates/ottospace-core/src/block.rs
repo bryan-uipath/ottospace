@@ -97,6 +97,18 @@ impl Pick {
         narrower
     }
 
+    /// This pick, at the block `old` had chosen, if it is still round the point: the one of its role
+    /// nearest in place and size, as paths move when nodes come and go.
+    pub fn sized_as(mut self, old: &Pick) -> Pick {
+        let old = old.block();
+        let (was, off) = (old.frame, |a: f64, b: f64| (a - b).abs());
+        let far = |f: Frame| off(f.x, was.x) + off(f.y, was.y) + off(f.w, was.w) + off(f.h, was.h);
+        let alike = self.blocks.iter().enumerate().filter(|(_, block)| block.role == old.role);
+        let nearest = alike.min_by(|(_, a), (_, b)| far(a.frame).total_cmp(&far(b.frame)));
+        self.at = nearest.map_or(self.at, |(at, _)| at);
+        self
+    }
+
     /// The block chosen.
     pub fn block(&self) -> &Block {
         &self.blocks[self.at]

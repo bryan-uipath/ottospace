@@ -13324,6 +13324,11 @@ impl Render for Workspace {
         .size_0();
         let root = div()
             .size_full()
+            // Drawn again under the comment panels, this window would put its own cursor over their cross.
+            .children(self.model.comment.is_some().then(|| {
+                let cross = |_, _, w: &mut Window, _: &mut App| w.set_window_cursor_style(CursorStyle::Crosshair);
+                canvas(|_, _, _| {}, cross).absolute().size_0()
+            }))
             .flex()
             .flex_col()
             .when(around.is_none(), |root| root.bg(rgb(theme::BACKGROUND)))
