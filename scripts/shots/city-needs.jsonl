@@ -1,6 +1,6 @@
 # An agent that needs you on the code city: its task's agent reads f0, then asks to run
 # `git push` and waits. It stays over f0's building, its radar pinging on the roof (`radar`),
-# its beam and roof in the picture. The city is its task's.
+# its roof in the picture. The city is its task's.
 {"tree": "repos/app", "files": 60}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
 {"until": "repos_bar.0"}
