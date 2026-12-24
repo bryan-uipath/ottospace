@@ -381,11 +381,11 @@ mod tests {
             claim: Text::default(),
             questions: vec![crate::ask::tests::question(0, false)],
         };
+        m.update(Action::TalkAnswer { allow: false, ticket: 1 });
         events(&mut m, &one, vec![question]);
         assert!(m.editor_keys() && m.field().is_none());
         let draft = m.chat(&one).map(|chat| chat.draft.text().to_string());
         finished(&mut m, None, false);
-        m.update(Action::TalkAnswer { allow: false, ticket: 1 });
         assert_eq!(m.field().map(|(of, _)| of), Some("talk"));
         crate::model::chat::tests::typed(&mut m, "that one");
         assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("that one"));
