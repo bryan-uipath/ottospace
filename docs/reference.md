@@ -2449,7 +2449,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   last file it read or edited until its next call), amber while it needs you, what it asks written beside it.
   A search stands it over the folder it covers, edged in its colour. At a shell line, thinking, or while its
   sub-agents work, it stays over the file it was last at, its light low; never at one, or its name matching
-  two buildings, it hovers at the picture's top edge. On its way to another file a thin line leads it there,
+  two buildings, it hovers just over the highest roof (on an empty tab whose keys would cover it, at the picture's top edge). On its way to another file a thin line leads it there,
   and its cone opens as it comes. Beside its disc its call in a few words, with an edit's lines (`edits dialog.rs +9 −2`),
   where there is room. A faint line runs from it to each file it touched, the last 12. Its turn over and nothing
   asked of you, it stays, dimmed, with its lines (the 4 newest tasks', unless another works on its file; on hold, snoozed or run in a terminal, not). A shell line that names a path in the checkout (after
