@@ -13477,7 +13477,7 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     assert_eq!(reply["mode"], "palette");
     assert_eq!(
         reply["goto_rows"][0],
-        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": null, "kind": null, "heading": null})
+        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": [0, 1, 2, 4, 5, 6], "kind": null, "heading": null, "why": null})
     );
     otto.user_key("enter");
     let landed = |o: &Otto| {
@@ -13488,17 +13488,17 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     let reply = otto.wait_for("the worktree's workspace", landed);
     assert_eq!(reply["mode"], "normal");
 
-    // ⌘P there: its files at once, read by git; a name and ↵ open one in a viewer. ⌫ lists the
-    // places, Tab goes back into the highlighted one's files.
-    otto.user_key("cmd-p");
+    // ⌘P twice there: its files, read by git; a name and ↵ open one in a viewer. ⌫ lists the
+    // places, Tab goes into the highlighted one's files.
+    otto.user_key("cmd-p cmd-p");
     let files = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array()?.iter().any(|row| row["file"] == "src/login.rs").then_some(())
     };
-    otto.wait_for("the worktree's files at once", files);
-    assert_eq!(otto.user_key("backspace")["goto_rows"][0]["file"], Value::Null);
-    otto.user_key("escape");
-    otto.user_key("cmd-p backspace a p p f i x tab");
+    otto.wait_for("the worktree's files", files);
+    let places = otto.user_key("escape a p p f i x");
+    assert_eq!((&places["mode"], &places["goto_rows"][0]["file"]), (&json!("palette"), &Value::Null));
+    otto.user_key("tab");
     let file = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array()?.iter().any(|row| row["file"] == "src/login.rs").then_some(())
@@ -13519,14 +13519,28 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     };
     otto.wait_for("the file in a viewer", viewer);
-    // ⌘P again, nothing typed: the file just opened under `recent`, the others under `files`.
-    otto.user_key("cmd-p");
+    // A slash first, nothing typed after it: the file just opened under `recent`, the others under `files`.
+    otto.user_key("cmd-p /");
     let headed = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         (rows[0]["heading"] == "recent").then_some(rows)
     };
     let rows = otto.wait_for("the recent file headed", headed);
     assert_eq!((&rows[0]["file"], &rows[1]["heading"]), (&json!("src/login.rs"), &json!("files")));
+    // ⌘P on the files closes it.
+    assert_eq!(otto.user_key("cmd-p")["mode"], "normal");
+
+    // A task by words of its name and its repository.
+    otto.call(json!({"cmd": "task_new", "line": "Retry the gateway >app"}));
+    let row = otto.user_key("cmd-p r e t r y space a p p")["goto_rows"][0].clone();
+    assert_eq!(
+        (&row["place"], &row["name"], &row["detail"]),
+        (&json!("task"), &json!("Retry the gateway"), &json!("app"))
+    );
+    // What is typed is never in the state: a pasted address may carry a token.
+    let typed = otto.call(json!({"cmd": "state"}));
+    let hidden = (&typed["state"]["palette"]["query"], &typed["field"]["of"], &typed["field"]["text"]);
+    assert_eq!(hidden, (&json!(""), &json!("palette"), &json!("")));
     otto.user_key("escape");
 
     // `>`: the commands, as ⌘⇧P lists them; ↵ runs one.
@@ -32921,7 +32935,7 @@ fn a_citys_roofs_show_each_files_kind() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// Go-to over a city: the user's ⌘P on a checkout's emptied tab lights its query's
+/// Go-to over a city: the user's ⌘P twice on a checkout's emptied tab lights its query's
 /// matches on their buildings, the highlighted one brighter; ↓ moves that light, Esc ends them.
 /// Nothing typed lights none. Never a path in the state.
 #[test]
@@ -32929,7 +32943,7 @@ fn a_citys_roofs_show_each_files_kind() {
 fn go_to_lights_its_matches_in_the_city() {
     let (otto, root, home) = city_shown("city-goto");
     let goto = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["goto"].clone();
-    otto.user_key("cmd-p");
+    otto.user_key("cmd-p cmd-p");
     otto.wait_for("the checkout's files", |o| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array().filter(|rows| rows.len() == 4).map(|_| ())
