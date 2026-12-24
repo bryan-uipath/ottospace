@@ -562,7 +562,7 @@ impl Workspace {
             return true;
         }
         let action = match (kind, name, task) {
-            ("talk", "talk-start", _) => Action::TalkStart,
+            ("talk", "talk-start" | "chat-task-resume", _) => Action::TalkStart,
             ("talk", "talk-refile", _) => match shown.as_ref().and_then(|subject| self.refile_line(subject)) {
                 Some(text) => Action::OpenCompose { text },
                 None => return true,
@@ -574,10 +574,6 @@ impl Workspace {
             ("talk", "talk-adopt", _) => match shown {
                 Some(Subject::Session { runner, id }) => Action::SessionAdopt { runner, id },
                 _ => return true,
-            },
-            ("talk", "chat-task-resume", _) => match shown.and_then(|subject| self.model.looked_task(&subject)) {
-                Some(id) => Action::TaskTalk { id },
-                None => return true,
             },
             ("talk", "talk-hide", _) => match shown {
                 Some(Subject::Session { runner, id }) => Action::SessionHide { runner, id },

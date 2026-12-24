@@ -190,6 +190,13 @@ impl Model {
         })
     }
 
+    /// The user goes on with task `id`, done or dismissed. One done is started by `revive`, its
+    /// worktree back first; one only dismissed starts here, if it has a session.
+    pub(super) fn take_up(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let start = self.tasks.get(id).is_some_and(|task| task.state != State::Done && task.session.is_some());
+        self.talk_to(Subject::Task(id), start, effects);
+    }
+
     /// Task `id` is taken up again: a space its look opened, with nothing else in it, leaves the row.
     pub(super) fn leave_look(&mut self, id: TaskId) {
         let Some(link) = self.tasks.get(id).and_then(|task| task.session.clone()) else { return };
@@ -277,7 +284,11 @@ impl Model {
         let past = row.past();
         match row.place {
             Place::Task(id) if file.is_none() && axis == Axis::Down => {
-                self.talk_to(Subject::Task(id), false, effects);
+                if past {
+                    self.take_up(id, effects);
+                } else {
+                    self.talk_to(Subject::Task(id), false, effects);
+                }
             }
             // A file of a task done opens here: the task stays done.
             Place::Task(_) if file.is_some() && past => {}

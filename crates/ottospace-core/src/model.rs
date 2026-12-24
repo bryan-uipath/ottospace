@@ -12326,7 +12326,13 @@ impl Model {
             | Action::DoneBack { .. }
             | Action::WorktreeRemoved { .. }) => self.finish_act(action, effects),
             // History's look resumes nothing.
-            Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {}
+            // One of a task done or dismissed: the user goes on with the task.
+            Action::TalkStart if self.talk.as_ref().is_some_and(|talk| self.history_inspects(&talk.task)) => {
+                let looked = self.talk.as_ref().filter(|talk| talk.open && self.by_user);
+                if let Some(id) = looked.and_then(|talk| self.looked_task(&talk.task)) {
+                    self.take_up(id, effects);
+                }
+            }
             Action::TalkStart => {
                 // Words written in a task not started go with its start, as its ↵ sends them.
                 let written = self.shown_draft_chat().is_some_and(|chat| {
@@ -13524,8 +13530,10 @@ impl Model {
         let start = match &subject {
             // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
-                revived = self.revive(*id, effects);
-                start || (revived && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
+                let dismissed = self.tasks.get(*id).is_some_and(|task| task.dismissed);
+                let done = self.revive(*id, effects);
+                revived = done || dismissed;
+                start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
             _ => start,
         };
@@ -20251,7 +20259,7 @@ mod tests {
             m.found = vec![listed];
             assert_eq!(m.session_title("claude", SESSION), "Login");
             // Resume over it: its turns read again for the task's own conversation.
-            let effects = m.update(Action::TaskTalk { id: was.id });
+            let effects = m.update(Action::TalkStart);
             assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
             assert_eq!(m.tasks.list[0].state, State::NeedsYou);
             // The space Home's look opened leaves the row with it.
@@ -20277,6 +20285,35 @@ mod tests {
             let task = &m.tasks.list[0];
             assert_eq!((task.state, task.dismissed), (State::NeedsYou, false));
             assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(task.id)));
+        }
+    }
+
+    /// One dismissed, not done: clicked it is only shown; Resume over its look, and ⌘↵, go on with it.
+    #[test]
+    fn a_dismissed_task_goes_on_only_when_asked_to() {
+        let reads = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. }));
+        let parked = || {
+            let mut m = goto_past(true);
+            (m.tasks.list[0].state, m.tasks.list[0].made) = (State::Parked, None);
+            m
+        };
+        let mut m = parked();
+        assert!(!reads(&m.update(Action::TaskTalk { id: 1 })));
+        assert!(!m.tasks.list[0].dismissed);
+        for resume in [false, true] {
+            let mut m = parked();
+            goto_open(&mut m);
+            go_type(&mut m, "login");
+            let effects = if resume {
+                assert!(!reads(&m.update(Action::PaletteChoose { index: None })));
+                assert!(m.tasks.list[0].dismissed);
+                m.update(Action::TalkStart)
+            } else {
+                m.update(Action::GoToSplit)
+            };
+            assert!(reads(&effects), "{effects:?}");
+            assert!(!m.tasks.list[0].dismissed);
+            assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(1)));
         }
     }
 

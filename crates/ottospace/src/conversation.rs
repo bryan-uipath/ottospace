@@ -1434,11 +1434,14 @@ impl Workspace {
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else {
             let dock = self.asks_dock(subject, cx);
-            return div().flex_1().min_h_0().flex().flex_col().justify_end().children(dock).into_any_element();
+            // A done task's look with nothing read (its file gone): its Resume.
+            let look = self.model.looked_task(subject).map(|_| self.watch_banner(subject, cx));
+            let rest = div().flex_1().min_h_0().flex().flex_col().justify_end().children(dock);
+            return div().flex_1().min_h_0().w_full().flex().flex_col().children(look).child(rest).into_any_element();
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        // A done task's look has its Resume though its file is gone, or not read yet.
+        // A done task's look has its Resume before its file is read, too.
         let looked = self.model.looked_task(subject).is_some();
         let watching =
             |cx: &mut Context<Self>| (looked || t.watched && !t.live).then(|| self.watch_banner(subject, cx));
@@ -1552,7 +1555,7 @@ impl Workspace {
         if let Some(id) = self.model.looked_task(subject) {
             let resume = self.talk_button("chat-task-resume", "Resume", "Take the task up again: its agent goes on");
             let resume = resume.on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::TaskTalk { id }, this.input, window, cx);
+                this.dispatch(Action::TalkStart, this.input, window, cx);
             }));
             let state = self.model.tasks.get(id).map(|task| task.state);
             let done = if state == Some(State::Done) { "done" } else { "dismissed" };
