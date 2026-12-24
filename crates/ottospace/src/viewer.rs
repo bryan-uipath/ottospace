@@ -189,11 +189,16 @@ pub struct FileView {
     said: Option<Vec<Said>>,
     /// What its lines were last broken for.
     wrapped: Option<Wrapped>,
+    /// Each line then broken, by what it says: only those edited since are measured again.
+    breaks: Breaks,
     /// They were since it was last drawn: how far it scrolls is not laid out yet.
     unlaid: Cell<bool>,
     /// Its next scroll is at once: it was wrapped again.
     snaps: bool,
 }
+
+/// Where a line breaks and how far its next rows are drawn in, by its text.
+type Breaks = HashMap<String, (Vec<u32>, u32)>;
 
 /// What a view's long lines are broken for: the room of a row, the height, the text's version and the most
 /// columns (`editor.wrap`).
@@ -491,6 +496,7 @@ impl FileView {
             numbers: RefCell::default(),
             said: None,
             wrapped: None,
+            breaks: Breaks::default(),
             unlaid: Cell::new(false),
             snaps: false,
             caret_at: Rc::default(),
@@ -1288,7 +1294,9 @@ impl Workspace {
         if size.width <= px(0.) || size.height <= px(0.) || view.wrapped == Some(now) {
             return None;
         }
-        let wraps = columns.map_or(Vec::new(), |columns| broken(buffer, now.width, columns, cx));
+        let kept = view.wrapped.is_some_and(|was| (was.width, was.columns) == (now.width, now.columns));
+        let known = if kept { view.breaks.clone() } else { Breaks::default() };
+        let (wraps, breaks) = columns.map_or_else(Default::default, |at| broken(buffer, now.width, at, known, cx));
         let none = wraps.is_empty() && self.model.viewer(id)?.wraps.is_empty();
         let size = (id == DRAFT).then(|| {
             let next: usize = wraps.iter().map(|wrap| wrap.starts.len()).sum();
@@ -1296,6 +1304,7 @@ impl Workspace {
             [(max / LINE).ceil() as u32, (height / LINE).floor() as u32]
         });
         let view = self.viewers.get_mut(&id)?;
+        view.breaks = breaks;
         let edited = view.wrapped.replace(now).is_some_and(|was| was.version != now.version);
         if none && id != DRAFT {
             return None;
@@ -1814,8 +1823,9 @@ impl Workspace {
             m.left.set(left);
         }
         let springs = crate::config::live().developer.springs();
-        // Wrapped, every line fits.
-        if self.model.viewer_columns(id).is_some() {
+        // Wrapped, its line fits, unless too long to be.
+        let wraps = self.model.viewer_columns(id).is_some();
+        if wraps && buffer.line(buffer.line_of(caret.head)).len() <= MAX_WRAPPED {
             left.snap(0.);
             m.left.set(left);
         } else if width > 0. && (moved || keyed || wide || remeasure) {
@@ -2558,13 +2568,17 @@ impl Workspace {
     /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
     /// than the widest line on show goes.
     fn viewer_wheel_across(&mut self, id: PaneId, e: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
-        let Some(view) = self.viewers.get(&id).filter(|_| self.model.viewer_columns(id).is_none()) else { return };
+        let Some(view) = self.viewers.get(&id) else { return };
         let d = e.delta.pixel_delta(window.line_height());
         if d.x.abs() <= d.y.abs() {
             return;
         }
         let m = &view.motion;
         let width = m.area.get()[0];
+        // Wrapped, all of it shows.
+        if self.model.viewer_columns(id).is_some() && m.widest.get() <= width {
+            return;
+        }
         let most = (m.widest.get() + glide::MARGIN - width).max(0.);
         let left = (m.left.get().at(crate::loop_ms()) - f32::from(d.x)).clamp(0., most);
         m.left.set(snapped(left));
@@ -3671,28 +3685,45 @@ fn cell(cx: &gpui::App) -> f32 {
     system.advance(font, px(12.), ' ').map_or(7., |advance| f32::from(advance.width))
 }
 
+/// The longest line that wraps, in bytes. A longer one (a minified file's) is one row, cut at `MAX_DRAWN`.
+const MAX_WRAPPED: usize = 20_000;
+
 /// Where `buffer`'s lines too long for `width`, or for `columns`, break: at a word, each next row drawn in
-/// by the line's own indent.
-fn broken(buffer: &Buffer, width: f32, columns: u32, cx: &gpui::App) -> Vec<Wrap> {
+/// by the line's own indent. `known`: those broken before at that width.
+fn broken(buffer: &Buffer, width: f32, columns: u32, mut known: Breaks, cx: &gpui::App) -> (Vec<Wrap>, Breaks) {
     let cell = cell(cx);
     let width = width.min(columns as f32 * cell).max(4. * cell);
     // Its text's size: `text_xs`.
     let mut wrapper = cx.text_system().line_wrapper(gpui::font(crate::terminal::font_family()), px(12.));
-    let long = |line: &&str| !line.is_ascii() || line.contains('\t') || line.len() as f32 * cell > width;
-    let lines = (0..buffer.lines()).map(|line| (line, buffer.line(line))).filter(|(_, text)| long(text));
-    let wraps = lines.map(|(line, text)| {
-        let blanks = text.len() - text.trim_start_matches(' ').len();
-        // An indent of most of the room: no row is drawn in, and the wrapper sees none.
-        let deep = blanks as f32 * cell > width * 0.6;
-        let (from, indent) = if deep { (0, 0) } else { (blanks, blanks as u32) };
-        let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
-        let shown = [gpui::LineFragment::text(filled.as_deref().unwrap_or(&text[from..]))];
-        // Never within a character of several (an emoji and its skin tone).
-        let whole = |at: usize| (buffer.snap(buffer.line_start(line) + from + at) - buffer.line_start(line)) as u32;
-        let starts = wrapper.wrap_line(&shown, px(width - indent as f32 * cell)).map(|at| whole(at.ix)).collect();
-        Wrap { line: line as u32, starts, indent }
-    });
-    wraps.filter(|wrap| !wrap.starts.is_empty()).collect()
+    let (mut wraps, mut breaks) = (Vec::new(), Breaks::default());
+    for line in 0..buffer.lines() {
+        let text = buffer.line(line);
+        let fits = text.len() as f32 * cell <= width && text.is_ascii() && !text.contains('\t');
+        if fits || text.len() > MAX_WRAPPED {
+            continue;
+        }
+        let wrap = |(starts, indent): (Vec<u32>, u32)| Wrap { line: line as u32, starts, indent };
+        // Said twice, it breaks alike.
+        if let Some(same) = breaks.get(text) {
+            wraps.push(wrap(same.clone()));
+            continue;
+        }
+        let (starts, indent) = known.remove(text).unwrap_or_else(|| {
+            let blanks = text.len() - text.trim_start_matches(' ').len();
+            // An indent of most of the room: no row is drawn in, and the wrapper sees none.
+            let deep = blanks as f32 * cell > width * 0.6;
+            let (from, indent) = if deep { (0, 0) } else { (blanks, blanks as u32) };
+            let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
+            let shown = [gpui::LineFragment::text(filled.as_deref().unwrap_or(&text[from..]))];
+            let breaks = wrapper.wrap_line(&shown, px(width - indent as f32 * cell));
+            (ottospace_core::wraps::whole(text, breaks.map(|at| from + at.ix)), indent)
+        });
+        if !starts.is_empty() {
+            wraps.push(wrap((starts.clone(), indent)));
+        }
+        breaks.insert(text.to_string(), (starts, indent));
+    }
+    (wraps, breaks)
 }
 
 /// The rows of the editor's text with `next` past its lines' first, and the room under them.

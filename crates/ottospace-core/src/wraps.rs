@@ -19,6 +19,22 @@ pub struct Wrap {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wraps(Vec<Wrap>);
 
+/// `breaks` of `text`, going up, each at or before where it was: never within a character of several (an
+/// emoji and its skin tone). Once through the text.
+pub fn whole(text: &str, breaks: impl Iterator<Item = usize>) -> Vec<u32> {
+    let mut starts = text.grapheme_indices(true).map(|(at, _)| at).peekable();
+    let (mut out, mut last) = (Vec::new(), 0);
+    for at in breaks {
+        while let Some(start) = starts.next_if(|start| *start <= at) {
+            last = start as u32;
+        }
+        if last > out.last().copied().unwrap_or(0) {
+            out.push(last);
+        }
+    }
+    out
+}
+
 impl serde::Serialize for Wraps {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_u32(self.rows().map(|(_, rows)| rows).sum())
@@ -70,10 +86,11 @@ impl Wraps {
         self.starts(line).iter().take_while(|at| **at as usize <= column).count() as u32
     }
 
-    /// The bytes of `buffer` on row `row` of `line`, whole graphemes.
+    /// The bytes of `buffer` on row `row` of `line`: whole characters, though it was edited since.
     pub fn span(&self, buffer: &Buffer, line: usize, row: u32) -> Range<usize> {
         let (start, len, starts) = (buffer.line_start(line), buffer.line(line).len(), self.starts(line));
-        let at = |n: usize| starts.get(n).map_or(start + len, |at| buffer.snap(start + (*at as usize).min(len)));
+        let whole = |at: usize| (0..=at).rev().find(|at| buffer.text().is_char_boundary(*at)).unwrap_or(0);
+        let at = |n: usize| starts.get(n).map_or(start + len, |at| whole(start + (*at as usize).min(len)));
         let from = if row == 0 { start } else { at(row as usize - 1) };
         from..at(row as usize).max(from)
     }
@@ -167,6 +184,15 @@ mod tests {
         assert_eq!(w.stepped(&b, 14, None, 1, 1), Some((18 + 6, 6)), "from where it is drawn");
         assert_eq!(w.stepped(&b, 24, Some(6), -1, 1), Some((14, 6)));
         assert_eq!(w.stepped(&b, 18, None, -1, 1), Some((10, 0)), "left of the indent: the row's first");
+    }
+
+    #[test]
+    fn a_break_is_never_within_a_character_of_several() {
+        // `a`, a thumb and its skin tone (8 bytes), `é` of two characters (3), `b`.
+        let text = "a👍🏽e\u{301}b";
+        assert_eq!(whole(text, [1, 5, 9, 10, 12, 40].into_iter()), [1, 9, 12]);
+        assert_eq!(whole(text, [0, 5].into_iter()), [1]);
+        assert!(whole("", [0].into_iter()).is_empty());
     }
 
     #[test]
