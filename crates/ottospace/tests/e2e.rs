@@ -11960,6 +11960,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
 
     // A pasted image's ×: two letters, and the image goes, as its click.
     assert_eq!(otto.user_key("cmd-v")["compose_images"], 1);
+    otto.box_control("compose-image:0");
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert_eq!(labels["compose-image:0"].len(), 2, "{labels:?}");
     assert_eq!(otto.user_key(&letters(&labels["compose-image:0"]))["compose_images"], 0);
@@ -11976,6 +11977,7 @@ fn sneak_over_the_new_task_box_labels_its_controls_and_esc_gives_the_line_back()
     // The tags' sheet: a cap's label types its mark, as its click; the priority's example has none.
     otto.user_key("cmd-n");
     assert!(!otto.user_key("cmd-/")["compose_hint"].is_null());
+    otto.box_control("compose:tag:#");
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert!(!labels.contains_key("compose:tag:p1"), "{labels:?}");
     let tagged = otto.user_key(&letters(&labels["compose:tag:#"]));
@@ -23131,7 +23133,8 @@ fn a_session_send_is_answered_on_its_row() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_session_send_waits_in_a_working_agents_queue() {
-    let busy = format!("{}\n{}", r#"{"_sleep":4}"#, said("Noted."));
+    // Long enough for the user's click on a slow runner.
+    let busy = format!("{}\n{}", r#"{"_sleep":12}"#, said("Noted."));
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", busy), ("turn3.jsonl", said("Read it."))];
     let (root, record, otto, pass) = two_agents("session-send-queue", &fixtures);
     let ask = |mut line: Value| {
