@@ -648,8 +648,8 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
     }
     if palette.themes.is_some() {
         let theme = |choice: &ThemeChoice| {
-            let on = choice.on.then(|| "in use".to_string());
-            item(Command::ColorTheme, "Theme", choice.theme.name().to_string(), on, None)
+            let note = if choice.on { Some("in use".to_string()) } else { choice.note.clone() };
+            item(Command::ColorTheme, "Theme", choice.name.clone(), note, None)
         };
         return palette.theme_matches().into_iter().map(theme).collect();
     }

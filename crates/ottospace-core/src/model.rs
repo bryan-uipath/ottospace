@@ -2691,10 +2691,14 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
-    /// The theme `file` makes (`theme_vscode::read`), as asked (`Effect::ReadThemeFile`), or why none.
+    /// The theme `of`'s file makes (`theme_vscode::read`), as asked (`Effect::ReadTheme`), or why none.
     ThemeRead {
-        file: String,
+        of: themes::Choice,
         theme: Result<Box<crate::theme::Theme>, String>,
+    },
+    /// The themes of the installed VS Code extensions, as asked (`Effect::ListThemes`).
+    ThemesListed {
+        themes: Vec<crate::theme_vscode::Installed>,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -4552,6 +4556,7 @@ impl Action {
             | Action::EditSettings
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -5500,6 +5505,7 @@ impl Action {
             | Action::EditSettings
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -6093,10 +6099,12 @@ pub enum Effect {
     ApplyTheme {
         theme: Box<crate::theme::Theme>,
     },
-    /// Read the VS Code theme's file `file`, as the settings name it, with what it includes: `ThemeRead`.
-    ReadThemeFile {
-        file: String,
+    /// Read a VS Code theme's file, with what it includes: `ThemeRead`. `theme`: a file or an installed one.
+    ReadTheme {
+        theme: themes::Choice,
     },
+    /// List the themes of the installed VS Code extensions: `ThemesListed`.
+    ListThemes,
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
     ApplySettings {
@@ -8398,7 +8406,10 @@ impl Model {
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
             Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
-            Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+            Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
+            | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
                 Some("only ottospace reads settings.json")
@@ -11313,6 +11324,9 @@ impl Model {
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.theme_choices());
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
+                if themes.is_some() {
+                    effects.push(Effect::ListThemes);
+                }
                 self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
             }
             Action::PaletteGoTo => {
@@ -11869,7 +11883,8 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
-            Action::ThemeRead { file, theme } => self.theme_read(file, theme, effects),
+            Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
+            Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -18338,6 +18353,7 @@ mod tests {
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
+        Action::ThemesListed { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -19070,7 +19086,8 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
-            Action::ThemeRead { file: "a.json".into(), theme: Err("gone".into()) },
+            Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
+            Action::ThemesListed { themes: Vec::new() },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20161,7 +20178,10 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
                         Some("only ottospace reads settings.json")
@@ -31267,7 +31287,10 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
                         Some("only ottospace reads settings.json")

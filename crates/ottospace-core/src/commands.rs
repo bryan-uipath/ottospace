@@ -208,6 +208,9 @@ pub struct FeatureChoice {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeChoice {
     pub theme: crate::model::themes::Choice,
+    pub name: String,
+    /// Where it is from, or why it is not drawn.
+    pub note: Option<String>,
     pub on: bool,
 }
 
@@ -247,7 +250,7 @@ impl Palette {
 
     /// The themes the query matches by name.
     pub fn theme_matches(&self) -> Vec<&ThemeChoice> {
-        self.best(&self.themes, |c| c.theme.name().into())
+        self.best(&self.themes, |c| c.name.clone())
     }
 
     /// The tasks the query matches; none while it lists commands.

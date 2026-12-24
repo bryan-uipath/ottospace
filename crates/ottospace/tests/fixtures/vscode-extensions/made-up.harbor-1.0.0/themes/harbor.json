@@ -1,0 +1,15 @@
+// Made up for tests and pictures.
+{
+  "include": "../base.json",
+  "colors": {
+    "editor.background": "#0f1c24",
+    "sideBar.background": "#13242e",
+    "foreground": "#d5e3e8",
+    "textLink.foreground": "#ffb870",
+  },
+  "tokenColors": [
+    { "scope": ["keyword", "storage"], "settings": { "foreground": "#ffb870" } },
+    { "scope": "string", "settings": { "foreground": "#9fd6a6" } },
+    { "scope": "entity.name.function", "settings": { "foreground": "#7cc7e8" } },
+  ],
+}

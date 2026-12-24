@@ -134,7 +134,7 @@ fn an_included_file_is_under_the_one_that_includes_it() {
 #[test]
 fn a_file_is_read_with_what_it_includes_four_deep() {
     let mut asked = vec![];
-    let made = super::read(|include| {
+    let made = super::read(None, |include| {
         asked.push(include.map(String::from));
         Ok(match include {
             None => r##"{"include": "./a.json", "colors": {"foreground": "#eeeeee"}}"##,
@@ -147,7 +147,7 @@ fn a_file_is_read_with_what_it_includes_four_deep() {
     assert_eq!((made.hex(theme::BACKGROUND), made.hex(theme::TEXT)), (0x101820, 0xeeeeee));
     assert_eq!(asked, [None, Some("./a.json".into()), Some("b.json".into())]);
     let mut reads = 0;
-    let itself = super::read(|_| {
+    let itself = super::read(None, |_| {
         reads += 1;
         Ok(r#"{"include": "a.json"}"#.into())
     });
@@ -234,4 +234,25 @@ fn any_dark_theme_holds_or_is_refused() {
         }
     }
     assert!(made > 200, "{made} of 400");
+}
+
+#[test]
+fn an_extensions_themes_are_those_its_manifest_names() {
+    let manifest = r#"{"publisher": "vscode", "name": "theme-defaults", "contributes": {"themes": [
+        {"id": "Dark+", "label": "%darkPlus%", "uiTheme": "vs-dark", "path": "./themes/dark_plus.json"},
+        {"label": "Snow", "uiTheme": "vs", "path": "snow.json"},
+        {"label": "%gone%", "uiTheme": "vs-dark", "path": "a.json"},
+        {"label": "two\nlines", "uiTheme": "vs-dark", "path": "a.json"},
+        {"label": "No file", "uiTheme": "vs-dark"},
+        {"label": "Odd", "uiTheme": "odd", "path": "a.json"}, 7]}}"#;
+    let made = |themes: Vec<Installed>| themes.into_iter().map(|t| (t.id, t.name, t.kind, t.path)).collect::<Vec<_>>();
+    let one = |id: &str, name: &str, kind, path: &str| (id.to_string(), name.to_string(), kind, path.to_string());
+    let snow = one("vscode.theme-defaults/Snow", "Snow", Kind::Light, "snow.json");
+    let plus = one("vscode.theme-defaults/Dark+", "Dark (Plus)", Kind::Dark, "./themes/dark_plus.json");
+    let nls = r#"{"darkPlus": {"message": "Dark (Plus)"}}"#;
+    assert_eq!(made(installed(manifest, Some(nls))), [plus, snow.clone()]);
+    assert_eq!(made(installed(manifest, None)), [snow]);
+    for none in ["", "[]", r#"{"name": "a", "contributes": {"themes": []}}"#, r#"{"publisher": "a", "name": "b"}"#] {
+        assert!(installed(none, None).is_empty(), "{none}");
+    }
 }

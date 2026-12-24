@@ -3542,7 +3542,8 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
-                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                Effect::ListThemes => self.list_themes(window, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } => {
                     self.theme_effects(std::slice::from_ref(effect))
                 }
                 Effect::ApplySettings { settings } => {

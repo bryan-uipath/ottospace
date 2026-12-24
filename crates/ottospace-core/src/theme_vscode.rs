@@ -62,6 +62,52 @@ impl Kind {
     }
 }
 
+/// A theme an installed extension brings (`contributes.themes` of its `package.json`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// `publisher.extension/theme`, as the settings name it.
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    /// Its file, a path from the extension's folder. Its author's: checked where it is opened.
+    pub path: String,
+}
+
+/// The longest id or name taken, in characters.
+const MAX_NAME: usize = 120;
+
+/// The themes the extension of `manifest` brings. `nls`: its `package.nls.json`, the words its `%names%` stand
+/// for. One with a word missing, too long or not one line is left out.
+pub fn installed(manifest: &str, nls: Option<&str>) -> Vec<Installed> {
+    let json = |text: &str| Some(text).filter(|t| t.len() <= MAX_BYTES).and_then(|t| serde_json::from_str(t).ok());
+    let Some::<Value>(manifest) = json(manifest) else { return Vec::new() };
+    let nls: Value = nls.and_then(json).unwrap_or_default();
+    let line = |text: &str| {
+        let good = !text.trim().is_empty() && text.chars().count() <= MAX_NAME && !text.chars().any(char::is_control);
+        good.then(|| text.trim().to_string())
+    };
+    let words = |text: &str| match text.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
+        // A word is its text, or `{ "message": … }`.
+        Some(key) => nls[key].as_str().or(nls[key]["message"].as_str()).and_then(line),
+        None => line(text),
+    };
+    let (Some(publisher), Some(extension)) = (manifest["publisher"].as_str(), manifest["name"].as_str()) else {
+        return Vec::new();
+    };
+    let themes = manifest["contributes"]["themes"].as_array();
+    let made = |theme: &Value| {
+        let name = words(theme["label"].as_str()?)?;
+        let own = theme["id"].as_str().unwrap_or(&name);
+        Some(Installed {
+            id: line(&format!("{publisher}.{extension}/{own}"))?,
+            kind: Kind::named(theme["uiTheme"].as_str()?)?,
+            path: theme["path"].as_str()?.into(),
+            name,
+        })
+    };
+    themes.into_iter().flatten().filter_map(made).collect()
+}
+
 /// One file's colours, not yet judged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct File {
@@ -76,8 +122,8 @@ pub struct File {
 type Rgba = (u32, u8);
 
 /// The theme of a file and those it includes, one after another. `text` gives the file's own (`None`),
-/// then that of each include, a path from the folder of the file before it.
-pub fn read(mut text: impl FnMut(Option<&str>) -> Result<String, String>) -> Result<Theme, String> {
+/// then that of each include, a path from the folder of the file before it. `kind`: as `File::theme`.
+pub fn read(kind: Option<Kind>, mut text: impl FnMut(Option<&str>) -> Result<String, String>) -> Result<Theme, String> {
     let mut whole = File::parse(&text(None)?)?;
     for _ in 0..MAX_INCLUDES {
         let Some(include) = whole.include.take() else { break };
@@ -88,7 +134,7 @@ pub fn read(mut text: impl FnMut(Option<&str>) -> Result<String, String>) -> Res
     }
     match whole.include {
         Some(_) => Err("over 4 files include one another".into()),
-        None => whole.theme(None),
+        None => whole.theme(kind),
     }
 }
 

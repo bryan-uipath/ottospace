@@ -1,12 +1,12 @@
 //! Which theme is in use (`themes` flag, the `theme` setting): one of ours or a bundled one at once, a
-//! file once the shell has read it. One that cannot be used keeps the theme in use and is said as a
+//! file or an installed VS Code extension's once the shell has read it. One that cannot be used keeps the theme in use and is said as a
 //! problem of `settings.json`. Design: `docs/ai/theming.md`.
 
 use super::{Effect, Model};
 use crate::commands::ThemeChoice;
 use crate::features::Feature;
 use crate::theme::Theme;
-use crate::theme_vscode::File;
+use crate::theme_vscode::{File, Installed, Kind};
 
 /// Its own name for the theme it ships with.
 const OURS: &str = "ottospace";
@@ -17,27 +17,29 @@ const BUNDLED: [(&str, &str); 2] = [
     ("Dracula", include_str!("../../assets/themes/dracula.json")),
 ];
 
-/// The `theme` setting: a name, or `{ "file": … }`, a VS Code theme's file.
+/// The `theme` setting: a name, `{ "file": … }`, a VS Code theme's file, or an installed one's id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Named(&'static str),
     File(String),
+    /// `publisher.extension/theme` (`theme_vscode::Installed`).
+    Installed(String),
 }
 
 impl Choice {
-    /// As Color Theme… lists it: a file's by the path the settings give.
+    /// As the settings name it.
     pub fn name(&self) -> &str {
         match self {
             Choice::Named(name) => name,
-            Choice::File(file) => file,
+            Choice::File(name) | Choice::Installed(name) => name,
         }
     }
 
     /// As the settings write it.
     fn json(&self) -> serde_json::Value {
         match self {
-            Choice::Named(name) => serde_json::json!(name),
             Choice::File(file) => serde_json::json!({ "file": file }),
+            _ => serde_json::json!(self.name()),
         }
     }
 }
@@ -59,11 +61,18 @@ impl<'de> serde::Deserialize<'de> for Choice {
         if let Some(name) = names().find(|name| value.as_str() == Some(name)) {
             return Ok(Choice::Named(name));
         }
+        let extension = |id: &str| id.split_once('/').is_some_and(|(of, theme)| of.contains('.') && !theme.is_empty());
+        if let Some(id) = value.as_str().filter(|id| extension(id)) {
+            return Ok(Choice::Installed(id.into()));
+        }
         match value.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("file")?.as_str()) {
             Some(file) if !file.trim().is_empty() => Ok(Choice::File(file.into())),
             _ => {
                 let names: Vec<String> = names().map(|name| format!("{name:?}")).collect();
-                Err(serde::de::Error::custom(format!("must be {} or {{ \"file\": a path }}", names.join(", "))))
+                Err(serde::de::Error::custom(format!(
+                    "must be {}, {{ \"file\": a path }} or an installed VS Code theme, \"publisher.extension/theme\"",
+                    names.join(", ")
+                )))
             }
         }
     }
@@ -80,6 +89,11 @@ pub(super) struct Themes {
     name: String,
     /// Highlighted in Color Theme…: drawn in place of the one in use.
     preview: Option<Choice>,
+    /// What the installed extensions bring, as last listed.
+    installed: Vec<Installed>,
+    /// The installed one read for the preview, and those that make no theme, since the list opened.
+    read: Option<(Choice, Theme)>,
+    unusable: Vec<Choice>,
     /// As the shell draws now.
     drawn: Theme,
     /// Why the file named is not in use, as the settings' toast says it.
@@ -94,6 +108,9 @@ impl Default for Themes {
             theme: Theme::DARK,
             name: OURS.into(),
             preview: None,
+            installed: Vec::new(),
+            read: None,
+            unusable: Vec::new(),
             drawn: Theme::DARK,
             problem: None,
         }
@@ -117,13 +134,11 @@ impl Model {
         }
         match wanted {
             // What is wrong with it stays said until it is read.
-            Some(Choice::File(file)) => {
+            Some(Choice::Named(name)) => self.theme_use(named(name), name.into(), effects),
+            Some(theme) => {
                 if read || !same {
-                    effects.push(Effect::ReadThemeFile { file });
+                    effects.push(Effect::ReadTheme { theme });
                 }
-            }
-            Some(Choice::Named(name)) => {
-                self.theme_use(named(name), name.into(), effects);
             }
             None => self.theme_use(Theme::DARK, OURS.into(), effects),
         }
@@ -136,12 +151,17 @@ impl Model {
         self.theme_draw(effects);
     }
 
-    /// Draws the highlighted theme, or the one in use.
+    /// Draws the highlighted theme, or the one in use. One not read yet: what is drawn stays.
     fn theme_draw(&mut self, effects: &mut Vec<Effect>) {
         let theme = match &self.themes.preview {
             Some(Choice::Named(name)) => named(name),
-            // Listed only while it is the one asked for (`theme_relist`).
-            Some(Choice::File(_)) | None => self.themes.theme.clone(),
+            Some(lit) if self.themes.followed.as_ref() != Some(lit) && !self.themes.unusable.contains(lit) => {
+                match &self.themes.read {
+                    Some((read, theme)) if read == lit => theme.clone(),
+                    _ => return,
+                }
+            }
+            _ => self.themes.theme.clone(),
         };
         if theme != self.themes.drawn {
             self.themes.drawn = theme.clone();
@@ -155,8 +175,14 @@ impl Model {
         let palette = self.palette.as_ref();
         let lit = palette.and_then(|p| p.theme_matches().get(p.selected).map(|choice| choice.theme.clone()));
         if lit != self.themes.preview {
+            let read = |theme: &Choice| self.themes.read.as_ref().is_some_and(|(read, _)| read == theme);
+            let ask = lit.clone().filter(|lit| {
+                let asked = self.themes.followed.as_ref() == Some(lit) || self.themes.unusable.contains(lit);
+                matches!(lit, Choice::Installed(_)) && !asked && !read(lit)
+            });
             self.themes.preview = lit;
             self.theme_draw(effects);
+            effects.extend(ask.map(|theme| Effect::ReadTheme { theme }));
         }
     }
 
@@ -178,12 +204,39 @@ impl Model {
         palette.selected = at.unwrap_or(0);
     }
 
-    /// What Color Theme… lists: ours, those bundled, and the file the settings name.
+    /// The installed ones, read as the list opens: dark ones, not one bundled again.
+    pub(super) fn themes_listed(&mut self, mut themes: Vec<Installed>) {
+        themes.retain(|theme| theme.kind == Kind::Dark && names().all(|name| name != theme.name));
+        themes.sort_by_cached_key(|theme| (theme.name.to_lowercase(), theme.id.clone()));
+        themes.dedup_by(|a, b| a.id == b.id);
+        self.themes.installed = themes;
+        self.themes.unusable.clear();
+        self.theme_relist();
+    }
+
+    /// What Color Theme… lists: ours, those bundled, the installed ones, and the one the settings name.
     pub(super) fn theme_choices(&self) -> Vec<ThemeChoice> {
         let on = self.themes.followed.clone().unwrap_or(Choice::Named(OURS));
-        let ours = names().map(Choice::Named);
-        let file = Some(on.clone()).filter(|on| matches!(on, Choice::File(_)));
-        ours.chain(file).map(|theme| ThemeChoice { on: theme == on, theme }).collect()
+        let choice = |theme: Choice, name: &str, from: Option<&str>| {
+            let note = if self.themes.unusable.contains(&theme) { Some("cannot be used") } else { from };
+            ThemeChoice { on: theme == on, name: name.into(), note: note.map(String::from), theme }
+        };
+        let ours = names().map(|name| choice(Choice::Named(name), name, None));
+        let installed = self.themes.installed.iter().map(|theme| {
+            let from = theme.id.split('/').next().unwrap_or_default();
+            // VS Code's own are extensions of it.
+            let from = if from.starts_with("vscode.") { "VS Code" } else { from };
+            choice(Choice::Installed(theme.id.clone()), &theme.name, Some(from))
+        });
+        let mut rows: Vec<ThemeChoice> = ours.chain(installed).collect();
+        if rows.iter().all(|row| !row.on) {
+            let name = match &on {
+                Choice::Installed(id) => id.split_once('/').map_or(id.as_str(), |(_, theme)| theme),
+                on => on.name(),
+            };
+            rows.insert(1 + BUNDLED.len(), choice(on.clone(), name, None));
+        }
+        rows
     }
 
     /// The user's choice in Color Theme…, its list closed: written in the settings, and used as they are
@@ -197,14 +250,24 @@ impl Model {
         effects.push(Effect::WriteSetting { key: "theme".into(), value: choice.theme.json().to_string() });
     }
 
-    /// `file` was read (`Effect::ReadThemeFile`). One not asked for now is dropped; one that makes no theme
-    /// keeps the one in use.
-    pub(super) fn theme_read(&mut self, file: String, theme: Result<Box<Theme>, String>, effects: &mut Vec<Effect>) {
-        if self.themes.followed != Some(Choice::File(file.clone())) {
+    /// `of` was read (`Effect::ReadTheme`): the settings' or the highlighted one. One not asked for now is
+    /// dropped; one that makes no theme keeps the one in use.
+    pub(super) fn theme_read(&mut self, of: Choice, theme: Result<Box<Theme>, String>, effects: &mut Vec<Effect>) {
+        if self.themes.followed.as_ref() != Some(&of) {
+            if self.themes.preview.as_ref() == Some(&of) {
+                match theme {
+                    Ok(theme) => self.themes.read = Some((of, *theme)),
+                    Err(_) => {
+                        self.themes.unusable.push(of);
+                        self.theme_relist();
+                    }
+                }
+                self.theme_draw(effects);
+            }
             return;
         }
         match theme {
-            Ok(theme) => self.theme_use(*theme, file, effects),
+            Ok(theme) => self.theme_use(*theme, of.name().into(), effects),
             Err(why) => self.theme_problem(Some(crate::settings::clean(format!("settings.json: theme: {why}")))),
         }
     }
@@ -226,7 +289,7 @@ mod tests {
 
     fn read(m: &mut Model, text: &str) -> Vec<Effect> {
         let mut effects = m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System));
-        effects.retain(|e| matches!(e, Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. }));
+        effects.retain(|e| matches!(e, Effect::ApplyTheme { .. } | Effect::ReadTheme { .. }));
         effects
     }
 
@@ -240,7 +303,7 @@ mod tests {
     fn file(m: &mut Model, theme: Result<&str, &str>) -> Vec<Effect> {
         let theme = theme.map(|text| Box::new(File::parse(text).unwrap().theme(None).unwrap()));
         let theme = theme.map_err(String::from);
-        m.update(Action::ThemeRead { file: "~/mine.json".into(), theme }.sent_by(Origin::System))
+        m.update(Action::ThemeRead { of: Choice::File("~/mine.json".into()), theme }.sent_by(Origin::System))
     }
 
     fn turn(m: &mut Model, on: bool) -> Vec<Effect> {
@@ -268,7 +331,7 @@ mod tests {
         assert_eq!(ground(&read(&mut m, "{}")), Some(0x09090b));
         assert_eq!(read(&mut m, r#"{"theme": "Drakula"}"#), []);
         let said = m.settings_line().unwrap();
-        assert!(said.contains(r#"theme: must be "ottospace", "Dark Modern", "Dracula" or"#), "{said}");
+        assert!(said.contains(r#"theme: must be "ottospace", "Dark Modern", "Dracula", {"#), "{said}");
     }
 
     #[test]
@@ -276,7 +339,7 @@ mod tests {
         let mut m = Model::default();
         read(&mut m, r#"{"theme": "Dracula"}"#);
         let mine = r#"{"theme": {"file": "~/mine.json"}}"#;
-        let ask = [Effect::ReadThemeFile { file: "~/mine.json".into() }];
+        let ask = [Effect::ReadTheme { theme: Choice::File("~/mine.json".into()) }];
         assert_eq!(read(&mut m, mine), ask);
         let text = r##"{"colors": {"editor.background": "#101820"}}"##;
         assert_eq!((ground(&file(&mut m, Ok(text))), m.theme_name()), (Some(0x101820), "~/mine.json"));
@@ -374,5 +437,61 @@ mod tests {
         assert_eq!(m.palette.as_ref().unwrap().count(), 4);
         read(&mut m, r#"{"theme": "Dark Modern"}"#);
         assert_eq!(rows(&m), ("Dark Modern".into(), "Dark Modern".into()));
+    }
+
+    #[test]
+    fn installed_themes_are_listed_read_as_highlighted_and_written_by_id() {
+        let user = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::User));
+        let ours = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let one =
+            |id: &str, name: &str, kind| Installed { id: id.into(), name: name.into(), kind, path: "a.json".into() };
+        let harbor = Choice::Installed("made.up/Harbor".into());
+        let made = |colour: &str| {
+            let text = format!(r##"{{"colors": {{"editor.background": "{colour}"}}}}"##);
+            Ok(Box::new(File::parse(&text).unwrap().theme(None).unwrap()))
+        };
+        let rows = |m: &Model| -> Vec<(String, Option<String>)> {
+            let rows = m.palette.as_ref().unwrap().theme_matches();
+            rows.into_iter().map(|c| (c.name.clone(), c.note.clone())).collect()
+        };
+        let mut m = Model::default();
+        assert_eq!(user(&mut m, Action::PaletteThemes), [Effect::ListThemes]);
+        let themes = vec![
+            one("vscode.theme-red/Red", "Red", Kind::Dark),
+            one("made.up/Harbor", "Harbor", Kind::Dark),
+            one("made.up/Harbor", "Harbor", Kind::Dark),
+            one("made.up/Snow", "Snow", Kind::Light),
+            one("vscode.theme-defaults/Dark Modern", "Dark Modern", Kind::Dark),
+        ];
+        assert_eq!(ours(&mut m, Action::ThemesListed { themes }), []);
+        let from = |name: &str, from: &str| (name.to_string(), Some(from.to_string()));
+        assert_eq!(rows(&m)[3..], [from("Harbor", "made.up"), from("Red", "VS Code")]);
+
+        // Highlighted: read, then drawn; what is drawn stays till then.
+        let read_it = Effect::ReadTheme { theme: harbor.clone() };
+        assert_eq!(user(&mut m, Action::PaletteMove { delta: 3 }), [read_it.clone()]);
+        let answer = Action::ThemeRead { of: harbor.clone(), theme: made("#101820") };
+        assert_eq!(ground(&ours(&mut m, answer.clone())), Some(0x101820));
+        assert_eq!(m.theme_name(), OURS);
+        // The next cannot be used: said on its row, the one in use drawn, not asked for again.
+        assert!(matches!(user(&mut m, Action::PaletteMove { delta: 1 })[..], [Effect::ReadTheme { .. }]));
+        assert_eq!(ours(&mut m, answer.clone()), [], "not highlighted now");
+        let red = Choice::Installed("vscode.theme-red/Red".into());
+        let refused = ours(&mut m, Action::ThemeRead { of: red, theme: Err("not JSON".into()) });
+        assert_eq!((ground(&refused), m.settings_line()), (Some(0x09090b), None));
+        assert_eq!(rows(&m)[4], from("Red", "cannot be used"));
+
+        // ↵ writes its id, read again as the settings name it.
+        user(&mut m, Action::PaletteMove { delta: -1 });
+        let chosen = user(&mut m, Action::PaletteChoose { index: None });
+        let write = Effect::WriteSetting { key: "theme".into(), value: r#""made.up/Harbor""#.into() };
+        assert_eq!(chosen.last(), Some(&write));
+        assert_eq!(read(&mut m, r#"{"theme": "made.up/Harbor"}"#), [read_it]);
+        assert_eq!((ground(&ours(&mut m, answer)), m.theme_name()), (Some(0x101820), "made.up/Harbor"));
+        // Uninstalled since: still listed, as the one in use.
+        user(&mut m, Action::PaletteThemes);
+        ours(&mut m, Action::ThemesListed { themes: Vec::new() });
+        assert_eq!(rows(&m)[3], ("Harbor".into(), None));
+        assert!(m.palette.as_ref().unwrap().theme_matches()[3].on);
     }
 }
