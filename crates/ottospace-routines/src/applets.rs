@@ -27,9 +27,8 @@ fn app(dir: &Path, id: String) -> Option<App> {
     let folder = dir.join(&id);
     let manifest = folder.join("app.json");
     manifest.symlink_metadata().ok()?;
-    // JSON is YAML: no second parser.
     let read = plain(&manifest)
-        .and_then(|text| serde_norway::from_str::<Manifest>(&text).map_err(|e| e.to_string()))
+        .and_then(|text| serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string()))
         .map_err(|why| format!("app.json: {why}"));
     let page = folder.join("index.html").symlink_metadata().is_ok_and(|meta| meta.is_file());
     let (name, why) = match read {
@@ -52,7 +51,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        put("wheel/app.json", r#"{"name": "Wheel", "uses": []}"#);
+        put("wheel/app.json", r#"{"name": "\ud83c\udfa1 Wheel", "uses": []}"#);
         put("wheel/index.html", "<p>hi");
         put("plain/app.json", "{}");
         put("plain/index.html", "");
@@ -70,7 +69,7 @@ mod tests {
                 ("no-page", "No page", true),
                 ("plain", "plain", false),
                 ("torn", "torn", true),
-                ("wheel", "Wheel", false)
+                ("wheel", "🎡 Wheel", false)
             ]
         );
         assert!(super::read(&temp.0.join("none")).is_empty());

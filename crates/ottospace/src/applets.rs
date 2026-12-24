@@ -2,7 +2,7 @@
 //! section is open, its rows, and what an app's page asks (`otto.js`), answered from its own data
 //! folder. The rules are the core's (`applets`). `apps.rs` is the Mac's installed apps.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -17,8 +17,6 @@ use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, 
 
 /// What an app keeps, in its data folder.
 const STORE: &str = "store.json";
-/// The most read of it: `MAX_STORE` with each byte of its keys escaped (`\u0001`).
-const MAX_FILE: u64 = 6 * MAX_STORE as u64;
 
 /// The reader thread, the one that answers pages, and which pages said they drew.
 pub struct Reader {
@@ -28,7 +26,7 @@ pub struct Reader {
     open: bool,
     calls: Sender<(PaneId, PathBuf, Ask)>,
     answers: Receiver<(PaneId, String)>,
-    ready: HashSet<PaneId>,
+    ready: BTreeSet<PaneId>,
 }
 
 impl Reader {
@@ -59,7 +57,7 @@ impl Reader {
                 web::PAINTED.ring();
             }
         });
-        Self { asks, reads, last: None, open: false, calls, answers, ready: HashSet::new() }
+        Self { asks, reads, last: None, open: false, calls, answers, ready: BTreeSet::new() }
     }
 }
 
@@ -69,8 +67,7 @@ fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
         Call::Ready => Ok("null".into()),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
-            let mut store = kept(dir)?;
-            if store.set(key, value)? {
+            if let Some(store) = kept(dir)?.with(key, value)? {
                 config::write_private(dir, STORE, store.text().as_bytes()).map_err(|_| Refused::Unavailable)?;
             }
             Ok("null".into())
@@ -85,7 +82,7 @@ fn kept(dir: &Path) -> Result<Store, Refused> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
         _ => {}
     }
-    let bytes = crate::collect::read_plain(&file, MAX_FILE).ok_or(Refused::Unavailable)?;
+    let bytes = crate::collect::read_plain(&file, MAX_STORE as u64).ok_or(Refused::Unavailable)?;
     Store::read(std::str::from_utf8(&bytes).map_err(|_| Refused::Unavailable)?)
 }
 
@@ -111,7 +108,6 @@ impl Workspace {
     pub(crate) fn tick_applets(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let dir = config::applets_dir().filter(|_| self.model.features.on(Feature::Apps));
         if dir.is_some() != self.model.applets.on {
-            self.applets.last = None;
             self.dispatch(Action::SetApplets { on: dir.is_some(), listed: Vec::new() }, Origin::System, window, cx);
         }
         let open = self.model.sidebar() == Some(Section::Apps);
@@ -139,6 +135,8 @@ impl Workspace {
             let Some((ask, id)) = applets::ask(&line).zip(app(self, pane)) else { continue };
             if ask.call == Ok(Call::Ready) {
                 self.applets.ready.insert(pane);
+                // The theme may have changed as it loaded.
+                self.web.applet_run(pane, &web::theme_script());
             }
             if let Some(dir) = config::applet_data(&id) {
                 let _ = self.applets.calls.send((pane, dir, ask));
@@ -149,9 +147,14 @@ impl Workspace {
         }
     }
 
-    /// App `id`'s page, while the flag is on.
+    /// Pane `pane`'s page is opened anew: what it said is another document's.
+    pub(crate) fn applet_reopened(&mut self, pane: PaneId) {
+        self.applets.ready.remove(&pane);
+    }
+
+    /// App `id`'s page, if it is there.
     pub(crate) fn applet_page(&self, id: &str) -> Option<PathBuf> {
-        let file = config::applets_dir().filter(|_| self.model.applets.on)?.join(id).join("index.html");
+        let file = config::applets_dir()?.join(id).join("index.html");
         file.is_file().then_some(file)
     }
 
@@ -194,9 +197,8 @@ impl Workspace {
             serde_json::json!({ "broken": app.why.is_some(), "row": row })
         };
         let rows: Vec<serde_json::Value> = self.model.applets.listed.iter().enumerate().map(row).collect();
-        let mut ready: Vec<PaneId> =
+        let ready: Vec<PaneId> =
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
-        ready.sort_unstable();
         serde_json::json!({ "on": self.model.applets.on, "rows": rows, "ready": ready })
     }
 }

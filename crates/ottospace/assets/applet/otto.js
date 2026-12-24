@@ -16,10 +16,13 @@
       say("ottospace-applet:" + line);
     }
   };
-  const ask = (op, more) => new Promise((yes, no) => {
-    const id = ++last, line = JSON.stringify({ token, id, op, ...more });
-    if (line.length > 2 << 20) return no(failed("too_big"));
-    waiting.push({ id, line, done: { yes, no } });
+  // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
+  // 1 MB) is refused here.
+  const ask = (op, key, value) => new Promise((yes, no) => {
+    if (op !== "ready" && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
+    const id = ++last;
+    waiting.push({ id, line: JSON.stringify({ token, id, op, key, value }), done: { yes, no } });
     next();
   });
   const fixed = (name, value) => Object.defineProperty(window, name, { value });
@@ -32,15 +35,17 @@
   });
   // Another theme: its colours, then whoever listens.
   fixed("__ottoTheme", css => {
-    document.getElementById("otto-theme").textContent = css;
+    const style = document.getElementById("otto-theme");
+    if (style.textContent === css) return;
+    style.textContent = css;
     heard.forEach(fn => fn());
   });
   fixed("otto", Object.freeze({
     ready: () => ask("ready"),
     store: Object.freeze({
-      get: key => ask("get", { key }),
-      // `undefined` takes the key out, as `null`.
-      set: (key, value) => ask("set", { key, value: value === undefined ? null : value }),
+      get: key => ask("get", key),
+      // Its JSON, kept as written. `undefined` takes the key out, as `null`.
+      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
     }),
     // Every theme is dark so far.
     theme: Object.freeze({ kind: "dark" }),

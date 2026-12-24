@@ -9415,16 +9415,23 @@ impl Workspace {
         if let ottospace_core::model::web::Page::File { path } = page {
             return viewer::open_refusal(path).is_none().then(|| std::path::PathBuf::from(path));
         }
-        if let ottospace_core::model::web::Page::App { id } = page {
-            return self.applet_page(id);
+        // Its flag off, an app closes.
+        if matches!(page, ottospace_core::model::web::Page::App { .. }) && !self.model.applets.on {
+            return None;
         }
         if let Some(found) = self.page_paths.borrow().get(page) {
             return found.clone();
         }
-        let ottospace_core::model::web::Page::Report { task } = page else { return None };
-        let run = self.model.tasks.get(*task);
-        let path = run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html));
-        // Only a file found is kept: one written later is found then.
+        let path = match page {
+            ottospace_core::model::web::Page::Report { task } => {
+                let run = self.model.tasks.get(*task);
+                run.and_then(|run| routines::report_path(run, ottospace_core::routines::Report::Html))
+            }
+            ottospace_core::model::web::Page::App { id } => self.applet_page(id),
+            ottospace_core::model::web::Page::File { .. } => None,
+        };
+        // Only a file found is kept: one written later is found then. Kept, it stays its page's while an
+        // editor puts a new one in its place.
         if path.is_some() {
             self.page_paths.borrow_mut().insert(page.clone(), path.clone());
         }
@@ -13107,14 +13114,9 @@ impl Render for Workspace {
                 _ => None,
             })
             .collect();
-        let local = pages.iter().map(|(id, page)| {
-            let shows = match page {
-                ottospace_core::model::web::Page::Report { .. } => web::Shows::Report,
-                ottospace_core::model::web::Page::File { .. } => web::Shows::File,
-                ottospace_core::model::web::Page::App { id } => web::Shows::App(id.clone()),
-            };
-            (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), shows)
-        });
+        let local = pages
+            .iter()
+            .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
         self.web.sync(webs.collect(), tools.collect(), local);
         for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {

@@ -707,7 +707,10 @@ impl Workspace {
         let host = match pane {
             None => ChatHost::Talk,
             Some(pane) if self.drawer.kept.borrow().contains_key(&pane) => ChatHost::Pane(pane),
-            Some(pane) => return self.web.reopen(pane),
+            Some(pane) => {
+                self.applet_reopened(pane);
+                return self.web.reopen(pane);
+            }
         };
         self.page_open_again(host);
     }

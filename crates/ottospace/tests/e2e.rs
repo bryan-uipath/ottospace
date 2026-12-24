@@ -35493,6 +35493,10 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             local: await tried(() => { localStorage.setItem("a", "b"); }),
             empty: await tried(() => otto.store.set("", 1)),
             big: await tried(() => otto.store.set("big", "x".repeat(3 << 20))),
+            wide: await tried(() => otto.store.set("wide", "界".repeat(800000))),
+            half: await tried(async () => { await otto.store.set("half", "🎡".slice(0, 1)); if (await otto.store.get("half") !== "🎡".slice(0, 1)) throw 0; }),
+            halfKey: await tried(() => otto.store.set("🎡".slice(0, 1), 1)),
+            exact: await tried(async () => { await otto.store.set("n", 0.9452706955539223); if (await otto.store.get("n") !== 0.9452706955539223) throw 0; }),
             large: await tried(() => otto.store.set("large", "x".repeat(900000))),
             same: (await otto.store.get("large"))?.length,
             many: (await Promise.all([...Array(200).keys()].map(i => otto.store.get("none" + i)))).length,
@@ -35501,6 +35505,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             origin: location.origin,
         };
         await otto.store.set("large", null);
+        await otto.store.set("half", null);
         await otto.store.set("got", got);
         await otto.store.set("opens", opens);
         document.querySelector("#n").textContent = opens;
@@ -35521,28 +35526,19 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let bar = otto.call(json!({"cmd": "state"}))["apps_bar"].to_string();
     assert!(!bar.contains("made-up") && !bar.contains("Made-up"), "no name in the state: {bar}");
 
-    let click = |as_user: bool| {
-        let [x, y] = at(rect(&rows[0]["row"]), 0.3, 0.5);
-        for action in ["down", "up"] {
-            let mut event = json!({"cmd": "mouse", "action": action, "x": x, "y": y});
-            if as_user {
-                event["as"] = json!("user");
-            }
-            otto.call(event);
-        }
-    };
+    let row = at(rect(&rows[0]["row"]), 0.3, 0.5);
     let panes = |o: &Otto| -> Vec<Value> {
         let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().clone();
         panes.into_iter().filter(|p| p["kind"]["type"] == "page").collect()
     };
-    click(false);
+    otto.click(row, 1);
     assert!(panes(&otto).is_empty(), "a client opens no app");
     let kept = || -> Value {
         let text = std::fs::read_to_string(home.join("app-data/made-up-wheel/store.json")).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()
     };
     for opens in [1, 2] {
-        click(true);
+        otto.user_click(row);
         otto.wait_for("the app drew", |o| {
             (o.call(json!({"cmd": "state"}))["apps_bar"]["ready"].as_array()?.len() == 1).then_some(())
         });
@@ -35550,7 +35546,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
         assert_eq!(kept["opens"], opens, "{kept}");
         let want = json!({
             "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
-            "big": "too_big", "large": "went", "same": 900000, "many": 200, "proto": true,
+            "big": "too_big", "wide": "too_big", "half": "went", "halfKey": "bad_input", "exact": "went", "large": "went", "same": 900000, "many": 200, "proto": true,
             "ground": "rgb(9, 9, 11)", "origin": "ottospace://app-made-up-wheel",
         });
         assert_eq!(kept["got"], want);

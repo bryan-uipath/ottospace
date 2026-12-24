@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
 
@@ -14,7 +15,7 @@ pub const MAX_APPS: usize = 200;
 const MAX_KEY: usize = 200;
 const MAX_VALUE: usize = 1 << 20;
 pub const MAX_STORE: usize = 16 << 20;
-/// The longest line a page may send: a value, escaped, and its ask.
+/// The longest line a page may send: a value's JSON as a string, so its quotes escaped, and its ask.
 const MAX_ASK: usize = 2 * MAX_VALUE + 1024;
 
 /// Why a client's open is refused: an app is the user's to start.
@@ -50,7 +51,6 @@ impl Apps {
             }
         }
         listed.sort_by_key(|app| (app.name.to_lowercase(), app.id.clone()));
-        listed.dedup_by(|a, b| a.id == b.id);
         listed.truncate(MAX_APPS);
         (self.on, self.listed) = (on, listed);
     }
@@ -112,7 +112,7 @@ pub struct Ask {
 
 /// A page's line as an ask. None: it names no document and id to answer.
 pub fn ask(line: &str) -> Option<Ask> {
-    // Not read at all: its page is told nothing, and `otto.js` refuses one this long itself.
+    // Not read at all: its page is told nothing. `otto.js` sends none this long, nor one that is no JSON.
     if line.len() > MAX_ASK {
         return None;
     }
@@ -127,8 +127,8 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("ready") => Ok(Call::Ready),
         Some("get") => key().map(|key| Call::Get { key }),
         Some("set") => key().and_then(|key| {
-            let value = line.get("value").ok_or(Refused::BadInput)?.to_string();
-            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value }) }
+            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
+            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
         }),
         _ => Err(Refused::BadInput),
     };
@@ -161,44 +161,37 @@ pub fn css(theme: &Theme) -> String {
     )
 }
 
-/// What an app keeps: JSON values by key, as text.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Store(BTreeMap<String, String>);
+/// What an app keeps: JSON values by key, each as the page wrote it (no number read and rounded).
+#[derive(Clone, Debug, Default)]
+pub struct Store(BTreeMap<String, Box<RawValue>>);
 
 impl Store {
     /// Its file's text (`text`). `Err`: not one of ours, so never written over.
     pub fn read(text: &str) -> Result<Self, Refused> {
-        let kept: BTreeMap<String, Value> = serde_json::from_str(text).map_err(|_| Refused::Unavailable)?;
-        Ok(Self(kept.into_iter().map(|(key, value)| (key, value.to_string())).collect()))
+        serde_json::from_str(text).map(Self).map_err(|_| Refused::Unavailable)
     }
 
     /// As its file is written: one JSON object.
     pub fn text(&self) -> String {
-        let pairs: Vec<String> = self.0.iter().map(|(key, value)| format!("{}:{value}", Value::from(&**key))).collect();
-        format!("{{{}}}", pairs.join(","))
+        serde_json::to_string(&self.0).unwrap_or_default()
     }
 
     /// The value at `key` as JSON text; none: `null`.
     pub fn get(&self, key: &str) -> &str {
-        self.0.get(key).map_or("null", String::as_str)
+        self.0.get(key).map_or("null", |value| value.get())
     }
 
-    /// Keeps `value` at `key` (`null`: takes it out), and whether that changed anything. Refused past
-    /// `MAX_STORE`, what is there kept.
-    pub fn set(&mut self, key: String, value: String) -> Result<bool, Refused> {
-        if value == "null" {
-            return Ok(self.0.remove(&key).is_some());
+    /// Itself with `value` (JSON text; `null`: none) at `key`. None: as it was. Refused past `MAX_STORE`.
+    pub fn with(mut self, key: String, value: String) -> Result<Option<Self>, Refused> {
+        if self.get(&key) == value {
+            return Ok(None);
         }
-        if self.0.get(&key) == Some(&value) {
-            return Ok(false);
+        let value = RawValue::from_string(value).map_err(|_| Refused::BadInput)?;
+        match value.get() {
+            "null" => drop(self.0.remove(&key)),
+            _ => drop(self.0.insert(key, value)),
         }
-        let others = self.0.iter().filter(|(of, _)| **of != key);
-        let bytes: usize = others.map(|(key, value)| key.len() + value.len()).sum();
-        if bytes + key.len() + value.len() > MAX_STORE {
-            return Err(Refused::TooBig);
-        }
-        self.0.insert(key, value);
-        Ok(true)
+        if self.text().len() > MAX_STORE { Err(Refused::TooBig) } else { Ok(Some(self)) }
     }
 }
 
@@ -226,11 +219,17 @@ mod tests {
         assert_eq!(call(r#""op":"ready""#), Ok(Call::Ready));
         assert_eq!(call(r#""op":"get","key":"names""#), Ok(Call::Get { key: "names".into() }));
         let set = Call::Set { key: "names".into(), value: r#"["Ana"]"#.into() };
-        assert_eq!(call(r#""op":"set","key":"names","value":["Ana"]"#), Ok(set));
-        for bad in [r#""op":"run""#, r#""op":"get""#, r#""op":"get","key":"""#, r#""op":"set","key":"a""#] {
+        assert_eq!(call(r#""op":"set","key":"names","value":"[\"Ana\"]""#), Ok(set));
+        for bad in [
+            r#""op":"run""#,
+            r#""op":"get""#,
+            r#""op":"get","key":"""#,
+            r#""op":"set","key":"a""#,
+            r#""op":"set","key":"a","value":1"#,
+        ] {
             assert_eq!(call(bad), Err(Refused::BadInput), "{bad}");
         }
-        let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE));
+        let long = format!(r#""op":"set","key":"a","value":"{}""#, "x".repeat(MAX_VALUE + 1));
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {
             assert_eq!(ask(nameless), None, "{nameless}");
@@ -238,16 +237,26 @@ mod tests {
     }
 
     #[test]
-    fn a_store_keeps_what_was_set_and_reads_its_own_text() {
+    fn a_store_keeps_each_value_as_it_was_written_and_reads_its_own_text() {
+        let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
         let mut store = Store::default();
         assert_eq!(store.get("names"), "null");
-        assert_eq!(store.set("names".into(), r#"["Ana"]"#.into()), Ok(true));
-        assert_eq!(store.set("names".into(), r#"["Ana"]"#.into()), Ok(false), "the same again writes nothing");
-        assert_eq!(store.set("a \"key\"".into(), "1".into()), Ok(true));
-        assert_eq!(Store::read(&store.text()), Ok(store.clone()));
-        assert_eq!(store.set("names".into(), "null".into()), Ok(true));
-        assert_eq!((store.get("names"), store.text().as_str()), ("null", r#"{"a \"key\"":1}"#));
-        assert_eq!(Store::read("not ours"), Err(Refused::Unavailable));
+        // A long fraction, half an emoji and a deep list: each valid to the page, so kept.
+        for (key, value) in
+            [("names", r#"["Ana"]"#), ("a \"key\"", "0.9452706955539223"), ("half", r#""\ud83c""#), ("deep", &deep)]
+        {
+            store = store.with(key.into(), value.into()).unwrap().unwrap();
+            store = Store::read(&store.text()).unwrap();
+            assert_eq!(store.get(key), value);
+        }
+        assert!(
+            store.clone().with("names".into(), r#"["Ana"]"#.into()).unwrap().is_none(),
+            "the same again writes nothing"
+        );
+        assert_eq!(store.clone().with("names".into(), "[".into()).err(), Some(Refused::BadInput));
+        store = store.with("names".into(), "null".into()).unwrap().unwrap();
+        assert!(store.get("names") == "null" && !store.text().contains("names"));
+        assert_eq!(Store::read("not ours").err(), Some(Refused::Unavailable));
     }
 
     #[test]
@@ -258,15 +267,12 @@ mod tests {
     }
 
     #[test]
-    fn a_full_store_refuses_and_keeps_what_it_has() {
-        let mut store = Store::default();
+    fn a_full_store_refuses_more() {
         let value = format!("\"{}\"", "x".repeat(MAX_VALUE - 2));
-        for at in 0..15 {
-            assert_eq!(store.set(format!("k{at}"), value.clone()), Ok(true));
-        }
-        assert_eq!(store.set("last".into(), value.clone()), Err(Refused::TooBig));
-        assert_eq!(store.get("last"), "null");
-        assert_eq!(store.set("k0".into(), "1".into()), Ok(true), "one there already may shrink");
+        let fill = |store: Store, at| store.with(format!("k{at}"), value.clone()).unwrap().unwrap();
+        let full = (0..15).fold(Store::default(), fill);
+        assert_eq!(full.clone().with("last".into(), value.clone()).err(), Some(Refused::TooBig));
+        assert!(full.with("k0".into(), "1".into()).is_ok(), "one there already may shrink");
     }
 
     #[test]

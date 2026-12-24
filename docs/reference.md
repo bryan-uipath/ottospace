@@ -2165,7 +2165,7 @@ Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottosp
 `app.json` (`{"name": "Wheel"}`) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
-network and no other file, and its links open nothing. It asks ottospace through `otto`:
+network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
 
 | Call | Does |
 |---|---|
@@ -2179,7 +2179,8 @@ variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-stro
 `accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
 it to see a change. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
-`on`, each row's `broken` and rect, and `ready`, never a name (design: [apps/plan.md](ai/apps/plan.md)).
+`on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
+pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 ### Skills
 
