@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ottospace_core::paths::inside;
+use ottospace_core::paths::{inside, runner_config};
 use ottospace_core::repos::branch_for;
 use ottospace_core::review::commit_id;
 use ottospace_link::msg::{MAX_PACK, Work};
@@ -63,7 +63,7 @@ impl Incoming {
 }
 
 /// Whether `folder` (canonical) is a repository's own checkout, all of it in there. A folder inside one, or a
-/// linked worktree, keeps its history outside what is shared; a sparse one would hide moved files.
+/// linked worktree, keeps its history outside what is shared.
 pub(crate) fn whole(folder: &Path) -> Result<(), String> {
     let at = |what: &str| {
         let said = ask(folder, &["rev-parse", "--path-format=absolute", what]);
@@ -82,10 +82,15 @@ pub(crate) fn whole(folder: &Path) -> Result<(), String> {
     if at("--git-common-dir")? != git || !within(&git) || !within(&objects) {
         return Err("that folder there is a worktree of a repository elsewhere".into());
     }
-    if ask(folder, &["config", "--type=bool", "--get", "core.sparseCheckout"]).is_ok_and(|on| on == "true") {
-        return Err("that repository there is a sparse checkout".into());
+    dense(folder)
+}
+
+/// A sparse checkout would hide moved files.
+fn dense(folder: &Path) -> Result<(), String> {
+    match ask(folder, &["config", "--type=bool", "--get", "core.sparseCheckout"]).is_ok_and(|on| on == "true") {
+        true => Err("that repository there is a sparse checkout".into()),
+        false => Ok(()),
     }
-    Ok(())
 }
 
 /// Which of `commits` the repository at `folder` has: one at least.
@@ -106,15 +111,15 @@ pub(crate) fn known(folder: &Path, commits: &[String]) -> Result<Vec<String>, St
     Ok(out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect())
 }
 
-/// Whether `commit`'s files fit, with half the free disk left.
-fn fits(folder: &Path, commit: &str) -> Result<(), String> {
+/// Whether `commit`'s files fit at `at`, with half the free disk left.
+fn fits(folder: &Path, commit: &str, at: &Path) -> Result<(), String> {
     let sizes = ask(folder, &["ls-tree", "-r", "--format=%(objectsize)", commit]);
     let sizes = sizes.map_err(|_| "its files are too many, or could not be listed")?;
     // A submodule's is `-`.
     let bytes = sizes.lines().filter_map(|l| l.trim().parse::<u64>().ok()).fold(0, u64::saturating_add);
-    let (free, _) = disk(folder);
+    let (free, _) = disk(at);
     if sizes.lines().count() > MOST_FILES || bytes > MOST_BYTES.min(free / 2) {
-        return Err("its files are too large for the disk there".into());
+        return Err("its files are too large for the disk they go to".into());
     }
     Ok(())
 }
@@ -122,36 +127,122 @@ fn fits(folder: &Path, commit: &str) -> Result<(), String> {
 /// `pack` landed in the repository at `folder` (canonical) as a new branch and worktree, its changes not
 /// committed there as here. Its folder, from the shared one. Never one that was there before.
 pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
-    if !commit_id(&work.commit) || !commit_id(&work.head) {
-        return Err("not a commit".into());
-    }
+    named(work)?;
     whole(folder)?;
     let off = programs(folder, WITHIN)?;
-    let mut index = git(folder, &off);
+    unpack(folder, &off, work, pack)?;
+    fits(folder, &work.commit, folder)?;
+    let parent = parent(folder)?;
+    let has_branch =
+        |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
+    let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
+    place(folder, &off, work, &branch(&name), &parent.join(&name))?;
+    Ok(format!("{PLACE}/{name}"))
+}
+
+/// `pack` landed in the user's own repository at `repo`, as `land` does, on the new branch and in the new folder
+/// `at` picks once it is whole. That folder and branch.
+pub fn land_at(
+    repo: &Path,
+    work: &Work,
+    pack: File,
+    at: impl FnOnce() -> Result<(PathBuf, String), String>,
+) -> Result<(PathBuf, String), String> {
+    named(work)?;
+    dense(repo)?;
+    let off = programs(repo, WITHIN)?;
+    unpack(repo, &off, work, pack)?;
+    // What is not committed is what is past `head`: one elsewhere would show other work as its changes.
+    ask(repo, &["merge-base", "--is-ancestor", &work.head, &work.commit]).map_err(|_| "its commits do not add up")?;
+    let (path, branch) = at()?;
+    fits(repo, &work.commit, path.parent().unwrap_or(repo))?;
+    // No filter, the user's own neither: one could write a file `loads` never sees. Git LFS's stay pointers.
+    place(repo, &off, work, &branch, &path)?;
+    Ok((path, branch))
+}
+
+fn named(work: &Work) -> Result<(), String> {
+    match commit_id(&work.commit) && commit_id(&work.head) {
+        true => Ok(()),
+        false => Err("not a commit".into()),
+    }
+}
+
+fn unpack(repo: &Path, off: &[String], work: &Work, pack: File) -> Result<(), String> {
+    let mut index = git(repo, off);
     index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
     index.stdin(pack);
     run(index, None, WITHIN).map_err(|why| format!("its work did not arrive whole: {why}"))?;
     // Every object it needs is here, not only those the pack held.
     for commit in [&work.commit, &work.head] {
-        ask(folder, &["rev-list", "--objects", "--quiet", commit, "--not", "--all"])
-            .map_err(|_| "some of its history is missing there: update that repository first")?;
+        ask(repo, &["rev-list", "--objects", "--quiet", commit, "--not", "--all"])
+            .map_err(|_| "some of its history is missing where it goes: update that repository first")?;
     }
-    fits(folder, &work.commit)?;
-    let parent = parent(folder)?;
-    let has_branch =
-        |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
-    let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
+    Ok(())
+}
+
+/// The new `branch` and its worktree at `path`: both, or neither.
+fn place(repo: &Path, off: &[String], work: &Work, branch: &str, path: &Path) -> Result<(), String> {
     // Fails if one of that name came meanwhile: what is undone below is only ever made here.
-    ask_past(folder, &off, &["branch", "--no-track", &branch(&name), &work.commit])?;
-    let rel = format!("{PLACE}/{name}");
-    let made = ask_past(folder, &off, &["worktree", "add", "--quiet", &rel, &branch(&name)]).and_then(|_| {
-        match work.head == work.commit {
-            true => Ok(String::new()),
-            // As in the checkout it left: its changes not committed, its new files not added.
-            false => ask_past(&parent.join(&name), &off, &["reset", "--quiet", &work.head]),
-        }
+    ask_past(repo, off, &["branch", "--no-track", branch, &work.commit])?;
+    let mut add = git(repo, off);
+    add.args(["worktree", "add", "--quiet", "--"]).arg(path).arg(branch);
+    let made = run(add, None, WITHIN).and_then(|_| match work.head == work.commit {
+        true => Ok(String::new()),
+        // As in the checkout it left: its changes not committed, its new files not added.
+        false => ask_past(path, off, &["reset", "--quiet", &work.head]),
     });
-    made.inspect_err(|_| discard(folder, &rel)).map(|_| rel)
+    made.inspect_err(|_| undo(repo, path, branch)).map(drop)
+}
+
+/// What a runner started in `commit`'s checkout loads by itself (`runner_config`) that its changes since `base`
+/// reach: another machine's hooks and settings would run here unasked. One changed; settings (JSON, TOML),
+/// whatever changed: a script they run may be what did; a link, unless to another of these.
+pub fn loads(repo: &Path, base: &str, commit: &str) -> Result<Vec<String>, String> {
+    let config = |path: &str| path.split('/').any(runner_config);
+    let changed = ask(repo, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", base, commit])?;
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut found: Vec<String> = changed.split('\0').filter(|path| config(path)).map(String::from).collect();
+    let all = ask(repo, &["ls-tree", "-r", "-z", commit])?;
+    for (entry, path) in all.split('\0').filter_map(|line| line.split_once('\t')) {
+        let Some((mode, blob)) = entry.split_once(" blob ").filter(|_| config(path)) else { continue };
+        if found.iter().any(|f| f == path) {
+            continue;
+        }
+        let ends = |end: &str| path.to_ascii_lowercase().ends_with(end);
+        let reached = if mode == "120000" {
+            // As it is: a name may end in a space.
+            let mut link = git(repo, &[]);
+            link.args(["cat-file", "blob", blob]);
+            let to = run(link, None, WITHIN)?;
+            to.contains("..") || to.starts_with('/') || !config(&to)
+        } else {
+            ends(".json") || ends(".toml")
+        };
+        if reached {
+            found.push(path.into());
+        }
+    }
+    Ok(found)
+}
+
+/// A worktree and branch made here, taken away: nothing worked there yet.
+pub fn undo(repo: &Path, path: &Path, branch: &str) {
+    let Ok(off) = programs(repo, WITHIN) else { return };
+    // Only the one on our branch: another may have come to that folder first.
+    let ours = format!("branch refs/heads/{branch}");
+    let listed = ask_past(repo, &off, &["worktree", "list", "--porcelain", "-z"]).unwrap_or_default();
+    let at = |of: &str| of.split('\0').find_map(|line| line.strip_prefix("worktree ")).map(PathBuf::from);
+    let mine = listed.split("\0\0").find(|of| of.split('\0').any(|line| line == ours)).and_then(at);
+    if mine.is_some_and(|mine| real(&mine).is_some() && real(&mine) == real(path)) {
+        let mut remove = git(repo, &off);
+        // Twice forced: a cut-off `worktree add` leaves it locked.
+        remove.args(["worktree", "remove", "--force", "--force", "--"]).arg(path);
+        let _ = run(remove, None, WITHIN);
+    }
+    let _ = ask_past(repo, &off, &["branch", "-D", branch]);
 }
 
 /// The branch of the worktree at `rel`, as `land` made it.
@@ -191,10 +282,7 @@ fn parent(folder: &Path) -> Result<PathBuf, String> {
 /// What `land` made at `rel` in `folder`, taken away: no job began there.
 pub fn discard(folder: &Path, rel: &str) {
     let Some(name) = rel.strip_prefix(PLACE).and_then(|rest| rest.strip_prefix('/')) else { return };
-    // Twice forced: a cut-off `worktree add` leaves it locked.
-    let Ok(off) = programs(folder, WITHIN) else { return };
-    let _ = ask_past(folder, &off, &["worktree", "remove", "--force", "--force", rel]);
-    let _ = ask_past(folder, &off, &["branch", "-D", &branch(name)]);
+    undo(folder, &folder.join(rel), &branch(name));
 }
 
 #[cfg(test)]
@@ -284,6 +372,70 @@ mod tests {
         let left = ask(&app, &["branch", "--list", "--format=%(refname:short)", "ottospace/*"]).unwrap();
         assert_eq!(left, "ottospace/etc-passwd\nottospace/etc-passwd-2");
         assert!(!app.join(PLACE).join("etc-passwd-3").exists());
+    }
+
+    /// On the user's own Mac: where the caller says, its changes not committed; undone, nothing of it is left.
+    #[test]
+    fn work_lands_where_it_is_told_and_is_undone_whole() {
+        let (dir, app) = scratch("at");
+        let head = repo(&app);
+        std::fs::write(app.join("a"), "changed").unwrap();
+        ask(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "b"]).unwrap();
+        let commit = ask(&app, &["rev-parse", "HEAD"]).unwrap();
+        ask(&app, &["reset", "-q", "--hard", &head]).unwrap();
+        let work = Work { name: "x".into(), commit, head: head.clone() };
+        let place = || Ok((dir.0.join("tree"), "fix".to_string()));
+        let (path, branch) = land_at(&app, &work, empty(&dir.0, &app), place).unwrap();
+        assert_eq!(std::fs::read_to_string(path.join("a")).unwrap(), "changed");
+        assert_eq!((ask(&path, &["rev-parse", "HEAD"]).unwrap(), branch.as_str()), (head, "fix"));
+        // One of that name is another's: neither it nor its folder is touched.
+        let again = || Ok((dir.0.join("other"), "fix".to_string()));
+        assert!(land_at(&app, &work, empty(&dir.0, &app), again).is_err());
+        assert!(path.join("a").exists() && !dir.0.join("other").exists());
+        // Another's worktree where it was to go, its work not committed: it stays, our branch goes.
+        let taken = || Ok((path.clone(), "ours".to_string()));
+        std::fs::write(path.join("theirs"), "x").unwrap();
+        assert!(land_at(&app, &work, empty(&dir.0, &app), taken).is_err());
+        assert!(path.join("theirs").exists());
+        assert_eq!(ask(&app, &["branch", "--list", "ours"]).unwrap(), "");
+        undo(&app, &path, &branch);
+        assert!(!path.exists());
+        assert_eq!(ask(&app, &["branch", "--list", "fix"]).unwrap(), "");
+        // Commits that are not under its changes: they would show as undone.
+        let astray = Work { name: "x".into(), commit: work.head.clone(), head: work.commit.clone() };
+        let place = || Ok((dir.0.join("tree"), "fix".to_string()));
+        assert!(land_at(&app, &astray, empty(&dir.0, &app), place).unwrap_err().contains("add up"));
+    }
+
+    /// Hooks and settings changed there are named; a link to one's own instructions is not.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_runner_would_load_is_named() {
+        let (_dir, app) = scratch("loads");
+        let commit = || {
+            ask(&app, &["add", "-Af"]).unwrap();
+            ask(&app, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "b"]).unwrap();
+            ask(&app, &["rev-parse", "HEAD"]).unwrap()
+        };
+        repo(&app);
+        std::fs::write(app.join("AGENTS.md"), "a").unwrap();
+        std::os::unix::fs::symlink("AGENTS.md", app.join("CLAUDE.md")).unwrap();
+        let base = commit();
+        std::fs::write(app.join("a"), "code").unwrap();
+        let code = commit();
+        assert!(loads(&app, &base, &code).unwrap().is_empty());
+        std::fs::create_dir_all(app.join("sub/.Claude")).unwrap();
+        std::fs::write(app.join("sub/.Claude/settings.json"), "{}").unwrap();
+        std::os::unix::fs::symlink("a", app.join(".mcp.json")).unwrap();
+        let hooks = commit();
+        assert_eq!(loads(&app, &base, &hooks).unwrap(), [".mcp.json", "sub/.Claude/settings.json"]);
+        assert!(loads(&app, &hooks, &hooks).unwrap().is_empty(), "nothing changed");
+        std::os::unix::fs::symlink("AGENTS.md ", app.join("sub/AGENTS.md")).unwrap();
+        // A link and a hook as they were: what they lead to may not be.
+        std::fs::write(app.join("a"), "other code").unwrap();
+        let named = loads(&app, &hooks, &commit()).unwrap();
+        assert_eq!(named, ["sub/AGENTS.md", ".mcp.json", "sub/.Claude/settings.json"]);
+        assert!(loads(&app, "gone", &hooks).is_err());
     }
 
     /// The moved files pick a filter the repository's config names, a program of theirs: it never runs, nor does

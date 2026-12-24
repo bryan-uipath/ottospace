@@ -9,6 +9,8 @@ retries = 2
 fail-fast = false
 # A wait gives up after 40 s; a test still running after 5 minutes is stuck.
 slow-timeout = { period = "60s", terminate-after = 5 }
+# Under the step's limit (`macos.yml`): cut off by it, nextest still writes what ran and ends its test.
+global-timeout = "80m"
 
 [profile.e2e.junit]
 # target/nextest/e2e/junit.xml: `scripts/e2e-report` reads which tests were flaky from it.

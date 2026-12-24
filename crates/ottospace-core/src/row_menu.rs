@@ -116,6 +116,8 @@ pub enum Item {
     Persona(u8),
     /// The task goes on on the machine at this place of `Model::movers`, its work with it.
     MoveTo(u8),
+    /// A worker's task goes on here, its work with it.
+    BringBack,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -221,6 +223,7 @@ impl Item {
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
             Item::MoveTo(_) => "move_to",
+            Item::BringBack => "bring_back",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -287,6 +290,7 @@ impl Item {
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
             Item::MoveTo(_) => "Move to a machine",
+            Item::BringBack => "Bring back to this Mac",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -827,6 +831,7 @@ impl Model {
         }
         match self.row_menu_action(Some(index))? {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
+            Action::TaskBack { task } => self.back_fits(task).err(),
             Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
                 Some("Its commit is unknown: Repos reads it with the pull requests".into())
@@ -844,7 +849,9 @@ impl Model {
     }
 
     fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {
-        (0..self.movers(id).len().min(u8::MAX.into()) as u8).map(Item::MoveTo)
+        (0..self.movers(id).len().min(u8::MAX.into()) as u8)
+            .map(Item::MoveTo)
+            .chain(self.backs(id).then_some(Item::BringBack))
     }
 
     /// When a Snooze of `how` ends, from now: none for Until it needs you.
@@ -876,6 +883,7 @@ impl Model {
             (MenuOf::Permission(_), Item::Permission(at)) => {
                 return Some(Action::TalkPermission { mode: *Permission::ALL.get(usize::from(*at))? });
             }
+            (row, Item::BringBack) => return Some(Action::TaskBack { task: Self::menu_task(row)? }),
             (row, Item::MoveTo(at)) => {
                 let task = Self::menu_task(row)?;
                 let to = self.movers(task).get(usize::from(*at))?.id;
@@ -1114,6 +1122,7 @@ impl Model {
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
+            Action::TaskBack { task } => self.task_back(task, effects),
             action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }
