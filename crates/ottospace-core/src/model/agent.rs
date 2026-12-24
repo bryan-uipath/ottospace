@@ -330,12 +330,13 @@ impl Model {
         }
     }
 
-    /// Who may read `pane` for `caller`, and as which task: any task's live pass, the pane an app
-    /// pane at See or more; at most one read (or look) a second. The shell asks before it reads
-    /// and again before it delivers (Off since: dropped).
+    /// Who may use `pane` for `caller`, and as which task: any task's live pass, the pane an app
+    /// pane at See or more; too soon after the last use of its kind, refused (a read or a look waits:
+    /// `app_turn`). The shell asks before it serves and again before it delivers (Off since: dropped).
     pub fn app_access(&self, pane: PaneId, caller: Caller, what: AppUse, now: u64) -> Result<TaskId, String> {
         let task = self.app_may(pane, caller, what)?;
-        if self.use_left(pane, what, now) > 0 {
+        let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
+        if last.is_some_and(|at| now.saturating_sub(*at) < what.every_ms()) {
             let when = if what.acts() { "a moment" } else { "less than a second" };
             return Err(format!("pane {pane} was {} {when} ago: try again in a moment", what.verb()));
         }
@@ -350,14 +351,11 @@ impl Model {
         if ahead >= agent_mode::LINE_MOST {
             return Err(format!("{ahead} requests already wait for pane {pane}: try again once they are answered"));
         }
-        let left = self.use_left(pane, what, now) + ahead as u64 * what.every_ms();
-        Ok(if left == 0 { Turn::Now(task) } else { Turn::Wait(left) })
-    }
-
-    /// How long until `pane` may have another `what`, in ms.
-    fn use_left(&self, pane: PaneId, what: AppUse, now: u64) -> u64 {
         let last = self.agent.last.get(&pane).and_then(|uses| uses.get(&what));
-        last.map_or(0, |at| what.every_ms().saturating_sub(now.saturating_sub(*at)))
+        // A last use after now: the clock was set back, which nobody waits out.
+        let since = last.and_then(|at| now.checked_sub(*at)).unwrap_or(u64::MAX);
+        let left = what.every_ms().saturating_sub(since) + ahead as u64 * what.every_ms();
+        Ok(if left == 0 { Turn::Now(task) } else { Turn::Wait(left) })
     }
 
     /// As `app_access`, for a list of steps (`web_steps`), which paces itself: each step as its

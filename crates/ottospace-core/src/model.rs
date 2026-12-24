@@ -21603,6 +21603,7 @@ mod tests {
         served(&mut m, 5_000);
         assert_eq!(turn(&m, AppUse::Read, 0, 5_100), Ok(Turn::Wait(900)));
         assert_eq!(turn(&m, AppUse::Look, 0, 5_100), Ok(Turn::Now(task)), "a look counts apart");
+        assert_eq!(turn(&m, AppUse::Read, 0, 1_000), Ok(Turn::Now(task)), "the clock set back: no wait for it");
         // Several at once: a turn each, in line; one past the most is refused.
         for ahead in 0..LINE_MOST {
             assert_eq!(turn(&m, AppUse::Read, ahead, 5_100), Ok(Turn::Wait(900 + ahead as u64 * EVERY_MS)));

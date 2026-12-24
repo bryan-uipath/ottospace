@@ -35,7 +35,7 @@ pub const NO_WORKSPACE: &str =
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
 /// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.
-pub const LINE_MOST: usize = 3;
+pub(crate) const LINE_MOST: usize = 3;
 /// The least time between two acts of one kind on one pane (two clicks): a form's field, its
 /// text and its Enter are three kinds.
 pub const ACT_EVERY_MS: u64 = 300;

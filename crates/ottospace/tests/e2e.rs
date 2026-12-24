@@ -24472,8 +24472,6 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
     // Task 2's agent, another workspace's, reads it too: let through, and no window (a test run hosts none).
     says(ask("app_read", theirs, Some(&second)), "no window");
     says(ask("app_read", mine, Some(&first)), "no window");
-    // Too soon: it waits its turn, then is let through as the first was.
-    says(ask("app_read", mine, Some(&first)), "no window");
     says(ask("app_look", mine, Some(&first)), "no picture");
     // A press names a control of the task's last read: none read, none pressed.
     let press = otto.raw(&json!({"cmd": "app_press", "pane": mine, "ref": 1, "pass": first}).to_string());
@@ -24484,7 +24482,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
             o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
         entries.as_array().map_or(0, |e| e.iter().filter(|e| e["notice"] == "app_used").count())
     };
-    assert_eq!(rows(&otto), 4, "task 1's reads, look and press");
+    assert_eq!(rows(&otto), 3, "task 1's read, look and press");
     // A client's key, click or ⌘⌃V toward the level changes nothing.
     let robot = otto.control(&format!("agent:{mine}"));
     otto.click(at(robot, 0.5, 0.5), 1);
@@ -24514,7 +24512,7 @@ fn agent_mode_lets_every_task_read_an_app_pane_and_only_the_user_sets_it() {
 }
 
 /// Two reads of a pane in a row: the second waits what is left of the second, then runs, no refused
-/// row. Many at once: three wait, a fourth is refused; Off meanwhile refuses those that wait. The pane
+/// row. Many at once: three wait, the rest are refused; Off meanwhile refuses those that wait. The pane
 /// holds no window (a test run hosts none), so a read let through says so.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -24548,28 +24546,36 @@ fn a_second_read_in_a_row_waits_its_turn_instead_of_being_refused() {
     assert!(took >= Duration::from_millis(990), "still one a second: both in {took:?}");
     assert_eq!(rows().len(), 2, "{:?}", rows());
 
-    // The menu open, so Off is one click; then four at once, within the second read's second.
+    // A pick that cannot be answered takes no turn.
+    let started = Instant::now();
+    let empty = otto.raw(&json!({"cmd": "app_read", "pane": pane, "pass": pass, "query": ""}).to_string());
+    assert!(empty["error"].as_str().is_some_and(|e| e.contains("empty query")), "{empty}");
+    assert!(started.elapsed() < Duration::from_millis(900), "refused at once: {:?}", started.elapsed());
+
+    // The menu open, so Off is one click; one more read, so the eight are within its second.
     otto.user_click(at(otto.control(&format!("agent:{pane}")), 0.5, 0.5));
     let off = at(otto.control("agent-item:0"), 0.5, 0.5);
-    // One more, so the four are within its second however long the menu took.
     otto.raw(&line);
     let (send, replies) = std::sync::mpsc::channel();
-    let asking: Vec<_> = (0..4)
-        .map(|_| {
-            let (send, line, socket) = (send.clone(), line.clone(), otto.socket.clone());
-            std::thread::spawn(move || {
-                let reply = support::ask(&socket, &line).unwrap_or_default();
-                let _ = send.send(reply["error"].as_str().unwrap_or_default().to_string());
-            })
-        })
-        .collect();
+    for _ in 0..8 {
+        let (send, line, socket) = (send.clone(), line.clone(), otto.socket.clone());
+        std::thread::spawn(move || {
+            let reply = support::ask(&socket, &line).unwrap_or_default();
+            let _ = send.send(reply["error"].as_str().unwrap_or_default().to_string());
+        });
+    }
     let next = || replies.recv_timeout(TIMEOUT).expect("a reply");
-    let refused = next();
-    assert!(refused.contains("3 requests already wait"), "the fourth at once: {refused:?}");
+    // Three wait, the rest are refused at once: Off then, while the last of the three still waits.
+    let mut said = vec![next()];
+    while !said.iter().any(|why| why.contains("3 requests already wait")) {
+        said.push(next());
+    }
     otto.user_click(off);
-    let waited = [next(), next(), next()];
-    assert!(waited[2].contains("agent mode is off on pane"), "checked again after the wait: {waited:?}");
-    asking.into_iter().for_each(|thread| thread.join().expect("asked"));
+    while said.len() < 8 {
+        said.push(next());
+    }
+    let off = said.iter().filter(|why| why.contains("agent mode is off on pane")).count();
+    assert!(off >= 1, "checked again after the wait: {said:?}");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
