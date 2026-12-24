@@ -2308,7 +2308,7 @@ The numbered list preserves repeated frames. Each request replaces the trail. No
 Option-click a building or zoom in to face its roof. It is its file's code, small: each line as
 bars in its syntax's colours, each type and function named where it starts, down the page as in the file.
 The lines rise out of the roof as it nears, in place of the rows an agent's work shows there, and
-follow the file while an agent edits it (your own editor's saves show at a zoom five seconds or more later). Lines
+follow the file as it is edited, within a second. Lines
 added are green, lines removed red, where they were; a file git does not know yet keeps its colours, its
 strip green. A file over 1,600 lines shows one in so many.
 Click a section and choose **Read** to open the file there: beside a city pane, or in

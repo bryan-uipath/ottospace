@@ -23,12 +23,25 @@ pub(super) struct Roof {
     /// A read of it is on its way; its file may have changed since the last was asked for.
     reading: bool,
     stale: bool,
+    /// Its file's as last read.
+    stamp: Option<Stamp>,
     base: Option<review::Base>,
     parts: Vec<Part>,
     /// None: not read yet, or its file is gone.
     page: Option<Page>,
     pub(super) selected: Option<Lines>,
 }
+
+/// When a file last changed, and its size.
+type Stamp = (std::time::SystemTime, u64);
+
+fn stamp(dir: &str, rel: &str) -> Option<Stamp> {
+    let meta = std::fs::symlink_metadata(Path::new(dir).join(rel)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// How often an open roof's file is looked at for a change.
+const LOOKS: Duration = Duration::from_secs(1);
 
 /// What was read of a file: its sections (none: no time to parse it), its edits, its page, and the commits its edits are between
 /// (none: some are not committed).
@@ -348,7 +361,7 @@ impl Workspace {
             }
             drop(drawn);
             if explicit || !fresh {
-                self.read_parts(floor, cx);
+                self.read_parts(floor, true, cx);
             }
         } else {
             drop(drawn);
@@ -358,8 +371,9 @@ impl Workspace {
         }
     }
 
-    /// Reads the open roofs' files again where one may have changed (its folder is among those just
-    /// `read`) or is compared with another commit: one read at a time each, none while it is too far to show.
+    /// Reads the open roofs' files again where one changed (looked at each second: an edit can end between
+    /// two reads of its folder), its folder is among those just `read` or it is compared with another
+    /// commit: one read at a time each, none while it is too far to show.
     pub(super) fn refresh_roofs(&self, floors: &HashSet<Floor>, read: &[String], cx: &mut Context<Self>) {
         for floor in floors {
             let mut drawn = self.city_drawn.borrow_mut();
@@ -371,29 +385,36 @@ impl Workspace {
             let base = self.model.city_base(self.at_of(*floor), &roof.path);
             roof.stale |= roof.base != base || place.of.as_ref().is_some_and(|dir| read.contains(dir));
             roof.base = base;
-            let due = near && roof.stale && !roof.reading;
+            let stale = roof.stale;
+            let due = near && !roof.reading && (stale || roof.requested.elapsed() >= LOOKS);
             drop(drawn);
             if due {
-                self.read_parts(*floor, cx);
+                self.read_parts(*floor, stale, cx);
             }
         }
     }
 
-    /// Reads the open roof's file, again after a read on its way. What it showed stays until then.
-    fn read_parts(&self, floor: Floor, cx: &mut Context<Self>) {
+    /// Reads the open roof's file (only if it changed, unless `anyway`), again after a read on its way.
+    /// What it showed stays until then.
+    fn read_parts(&self, floor: Floor, anyway: bool, cx: &mut Context<Self>) {
         let mut drawn = self.city_drawn.borrow_mut();
         let Some(place) = drawn.places.get_mut(&floor) else { return };
         let (Some(roof), Some(dir)) = (place.roof.as_mut(), place.of.clone()) else { return };
         if roof.reading {
-            roof.stale = true;
+            roof.stale |= anyway;
             return;
         }
         let requested = Instant::now();
         (roof.requested, roof.reading, roof.stale) = (requested, true, false);
         let (id, base, roots) = (roof.path.clone(), roof.base.clone(), self.model.checkout_roots());
-        let of = base.clone();
+        let (of, was) = (base.clone(), roof.stamp);
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { read(&dir, &id, base, &roots) }).await;
+            let reading = async move {
+                // Before the read: a change during it is seen at the next look.
+                let now = stamp(&dir, &id);
+                (anyway || now != was).then(|| (now, read(&dir, &id, base, &roots)))
+            };
+            let result = cx.background_executor().spawn(reading).await;
             let _ = this.update(cx, |this, cx| {
                 let mut drawn = this.city_drawn.borrow_mut();
                 let roof = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut());
@@ -401,13 +422,14 @@ impl Workspace {
                 let again = roof.stale;
                 roof.reading = false;
                 // Compared with another commit since: not what it shows now.
-                if roof.base == of {
-                    roof.take(result);
+                if let Some((stamp, found)) = result.filter(|_| roof.base == of) {
+                    roof.stamp = stamp;
+                    roof.take(found);
                     cx.notify();
                 }
                 drop(drawn);
                 if again {
-                    this.read_parts(floor, cx);
+                    this.read_parts(floor, true, cx);
                 }
             });
         })
@@ -431,6 +453,7 @@ impl Roof {
             requested: Instant::now(),
             reading: false,
             stale: false,
+            stamp: None,
             base: None,
             parts: Vec::new(),
             page: None,
@@ -446,7 +469,8 @@ impl Roof {
             return;
         };
         if sections.is_none() && self.parts.iter().any(|p| p.hunk.is_none()) {
-            self.stale = true;
+            // At the next look, not at once: it is slow now.
+            self.stamp = None;
             return;
         }
         let sections = sections.unwrap_or_default();
@@ -940,8 +964,9 @@ mod tests {
             Found { sections: None, edits: vec![], page: page("a.rs", "", &[], &Edits::default()), revisions: None };
         let shown = |roof: &Roof| (roof.parts.len(), roof.page.as_ref().map(|page| page.rows.len()));
         let was = shown(&roof);
+        roof.stamp = Some((std::time::SystemTime::UNIX_EPOCH, 1));
         roof.take(Some(late));
-        assert!(shown(&roof) == was && roof.stale);
+        assert!(shown(&roof) == was && roof.stamp.is_none());
         roof.take(None);
         assert_eq!((shown(&roof), roof.selected), ((0, None), None), "its file gone");
         let read = |text| {

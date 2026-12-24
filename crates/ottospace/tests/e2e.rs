@@ -31014,8 +31014,8 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
     assert!(in_app(&path) && panes == 1, "in the tab's place: {path}, {panes}");
 }
 
-/// A file's open roof shows its parts, and stays open while an agent edits the file: read again as its
-/// folder is, with the new parts.
+/// A file's open roof shows its parts, and stays open while the file is edited, with the new parts: also
+/// by a turn over before its folder is read again.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_citys_open_roof_stays_while_its_file_is_edited() {
@@ -31059,7 +31059,7 @@ fn a_citys_open_roof_stays_while_its_file_is_edited() {
         move |o: &Otto| Some(state(o)["city"]["roof"].clone()).filter(|r| *r == json!({"parts": parts, "shown": 1.0}))
     };
     otto.wait_for("its two functions, and an edit: the file is new", roof(3));
-    // The file grows (its building too: a new plan), as the agent's next turn says it read one.
+    // The file grows, in a turn whose one call ends at once.
     for file in ["src/east.rs", "src/west.rs"] {
         std::fs::write(app.join(file), source(3)).unwrap();
     }
