@@ -2,13 +2,14 @@
 //! listed with them. One list on the home screen, in an empty tab and in an empty pane; which
 //! rows each shows is the core's (`ottospace_core::empty`).
 
-use gpui::{Context, Div, Keymap, Keystroke, Modifiers, SharedString, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Keymap, Keystroke, Modifiers, SharedString, Stateful, Window, div, prelude::*, px};
 use ottospace_core::ax::Shortcut;
 use ottospace_core::commands::Command;
 use ottospace_core::empty::{self, Hint};
 use ottospace_core::model::city::At;
 use ottospace_core::{Action, Axis, Kind, PaneId, Picker, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, commands, key_use, ui};
 
 /// A key as caps, each with whether it is lit: ⌘E with ⌘ held is [("⌘", true), ("E", false)].

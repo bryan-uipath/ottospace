@@ -214,9 +214,8 @@ impl Model {
             // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
             // repository, unless one is chosen already.
             let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
-            // Only a box that shows its repository: a quick note's has none to see or clear.
-            if !chosen && self.compose_pickers().contains(&'>') && guess.is_some() && self.compose_picked.repo != guess
-            {
+            // Only a box that shows its repository: a new agent's has none to see or clear.
+            if !chosen && self.compose_agent.is_none() && guess.is_some() && self.compose_picked.repo != guess {
                 // Paths read for the line were of the old place: read again there, as a pick does.
                 self.compose_picked.repo = guess;
                 (self.known.paths, self.known_line) = (Vec::new(), None);

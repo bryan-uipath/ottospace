@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, MouseButton, SharedString, UniformListScrollHandle, Window, div, img, prelude::*, px,
-    rgb, svg, uniform_list,
+    svg, uniform_list,
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
@@ -23,6 +23,7 @@ use ottospace_core::{Action, Origin, theme};
 use ottospace_mac::{icon, input, wheel};
 
 use crate::ask_panel::test_run;
+use crate::look::rgb;
 use crate::motion::Slide;
 use crate::scrollbar::{Bars, Fade};
 use crate::{Workspace, apps, float_panel, fly, loop_ms, ns_view};

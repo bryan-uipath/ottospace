@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::PaneId;
-use crate::activity::{Pulse, Station};
+use crate::activity::{FileAct, Pulse, Station};
 use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
@@ -34,6 +34,8 @@ pub struct Agent<'a> {
     pub who: Who<'a>,
     pub colour: Option<u8>,
     pub at: Option<&'a str>,
+    /// What its call does to that file (`Transcript::work`): the rows on its roof.
+    pub work: Option<crate::transcript::Work>,
     /// At no file: the checkout's paths its running shell line names (`city_shell::paths`), files
     /// or folders, relative to it; the shell takes the first that is in the city.
     pub near: Vec<String>,
@@ -42,8 +44,10 @@ pub struct Agent<'a> {
     /// The sub-agents it runs now (a chat's `Agent`/`Task` calls not ended; none known for a
     /// session read from its file).
     pub subagents: usize,
-    /// The station of the call it runs now: its glyph at the icon, as on the dial.
+    /// The station of the call it runs now: its icon at the agent's, as on the dial.
     pub station: Option<Station>,
+    /// What that call does, if on files (none: not known).
+    pub act: Option<FileAct>,
     /// That call as the sidebar says it (`talk::call_line` of a chat's `live_label`, a session's
     /// `Found::doing`): agent text, drawn only, never in the state.
     pub line: Option<String>,
@@ -70,10 +74,12 @@ impl<'a> Agent<'a> {
             who,
             colour,
             at,
+            work: None,
             near: Vec::new(),
             busy: false,
             subagents: 0,
             station: None,
+            act: None,
             line: None,
             followed: false,
             context: None,
@@ -336,7 +342,13 @@ fn below(cwd: &str, dir: &str) -> String {
 /// A session's sub-agents as read (`Found::sub_files`): one at each file they are at.
 fn sub_files(s: &crate::sessions::Found) -> Vec<crate::transcript::SubAgent<'_>> {
     (s.sub_files.iter())
-        .map(|label| crate::transcript::SubAgent { id: label, station: Some(Station::Files), at: Some(label.as_str()) })
+        .map(|label| crate::transcript::SubAgent {
+            id: label,
+            station: Some(Station::Files),
+            act: None,
+            at: Some(label.as_str()),
+            work: None,
+        })
         .collect()
 }
 
@@ -504,20 +516,26 @@ impl Model {
         let working = chats.iter().filter(|(.., transcript)| transcript.pulse() == Pulse::Running);
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
-                let subs = transcript.sub_agents();
-                let (at, shell, station) = if subs.is_empty() {
-                    (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
+                let subs = transcript.sub_agents(now);
+                let (at, shell, station, act) = if subs.is_empty() {
+                    (
+                        transcript.file_at(),
+                        transcript.shell_line(),
+                        transcript.calling_station(),
+                        transcript.calling_act(),
+                    )
                 } else {
                     // Its sub-agents' calls are their own icons': it goes by its own alone.
                     let own = transcript.own_call();
                     let at = own.filter(|(station, ..)| *station == Station::Files).map(|(_, label, _)| label);
-                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station))
+                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station), transcript.own_act())
                 };
                 let near =
                     (shell.filter(|_| at.is_none())).map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
+                let work = at.and_then(|at| transcript.work(at, now, |by| subs.is_empty() || by.is_none()));
                 let (busy, subagents) = (transcript.calling(), subs.len());
                 let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
@@ -528,10 +546,12 @@ impl Model {
                         who,
                         colour: *colour,
                         at,
+                        work,
                         near,
                         busy,
                         subagents,
                         station,
+                        act,
                         line,
                         followed,
                         context,
@@ -625,10 +645,12 @@ impl Model {
                 who: Who::Pane { pane: p.pane, runner: &p.runner },
                 colour: None,
                 at: None,
+                work: None,
                 near: Vec::new(),
                 busy: false,
                 subagents: 0,
                 station: None,
+                act: None,
                 line: None,
                 followed: false,
                 context: None,
@@ -722,10 +744,12 @@ impl Model {
                 who,
                 colour,
                 at,
+                work: None,
                 near: Vec::new(),
                 busy,
                 subagents,
                 station,
+                act: None,
                 line,
                 followed,
                 context,
@@ -755,10 +779,12 @@ impl Model {
             who,
             colour,
             at,
+            work: at.and_then(|at| t.work(at, self.now, |_| true)),
             near,
             busy,
             subagents,
             station,
+            act: t.calling_act(),
             line,
             followed: true,
             context,
@@ -1133,7 +1159,13 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
+            self.open_file(path.clone(), Axis::Right, pane, false, lines, false, effects);
+            // Gone to, not marked: the user knows what they chose.
+            let shown =
+                self.focused.filter(|id| self.pane(*id).is_some_and(|p| p.kind == crate::model::Kind::File { path }));
+            if let Some(view) = shown.and_then(|id| self.viewers.get_mut(&id)) {
+                view.marked = None;
+            }
         }
     }
 
@@ -1150,7 +1182,7 @@ impl Model {
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
-    /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
+    /// base, if it is in the change. Through a review list of the checkout on its tab (its
     /// viewer reused), else in the empty place the city is in.
     pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
@@ -1563,10 +1595,12 @@ mod tests {
                 who,
                 colour: None,
                 at: Some("src/main.rs"),
+                work: None,
                 near,
                 busy: true,
                 subagents: 0,
                 station: Some(Station::Files),
+                act: None,
                 line: Some("files · src/main.rs".into()),
                 followed: false,
                 context: None,
@@ -2126,6 +2160,13 @@ mod tests {
         // Their calls are theirs: the agent is at no file, by its own call (no shell beam of b's).
         let own = city(&m).map(|c| (c.agents[0].at.clone(), c.agents[0].station));
         assert_eq!(own, Some((None, Some(Station::Agents))));
+        // What each file call does is its own: a search that ended leaves the read that runs.
+        let acts = |m: &Model| city(m).map(|c| c.agents[0].subs.iter().map(|s| s.act).collect::<Vec<_>>());
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
+        events(&mut m, vec![start("a2", Some("a"), "Grep", Station::Files, "src/x.rs")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Search), None]));
+        events(&mut m, vec![end("a2")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
         // b's call ends, then b itself: gone.
         events(&mut m, vec![end("b1"), end("b")]);
         assert_eq!(subs(&m).map(|s| s.len()), Some(1));
@@ -2329,7 +2370,8 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
-        assert_eq!(m.viewer(m.focused.unwrap()).unwrap().marked, crate::viewer::Lines::new(5, 8));
+        let view = m.viewer(m.focused.unwrap()).unwrap();
+        assert_eq!((view.top, view.marked), (1, None), "at line 5, nothing marked");
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
@@ -2937,6 +2979,7 @@ src/main.rs:9:loop
             added: 3,
             removed: 1,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let files = vec![
@@ -2985,7 +3028,7 @@ src/main.rs:9:loop
     }
 
     /// The user's click on a changed building opens its diff from the base, in the empty place;
-    /// with a review list of the checkout on the tab, through it (ticked, its viewer). An unchanged
+    /// with a review list of the checkout on the tab, through it (its viewer). An unchanged
     /// or removed file, or a client's click, opens nothing.
     #[test]
     fn a_click_on_a_changed_building_opens_its_diff() {
@@ -3013,7 +3056,15 @@ src/main.rs:9:loop
         m.viewer_read(
             pane,
             "/code/app/src/a.rs",
-            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12, 18], added: 2, removed: 1, cut: false },
+            crate::viewer::Read::Diff {
+                rows: 20,
+                hunks: vec![0, 12, 18],
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+            },
         );
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.
@@ -3024,7 +3075,6 @@ src/main.rs:9:loop
         let list = m.reviews.keys().next().copied().unwrap_or_default();
         assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
         let review = m.review(list).cloned().unwrap_or_default();
-        assert!(review.read.contains("src/new.rs"));
         assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
         assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
         // A folded generated file: its rows open, so the list's cursor is on it.
