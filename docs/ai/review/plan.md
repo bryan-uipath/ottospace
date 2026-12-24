@@ -31,7 +31,7 @@ city says where a change is, a list says what to read next, and the viewer shows
    files ordered for reading.
 3. **Read.** ↵ on a file, or a click on its building: the viewer beside shows its diff, at its first
    hunk. `]c`/`[c` next and previous hunk, `]f`/`[f` next and previous file (the list follows,
-   the city's beam moves to that building). A read file is ticked in the list and dimmed in the city.
+   the city's beam moves to that building). The user ticks a file when done with it (Space or its box) and clears it the same way.
 4. **Note.** `V` selects lines in the diff, `c` writes a comment. It's kept by path and line,
    never in the file or on GitHub (file-viewer.md's slice E).
 5. **Decide.** The list's foot: **Send notes to the agent** (the task's agent gets the comments
@@ -51,7 +51,7 @@ read once, seen three ways that stay in step.
 - **List, the order.** The changed files grouped by folder, ordered for reading: tests next to
   the code they test, generated and lock files last and folded (`Cargo.lock`, `*.snap`,
   `package-lock.json`), the biggest change first within a folder. Each row shows `+n −m` and
-  a tick once read. It's a pane (`Kind::Review`), the explorer's sibling, with the same keys.
+  a box the user ticks when done. It's a pane (`Kind::Review`), the explorer's sibling, with the same keys.
 - **Viewer, the reading.** A diff mode of the file viewer: inline by default (the drawer's
   colours, with syntax colour kept on each line), side by side when the pane is wider than
   160 columns, `s` to switch. The hunks fold the unchanged runs (`… 40 lines`, ↵ opens them).

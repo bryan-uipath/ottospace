@@ -57,6 +57,12 @@ pub struct Job {
     /// What its agent is told besides the prompt (`tell`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<String>,
+    /// The work it goes on with, moved there first (`Moved`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<Work>,
+    /// The branch that work is on there, as the worker said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
     pub stage: JobState,
     /// The user stopped it: never taken up again after a quit (its worker's lease ends it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -69,6 +75,24 @@ impl Job {
     pub fn resumes(&self) -> bool {
         self.stage != JobState::Gone && !self.stopped
     }
+}
+
+/// A checkout moved to a worker (plan §11): `commit` is all of it, `head` what was committed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    /// Names its branch and folder there.
+    pub name: String,
+    pub commit: String,
+    pub head: String,
+}
+
+/// A moved task's work, all there under job `job`: how many commits the worker lacked, and files changed since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub job: String,
+    pub work: Work,
+    pub commits: usize,
+    pub files: usize,
 }
 
 /// The most a worker's agent is told (`told_len`): one argument there, and all of a Windows command
@@ -187,8 +211,12 @@ pub struct Worker {
     pub vitals: Option<Vitals>,
     /// Its jobs' lease (ms) with this Mac gone, as its hello said: 0, not said.
     pub offline_limit: u64,
+    /// It can say its runners' usage limits: an older worker cannot.
+    pub limits: bool,
     /// The provider's machine it is, reached over SSH this Mac keeps up.
     pub host: Option<crate::hosts::HostId>,
+    /// It takes a started task's work (`Hello.version`).
+    pub moves: bool,
 }
 
 impl Worker {
@@ -316,6 +344,8 @@ pub enum Said {
         aliases: Vec<String>,
         policy_rev: u64,
         offline_limit: u64,
+        moves: bool,
+        limits: bool,
     },
     Vitals(Vitals),
 }
@@ -328,6 +358,8 @@ pub const WORKERS_ALONE: &str = "only a worker says its status";
 pub const USERS_ALONE: &str = "only the user pairs, removes or assigns a worker";
 /// Why a lost link from anyone but ottospace is refused.
 pub const SHELLS_ALONE: &str = "only ottospace says a worker's link dropped";
+/// Why a move's end from anyone but ottospace is refused.
+pub const WORK_ALONE: &str = "only ottospace says a task's work has moved";
 /// Why the Machines pane's pairing controls from anyone but the user are refused.
 pub const PAIRS_ALONE: &str = "only the user pairs a worker";
 /// Why a pairing's progress or the paired list from anyone but ottospace is refused.
@@ -341,20 +373,15 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
         (_, Origin::Worker(_)) => Some(WORKERS_OWN),
         (Action::WorkerSaid { .. }, _) => Some(WORKERS_ALONE),
         (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
+            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
             Origin::User,
         ) => None,
         (
-            Action::WorkerPaired { .. }
-            | Action::WorkerRemove { .. }
-            | Action::TaskMachine { .. }
-            | Action::RunHere { .. },
+            Action::WorkerPaired { .. } | Action::TaskMachine { .. } | Action::RunHere { .. } | Action::TaskMove { .. },
             _,
         ) => Some(USERS_ALONE),
-        (Action::WorkerLost { .. }, Origin::System) => None,
+        (Action::WorkerLost { .. } | Action::WorkSent { .. }, Origin::System) => None,
+        (Action::WorkSent { .. }, _) => Some(WORK_ALONE),
         (Action::WorkerLost { .. }, _) => Some(SHELLS_ALONE),
         (
             Action::MachinesPair
@@ -451,16 +478,29 @@ pub struct Choice {
     pub reason: String,
 }
 
+impl Worker {
+    /// Whether it shares a folder named `alias`, whatever the case.
+    pub fn shares(&self, alias: &str) -> bool {
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias))
+    }
+}
+
+/// Why `worker` does not run `runner`. None: it does.
+pub(crate) fn unrun(worker: &Worker, runner: RunnerId) -> Option<String> {
+    // A runner the worker cannot confine is refused, whatever its `Hello` claims.
+    if runner.spec().confined.is_none() {
+        return Some(format!("does not run {}", runner.name()));
+    }
+    (!worker.runners.contains(&runner)).then(|| format!("has no {}", runner.name()))
+}
+
 /// Why `worker` can never take the task, link aside: e.g. `has no web`. None: it can.
 pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
-    let granted = |alias: &str| worker.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias));
     match ask.alias {
-        // A runner the worker cannot confine is refused, whatever its `Hello` claims.
-        _ if runner.spec().confined.is_none() => Some(format!("does not run {}", runner.name())),
-        _ if !worker.runners.contains(&runner) => Some(format!("has no {}", runner.name())),
+        _ if unrun(worker, runner).is_some() => unrun(worker, runner),
         None => Some("needs a repository".into()),
-        Some(alias) if !granted(alias) => Some(format!("has no {alias}")),
+        Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
 }
@@ -622,6 +662,8 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            moves: true,
+            limits: false,
             host: None,
         }
     }
@@ -772,7 +814,7 @@ mod tests {
         assert_eq!(refusal(&own, Origin::Worker(w)), None);
         assert_eq!(refusal(&own, Origin::Worker(WorkerId(8))), Some(WORKERS_OWN));
         assert_eq!(refusal(&own, Origin::System), Some(WORKERS_ALONE));
-        assert_eq!(refusal(&Action::WorkerRemove { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
+        assert_eq!(refusal(&Action::MachineOpen { worker: w }, Origin::Worker(w)), Some(WORKERS_OWN));
         assert_eq!(refusal(&Action::NewTab, Origin::Worker(w)), Some(WORKERS_OWN));
         let assign = Action::TaskMachine { task: 1, machine: Some(w) };
         assert_eq!((refusal(&assign, Origin::User), refusal(&assign, Origin::Socket)), (None, Some(USERS_ALONE)));

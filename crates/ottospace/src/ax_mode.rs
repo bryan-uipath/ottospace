@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use gpui::{AnyElement, AnyView, Context, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, AnyView, Context, Window, div, prelude::*, px, svg};
 use ottospace_core::ax_mode::{self, Attribute, By, Entry};
 use ottospace_core::{Action, PaneId, theme};
 use ottospace_core::{Effect, Origin};
 use ottospace_mac::ax_mode as mac;
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace, config, give_back};
 
 const RECORD: &str = "ax_mode.json";

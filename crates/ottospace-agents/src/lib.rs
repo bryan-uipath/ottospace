@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use ottospace_core::activity::Station;
+use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
 use ottospace_core::workers::WorkerId;
@@ -273,6 +274,8 @@ pub enum Input {
     SetModel {
         model: String,
     },
+    /// Ask for the account's usage windows, with no turn: answered by `Event::Windows`.
+    ReadLimits,
     /// A side question ("btw", `RunnerSpec::structured.side_question`): answered from the
     /// session's context with no tools, never written to it. `history`: the earlier questions
     /// and answers of the same side thread, in order. `id` pairs it with its `Side*` events.
@@ -333,6 +336,17 @@ pub enum Event {
         status: ottospace_core::transcript::Status,
         summary: Untrusted,
     },
+    /// The agent will be woken at `at` (ms since 1970), in place of any wake of the same `slot`
+    /// (`"wakeup"`, or a schedule's id). `reason`: its words.
+    Wakes {
+        slot: String,
+        at: u64,
+        reason: Untrusted,
+    },
+    /// That wake was cancelled, or fired. `None`: a schedule fired, which one not said.
+    WakeOver {
+        slot: Option<String>,
+    },
     /// The CLI's own notification: its text.
     Note {
         text: Untrusted,
@@ -341,6 +355,8 @@ pub enum Event {
     Peer {
         name: Untrusted,
         text: Untrusted,
+        /// The CLI's id for it, in its sender's session file too.
+        msg: Option<String>,
     },
     /// A call the CLI denied without asking. `tool` a label, `by` from a fixed table.
     DeniedBy {
@@ -394,6 +410,13 @@ pub enum Event {
     /// since 1970); `None`: none refuses. Claude's `rate_limit_event`, Codex's `account/rateLimits/updated`.
     Limit {
         resets: Option<u64>,
+    },
+    /// The account's usage windows as last read. Whole and empty: asked (`Input::ReadLimits`), it
+    /// cannot say; a read that failed says nothing.
+    Windows {
+        windows: Vec<Window>,
+        /// All its plan has; else those a turn said, the others as they were.
+        whole: bool,
     },
     TurnFinished {
         outcome: Outcome,

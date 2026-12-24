@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use ottospace_agents::{Answer, Event, Input, MAX_DETAIL, MAX_TEXT, Process, Ticket, Untrusted};
 use ottospace_core::activity::Station;
 use ottospace_core::ask::{self, Choice, Question};
+use ottospace_core::limits::{MAX_WINDOWS, Window};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::transcript::{By, Outcome, Status, Text};
 use ottospace_core::workers::{Job as Kept, JobState, WorkerId};
@@ -52,6 +53,7 @@ impl Process for Remote {
                 self.to(ToWorker::Send { job, op: self.op.fetch_add(1, Ordering::Relaxed), text })
             }
             Input::Interrupt => self.to(ToWorker::Interrupt { job }),
+            Input::ReadLimits => self.to(ToWorker::ReadLimits { job }),
             Input::Answer { ticket, answer } => {
                 let n = ticket.relayed_id().ok_or_else(|| io::Error::other("not a worker's request"))?;
                 self.ask(Asked::Answer(n, reply_of(answer)))
@@ -133,12 +135,22 @@ pub(crate) struct Jobs {
     saving: bool,
     /// Each worker's `Hello.version`, as it last connected.
     versions: HashMap<WorkerId, u32>,
+    /// The moves whose work its worker refused at its `Start`, and why.
+    pub(crate) unmoved: Vec<(TaskId, String)>,
 }
 
 impl Default for Jobs {
     fn default() -> Self {
         let (out, asked) = channel();
-        Self { jobs: HashMap::new(), out, asked, changes: Vec::new(), saving: false, versions: HashMap::new() }
+        Self {
+            jobs: HashMap::new(),
+            out,
+            asked,
+            changes: Vec::new(),
+            saving: false,
+            versions: HashMap::new(),
+            unmoved: Vec::new(),
+        }
     }
 }
 
@@ -170,6 +182,7 @@ impl Jobs {
             policy_rev: rev,
             effort: record.effort.clone(),
             told: record.told.clone(),
+            work: record.work.clone().map(|w| msg::Work { name: w.name, commit: w.commit, head: w.head }),
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -280,7 +293,8 @@ impl Jobs {
         let mut out = Vec::new();
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
-        let older = self.versions.get(&worker).is_none_or(|v| *v < msg::TELLS);
+        let version = self.versions.get(&worker).copied().unwrap_or(0);
+        let older = version < msg::TELLS;
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -316,6 +330,10 @@ impl Jobs {
                 }
             }
             for msg in j.queued.drain(..) {
+                // An older worker would end the session at it.
+                if matches!(msg, ToWorker::ReadLimits { .. }) && version < msg::LIMITS {
+                    continue;
+                }
                 if matches!(msg, ToWorker::Send { .. }) {
                     j.kept.push(msg.clone());
                 }
@@ -350,10 +368,13 @@ impl Jobs {
         use msg::ToMain as M;
         let job = match &msg {
             M::Accepted { job } | M::Rejected { job, .. } | M::Ev { job, .. } | M::Exited { job, .. } => job.clone(),
-            M::Pending { job, .. } | M::Snapshot { job, .. } | M::Gap { job, .. } | M::Survivors { job, .. } => {
-                job.clone()
-            }
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => return Vec::new(),
+            M::Pending { job, .. }
+            | M::Snapshot { job, .. }
+            | M::Gap { job, .. }
+            | M::Survivors { job, .. }
+            | M::Limits { job, .. }
+            | M::Landed { job, .. } => job.clone(),
+            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -363,10 +384,22 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
+            // Drawn on its move's row.
+            M::Landed { branch, .. } => {
+                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                    j.record.branch = Some(branch);
+                    self.changes.push((j.task, Some(j.record.clone())));
+                }
+            }
             // Once it runs, a refusal is of an answer: the request stays the worker's to close.
             M::Rejected { .. } if j.answered => {
                 let text = "The worker refused that answer: the request it named has changed or is gone.";
                 say(j, Event::Note { text: note(text) });
+            }
+            // Its work goes no further: its task is here again (`Action::WorkSent`), said on its move's row.
+            M::Rejected { reason, .. } if j.record.work.is_some() && j.record.stage != JobState::Running => {
+                self.unmoved.push((j.task, refused(&reason)));
+                self.end(&job, None);
             }
             M::Rejected { reason, .. } => {
                 let text = format!("The worker refused it: {}. {RUN_HERE}", refused(&reason));
@@ -395,13 +428,18 @@ impl Jobs {
                 let text = format!("{} of its processes outlived it on the worker.", pids.len());
                 say(j, Event::Note { text: note(&text) });
             }
+            M::Limits { windows, whole, .. } => {
+                let window = |w: msg::Window| Window::new(w.mins, w.used.into(), w.resets);
+                let windows = windows.into_iter().filter_map(window).take(MAX_WINDOWS).collect();
+                say(j, Event::Windows { windows, whole });
+            }
             M::Exited { code, signal, .. } => {
                 j.answered = true;
                 let ack = ToWorker::Ack { job: job.clone(), seq: j.seq };
                 self.end(&job, Some((code, signal)));
                 return vec![ack];
             }
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } => {}
+            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => {}
         }
         Vec::new()
     }
@@ -565,14 +603,16 @@ fn reply_of(answer: Answer) -> msg::Reply {
 /// Where *Run here* is: what a conversation says when its worker cannot have the job.
 pub(crate) const RUN_HERE: &str = "Run here, under its worker in Machines, runs it on this Mac.";
 
-fn refused(reason: &Rejection) -> &'static str {
-    match reason {
+pub(super) fn refused(reason: &Rejection) -> String {
+    let said = match reason {
         Rejection::Alias => "its folder is not one it grants",
         Rejection::Runner => "that agent is not allowed or not installed there",
         Rejection::Conflict => "a job of that id is already there",
         Rejection::Stale => "its policy changed: try again",
         Rejection::Policy => "its policy does not allow it",
-    }
+        Rejection::Work { why } => return format!("its work cannot land there: {why}"),
+    };
+    said.into()
 }
 
 /// A note of ours on a job, in its conversation.
@@ -668,6 +708,7 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
         }
     }
 
@@ -683,6 +724,8 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
+            branch: None,
             stage: state,
             stopped: false,
         }
@@ -721,6 +764,35 @@ mod tests {
             assert_eq!(remote.events.try_iter().count(), usize::from(sent), "said");
             jobs.hello(WorkerId(1), 1, msg::TELLS);
             assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
+        }
+    }
+
+    #[test]
+    fn a_limits_read_goes_to_a_worker_that_knows_it_and_its_answer_to_the_conversation() {
+        for (version, sent) in [(msg::LIMITS - 1, 0), (msg::LIMITS, 1)] {
+            let mut jobs = Jobs::default();
+            let job = JobId("a".into());
+            let remote = jobs.start(WorkerId(1), 1, kept("a", JobState::Running));
+            jobs.hello(WorkerId(1), 1, version);
+            on_disk(&mut jobs);
+            remote.send(Input::ReadLimits).unwrap();
+            jobs.take_asked();
+            let out = jobs.outgoing(WorkerId(1), true);
+            assert_eq!(
+                out.iter().filter(|m| **m == ToWorker::ReadLimits { job: job.clone() }).count(),
+                sent,
+                "{out:?}"
+            );
+            assert_eq!(jobs.outgoing(WorkerId(1), true), [], "not said again");
+            let windows = vec![
+                msg::Window { mins: 300, used: 255, resets: Some(9) },
+                msg::Window { mins: 0, used: 1, resets: None },
+            ];
+            let said = ToMain::Limits { job, windows, whole: true };
+            assert_eq!(jobs.heard(WorkerId(2), said.clone()), [], "another worker's");
+            assert_eq!(jobs.heard(WorkerId(1), said), [], "no event of the job's: no ack");
+            let windows = vec![Window { mins: 300, used: 100, resets: Some(9) }];
+            assert_eq!(remote.events.try_iter().collect::<Vec<_>>(), [Event::Windows { windows, whole: true }]);
         }
     }
 
@@ -1040,5 +1112,23 @@ mod tests {
         let said: Vec<Event> = remote.events().try_iter().collect();
         assert!(matches!(&said[..], [Event::Note { text }, Event::Exited { .. }] if text.text().contains("folder")));
         assert!(remote.reaped());
+    }
+
+    /// A move's work refused at its `Start` is said to its task, with no Run here: it never left. Once it ran
+    /// there, a refusal is any job's.
+    #[test]
+    fn a_moves_refused_work_is_said_to_its_task() {
+        for (stage, unmoved) in [(JobState::Unsent, 1), (JobState::Running, 0)] {
+            let mut jobs = Jobs::default();
+            let work = Some(ottospace_core::workers::Work { name: "fix".into(), commit: "a".into(), head: "b".into() });
+            let _remote = jobs.start(WorkerId(1), 1, Kept { work, ..kept("a", stage) });
+            // Run there, then missing from its worker's lists: asked for again.
+            (0..MISSES).for_each(|_| jobs.vitals(WorkerId(1), &[]));
+            jobs.take_changes();
+            jobs.heard(WorkerId(1), ToMain::Rejected { job: JobId("a".into()), reason: Rejection::Alias });
+            assert_eq!(jobs.unmoved.len(), unmoved);
+            let kept = jobs.take_changes().pop().and_then(|(_, job)| job).map(|job| job.stage);
+            assert_eq!(kept, (unmoved == 0).then_some(JobState::Gone));
+        }
     }
 }

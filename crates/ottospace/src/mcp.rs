@@ -6,8 +6,8 @@
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
 //! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
-//! user asked for: no `type` to a terminal, no keys
-//! to ottospace, nothing that closes.
+//! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
+//! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
 use std::io::{BufRead, Write};
 use std::path::Path;
@@ -33,10 +33,10 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 47] = [
+const TOOLS: [Tool; 50] = [
     Tool {
         name: "city_focus",
-        about: "Frame a city after Allow local tour.",
+        about: "Frame a city, once the user agrees.",
         cmd: Some("city_focus"),
         args: &[
             PANE,
@@ -255,6 +255,18 @@ const TOOLS: [Tool; 47] = [
         ],
     },
     Tool {
+        name: "terminal_open",
+        about: "Open a terminal in your workspace, beside your conversation; its pane id. The user watches it.",
+        cmd: Some("terminal_open"),
+        args: &[],
+    },
+    Tool {
+        name: "terminal_type",
+        about: "Type into a terminal you opened with terminal_open, or one at See and act, as the user's shell. End a command with a newline.",
+        cmd: Some("terminal_type"),
+        args: &[PANE, ("text", "string", "max 4000 chars", true)],
+    },
+    Tool {
         name: "pane_focus",
         about: "User picks a pane. Returns 1-based choice or decline.",
         cmd: Some("pane_focus"),
@@ -391,6 +403,15 @@ const TOOLS: [Tool; 47] = [
         ],
     },
     Tool {
+        name: "task_move",
+        about: "Propose that your task goes on on another machine, with its work. Only the user moves it, in this conversation. Then end your turn.",
+        cmd: Some("task_move"),
+        args: &[
+            ("machine", "string", "a worker's name from `machines`", true),
+            ("why", "string", "one line, the user sees it", true),
+        ],
+    },
+    Tool {
         name: "guide",
         about: "Read a section of the ottospace guide.",
         cmd: None,
@@ -515,7 +536,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()

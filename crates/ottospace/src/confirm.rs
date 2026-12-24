@@ -1,26 +1,55 @@
 //! The quit question: ⌘Q asks before it ends a running program or agent, or loses a draft. And
 //! the other questions the dialog asks (dismiss, unlist, close, delete a worktree).
 
-use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px};
 use ottospace_core::keys::Mods;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
-use ottospace_core::{Action, Kind, Origin, theme};
+use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, ui};
 
 impl Workspace {
     /// ⌘Q, Quit in the menu or the window's close button: the core quits, or asks if a terminal
     /// runs something.
-    pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Whether it quits at once.
+    pub fn ask_quit(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         // Written first: what it does not keep is asked about.
         self.store_layout(true);
         let running = self.running();
-        self.dispatch(Action::QuitAsked { running }, self.input, window, cx);
+        let quits = self.dispatch(Action::QuitAsked { running }, self.input, window, cx).contains(&Effect::Quit);
         // Asked from the menu while minimised or behind: the question must be seen. Not in a
         // test run, which never comes forward.
         if self.model.confirm.is_some() && self.hosting {
             cx.activate(true);
             window.activate_window();
+        }
+        quits
+    }
+
+    /// Relaunch: a quit, asked about as any, after which the app opens again (`opens_again`).
+    pub(crate) fn relaunch(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            return;
+        }
+        self.reopens = self.ask_quit(window, cx);
+        self.relaunch = !self.reopens;
+    }
+
+    /// At the end of a Relaunch's quit: a shell that waits for this process to end, then opens the
+    /// app's bundle. A test run opens nothing.
+    pub(crate) fn opens_again(&self) {
+        if !self.reopens || std::env::var_os("OTTOSPACE_E2E").is_some() {
+            return;
+        }
+        let bundle = ottospace_mac::icon::bundle_of(std::process::id() as i32);
+        let Some(bundle) = bundle.filter(|path| path.extension().is_some_and(|ext| ext == "app")) else { return };
+        // `-n`: another instance of the bundle may run, and `open` alone would only bring it forward.
+        let wait = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -n "$2""#;
+        let pid = std::process::id().to_string();
+        let opened = std::process::Command::new("/bin/sh").args(["-c", wait, "sh", &pid]).arg(bundle).spawn();
+        if let Err(err) = opened {
+            eprintln!("could not relaunch: {err}");
         }
     }
 

@@ -2,10 +2,11 @@
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
 //! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
 
 /// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:
@@ -615,10 +616,14 @@ mod cef_pages {
         /// Not started yet.
         #[default]
         Idle,
-        /// Why no page is drawn: a test run, or no framework beside the app.
+        /// Why no page is drawn: a test run (`TEST_RUN`), no framework beside the app (`NO_FRAMEWORK`),
+        /// or it did not start.
         Off(&'static str),
         Running(HashMap<PaneId, Page>),
     }
+
+    const TEST_RUN: &str = "A test run starts no browser";
+    const NO_FRAMEWORK: &str = "Chromium is not beside this app: run the bundle scripts/web-bundle makes";
 
     #[derive(Clone)]
     struct Host;
@@ -2035,18 +2040,24 @@ mod cef_pages {
 
         fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
-                return Pages::Off("A test run starts no browser");
+                return Pages::Off(TEST_RUN);
+            }
+            // A test's stand-in for a start that failed.
+            if std::env::var_os("OTTOSPACE_E2E").is_some()
+                && std::env::var_os("OTTOSPACE_E2E_WEB").is_some_and(|web| web == "fails")
+            {
+                return Pages::Off("Chromium's start failed");
             }
             let Ok(exe) = std::env::current_exe() else { return Pages::Off("No path to this app") };
             // `LibraryLoader::new` panics on a framework that is not there: looked for first.
             let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
             if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off(NO_FRAMEWORK);
             }
             // Kept loaded for the app's life.
             let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
             if !loader.load() {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off("Chromium's framework did not load");
             }
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
@@ -2077,7 +2088,7 @@ mod cef_pages {
                 std::ptr::null_mut(),
             );
             if started != 1 {
-                return Pages::Off("Chromium did not start");
+                return Pages::Off("Chromium's start failed");
             }
             pump();
             // A quit waits for Chromium to shut down, outside GPUI's quit (`quitting`).
@@ -2087,6 +2098,14 @@ mod cef_pages {
 
         pub(crate) fn running(&self) -> bool {
             matches!(self, Pages::Running(_))
+        }
+
+        /// Why Chromium does not run, and whether starting the app again may help. None while it runs.
+        pub(crate) fn off(&self) -> Option<(&'static str, bool)> {
+            match self {
+                Pages::Off(why) => Some((why, ![TEST_RUN, NO_FRAMEWORK].contains(why))),
+                Pages::Idle | Pages::Running(_) => None,
+            }
         }
 
         /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
@@ -2376,6 +2395,15 @@ mod cef_pages {
                     begin(page);
                 }
             });
+        }
+
+        /// The user's right press at `at` over the conversation page at `host`: the page says what link is there
+        /// (`Ask::Link`). Never Chromium's own menu.
+        pub(crate) fn chat_menu(&self, host: ChatHost, at: Point<Pixels>) {
+            let from = CHAT.with_borrow(|chat| chat.get(&host).map(|page| at - page.frame.borrow().origin));
+            if let Some(from) = from {
+                self.chat_run(host, &format!("window.chatMenu({}, {})", f32::from(from.x), f32::from(from.y)));
+            }
         }
 
         /// The pointer's shape over the conversation page at `host`, as it asks.

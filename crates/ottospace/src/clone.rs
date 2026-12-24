@@ -14,11 +14,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px, rgb};
+use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
 use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, after_gh};
 use ottospace_core::keys::FilterKey;
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog};
 
 /// The longest a clone may run before it is stopped as a failure.
@@ -325,7 +326,7 @@ impl Workspace {
             .child(self.render_field("owner/name, or a GitHub link", cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
         let panel = self.list_panel(panel, header, "clone", rows, "Paste owner/name, or a GitHub link");
-        let line = |text: String, color: u32| div().px_3().py_1().text_xs().text_color(rgb(color)).child(text);
+        let line = |text: String, color: theme::Token| div().px_3().py_1().text_xs().text_color(rgb(color)).child(text);
         let job = self.model.cloning.as_ref();
         let on = dialog.on.as_ref();
         let name = on.and_then(|on| self.model.hosts.find(on)).map(|host| &host.name);

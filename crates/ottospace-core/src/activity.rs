@@ -123,12 +123,34 @@ struct Use {
     at: u64,
 }
 
+/// What a call on files does, by its tool: which icon it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileAct {
+    Read,
+    Edit,
+    Search,
+}
+
+impl FileAct {
+    /// By the tool's name, e.g. `Grep` → `Search`; none for one that is not on files.
+    pub fn of(tool: &str) -> Option<Self> {
+        match tool {
+            "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "apply_patch" => Some(Self::Edit),
+            "Read" | "NotebookRead" | "LS" | "view_image" => Some(Self::Read),
+            "Grep" | "Glob" => Some(Self::Search),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Running {
     id: String,
     /// The sub-agent's call it is (`None`: its agent's own).
     parent: Option<String>,
     station: Station,
+    act: Option<FileAct>,
     label: String,
     since: u64,
 }
@@ -204,16 +226,25 @@ impl Activity {
 
     #[cfg(test)]
     pub(crate) fn start(&mut self, id: &str, station: Station, label: &str, at: u64) {
-        self.start_of(id, None, station, label, at);
+        self.start_of(id, None, "", station, label, at);
     }
 
     /// A call starts, its parent's (`None`: its agent's own).
-    pub(crate) fn start_of(&mut self, id: &str, parent: Option<&str>, station: Station, label: &str, at: u64) {
+    pub(crate) fn start_of(
+        &mut self,
+        id: &str,
+        parent: Option<&str>,
+        tool: &str,
+        station: Station,
+        label: &str,
+        at: u64,
+    ) {
         self.step(at);
         self.used(station, label, at);
         self.running.retain(|call| call.id != id);
         let (id, parent, label) = (id.to_string(), parent.map(str::to_string), label.to_string());
-        self.running.push(Running { id, parent, station, label, since: at });
+        let act = FileAct::of(tool).filter(|_| station == Station::Files);
+        self.running.push(Running { id, parent, station, act, label, since: at });
         if self.running.len() > MAX_RUNNING {
             self.running.remove(0);
         }
@@ -242,8 +273,22 @@ impl Activity {
 
     /// The newest call of `parent` (`None`: its agent's own) that still runs: its id, station and label.
     pub(crate) fn newest_of(&self, parent: Option<&str>) -> Option<(&str, Station, &str)> {
-        let call = self.running.iter().rev().find(|call| call.parent.as_deref() == parent)?;
+        let call = self.newest(parent)?;
         Some((call.id.as_str(), call.station, call.label.as_str()))
+    }
+
+    fn newest(&self, parent: Option<&str>) -> Option<&Running> {
+        self.running.iter().rev().find(|call| call.parent.as_deref() == parent)
+    }
+
+    /// What `newest_of`'s call does, if on files.
+    pub(crate) fn act_of(&self, parent: Option<&str>) -> Option<FileAct> {
+        self.newest(parent)?.act
+    }
+
+    /// What the newest call that still runs does, if on files.
+    pub(crate) fn running_act(&self) -> Option<FileAct> {
+        self.running.last()?.act
     }
 
     /// The station of the newest call that still runs.
@@ -424,7 +469,8 @@ impl Activity {
             let weight = if heaviest > 0. { (weights[station.at()] / heaviest) as f32 } else { 0. };
             let since = since.filter(|_| is.timed && lit).map(|since| now.saturating_sub(since));
             let (calls, failed, failing) = (used.calls, used.failed, used.failing);
-            Spot { station, calls, failed, failing, lit, running, weight, for_ms: since }
+            let act = self.running.iter().rev().find(|call| call.station == station).and_then(|call| call.act);
+            Spot { station, act, calls, failed, failing, lit, running, weight, for_ms: since }
         });
         let (context, level) = context_used(is.context, is.window);
         let pulse = self.pulse(is);
@@ -562,7 +608,7 @@ impl Ended {
 }
 
 /// How long ago `at` was: `just now`, `3d ago`.
-fn ago(at: u64, now: u64) -> String {
+pub fn ago(at: u64, now: u64) -> String {
     match crate::tasks::age(at, now).as_str() {
         "now" => "just now".to_string(),
         age => format!("{age} ago"),
@@ -608,6 +654,9 @@ pub enum Level {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Spot {
     pub station: Station,
+    /// What its newest running call does, on files: its light's icon.
+    #[serde(skip)]
+    pub act: Option<FileAct>,
     pub calls: u32,
     pub failed: u32,
     /// Failed since the user's last message.

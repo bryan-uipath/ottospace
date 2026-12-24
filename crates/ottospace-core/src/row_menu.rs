@@ -6,15 +6,17 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Remove…, or Delete…); another row gets one by naming its
 //! items in `row_items`.
 
 use crate::agent_mode::Level;
+use crate::hosts::Ask;
 use serde::Serialize;
 
 use crate::layout::{Axis, Rect};
 use crate::links::Target;
 use crate::list::ListRow;
+use crate::model::start_picks::StartPick;
 use crate::model::{Action, HOME_TAB, Kind, Model, Owner, Section};
 use crate::workbook::WorkbookId;
 
@@ -107,6 +109,8 @@ pub enum Item {
     /// The conversation's model menu: the task is handed, at the user's next message, to the one
     /// at this place of `Model::talk_agents` (another runner's model, an agent), from a handoff.
     Persona(u8),
+    /// The task goes on on the machine at this place of `Model::movers`, its work with it.
+    MoveTo(u8),
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -118,6 +122,16 @@ pub enum Item {
     DesktopApp(u16),
     /// A level of an app's menu: what it grants agents on the desktop.
     Grant(crate::agent_mode::Level),
+    /// A paired machine's ⋯: its pairing forgotten, after a question.
+    RemoveMachine,
+    /// A provider's machine's ⋯: it is deleted, after a question.
+    DeleteMachine,
+    /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
+    /// row at its place closes the menu).
+    Start(u16, u64),
+    /// A breadcrumb's: a part of the file, by its place in the outline; a changed file, in its review.
+    CrumbPart(u16),
+    CrumbFile(u16),
 }
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
@@ -152,6 +166,8 @@ impl Item {
         match self {
             Item::Rename => "rename",
             Item::DeleteWorktree => "delete_worktree",
+            Item::RemoveMachine => "remove_machine",
+            Item::DeleteMachine => "delete_machine",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -197,11 +213,15 @@ impl Item {
             Item::Task(_) => "task",
             Item::AgentColour(_) => "agent_colour",
             Item::Persona(_) => "agent",
+            Item::MoveTo(_) => "move_to",
             Item::Front(_) => "front",
+            Item::CrumbPart(_) => "crumb_part",
+            Item::CrumbFile(_) => "crumb_file",
             Item::Back(_) => "back",
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
             Item::Grant(_) => "grant",
+            Item::Start(..) => "start",
         }
     }
 
@@ -210,6 +230,8 @@ impl Item {
         match self {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
+            Item::RemoveMachine => "Remove…",
+            Item::DeleteMachine => "Delete…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -255,11 +277,15 @@ impl Item {
             Item::Task(_) => "Task",
             Item::AgentColour(_) => "Colour",
             Item::Persona(_) => "Agent",
+            Item::MoveTo(_) => "Move to a machine",
             Item::Front(_) => "Front",
+            Item::CrumbPart(_) => "Part",
+            Item::CrumbFile(_) => "File",
             Item::Back(_) => "Back",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
             Item::Grant(level) => level.label(),
+            Item::Start(..) => "Start with",
         }
     }
 }
@@ -286,6 +312,8 @@ pub enum MenuOf {
     Model(crate::talk::Subject),
     /// A task conversation's effort, beside its model: open only while that conversation shows.
     Effort(crate::talk::Subject),
+    /// A task not started: its agent, repository or worktree, at its conversation's foot, while it shows.
+    Start(crate::tasks::TaskId, StartPick),
     /// The left rail's …: open only while its tools are folded (`Model::rail_folded`).
     RailTools,
     /// The base button of the Changes section's branch group (`b` in list mode).
@@ -294,6 +322,8 @@ pub enum MenuOf {
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
     Title(crate::model::PaneId),
+    /// A breadcrumb of a file pane, by its place (`Model::crumbs`): what is beside it.
+    Crumb(crate::model::PaneId, u16),
     /// A task's conversation header's Snooze: while it offers Snooze (`Model::finish`).
     Snooze(crate::tasks::TaskId),
     /// A task row's Snooze: for a time, while its row is listed.
@@ -310,6 +340,10 @@ pub enum MenuOf {
     DesktopApp(String),
     /// A picker of the bar over an agent's file in viewer `pane`: its runner, model or effort.
     Front(crate::model::PaneId, crate::front::Field),
+    /// A paired machine's row in Machines: its ⋯, or a right click.
+    Machine(crate::workers::WorkerId),
+    /// A provider's machine's row there.
+    Host(crate::hosts::HostId),
 }
 
 impl From<ListRow> for MenuOf {
@@ -338,6 +372,19 @@ pub fn menu_key(key: &str) -> Action {
         "up" => Action::RowMenuMove { delta: -1 },
         "enter" => Action::RowMenuChoose { index: None },
         _ => Action::RowMenuClose,
+    }
+}
+
+/// As `menu_key`, in a breadcrumb's list: vim's keys too, and ← → (`h` `l`) go along the path.
+pub fn crumb_key(pane: crate::model::PaneId, at: u16, key: &str) -> Action {
+    let along = |at: u16| Action::RowMenu { row: MenuOf::Crumb(pane, at), dots: None, keys: true };
+    match key {
+        "j" => menu_key("down"),
+        "k" => menu_key("up"),
+        "h" | "left" if at == 0 => Action::RowMenuMove { delta: 0 },
+        "h" | "left" => along(at - 1),
+        "l" | "right" => along(at + 1),
+        key => menu_key(key),
     }
 }
 
@@ -391,7 +438,8 @@ impl Model {
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
-                return std::iter::once(Item::Rename).chain(PRIORITIES.chain(own).map(Item::Priority)).collect();
+                let levels = PRIORITIES.chain(own).map(Item::Priority);
+                return std::iter::once(Item::Rename).chain(levels).chain(self.move_items(*id)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
@@ -399,6 +447,12 @@ impl Model {
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
+            // None over a question its row asks: its ⋯ is not drawn then.
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
+                &[Item::DeleteMachine]
+            }
+            MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
@@ -434,6 +488,7 @@ impl Model {
                     .map(Item::Persona)
                     .chain((0..count as u8).map(Item::Model))
                     .chain((agents..all).map(Item::Persona))
+                    .chain(subject.task().filter(|_| shown).into_iter().flat_map(|id| self.move_items(id)))
                     .collect();
             }
             MenuOf::Front(pane, field) => {
@@ -445,6 +500,12 @@ impl Model {
                 let levels = if shown { self.talk_efforts(subject).len().min(usize::from(u8::MAX) - 1) } else { 0 };
                 let count = if levels == 0 { 0 } else { levels + 1 };
                 return (0..count as u8).map(Item::Effort).collect();
+            }
+            MenuOf::Start(id, pick) => {
+                let of = crate::talk::Subject::Task(*id);
+                let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == of);
+                let rows = if shown { self.start_rows(*id, *pick) } else { Vec::new() };
+                return (0..=u16::MAX).zip(&rows).map(|(at, row)| Item::Start(at, row.key())).collect();
             }
             // A slot's acts, with Swap and Re-sort among its app's; an app pane's: keep it as one.
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
@@ -464,6 +525,7 @@ impl Model {
                 }
                 _ => &[],
             },
+            MenuOf::Crumb(pane, at) => return self.crumb_items(*pane, *at),
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
             MenuOf::Title(id) => match self.title_path(*id) {
                 Some((path, page)) if page || crate::viewer::shows(path) == crate::viewer::Shows::Image => {
@@ -496,6 +558,10 @@ impl Model {
     /// An item's words as drawn. Swap names what the other slot holds (its window's title: drawn,
     /// never in the state), or `Swap` alone with two slots of the app; Re-sort names the app.
     pub fn menu_label(&self, item: Item) -> String {
+        // Its list, up to a review's every file, not read again for each of its items.
+        if let Some(MenuOf::Crumb(pane, at)) = self.row_menu.as_ref().map(|menu| &menu.row) {
+            return self.crumb_label(*pane, *at, item);
+        }
         let Some((menu, items)) = self.row_menu() else { return item.label().into() };
         let swaps = items.iter().filter(|item| matches!(item, Item::SlotSwap(_))).count();
         let app = match menu.row {
@@ -582,11 +648,12 @@ impl Model {
                 let place = self.worktree_label(id).map(|name| format!(" · {name}")).unwrap_or_default();
                 format!("{check}{title}{place}")
             }
-            // Its colour's name, the agent's own checked: `✓ teal`.
+            Item::CrumbPart(_) | Item::CrumbFile(_) => String::new(),
             Item::Front(at) => {
                 let MenuOf::Front(pane, field) = &menu.row else { return String::new() };
                 self.front_label(*pane, *field, at)
             }
+            // Its colour's name, the agent's own checked: `✓ teal`.
             Item::AgentColour(colour) => {
                 let MenuOf::Row(ListRow::Agent(key)) = &menu.row else { return String::new() };
                 let name = crate::theme::IDENTITY_NAMES.get(usize::from(colour)).copied().unwrap_or_default();
@@ -607,6 +674,10 @@ impl Model {
                     _ => to.name,
                 }
             }
+            Item::MoveTo(at) => {
+                let to = Self::menu_task(&menu.row).and_then(|id| self.movers(id).into_iter().nth(usize::from(at)));
+                to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
+            }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) => {
                 let MenuOf::Row(ListRow::Task(id)) = &menu.row else { return String::new() };
@@ -617,6 +688,14 @@ impl Model {
                     _ => "",
                 };
                 format!("{}P{level}{note}", if on { "✓ " } else { "" })
+            }
+            // Its name, the task's own checked: `✓ codex`.
+            Item::Start(at, _) => {
+                let MenuOf::Start(id, pick) = &menu.row else { return String::new() };
+                let Some(row) = self.start_rows(*id, *pick).into_iter().nth(usize::from(at)) else {
+                    return String::new();
+                };
+                format!("{}{}", if row.on { "✓ " } else { "" }, row.name)
             }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
@@ -632,13 +711,21 @@ impl Model {
             MenuOf::Row(row) => self.list_rows().contains(row),
             MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
-            MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Snooze(_) | MenuOf::Back | MenuOf::Awake => true,
+            MenuOf::Model(_)
+            | MenuOf::Effort(_)
+            | MenuOf::Start(..)
+            | MenuOf::Snooze(_)
+            | MenuOf::Back
+            | MenuOf::Awake => true,
             MenuOf::DesktopApps | MenuOf::DesktopApp(_) => true,
             // A link is not the model's: it may be open over whatever drew it.
             MenuOf::Link(..) => true,
             // `OTTOSPACE_REPOS` names the list: nothing is added to it.
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::RailTools => self.rail_folded(),
+            MenuOf::Machine(_) | MenuOf::Host(_) => {
+                self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
+            }
             MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
             // The selected space's, as the shell draws it; two tasks or more: one has nothing to pick.
             MenuOf::SpaceTasks(of) => of == self.space() && self.space_picks(of).len() > 1,
@@ -648,7 +735,9 @@ impl Model {
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
-            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) => self.shown_panes().contains(pane),
+            MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
+                self.shown_panes().contains(pane)
+            }
             // On the row of the space on show; never Home's own.
             MenuOf::Tab(id) => self
                 .space_tabs(self.space())
@@ -666,7 +755,11 @@ impl Model {
             self.desktop.listed = self.desktop_apps();
         }
         let listed = self.menu_there(&row);
-        let selected = (keys || row == MenuOf::ReposAdd).then_some(0);
+        let selected = match row {
+            // On the breadcrumb itself, a click's too: the list says where you are.
+            MenuOf::Crumb(pane, at) => self.crumb_on(pane, at).or(keys.then_some(0)),
+            _ => (keys || row == MenuOf::ReposAdd).then_some(0),
+        };
         let items = self.menu_items(&row);
         self.row_menu = (!open && listed).then_some(RowMenu { row, selected, dots, items });
     }
@@ -696,14 +789,30 @@ impl Model {
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
-    pub fn row_menu_why(&self, index: usize) -> Option<&'static str> {
+    pub fn row_menu_why(&self, index: usize) -> Option<String> {
+        if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Crumb(..))) {
+            return None;
+        }
         match self.row_menu_action(Some(index))? {
-            Action::WorktreeDelete { path } => self.worktree_busy(&path),
+            Action::TaskMove { task, to } => self.move_fits(task, to).err(),
+            Action::WorktreeDelete { path } => self.worktree_busy(&path).map(String::from),
             Action::ChangesPr { number } if !self.changes_pr_readable(number) => {
-                Some("Its commit is unknown: Repos reads it with the pull requests")
+                Some("Its commit is unknown: Repos reads it with the pull requests".into())
             }
             _ => None,
         }
+    }
+
+    /// The task a menu is of: its row's, or its conversation's.
+    fn menu_task(row: &MenuOf) -> Option<crate::tasks::TaskId> {
+        match row {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {
+        (0..self.movers(id).len().min(u8::MAX.into()) as u8).map(Item::MoveTo)
     }
 
     /// When a Snooze of `how` ends, from now: none for Until it needs you.
@@ -731,6 +840,11 @@ impl Model {
             (MenuOf::Model(subject @ crate::talk::Subject::Task(id)), Item::Persona(at)) => {
                 let key = self.talk_agents(subject).get(usize::from(*at))?.key.clone();
                 return Some(Action::HandoffContinue { id: *id, agent: Some(key) });
+            }
+            (row, Item::MoveTo(at)) => {
+                let task = Self::menu_task(row)?;
+                let to = self.movers(task).get(usize::from(*at))?.id;
+                return Some(Action::TaskMove { task, to });
             }
             (MenuOf::Effort(subject), Item::Effort(at)) => {
                 let effort = match usize::from(*at).checked_sub(1) {
@@ -770,6 +884,8 @@ impl Model {
             }
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),
             (MenuOf::Row(ListRow::Repo(path)), Item::ExplorerHere) => {
@@ -785,7 +901,7 @@ impl Model {
             }
             (MenuOf::Link(..), _) => return Some(Action::RowMenuClose),
             // A title's acts: done as the menu closes (`title_act`), none to wait for.
-            (MenuOf::Title(_), _) => return Some(Action::RowMenuClose),
+            (MenuOf::Title(_) | MenuOf::Crumb(..), _) => return Some(Action::RowMenuClose),
             (MenuOf::Row(ListRow::Repo(path)), Item::DeleteWorktree) => {
                 return Some(Action::WorktreeDelete { path: path.clone() });
             }
@@ -824,7 +940,9 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) => return Some(Action::RowMenuClose),
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) | (MenuOf::Start(..), Item::Start(..)) => {
+                return Some(Action::RowMenuClose);
+            }
             (MenuOf::Space(id), Item::Rename) => *id,
             _ => return None,
         };
@@ -843,6 +961,12 @@ impl Model {
         if let Some(RowMenu { row: MenuOf::Explorer(pane, path), selected, items, .. }) = menu {
             if let Some(item) = index.or(selected).and_then(|at| items.get(at)) {
                 self.explorer_act(pane, &path, *item, effects);
+            }
+            return;
+        }
+        if let Some(RowMenu { row: MenuOf::Crumb(pane, _), selected, items, .. }) = &menu {
+            if let Some(item) = index.or(*selected).and_then(|at| items.get(at)) {
+                self.crumb_go(*pane, *item, effects);
             }
             return;
         }
@@ -871,6 +995,12 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::Start(id, pick), selected, .. }) = &menu {
+            if let Some(at) = index.or(*selected) {
+                self.start_pick(*id, *pick, at, effects);
+            }
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Link(target, _), selected, items, .. }) = &menu
             && let Some(Item::CopyLink | Item::CopyPath) = index.or(*selected).and_then(|at| items.get(at))
@@ -936,6 +1066,8 @@ impl Model {
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),
             action @ (Action::RailSelect { .. } | Action::RowSnooze { .. }) => self.act(action, effects),
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
+            action @ Action::HostAsk { .. } => self.worker_act(action, effects),
             _ => {}
         }
     }

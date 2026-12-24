@@ -306,9 +306,12 @@ pub struct Settings {
     /// Highlight Git history in the city with a minimum count, e.g. {"hotspots": 10} or {"fixes": 3}.
     #[serde(default)]
     pub city_layer: Option<crate::strata::Layer>,
-    /// Use an indigo city with cyan and pink grid lighting. Off by default.
+    /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
-    pub city_synthwave: bool,
+    pub city_synthwave: Option<bool>,
+    /// How Done celebrates (`seal::Style`), read at each Done.
+    #[serde(default)]
+    pub done_style: crate::seal::Style,
     /// Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old"]}`
     /// (`city_filter`).
     #[serde(default)]
@@ -1307,6 +1310,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_folder_colors: _,
         city_layer: _,
         city_synthwave: _,
+        // Read at each Done.
+        done_style: _,
         // The code city reads it for each read of a checkout.
         city_exclude: _,
         city_draw: _,
@@ -1971,10 +1976,26 @@ mod tests {
     }
 
     #[test]
-    fn synthwave_is_opt_in() {
-        assert!(!Settings::read("{}").0.city_synthwave);
-        let (settings, errors) = Settings::read(r#"{"city_synthwave":true}"#);
-        assert!(settings.city_synthwave && errors.is_empty());
+    fn done_has_three_styles_the_hybrid_unless_said() {
+        use crate::seal::Style;
+        assert_eq!(Settings::read("{}").0.done_style, Style::Hybrid);
+        for (said, style) in [("neon", Style::Neon), ("sunset", Style::Sunset), ("hybrid", Style::Hybrid)] {
+            let (settings, errors) = Settings::read(&format!(r#"{{"done_style":"{said}"}}"#));
+            assert!(settings.done_style == style && errors.is_empty(), "{said}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn synthwave_is_on_unless_turned_off() {
+        for (text, on) in [
+            ("{}", true),
+            (r#"{"city_synthwave":null}"#, true),
+            (r#"{"city_synthwave":true}"#, true),
+            (r#"{"city_synthwave":false}"#, false),
+        ] {
+            let (settings, errors) = Settings::read(text);
+            assert!(settings.city_synthwave.unwrap_or(true) == on && errors.is_empty(), "{text}");
+        }
     }
 
     /// `agent_colors` names a palette colour per agent; one wrong is said.
@@ -2223,7 +2244,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

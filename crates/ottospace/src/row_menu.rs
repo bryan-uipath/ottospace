@@ -2,12 +2,13 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, rgb, svg};
+use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
-use ottospace_core::row_menu::{Item, MenuOf, menu_key};
+use ottospace_core::row_menu::{Item, MenuOf, crumb_key, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, rect, status_bar};
 
 thread_local! {
@@ -36,6 +37,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),
+        MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -54,6 +56,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         // A right click's: its pane (rows scroll; the pointer says where).
         MenuOf::Explorer(pane, _) => Some(format!("pane:{pane}")),
         MenuOf::Title(pane) => Some(format!("title:{pane}")),
+        MenuOf::Crumb(pane, at) => Some(format!("crumb:{pane}:{at}")),
         MenuOf::Front(pane, field) => Some(format!("agent-front:{pane}:{}", field.key())),
         _ => None,
     }
@@ -62,6 +65,18 @@ fn dots_control(row: &MenuOf) -> Option<String> {
 impl Workspace {
     /// The control that opens `row`'s menu: a routine's ⋯ by its row's place (`routines.drawn`), no name in an id.
     fn menu_control(&self, row: &MenuOf) -> Option<String> {
+        // A machine's likewise by its place: its name is the user's data.
+        match row {
+            MenuOf::Machine(id) => {
+                let at = self.model.workers.iter().position(|w| w.id == *id)?;
+                return Some(format!("machine-more:{at}"));
+            }
+            MenuOf::Host(id) => {
+                let at = self.model.hosts.all().position(|h| h.id == *id)?;
+                return Some(format!("host-more:{at}"));
+            }
+            _ => {}
+        }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
         let at = self.routines.drawn.borrow().iter().position(|drawn| drawn.as_deref() == Some(name.as_str()))?;
         Some(format!("routine-menu:{at}"))
@@ -81,8 +96,17 @@ impl Workspace {
         Some(format!("space:{place}"))
     }
 
+    /// A foot chip's menu whose conversation's page draws it.
+    fn page_draws_menu(&self, row: &MenuOf) -> bool {
+        match row {
+            MenuOf::Model(subject) | MenuOf::Effort(subject) => self.chat_page_footed(subject),
+            MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
+            _ => false,
+        }
+    }
+
     /// Where a row's … was last painted.
-    fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
+    pub(super) fn dots_at(&self, row: &MenuOf) -> Option<Rect> {
         // A link's: where it was right-clicked; it has no control of its own.
         if let (MenuOf::Link(..), Some(at)) = (row, self.row_menu_at) {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
@@ -200,7 +224,17 @@ impl Workspace {
             return false;
         }
         self.sync_row_menu(window, cx);
-        match self.model.row_menu().map(|_| menu_key(key)) {
+        let act = self.model.row_menu().map(|(menu, _)| match menu.row {
+            MenuOf::Crumb(pane, at) => crumb_key(pane, at, key),
+            _ => menu_key(key),
+        });
+        match act {
+            // Along the breadcrumbs: only to one drawn, with a list.
+            Some(Action::RowMenu { row, .. }) => {
+                if self.dots_at(&row).is_some() && !self.model.menu_items(&row).is_empty() {
+                    self.open_row_menu(row, true, window, cx);
+                }
+            }
             Some(Action::RowMenuChoose { index }) => self.row_menu_choose(index, window, cx),
             Some(action) => self.row_menu_act(action, window, cx),
             // Its … had moved: the key that found it so does nothing.
@@ -238,8 +272,7 @@ impl Workspace {
         };
         // A left press on a row the page drew: picked here, as the native row's click, before anything
         // under it (the drawer taking the keyboard) closes the menu. Only while the page draws this menu.
-        let drawn =
-            matches!(&menu.row, MenuOf::Model(subject) | MenuOf::Effort(subject) if self.chat_page_footed(subject));
+        let drawn = self.page_draws_menu(&menu.row);
         if drawn
             && event.button == MouseButton::Left
             && let Some(index) = (0..items.len()).find(|index| paged(item_control(*index)) == Some(true))
@@ -258,10 +291,8 @@ impl Workspace {
     /// under.
     pub(crate) fn render_row_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (menu, items) = self.model.row_menu()?;
-        // The model menu of a conversation whose page holds its composer: the page draws it.
-        if let MenuOf::Model(subject) | MenuOf::Effort(subject) = &menu.row
-            && self.chat_page_footed(subject)
-        {
+        // A foot chip's menu, of a conversation whose page holds its composer: the page draws it.
+        if self.page_draws_menu(&menu.row) {
             return None;
         }
         let dots = menu.dots?;
@@ -354,8 +385,8 @@ impl Workspace {
                 .when(icon.is_some(), |d| d.flex_row().items_center().justify_start().gap_2())
                 .children(icon)
                 .child(div().whitespace_nowrap().when(cut, |d| d.overflow_hidden().text_ellipsis()).child(label))
-                .when_some(why, |d, why| {
-                    d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.into()))))
+                .when_some(why.map(gpui::SharedString::from), |d, why| {
+                    d.tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(why.clone()))))
                 })
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
@@ -405,6 +436,10 @@ impl Workspace {
             MenuOf::Pane(id) => Some(id),
             _ => None,
         };
+        let crumb = match menu.row {
+            MenuOf::Crumb(id, at) => Some((id, at)),
+            _ => None,
+        };
         let title = match menu.row {
             MenuOf::Title(id) => Some(id),
             _ => None,
@@ -420,7 +455,9 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Awake(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
+                | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
+                | ottospace_core::row_menu::Item::MoveTo(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),
@@ -431,7 +468,7 @@ impl Workspace {
         let items: Vec<serde_json::Value> = items.iter().enumerate().map(item).collect();
         serde_json::json!({
             "workbook": workbook, "space": space, "worktree": worktree, "pane": pane,
-            "open_tab": open_tab, "explorer": explorer, "title": title, "rail_tools": rail_tools,
+            "open_tab": open_tab, "explorer": explorer, "title": title, "crumb": crumb, "rail_tools": rail_tools,
             "space_tasks": space_tasks, "back": back, "apps": apps,
             "selected": menu.selected, "items": items
         })

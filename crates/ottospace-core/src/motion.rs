@@ -32,6 +32,8 @@ pub enum Anim {
     DrawerSlide,
     /// The drawer pulled out wider, or back.
     DrawerWidth,
+    /// The side rail on another display, out from its edge or back.
+    SideRail,
     /// Zoom-out, both ways.
     Zoom,
     /// Done's ✓ and confetti.
@@ -42,6 +44,10 @@ pub enum Anim {
     BoxGrow,
     BoxFill,
     BoxFade,
+    /// The status bar's sweep and "all clear".
+    AllClear,
+    /// The edge between panes, one of them opened or closed.
+    PaneSlide,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
