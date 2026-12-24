@@ -1273,13 +1273,18 @@ impl Workspace {
 
     /// Where each viewer's long lines break, once its text, its width or the setting is another: after a
     /// key, in the same frame; and each tick, for a new size.
-    pub(crate) fn wraps_due(&mut self, cx: &gpui::App) -> Vec<Action> {
+    pub(crate) fn wraps_due(&mut self, window: &Window, cx: &gpui::App) -> Vec<Action> {
         let ids: Vec<PaneId> = self.viewers.keys().copied().collect();
-        ids.into_iter().filter_map(|id| self.wraps_of(id, cx)).collect()
+        ids.into_iter().filter_map(|id| self.wraps_of(id, window, cx)).collect()
     }
 
-    fn wraps_of(&mut self, id: PaneId, cx: &gpui::App) -> Option<Action> {
-        let (view, buffer) = (self.viewers.get(&id)?, self.model.viewer_buffer(id)?);
+    /// A file read again counts its text's versions from 0: its lines are broken anew.
+    pub(crate) fn reread(&mut self) {
+        self.viewers.values_mut().for_each(|view| view.wrapped = None);
+    }
+
+    fn wraps_of(&mut self, id: PaneId, window: &Window, cx: &gpui::App) -> Option<Action> {
+        let (view, buffer) = (self.viewers.get_mut(&id)?, self.model.viewer_buffer(id)?);
         let gutter = gutter(&self.model, id, &view.body)?;
         let size = view.handle().bounds().size;
         // A message's rows on show are said with them.
@@ -1295,15 +1300,15 @@ impl Workspace {
             return None;
         }
         let kept = view.wrapped.is_some_and(|was| (was.width, was.columns) == (now.width, now.columns));
-        let known = if kept { view.breaks.clone() } else { Breaks::default() };
-        let (wraps, breaks) = columns.map_or_else(Default::default, |at| broken(buffer, now.width, at, known, cx));
+        let known = Some(std::mem::take(&mut view.breaks)).filter(|_| kept).unwrap_or_default();
+        let (wraps, breaks) =
+            columns.map_or_else(Default::default, |at| broken(buffer, now.width, at, known, window, cx));
         let none = wraps.is_empty() && self.model.viewer(id)?.wraps.is_empty();
         let size = (id == DRAFT).then(|| {
             let next: usize = wraps.iter().map(|wrap| wrap.starts.len()).sum();
             let max = (draft_rows(&self.model, next as u32) as f32 * LINE - height).max(0.);
             [(max / LINE).ceil() as u32, (height / LINE).floor() as u32]
         });
-        let view = self.viewers.get_mut(&id)?;
         view.breaks = breaks;
         let edited = view.wrapped.replace(now).is_some_and(|was| was.version != now.version);
         if none && id != DRAFT {
@@ -1519,7 +1524,7 @@ impl Workspace {
                 view.still = Some(Instant::now());
             }
         }
-        for wraps in self.wraps_due(cx) {
+        for wraps in self.wraps_due(window, cx) {
             if let Action::ViewerWraps { pane, .. } = &wraps {
                 held.insert(*pane);
             }
@@ -1741,7 +1746,7 @@ impl Workspace {
         m.now.set(now);
         m.still.set(crate::dial::calm());
         m.head.set(false);
-        m.widest.set(0.);
+        let widest = m.widest.replace(0.);
         if let Some(set) = m.set.get() {
             let offset = handle.offset();
             if -f32::from(offset.y) != set {
@@ -1823,12 +1828,14 @@ impl Workspace {
             m.left.set(left);
         }
         let springs = crate::config::live().developer.springs();
-        // Wrapped, its line fits, unless too long to be.
-        let wraps = self.model.viewer_columns(id).is_some();
-        if wraps && buffer.line(buffer.line_of(caret.head)).len() <= MAX_WRAPPED {
+        // Wrapped, its line fits, unless too long to be; the wheel may be along another too long.
+        let fits =
+            self.model.viewer_columns(id).is_some() && buffer.line(buffer.line_of(caret.head)).len() <= MAX_WRAPPED;
+        let follows = moved || keyed || wide || remeasure;
+        if fits && (follows || widest <= width) {
             left.snap(0.);
             m.left.set(left);
-        } else if width > 0. && (moved || keyed || wide || remeasure) {
+        } else if !fits && width > 0. && follows {
             let goal = glide::across(left.to(), width, m.x.get());
             if goal != left.to() {
                 match snap || wide {
@@ -2224,12 +2231,10 @@ impl Workspace {
                             // Runs past what is drawn of a long line are cut with it.
                             let runs = match (live, &colours) {
                                 (Some(live), _) => highlight::within(&highlight::from(live.line(at), from_line), &line),
-                                (None, Some(colours)) => {
-                                    highlight::within(&highlight::from(colours.line(at), from_line), &line)
-                                }
-                                (None, None) => {
-                                    let marks = marks.get(at).cloned().unwrap_or_default();
-                                    highlight::within(&highlight::from(marks, from_line), &line)
+                                (None, colours) => {
+                                    let first = || marks.get(at).cloned().unwrap_or_default();
+                                    let of = colours.as_ref().map_or_else(first, |colours| colours.line(at));
+                                    highlight::within(&highlight::from(of, from_line), &line)
                                 }
                             };
                             if let Some(styled) = styled {
@@ -2357,7 +2362,7 @@ impl Workspace {
                                                 .child(text),
                                         ),
                                 );
-                            insets.line(at as u32, div().w_full().px(px(SIDE)).child(row))
+                            insets.line(at as u32, !goes_on, div().w_full().px(px(SIDE)).child(row))
                         })
                     }),
                 )
@@ -2675,8 +2680,9 @@ impl Workspace {
             let known = said.iter().find(|said| said.inset.id == inset.id);
             (Said { inset: *inset, ..known.cloned().unwrap_or_default() }, covered(inset.id))
         });
-        let closing = m.closing.borrow().iter().map(|(said, glide)| (said.clone(), glide.at(now).max(0.))).collect();
-        let (each, closing): (Vec<_>, Vec<_>) = (each.collect(), closing);
+        let each: Vec<_> = each.collect();
+        let closing: Vec<_> =
+            m.closing.borrow().iter().map(|(said, glide)| (said.clone(), glide.at(now).max(0.))).collect();
         if each.is_empty() && closing.is_empty() {
             return Rc::new(InsetsDrawn { insets, folding, ..InsetsDrawn::default() });
         }
@@ -2889,7 +2895,8 @@ impl Workspace {
                         return None;
                     }
                     let y = shown.origin.y + offset.y + px(insets.shown(row as u32) as f32 * LINE);
-                    let at = on_show(Bounds::new(point(shown.origin.x, y), gpui::size(shown.size.width, px(LINE))))?;
+                    let tall = (1 + insets.wrapped(row as u32)) as f32 * LINE;
+                    let at = on_show(Bounds::new(point(shown.origin.x, y), gpui::size(shown.size.width, px(tall))))?;
                     Some(("AXRow", at, text))
                 }));
             }
@@ -3322,7 +3329,8 @@ fn lit_canvas(
             let block = (lit.block_end.filter(|end| *end > head).and_then(x).zip(x(head)))
                 .map_or(BLOCK_W, |(to, from)| f32::from(to - from));
             m.block.set(block);
-            let laid = x(head).map_or(0., |p| f32::from(p - start));
+            // From the text area's edge: a wrapped line's next rows are drawn in.
+            let laid = x(head).map_or(0., |p| f32::from(p - row.left()) + m.shown_left.get());
             if (laid - m.x.get()).abs() > 0.5 {
                 m.x.set(laid);
                 m.remeasure.set(true);
@@ -3690,11 +3698,21 @@ const MAX_WRAPPED: usize = 20_000;
 
 /// Where `buffer`'s lines too long for `width`, or for `columns`, break: at a word, each next row drawn in
 /// by the line's own indent. `known`: those broken before at that width.
-fn broken(buffer: &Buffer, width: f32, columns: u32, mut known: Breaks, cx: &gpui::App) -> (Vec<Wrap>, Breaks) {
+fn broken(
+    buffer: &Buffer,
+    width: f32,
+    columns: u32,
+    mut known: Breaks,
+    window: &Window,
+    cx: &gpui::App,
+) -> (Vec<Wrap>, Breaks) {
     let cell = cell(cx);
     let width = width.min(columns as f32 * cell).max(4. * cell);
     // Its text's size: `text_xs`.
     let mut wrapper = cx.text_system().line_wrapper(gpui::font(crate::terminal::font_family()), px(12.));
+    let shaper: Shaper = (window.text_system().clone(), gpui::font(crate::terminal::font_family()), px(12.));
+    // At its widest: from one stop to the next.
+    let tab = caret_x("\t", 1, Some(&shaper), cx);
     let (mut wraps, mut breaks) = (Vec::new(), Breaks::default());
     for line in 0..buffer.lines() {
         let text = buffer.line(line);
@@ -3702,26 +3720,33 @@ fn broken(buffer: &Buffer, width: f32, columns: u32, mut known: Breaks, cx: &gpu
         if fits || text.len() > MAX_WRAPPED {
             continue;
         }
-        let wrap = |(starts, indent): (Vec<u32>, u32)| Wrap { line: line as u32, starts, indent };
         // Said twice, it breaks alike.
-        if let Some(same) = breaks.get(text) {
-            wraps.push(wrap(same.clone()));
-            continue;
-        }
-        let (starts, indent) = known.remove(text).unwrap_or_else(|| {
-            let blanks = text.len() - text.trim_start_matches(' ').len();
-            // An indent of most of the room: no row is drawn in, and the wrapper sees none.
-            let deep = blanks as f32 * cell > width * 0.6;
-            let (from, indent) = if deep { (0, 0) } else { (blanks, blanks as u32) };
-            let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
-            let shown = [gpui::LineFragment::text(filled.as_deref().unwrap_or(&text[from..]))];
-            let breaks = wrapper.wrap_line(&shown, px(width - indent as f32 * cell));
-            (ottospace_core::wraps::whole(text, breaks.map(|at| from + at.ix)), indent)
+        let measured = breaks.entry(text.to_string()).or_insert_with_key(|text| {
+            known.remove(text).unwrap_or_else(|| {
+                let blanks = ottospace_core::vim_edit::blanks(text);
+                // As drawn: a tab goes to its stop.
+                let drawn = match text[..blanks].contains('\t') {
+                    true => (caret_x(&text[..blanks], blanks, Some(&shaper), cx) / cell).round(),
+                    false => blanks as f32,
+                };
+                // An indent of most of the room: no row is drawn in, and the wrapper sees none.
+                let deep = drawn * cell > width * 0.6;
+                let (from, indent) = if deep { (0, 0) } else { (blanks, drawn as u32) };
+                let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
+                let shown = filled.as_deref().unwrap_or(&text[from..]).split_inclusive('\t').flat_map(|part| {
+                    let words = part.strip_suffix('\t');
+                    let tab = words.map(|_| gpui::LineFragment::element(px(tab), 1));
+                    [Some(gpui::LineFragment::text(words.unwrap_or(part))), tab]
+                });
+                let shown: Vec<_> = shown.flatten().collect();
+                let breaks = wrapper.wrap_line(&shown, px(width - indent as f32 * cell));
+                (ottospace_core::wraps::whole(text, breaks.map(|at| from + at.ix)), indent)
+            })
         });
+        let (starts, indent) = measured.clone();
         if !starts.is_empty() {
-            wraps.push(wrap((starts.clone(), indent)));
+            wraps.push(Wrap { line: line as u32, starts, indent });
         }
-        breaks.insert(text.to_string(), (starts, indent));
     }
     (wraps, breaks)
 }
@@ -3946,10 +3971,10 @@ impl InsetsDrawn {
         self.insets.rows() as usize + self.spare()
     }
 
-    /// The file's `row`, drawn where it is now, with any inset closing under it.
-    fn line(&self, row: u32, drawn: gpui::Div) -> gpui::Div {
+    /// The file's `row`, drawn where it is now, with any inset closing under it (under its last row, wrapped).
+    fn line(&self, row: u32, last: bool, drawn: gpui::Div) -> gpui::Div {
         let mut under = 0.;
-        let gone = self.closing.iter().filter(|(said, _)| said.inset.after == row).map(|(said, tall)| {
+        let gone = self.closing.iter().filter(|(said, _)| last && said.inset.after == row).map(|(said, tall)| {
             under += tall;
             inset(self.gutter, said, *tall).top(px(LINE + under - tall))
         });
@@ -4282,7 +4307,7 @@ fn diff_rows(
                     let row = row.hover(|row| row.text_color(rgb(theme::TEXT))).whitespace_nowrap();
                     let row = row.flex().items_center().child(SharedString::from(said));
                     let row = turns(row.children(half.map(&label)), first);
-                    return if insets.folding.is_empty() { insets.line(first, row) } else { row };
+                    return if insets.folding.is_empty() { insets.line(first, true, row) } else { row };
                 }
             };
             let row = notes.on(
@@ -4410,7 +4435,7 @@ fn diff_rows(
                 let row = row.when(at == 0 || !under(at - 1), |row| row.children(shade_top()));
                 row.when(!under(at + 1), |row| row.child(shade_foot()))
             });
-            if insets.folding.is_empty() { insets.line(at as u32, row) } else { row }
+            if insets.folding.is_empty() { insets.line(at as u32, true, row) } else { row }
         };
         if insets.folding.is_empty() {
             return with_more(range, count, [insets.spare(), insets.more()], |at| one(insets.insets.at(at as u32)));

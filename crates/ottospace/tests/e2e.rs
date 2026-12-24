@@ -30218,6 +30218,8 @@ fn a_files_long_line_wraps_and_keys_clicks_and_comments_go_by_its_rows() {
     let start = 11;
     assert!((start + 1..start + long.len()).contains(&cursor(&reply)), "{}", cursor(&reply));
     assert!((second[1] - first[1] - 18.).abs() < 1. && second[0] > first[0] + 15., "{first:?} to {second:?}");
+    let settled = caret(&otto.drawn());
+    assert!((settled[0] - second[0]).abs() < 1., "as painted: {second:?} to {settled:?}");
     // A click on that row lands on it.
     otto.user_click([x + w / 2., y + 2.5 * 18.]);
     let clicked = otto.drawn();
@@ -30254,6 +30256,28 @@ fn a_files_long_line_wraps_and_keys_clicks_and_comments_go_by_its_rows() {
     otto.wait_for("a line on one row", |o| (wraps(&o.drawn()) == 0).then_some(()));
     otto.user_key("cmd-left cmd-right");
     caret_shows(&otto, "scrolled sideways to it");
+}
+
+/// A clean file written again on disk with a long line in from the edge by tabs: broken anew, its next rows
+/// drawn in as far.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_file_read_again_wraps_its_new_lines_in_by_their_tabs() {
+    let dir = support::temp(&format!("ottospace-e2e-editor-wrap-tabs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("long.go");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let home = user_folder("editor-wrap-tabs", r#"{"restore_layout": false}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let (otto, _) = editor_viewer_with("editor-wrap-tabs", &file, 2, &env);
+    std::fs::write(&file, format!("one\n\t\ttide({})\n", "\"tide\", ".repeat(60))).unwrap();
+    otto.wait_for("the line wrapped", |o| (view(&o.drawn(), 2)["wraps"].as_u64() >= Some(2)).then_some(()));
+    let caret = |o: &Value| rect(&o["viewers"]["2"]["caret_rect"]);
+    let first = caret(&otto.user_key("down right right"));
+    otto.user_key("cmd-left down");
+    let second = caret(&otto.drawn());
+    assert!((second[1] - first[1] - 18.).abs() < 1., "{first:?} to {second:?}");
+    assert!((second[0] - first[0]).abs() < 5., "in by its tabs: {first:?} to {second:?}");
 }
 
 /// The caret at a long line's end, then its pane narrowed by a split: the view follows

@@ -540,6 +540,58 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_view_moves_only_for_its_own_keys_and_keeps_its_text() {
+        let long = format!("{}\n", "abcdefgh".repeat(10)).repeat(40);
+        let (mut m, id) = opened(40);
+        text(&mut m, id, &long);
+        let wraps = |m: &mut Model, by: usize, edited| {
+            let starts: Vec<u32> = (by..80).step_by(by).map(|at| at as u32).collect();
+            let wraps = (0..40).map(|line| crate::wraps::Wrap { line, starts: starts.clone(), indent: 0 }).collect();
+            m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited }.sent_by(Origin::System))
+        };
+        let scrolled = |m: &mut Model, top| {
+            let most = m.viewer(id).and_then(|v| v.most).unwrap_or(400);
+            m.update(Action::ViewerScrolled { pane: id, top, most, page: 20 }.sent_by(Origin::System));
+        };
+        let top = |m: &Model| m.viewer(id).map(|v| v.top);
+        scrolled(&mut m, 0);
+        wraps(&mut m, 8, false);
+        // ↵ at its first line's start: that line's rows are under the caret, so the view stays.
+        assert_eq!((keys(&mut m, &["enter"]), top(&m)), (vec![], Some(0)));
+        assert_eq!((wraps(&mut m, 8, true), top(&m)), (vec![], Some(0)));
+        // The byte at the top stays there, twice as wide: row 6 of line 5, byte 48, is on row 3.
+        scrolled(&mut m, 56);
+        wraps(&mut m, 16, false);
+        assert_eq!(top(&m), Some(5 * 5 + 3));
+        // Its caret on the last row, and typed in elsewhere: no move.
+        scrolled(&mut m, 0);
+        keys(&mut m, &["cmd-up"]);
+        (0..17).for_each(|_| drop(keys(&mut m, &["down"])));
+        let was = top(&m);
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: crate::Kind::Terminal });
+        assert_eq!(m.keyboard_viewer(), None);
+        assert_eq!((wraps(&mut m, 8, true), top(&m).map(|top| top / 10)), (vec![], was.map(|top| top / 10)));
+    }
+
+    #[test]
+    fn pages_go_through_a_comment_taller_than_the_view() {
+        let (mut m, id) = opened(60);
+        text(&mut m, id, &"one two three\n".repeat(60));
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
+        let wraps = vec![crate::wraps::Wrap { line: 50, starts: vec![4], indent: 0 }];
+        m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        let insets = vec![crate::insets::Inset { id: 1, after: 19, rows: 60 }];
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        let mut last = 0;
+        for _ in 0..4 {
+            keys(&mut m, &["pagedown"]);
+            let top = m.viewer(id).unwrap().top;
+            assert!(top > last, "stuck at {top}");
+            last = top;
+        }
+    }
+
+    #[test]
     fn lines_wrap_at_the_edge_at_a_column_or_not_by_the_setting() {
         let (mut m, id) = opened(3);
         assert_eq!(m.viewer_columns(id), Some(u32::MAX));

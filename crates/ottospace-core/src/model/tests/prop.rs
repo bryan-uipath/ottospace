@@ -7117,7 +7117,7 @@ impl Run {
             && before != after
             && let (Some(view), Some(buffer)) = (m.viewer(after.0), m.viewer_buffer(after.0))
         {
-            let line = view.insets.shown(buffer.line_of(after.1) as u32);
+            let line = view.caret_row(buffer, after.1);
             // Or an inset's words fill the view.
             let end = view.top.saturating_add(view.page.max(1) - 1);
             let inset = |at: u32| match view.insets.at(at) {

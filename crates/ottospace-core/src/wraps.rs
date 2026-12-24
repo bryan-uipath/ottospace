@@ -17,7 +17,11 @@ pub struct Wrap {
 
 /// A view's wrapped lines, in order. As measured: a line edited since is only near until measured again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Wraps(Vec<Wrap>);
+pub struct Wraps {
+    all: Vec<Wrap>,
+    /// The text changed since: no view follows its caret by these rows, but once measured again.
+    stale: bool,
+}
 
 /// `breaks` of `text`, going up, each at or before where it was: never within a character of several (an
 /// emoji and its skin tone). Once through the text.
@@ -51,20 +55,28 @@ impl Wraps {
         });
         wraps.sort_by_key(|wrap| wrap.line);
         wraps.dedup_by_key(|wrap| wrap.line);
-        Wraps(wraps)
+        Wraps { all: wraps, stale: false }
+    }
+
+    pub(crate) fn edited(&mut self) {
+        self.stale = !self.all.is_empty();
+    }
+
+    pub(crate) fn stale(&self) -> bool {
+        self.stale
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     /// Each line, and the rows it takes past its first.
     pub fn rows(&self) -> impl Iterator<Item = (u32, u32)> {
-        self.0.iter().map(|wrap| (wrap.line, wrap.starts.len() as u32))
+        self.all.iter().map(|wrap| (wrap.line, wrap.starts.len() as u32))
     }
 
     fn of(&self, line: usize) -> Option<&Wrap> {
-        self.0.binary_search_by_key(&line, |wrap| wrap.line as usize).ok().map(|n| &self.0[n])
+        self.all.binary_search_by_key(&line, |wrap| wrap.line as usize).ok().map(|n| &self.all[n])
     }
 
     fn starts(&self, line: usize) -> &[u32] {
@@ -81,6 +93,11 @@ impl Wraps {
         self.starts(line).len() as u32
     }
 
+    /// The byte in `line` where its row `row` starts.
+    pub(crate) fn start(&self, line: usize, row: u32) -> usize {
+        (row as usize).checked_sub(1).and_then(|n| self.starts(line).get(n)).map_or(0, |at| *at as usize)
+    }
+
     /// Which of `line`'s rows holds its byte `column`: at a break, the row it starts.
     pub fn row(&self, line: usize, column: usize) -> u32 {
         self.starts(line).iter().take_while(|at| **at as usize <= column).count() as u32
@@ -89,7 +106,7 @@ impl Wraps {
     /// The bytes of `buffer` on row `row` of `line`: whole characters, though it was edited since.
     pub fn span(&self, buffer: &Buffer, line: usize, row: u32) -> Range<usize> {
         let (start, len, starts) = (buffer.line_start(line), buffer.line(line).len(), self.starts(line));
-        let whole = |at: usize| (0..=at).rev().find(|at| buffer.text().is_char_boundary(*at)).unwrap_or(0);
+        let whole = |at: usize| buffer.text().floor_char_boundary(at);
         let at = |n: usize| starts.get(n).map_or(start + len, |at| whole(start + (*at as usize).min(len)));
         let from = if row == 0 { start } else { at(row as usize - 1) };
         from..at(row as usize).max(from)

@@ -611,32 +611,39 @@ impl Model {
                     if !view.wraps.is_empty() {
                         let buffer = &doc.buffer;
                         let at = view.caret_row(buffer, caret.head) as i64;
-                        let line = buffer.line_of(caret.head);
-                        let row = view.wraps.row(line, caret.head - buffer.line_start(line));
+                        let row = view.wraps.row(on, caret.head - buffer.line_start(on));
                         let end = view.caret_row(buffer, crate::vim_op::line_end(buffer, lowest));
                         let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
                         let to = (at + by).clamp(top as i64, last as i64) as u32;
+                        let mut follows = true;
                         let to = match view.insets.at(to) {
                             Shown::Line(line) | Shown::Fold { first: line, .. } => (line, 0),
                             Shown::Wrap { line, slice } => (line, slice + 1),
                             // In an inset, the nearest line on show the way it goes: over it, that one's last row.
                             Shown::Inset { .. } => {
                                 let over = view.insets.row(to);
-                                let line =
-                                    view.insets.line_near(to, [top, last], lowest as u32, by >= 0).unwrap_or(over);
-                                (line, if line == over { view.wraps.more(line as usize) } else { 0 })
+                                let foot = (over, view.wraps.more(over as usize));
+                                let near = view.insets.line_near(to, [top, last], lowest as u32, by >= 0);
+                                let on_show = view.insets.shown(over).saturating_add(foot.1) >= top;
+                                match near.filter(|line| *line != over && (by >= 0 || !on_show)) {
+                                    Some(line) => (line, 0),
+                                    // Only an inset's words show: the caret waits over them.
+                                    None => {
+                                        follows = on_show;
+                                        foot
+                                    }
+                                }
                             }
                         };
-                        if (to.0 as usize, to.1) != (line, row) {
+                        if (to.0 as usize, to.1) != (on, row) {
                             let goal = view.wraps.column(buffer, caret.head, caret.goal);
                             let head = view.wraps.at_column(buffer, to.0 as usize, to.1, goal);
                             let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
                             let anchor = if visual { caret.anchor } else { head };
                             view.caret = Some(crate::caret::Caret::span(anchor, head, Some(goal)));
                         }
-                        effects.extend(
-                            view.follow_caret(buffer, [0, 0]).map(|top| Effect::ViewerScroll { pane: id, top }),
-                        );
+                        let to = follows.then(|| view.follow_caret(buffer, [0, 0])).flatten();
+                        effects.extend(to.map(|top| Effect::ViewerScroll { pane: id, top }));
                         return;
                     }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
@@ -850,13 +857,22 @@ impl Model {
     ) {
         let clear = self.viewer_clear(pane);
         // An edit is where the keys are: another view on the file stays where it is.
-        let edited = edited && self.keyboard_viewer() == Some(pane);
+        let typed = self.keyboard_viewer() == Some(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
         let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
-        let follows = on || edited || (view.page == 0 && size.is_some());
+        let follows = if edited { typed } else { on } || (view.page == 0 && size.is_some());
+        // Within a wrapped line, the text at the top stays there, not the row's number.
+        let within = match view.insets.at(view.top) {
+            Shown::Wrap { line, slice } => Some((line, view.wraps.start(line as usize, slice + 1))),
+            _ => None,
+        };
         view.wraps = Wraps::new(wraps);
         view.reopen(view.insets.clone().wrapping(view.wraps.rows()));
+        if let Some((line, from)) = within {
+            let top = view.insets.shown(line).saturating_add(view.wraps.row(line as usize, from));
+            view.top = view.most.map_or(top, |most| top.min(most));
+        }
         if let Some([most, page]) = size {
             (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
         }

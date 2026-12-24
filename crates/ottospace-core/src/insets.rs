@@ -39,9 +39,10 @@ pub struct Insets {
     /// First and last row of each, in order, apart, no inset opening within one.
     #[serde(skip)]
     folds: Vec<[u32; 2]>,
-    /// Each line over more than one row, in order, and the rows past their first of it and those above.
+    /// Each line over more than one row, in order, and the rows past their first of those above it, then
+    /// of it too.
     #[serde(skip)]
-    wraps: Arc<[[u32; 2]]>,
+    wraps: Arc<[[u32; 3]]>,
 }
 
 impl Insets {
@@ -64,8 +65,9 @@ impl Insets {
     pub fn wrapping(mut self, wraps: impl Iterator<Item = (u32, u32)>) -> Self {
         let mut sum = 0u32;
         let summed = wraps.filter(|(_, rows)| *rows > 0).map(|(line, rows)| {
+            let above = sum;
             sum = sum.saturating_add(rows).min(MOST);
-            [line, sum]
+            [line, above, sum]
         });
         self.wraps = summed.collect();
         self
@@ -73,28 +75,22 @@ impl Insets {
 
     /// The rows the lines above `row` take past their first.
     fn wrapped_above(&self, row: u32) -> u32 {
-        let above = self.wraps.partition_point(|[line, _]| *line < row);
-        above.checked_sub(1).map_or(0, |last| self.wraps[last][1])
+        let above = self.wraps.partition_point(|[line, ..]| *line < row);
+        self.wraps[..above].last().map_or(0, |[.., sum]| *sum)
     }
 
     /// The rows `row` takes past its first.
-    fn wrapped(&self, row: u32) -> u32 {
+    pub fn wrapped(&self, row: u32) -> u32 {
         self.wrapped_above(row.saturating_add(1)) - self.wrapped_above(row)
     }
 
     /// What is at row `at` of the lines alone, no inset or fold between them.
     fn in_lines(&self, at: u32) -> Shown {
-        let start = |n: usize| self.wraps[n][0].saturating_add(n.checked_sub(1).map_or(0, |last| self.wraps[last][1]));
-        let (mut low, mut high) = (0, self.wraps.len());
-        while low < high {
-            let mid = (low + high) / 2;
-            if start(mid) <= at { low = mid + 1 } else { high = mid }
-        }
-        let Some(n) = low.checked_sub(1) else { return Shown::Line(at) };
-        let ([line, sum], from) = (self.wraps[n], start(n));
-        match at - from {
+        let from = self.wraps.partition_point(|[line, above, _]| line.saturating_add(*above) <= at);
+        let Some(&[line, above, sum]) = self.wraps[..from].last() else { return Shown::Line(at) };
+        match at - line.saturating_add(above) {
             0 => Shown::Line(line),
-            past if past <= self.wrapped(line) => Shown::Wrap { line, slice: past - 1 },
+            past if past <= sum - above => Shown::Wrap { line, slice: past - 1 },
             _ => Shown::Line(at - sum),
         }
     }
@@ -130,7 +126,7 @@ impl Insets {
 
     /// The rows its insets and its lines' next rows add.
     pub fn rows(&self) -> u32 {
-        let wrapped = self.wraps.last().map_or(0, |[_, sum]| *sum);
+        let wrapped = self.wraps.last().map_or(0, |[.., sum]| *sum);
         self.all.iter().fold(wrapped, |sum, inset| sum.saturating_add(inset.rows))
     }
 

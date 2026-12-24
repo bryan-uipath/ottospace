@@ -681,6 +681,10 @@ impl Viewer {
 
     /// `follow_to_end`, of the caret.
     pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
+        // Its rows are measured again at once, and it is followed then (`viewer_wraps`).
+        if self.wraps.stale() {
+            return None;
+        }
         let head = self.caret.as_ref()?.head;
         self.follow_shown(self.caret_row(buffer, head), buffer.line_of(head) + 1 == buffer.lines(), clear)
     }

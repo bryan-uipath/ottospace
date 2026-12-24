@@ -169,10 +169,12 @@ impl Model {
                     }
                     None => was,
                 };
-                // A wrapped line whole: its first row at the top, or its last at the bottom.
+                // A wrapped line whole: its first row at the top, or its last at the bottom; taller than the
+                // view, the caret's.
                 let line = buffer.line_of(now.head);
                 let first = view.insets.shown(line as u32);
                 let row = match spot {
+                    _ if view.wraps.more(line) >= view.page => view.caret_row(buffer, now.head),
                     vim_edit::Spot::Top => first,
                     vim_edit::Spot::Middle => view.caret_row(buffer, now.head),
                     vim_edit::Spot::Bottom => first.saturating_add(view.wraps.more(line)),
@@ -1191,6 +1193,9 @@ mod tests {
         keys(&mut m, &["2", "1", "G", "5", "l"]);
         assert_eq!(keys(&mut m, &["z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 19 }]);
         assert_eq!(keys(&mut m, &["z", "b"]), vec![Effect::ViewerScroll { pane: id, top: 13 }]);
+        // Taller than the view, the caret's row: 22.
+        m.update(Action::ViewerScrolled { pane: id, top: 13, most: 40, page: 3 }.sent_by(Origin::System));
+        assert_eq!(keys(&mut m, &["z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 21 }]);
         m.update(Action::ViewerScrolled { pane: id, top: 16, most: 31, page: 12 }.sent_by(Origin::System));
         keys(&mut m, &["M"]);
         assert_eq!(line(&m, id), 20);
