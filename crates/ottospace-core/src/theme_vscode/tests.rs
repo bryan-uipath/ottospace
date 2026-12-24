@@ -1,0 +1,174 @@
+use super::*;
+use crate::fuzz::Rng;
+
+fn read(text: &str) -> Theme {
+    File::parse(text).unwrap().theme(None).unwrap()
+}
+
+/// Every word on what it is drawn on, what recedes seen, the states apart.
+fn holds(made: &Theme) {
+    let hex = |token| made.hex(token);
+    let grounds = [theme::BACKGROUND, theme::RAISED, theme::WELL, theme::SELECTED];
+    let fills =
+        [theme::SELECTION, theme::BORDER, theme::BORDER_STRONG, theme::SCROLL_THUMB_HOVER, theme::SCROLL_THUMB_HELD];
+    let code = SCOPES.map(|(token, _)| token);
+    for token in theme::ALL.into_iter().filter(|t| !grounds.contains(t) && !fills.contains(t) && *t != theme::ON_ACCENT)
+    {
+        let faint = [Token::Captured, Token::OnHold, Token::Sleeping, Token::Subtle];
+        let least = if faint.contains(&token) { FAINT } else { WORDS };
+        for ground in if code.contains(&token) { &grounds[..1] } else { &grounds[..] } {
+            let least = if code.contains(&token) { CODE } else { least };
+            let got = contrast(hex(token), hex(*ground));
+            assert!(got >= least, "{token:?} on {ground:?}: {got}");
+        }
+    }
+    assert!(contrast(hex(theme::TEXT), hex(theme::SELECTION)) >= WORDS);
+    assert!(contrast(hex(theme::ON_ACCENT), hex(theme::PRIMARY)) >= WORDS);
+    for (n, a) in STATES.iter().enumerate() {
+        STATES[n + 1..].iter().for_each(|b| assert!(distance(hex(*a), hex(*b)) >= APART, "{a:?} {b:?}"));
+    }
+}
+
+#[test]
+fn a_themes_colours_take_their_places() {
+    let made = read(
+        r##"{
+        // A made-up theme.
+        "colors": {
+            "editor.background": "#202030", "foreground": "#eee", "sideBar.background": "#181828",
+            "list.hoverBackground": "#ffffff20", "sideBar.border": "#303040", "input.border": "#44445a",
+            "descriptionForeground": "#b0b0c8", "textLink.foreground": "#60b0ff",
+            "terminal.ansiRed": "#ff5060", /* the rest are VS Code's */
+        },
+        "tokenColors": [
+            { "settings": { "foreground": "#010203" } },
+            { "scope": "keyword, storage", "settings": { "foreground": "#ff80c0" } },
+            { "scope": ["string", "source.json string.quoted"], "settings": { "foreground": "#f0f080" } },
+            { "scope": "entity.name", "settings": { "foreground": "#80ff80" } },
+            { "scope": "entity.name.type", "settings": { "foreground": "#80e0ff" } },
+            { "scope": "comment", "settings": { "fontStyle": "italic" } },
+        ],
+    }"##,
+    );
+    holds(&made);
+    let hex = |token| made.hex(token);
+    assert_eq!([theme::BACKGROUND, theme::RAISED, theme::TEXT].map(hex), [0x202030, 0x181828, 0xeeeeee]);
+    assert_eq!([theme::BORDER, theme::BORDER_STRONG, theme::MUTED].map(hex), [0x303040, 0x44445a, 0xb0b0c8]);
+    assert_eq!(hex(theme::SELECTED), over((0xffffff, 0x20), 0x202030), "laid over the ground");
+    assert_eq!((hex(theme::PRIMARY), hex(theme::ON_ACCENT)), (0x60b0ff, 0x202030));
+    let code = [Token::SyntaxKeyword, Token::SyntaxString, Token::SyntaxFunction, Token::SyntaxType].map(hex);
+    assert_eq!(code, [0xff80c0, 0xf0f080, 0x80ff80, 0x80e0ff], "the longest selector");
+    assert_eq!(hex(Token::SyntaxComment), 0xeeeeee, "none said: the text's");
+    assert_eq!((made.ansi[1], made.ansi[2]), (0xff5060, ANSI[2]));
+}
+
+/// It cannot say what a state, an error or a task's identity looks like, nor hide words.
+#[test]
+fn what_ottospace_means_stays_ours() {
+    let made = read(
+        r##"{ "colors": { "editor.background": "#101014", "foreground": "#111115", "errorForeground": "#00ff00",
+            "descriptionForeground": "#101014", "textLink.foreground": "#ffb900", "focusBorder": "#ff8484",
+            "sideBar.background": "#ffffff", "panel.border": "#bd93f9" },
+            "tokenColors": [{ "scope": "comment", "settings": { "foreground": "#101014" } }] }"##,
+    );
+    holds(&made);
+    for token in STATES.into_iter().chain(theme::IDENTITY) {
+        assert_eq!(made.hex(token), Theme::DARK.hex(token), "{token:?}");
+    }
+    assert_eq!(made.hex(theme::PRIMARY), Theme::DARK.hex(theme::PRIMARY), "an accent that reads as a state");
+    assert!(contrast(made.hex(theme::BORDER), 0x101014) < LOUD, "a loud line");
+}
+
+#[test]
+fn an_included_file_is_under_the_one_that_includes_it() {
+    let base = File::parse(
+        r##"{ "colors": { "editor.background": "#101010", "foreground": "#dddddd" },
+            "tokenColors": [{ "scope": "keyword", "settings": { "foreground": "#aaaaff" } }] }"##,
+    );
+    let top = File::parse(
+        r##"{ "include": "./base.json", "colors": { "editor.background": "#1f1f1f" },
+            "tokenColors": [{ "scope": "keyword", "settings": { "foreground": "#ffaaaa" } }] }"##,
+    );
+    let top = top.unwrap();
+    assert_eq!(top.include.as_deref(), Some("./base.json"));
+    let made = top.over(base.unwrap()).theme(Some(Kind::Dark)).unwrap();
+    let hex = [theme::BACKGROUND, theme::TEXT, Token::SyntaxKeyword].map(|t| made.hex(t));
+    assert_eq!(hex, [0x1f1f1f, 0xdddddd, 0xffaaaa]);
+}
+
+#[test]
+fn what_is_not_read_says_why() {
+    let why = |text: &str, kind| File::parse(text).and_then(|file| file.theme(kind)).unwrap_err();
+    let dark = r##"{ "colors": { "editor.background": "#101010" } }"##;
+    assert_eq!(why("[]", None), "not a theme: no object");
+    assert_eq!(why("{\n\"colors\": {]}", None), "not JSON: line 2");
+    assert_eq!(why("{}", None), "it has no editor.background");
+    assert_eq!(why(r##"{ "colors": { "editor.background": "#10101080" } }"##, None), "it has no editor.background");
+    assert_eq!(why(r##"{ "colors": { "editor.background": "#fff" } }"##, None), "light themes are not supported yet");
+    assert_eq!(why(dark, Kind::named("vs")), "light themes are not supported yet");
+    assert_eq!(why(dark, Kind::named("hc-black")), "high-contrast themes are not supported");
+    assert_eq!(
+        why(r#"{ "tokenColors": "./a.tmTheme" }"#, None),
+        "its tokenColors is a .tmTheme file, which is not read"
+    );
+    assert_eq!(why(&format!("{}{}", "[".repeat(65), "]".repeat(65)), None), "nested over 64 deep");
+    assert_eq!(why(&" ".repeat(MAX_BYTES + 1), None), "the theme's file is over 1 MB");
+    let rules = vec!["{}"; MAX_RULES + 1].join(",");
+    assert_eq!(why(&format!(r#"{{ "tokenColors": [{rules}] }}"#), None), "over 2,000 tokenColors");
+    let grey = r##"{ "colors": { "editor.background": "#777777" } }"##;
+    assert_eq!(why(grey, Some(Kind::Dark)), "its background is too light for a dark theme");
+}
+
+#[test]
+fn comments_and_trailing_commas_are_json_no_more() {
+    let plain = |text: &str| plain_json(text).unwrap();
+    assert_eq!(plain("{\"a\": [1, 2, ], } // end"), "{\"a\": [1, 2  ]  } ");
+    assert_eq!(plain("[1, /* , */ // x\n]"), "[1   \n]");
+    assert_eq!(plain(r#"{"u": "https://a/*b*/, \"]"}"#), r#"{"u": "https://a/*b*/, \"]"}"#, "text is left alone");
+    assert_eq!(plain("\u{feff}[/* a\nb */1]"), "[\n1]", "its lines are kept");
+}
+
+/// Any colours at all: every word is read on what it is drawn on and the states are told apart, or it is refused.
+#[test]
+fn any_dark_theme_holds_or_is_refused() {
+    let keys = [
+        "foreground",
+        "editor.foreground",
+        "sideBar.background",
+        "editorWidget.background",
+        "sideBar.border",
+        "list.inactiveSelectionBackground",
+        "list.hoverBackground",
+        "list.activeSelectionBackground",
+        "input.border",
+        "terminal.selectionBackground",
+        "editor.selectionBackground",
+        "descriptionForeground",
+        "sideBar.foreground",
+        "textLink.foreground",
+        "focusBorder",
+        "button.background",
+    ];
+    let mut rng = Rng::new(5);
+    let mut made = 0;
+    for _ in 0..400 {
+        // Grounds of all lightnesses a dark theme may have, and some it may not.
+        let ground = [0; 3].map(|_| rng.below(0x60)).iter().fold(0, |hex, c| hex << 8 | c);
+        let mut colors = serde_json::json!({ "editor.background": format!("#{ground:06x}") });
+        for key in keys {
+            if rng.below(3) > 0 {
+                let alpha = if rng.below(3) == 0 { format!("{:02x}", rng.below(256)) } else { String::new() };
+                colors[key] = format!("#{:06x}{alpha}", rng.below(1 << 24)).into();
+            }
+        }
+        let scopes = SCOPES.map(|(_, scope)| {
+            serde_json::json!({ "scope": scope, "settings": { "foreground": format!("#{:06x}", rng.below(1 << 24)) } })
+        });
+        let text = serde_json::json!({ "colors": colors, "tokenColors": scopes }).to_string();
+        if let Ok(theme) = File::parse(&text).unwrap().theme(Some(Kind::Dark)) {
+            holds(&theme);
+            made += 1;
+        }
+    }
+    assert!(made > 200, "{made} of 400");
+}

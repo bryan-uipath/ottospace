@@ -13,6 +13,8 @@ macro_rules! tokens {
         pub enum Token { #[default] $($name,)* }
 
         const COUNT: usize = [$(Token::$name),*].len();
+        /// Every token.
+        pub const ALL: [Token; COUNT] = [$(Token::$name),*];
 
         impl Theme {
             /// ottospace's own colours.
@@ -114,6 +116,10 @@ const DARK_ANSI: [u32; 16] = [
 impl Theme {
     pub const fn hex(&self, token: Token) -> u32 {
         self.ink[token as usize]
+    }
+
+    pub(crate) fn set(&mut self, token: Token, hex: u32) {
+        self.ink[token as usize] = hex;
     }
 }
 
