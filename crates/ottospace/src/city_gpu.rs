@@ -228,7 +228,7 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
 /// rounded rectangle worked out from its corner. Walls' names over the solid boxes, depth tested,
 /// writing none, under the glass; labels last, on top.
 const TEXT_SHADER: &str = r#"
-struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32>, grid: vec4<f32> };
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var atlas: texture_2d<f32>;
 @group(1) @binding(1) var sampled: sampler;
@@ -278,7 +278,7 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 /// tested, so the city stands before them. `look`: what it is (0 the sky that ends the grid, 1 a bar, 2 the
 /// repository's mark) and its top, as a share of the wall's height; `colour.a` its strength.
 const RANGES_SHADER: &str = r#"
-struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32>, grid: vec4<f32> };
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
 @group(0) @binding(0) var<uniform> frame: Frame;
 
 struct Out {
@@ -406,7 +406,7 @@ pub(crate) fn on_ground(hex: u32) -> u32 {
 /// their sides, `instance`) and buildings (edged lighter).
 fn colour(kind: Kind) -> ([f32; 3], [f32; 3]) {
     match kind {
-        Kind::Ground => (rgb(on_ground(0x111115)), rgb(on_ground(0x111115))),
+        Kind::Ground => (rgb(0x111115), rgb(0x111115)),
         Kind::Plate(tier) => {
             let tier = tier.clamp(1, 5) as u32 - 1;
             (rgb(on_ground(0x1f2632 + 0x06080a * tier)), rgb(0x56cde8))

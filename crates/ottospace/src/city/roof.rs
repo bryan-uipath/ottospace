@@ -579,6 +579,7 @@ impl Page {
         let across = |column: usize| CODE[0] + (CODE[1] - CODE[0]) * (column as f32 / columns).min(1.);
         let step = all.len().div_ceil(ROWS).max(1);
         let mut bars = Vec::new();
+        let dark = on_ground(PAGE);
         for (n, group) in all.chunks(step).enumerate() {
             // Of the rows one stands for: an edit first, else one with code.
             let of = group.iter().position(|(.., edit)| edit.is_some());
@@ -593,9 +594,9 @@ impl Page {
                 |(from, to, token)| {
                     // Plain words are most of it: quieter than what has a colour.
                     let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
-                    let own = ottospace_core::strata::mix(crate::look::hex(own), on_ground(PAGE), quiet);
+                    let own = ottospace_core::strata::mix(crate::look::hex(own), dark, quiet);
                     // Beside an edit, code steps back.
-                    let own = if edited { ottospace_core::strata::mix(own, on_ground(PAGE), 0.25) } else { own };
+                    let own = if edited { ottospace_core::strata::mix(own, dark, 0.25) } else { own };
                     let down = [top, top + tall * 0.76];
                     scene::Bar { across: [across(from), across(to)], down, colour: edit.unwrap_or(own) }
                 },
