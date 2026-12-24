@@ -828,6 +828,16 @@ pub enum Request {
         #[serde(default)]
         profile: Option<String>,
     },
+    /// A task's agent's (its pass): a new terminal in its workspace, the keyboard where it was
+    /// (`Model::terminal_open_check`), in the folder the task works in. The reply is
+    /// `{"ok":true,"pane":5,"task":2,"cwd":"/src/app"}`.
+    TerminalOpen,
+    /// A task's agent's (its pass): `text` (at most 4000 characters; a newline is Return) typed into a
+    /// terminal it opened by `terminal_open`, no other. The reply is `{"ok":true,"pane":5,"task":2}`.
+    TerminalType {
+        pane: PaneId,
+        text: String,
+    },
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
     /// (default 10000). The reply is `app_read`'s of that node (gone: `{"ok":true,"pane":1,"task":2,

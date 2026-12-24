@@ -31,6 +31,13 @@ fn folders() -> Vec<PathBuf> {
     }
 }
 
+/// Where `app` (a name or bundle id) is installed. An E2E run looks only in the folders it named.
+pub(crate) fn installed(app: &str) -> Option<PathBuf> {
+    let user = std::env::var_os("OTTOSPACE_E2E").is_none();
+    let known = || icon::app_of_bundle(app).or_else(|| icon::app_named(app));
+    icon::app_path_in(app.trim_end_matches(".app"), &folders()).or_else(|| user.then(known).flatten())
+}
+
 /// The bundle path of every running app, windows or none: an app with no window on this Space
 /// (minimised, on another Space, in the menu bar) is running, not one to start.
 pub fn running_bundles() -> Vec<String> {
