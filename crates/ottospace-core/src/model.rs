@@ -2462,6 +2462,11 @@ pub enum Action {
         pane: PaneId,
         insets: Vec<crate::insets::Inset>,
     },
+    /// Where the lines too long for the editor on a message break, at its width. The shell's alone.
+    ViewerWraps {
+        pane: PaneId,
+        wraps: Vec<crate::wraps::Wrap>,
+    },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
     ViewerRead {
         pane: PaneId,
@@ -4805,6 +4810,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
@@ -5531,6 +5537,7 @@ impl Action {
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
             | Action::DiffChange { .. }
@@ -8225,6 +8232,7 @@ impl Model {
             | Action::ViewerScrolled { .. }
             | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
+            | Action::ViewerWraps { .. }
             | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
                 if origin == Origin::Socket =>
@@ -11871,6 +11879,7 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerWraps { pane, wraps } => self.viewer_wraps(pane, wraps, effects),
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
@@ -18375,6 +18384,7 @@ mod tests {
         Action::ViewerRested { .. },
         Action::DiffChange { .. },
         Action::ViewerInsets { .. },
+        Action::ViewerWraps { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
         Action::DiffMoved { .. },
@@ -19095,6 +19105,7 @@ mod tests {
             Action::ViewerRested { pane: 1 },
             Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
+            Action::ViewerWraps { pane: 1, wraps: Vec::new() },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffMoved { pane: 1, at: 0 },
@@ -20435,6 +20446,7 @@ mod tests {
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerWraps { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>
@@ -31548,6 +31560,7 @@ mod tests {
                     | Action::ViewerScrolled { .. }
                     | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
+                    | Action::ViewerWraps { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
                         if origin == Origin::Socket =>

@@ -341,6 +341,9 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Its lines too long for it, as the shell measured them (the editor on a message); in `insets` too.
+    #[serde(skip)]
+    pub wraps: crate::wraps::Wraps,
     /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub folded: BTreeSet<usize>,
@@ -577,9 +580,26 @@ impl Viewer {
     /// last line rests clear of the bottom edge. `clear`: as `follow`'s (a key's
     /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
     pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
-        let moved = self.follow(row, clear);
+        self.follow_shown(self.insets.shown(row), row == last, clear)
+    }
+
+    /// Where the caret at byte `head` of `buffer` shows: its line's row, or the one of a wrapped line.
+    pub fn caret_row(&self, buffer: &crate::buffer::Buffer, head: usize) -> u32 {
+        let line = buffer.line_of(head);
+        self.insets.shown(line as u32).saturating_add(self.wraps.row(line, head - buffer.line_start(line)))
+    }
+
+    /// `follow_to_end`, of the caret.
+    pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
+        let head = self.caret.as_ref()?.head;
+        self.follow_shown(self.caret_row(buffer, head), buffer.line_of(head) + 1 == buffer.lines(), clear)
+    }
+
+    /// `follow` to row `shown`; `last`: of the text's last line.
+    fn follow_shown(&mut self, shown: u32, last: bool, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow_row(shown, clear);
         match self.most {
-            Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
+            Some(most) if last && most > self.top && most <= shown => {
                 self.top = most;
                 Some(most)
             }
@@ -615,7 +635,12 @@ impl Viewer {
     /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
     /// top and its bottom edge. `Some`: its new top.
     pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
-        let (row, page) = (self.insets.shown(row), self.page.max(1));
+        self.follow_row(self.insets.shown(row), clear)
+    }
+
+    /// `follow`, of a row on show.
+    fn follow_row(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
+        let page = self.page.max(1);
         let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
         let top = if row < self.top.saturating_add(above) {
             row.saturating_sub(above)

@@ -34,6 +34,7 @@ use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
 use ottospace_core::vim_edit::Mode;
+use ottospace_core::wraps::{Wrap, Wraps};
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -186,6 +187,8 @@ pub struct FileView {
     /// What its insets said when last measured: one that closes is drawn from it. `None`: never
     /// measured, so those a file opens with are there at once.
     said: Option<Vec<Said>>,
+    /// The width and the text's version the editor on a message last had its lines broken at.
+    wrapped: Option<(f32, u64)>,
 }
 
 /// The window's text system, font and size its rows were last shaped with: the caret's line shaped
@@ -473,6 +476,7 @@ impl FileView {
             styled: RefCell::default(),
             numbers: RefCell::default(),
             said: None,
+            wrapped: None,
             caret_at: Rc::default(),
             motion: Rc::default(),
         }
@@ -1225,6 +1229,30 @@ impl Workspace {
         }
     }
 
+    /// Where the editor on a message breaks its long lines at its width, if not as the core has it: after a
+    /// key, in the same frame; and each tick, for a new width.
+    pub(crate) fn draft_wraps(&mut self, cx: &gpui::App) -> Option<Action> {
+        let view = self.viewers.get_mut(&DRAFT)?;
+        let (core, buffer) = (self.model.viewer(DRAFT)?, self.model.viewer_buffer(DRAFT)?);
+        let gutter = gutter(&self.model, DRAFT, &view.body)?;
+        let width = f32::from(view.handle().bounds().size.width);
+        let room = width - 2. * SIDE - gutter.text - BLOCK_W;
+        if width <= 0. || view.wrapped == Some((room, buffer.version())) {
+            return None;
+        }
+        view.wrapped = Some((room, buffer.version()));
+        // Its text's size: `text_xs`.
+        let (font, size) = (gpui::font(crate::terminal::font_family()), px(12.));
+        let mut wrapper = cx.text_system().line_wrapper(font, size);
+        let broken = (0..buffer.lines()).map(|line| {
+            let text = [gpui::LineFragment::text(buffer.line(line))];
+            let starts = wrapper.wrap_line(&text, px(room.max(4. * BLOCK_W))).map(|at| at.ix as u32).collect();
+            Wrap { line: line as u32, starts }
+        });
+        let wraps: Vec<_> = broken.filter(|wrap| !wrap.starts.is_empty()).collect();
+        (Wraps::new(wraps.clone()) != core.wraps).then_some(Action::ViewerWraps { pane: DRAFT, wraps })
+    }
+
     /// Each tick: a view for each viewer pane, the files read handed to the core, changes on
     /// disk read again once they settle, and the core told where each view on show is.
     pub(crate) fn sync_viewers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1424,6 +1452,11 @@ impl Workspace {
                 view.still = Some(Instant::now());
             }
         }
+        if let Some(wraps) = self.draft_wraps(cx) {
+            actions.push(wraps);
+            held.insert(DRAFT);
+            cx.notify();
+        }
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
@@ -1441,13 +1474,17 @@ impl Workspace {
                 continue;
             }
             // Its comments' openings, at this width: the line at the top stays where it is.
-            let mut said = measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window);
+            let mut said = if id == DRAFT {
+                Vec::new()
+            } else {
+                measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window)
+            };
             // Under a line now gone, none: as the core has it, or the two would never agree.
             said.retain(|said| said.inset.after < core.rows());
             let insets: Vec<Inset> = said.iter().map(|said| said.inset).collect();
             let was = view.said.replace(said);
             let now = Insets::new(insets.clone(), core.rows()).folding(core.insets.folds().to_vec());
-            if now != core.insets {
+            if now != core.insets && id != DRAFT {
                 if let Some(was) = was.filter(|_| !crate::dial::calm()) {
                     view.ease_insets(&was, &core.insets, &now, height);
                 }
@@ -1677,10 +1714,12 @@ impl Workspace {
             let line = buffer.line_of(caret.head);
             m.line.set(line as u32);
             if !remeasure {
-                m.x.set(caret_x(buffer, line, caret.head, m.shaper.borrow().as_ref(), cx));
+                let row = self.model.viewer(id).map_or(0, |v| v.wraps.row(line, caret.head - buffer.line_start(line)));
+                let row = self.model.viewer(id).map_or(0..0, |v| v.wraps.span(buffer, line, row));
+                m.x.set(caret_x(&buffer.text()[row.clone()], caret.head - row.start, m.shaper.borrow().as_ref(), cx));
             }
         }
-        m.row.set(self.model.viewer(id).map_or(0, |v| v.insets.shown(m.line.get())) as f32 * LINE);
+        m.row.set(self.model.viewer(id).map_or(0, |v| v.caret_row(buffer, caret.head)) as f32 * LINE);
         // The caret's shape by vim's mode: a block, a line under it while an operator waits, else a
         // bar; the change eases, at once at first.
         let waits = self.model.viewer(id).and_then(|v| v.vim.as_ref()).is_some_and(|vim| vim.operating());
@@ -1709,7 +1748,8 @@ impl Workspace {
             m.left.set(left);
         }
         let springs = crate::config::live().developer.springs();
-        if width > 0. && (moved || keyed || wide || remeasure) {
+        // Wrapped, every line fits.
+        if width > 0. && id != DRAFT && (moved || keyed || wide || remeasure) {
             let goal = glide::across(left.to(), width, m.x.get());
             if goal != left.to() {
                 match snap || wide {
@@ -2064,6 +2104,8 @@ impl Workspace {
                 };
                 let focused = self.model.keyboard_viewer() == Some(id);
                 let insets = self.insets_drawn(id);
+                // Its width not known yet: no line shown unwrapped for a frame.
+                let unwrapped = id == DRAFT && view.is_some_and(|view| view.wrapped.is_none());
                 let list = uniform_list(
                     ElementId::Name(format!("viewer-lines:{id}").into()),
                     rows + spare + insets.rows(),
@@ -2083,44 +2125,66 @@ impl Workspace {
                         }
                         let all = rows + spare + insets.rows();
                         with_more(range, all, [insets.spare(), insets.more()], |shown| {
-                            let at = match insets.insets.at(shown as u32) {
+                            let (at, part) = match insets.insets.at(shown as u32) {
                                 // Only a diff folds.
-                                Shown::Line(row) | Shown::Fold { first: row, .. } => row as usize,
+                                Shown::Line(row) | Shown::Fold { first: row, .. } => (row as usize, 0),
+                                // A wrapped line's next rows.
+                                Shown::Inset { index, slice } if id == DRAFT => {
+                                    let line = insets.insets.get(index).map_or(0, |inset| inset.after);
+                                    (line as usize, slice + 1)
+                                }
                                 // Drawn over the rows it takes (`ThreadsOver`).
                                 Shown::Inset { .. } => return div().h(px(LINE)),
                             };
                             if at >= rows {
                                 return div().h(px(LINE));
                             }
+                            // The row's bytes in the text, where they start in the line, and whether it goes on.
+                            let core = this.model.viewer(id).zip(this.model.viewer_buffer(id));
+                            let (row, from_line, goes_on) = core.map_or((0..0, 0, false), |(view, buffer)| {
+                                let (row, start) = (view.wraps.span(buffer, at, part), buffer.line_start(at));
+                                let goes_on = row.end < start + buffer.line(at).len();
+                                (row.clone(), row.start - start, goes_on)
+                            });
                             let line: String = match this.model.viewer_buffer(id) {
-                                Some(buffer) => buffer.line(at).chars().take(MAX_DRAWN).collect(),
+                                Some(buffer) => buffer.text()[row.clone()].chars().take(MAX_DRAWN).collect(),
                                 None => lines.get(at).map_or("", String::as_str).chars().take(MAX_DRAWN).collect(),
                             };
                             // Runs past what is drawn of a long line are cut with it.
                             let runs = match (live, &colours) {
-                                (Some(live), _) => highlight::within(&live.line(at), &line),
+                                (Some(live), _) => highlight::within(&highlight::from(live.line(at), from_line), &line),
                                 (None, Some(colours)) => colours.line(at),
                                 (None, None) => {
-                                    marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line))
+                                    let marks = marks.get(at).cloned().unwrap_or_default();
+                                    highlight::within(&highlight::from(marks, from_line), &line)
                                 }
                             };
                             if let Some(styled) = styled {
                                 let span = |(run, token): &Mark| {
                                     let token = format!("{token:?}").to_lowercase();
-                                    serde_json::json!({ "row": at, "from": run.start, "to": run.end, "token": token })
+                                    let [from, to] = [run.start, run.end].map(|at| at + from_line);
+                                    serde_json::json!({ "row": at, "from": from, "to": to, "token": token })
                                 };
                                 styled.borrow_mut().extend(runs.iter().map(span));
                             }
                             let number = from.map(|from| at.abs_diff(from)).filter(|by| *by > 0).unwrap_or(at + 1);
-                            if let Some(numbers) = numbers {
+                            if let Some(numbers) = numbers.filter(|_| part == 0) {
                                 numbers.borrow_mut().push([at, number]);
                             }
                             let counted = if from == Some(at) { theme::TEXT } else { theme::MUTED };
                             let y = shown as f32 * LINE + insets.shift(at as u32);
                             let rides = insets.shift(motion.line.get());
                             let visual = this.model.viewer_visual(id);
-                            let lit = (caret.as_ref().zip(this.model.viewer_buffer(id)))
-                                .map(|(c, b)| (lit_row(b, c, at, visual.as_ref()), Rc::<str>::from(line.as_str())));
+                            let lit = (caret.as_ref().zip(this.model.viewer_buffer(id))).map(|(c, b)| {
+                                let lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
+                                (lit, Rc::<str>::from(line.as_str()))
+                            });
+                            // A press past the end of a row that goes on: before its last character.
+                            let most = match goes_on {
+                                true => line.char_indices().next_back().map_or(0, |(at, _)| at),
+                                false => line.len(),
+                            };
+                            let in_line = move |column: u32| (from_line + (column as usize).min(most)) as u32;
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
@@ -2159,7 +2223,7 @@ impl Workspace {
                                                 return;
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
-                                            let column = column_at(&press, &down, e.position, clicks == 1);
+                                            let column = in_line(column_at(&press, &down, e.position, clicks == 1));
                                             let pointer = Pointer::Down { clicks, shift: e.modifiers.shift };
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }),
@@ -2171,7 +2235,7 @@ impl Workspace {
                                                 Some(gpui::MouseButton::Left) => Pointer::Drag,
                                                 _ => Pointer::Up,
                                             };
-                                            let column = column_at(&layout, &line, e.position, true);
+                                            let column = in_line(column_at(&layout, &line, e.position, true));
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }
                                     }))
@@ -2199,7 +2263,7 @@ impl Workspace {
                                         .mr(px(NUMBERS_GAP))
                                         .text_right()
                                         .text_color(rgb(counted))
-                                        .child(SharedString::from(number.to_string())),
+                                        .when(part == 0, |cell| cell.child(SharedString::from(number.to_string()))),
                                 )
                                 // Its text scrolled sideways (`left`), clipped with its lights.
                                 .child(
@@ -2223,6 +2287,7 @@ impl Workspace {
                 .size_full()
                 .font_family(crate::terminal::font_family())
                 .text_xs()
+                .when(unwrapped, |list| list.opacity(0.))
                 // With a caret, a sideways wheel scrolls the text sideways, never down.
                 .when(plus, |list| {
                     let mut list =
@@ -2429,7 +2494,7 @@ impl Workspace {
     /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
     /// than the widest line on show goes.
     fn viewer_wheel_across(&mut self, id: PaneId, e: &gpui::ScrollWheelEvent, window: &Window, cx: &mut Context<Self>) {
-        let Some(view) = self.viewers.get(&id) else { return };
+        let Some(view) = self.viewers.get(&id).filter(|_| id != DRAFT) else { return };
         let d = e.delta.pixel_delta(window.line_height());
         if d.x.abs() <= d.y.abs() {
             return;
@@ -2533,7 +2598,8 @@ impl Workspace {
             (Said { inset: *inset, ..known.cloned().unwrap_or_default() }, covered(inset.id))
         });
         let closing = m.closing.borrow().iter().map(|(said, glide)| (said.clone(), glide.at(now).max(0.))).collect();
-        let (each, closing): (Vec<_>, Vec<_>) = (each.collect(), closing);
+        // A wrapped line's rows are its text's, drawn with it.
+        let (each, closing): (Vec<_>, Vec<_>) = (each.filter(|_| id != DRAFT).collect(), closing);
         if each.is_empty() && closing.is_empty() {
             return Rc::new(InsetsDrawn { insets, folding, ..InsetsDrawn::default() });
         }
@@ -3069,26 +3135,32 @@ struct Visual {
 }
 
 /// `visual`: Visual mode's selection (`Model::viewer_selection`), and whether it is of lines.
-fn lit_row(buffer: &Buffer, caret: &Caret, row: usize, visual: Option<&(std::ops::Range<usize>, bool)>) -> Lit {
-    let start = buffer.line_start(row);
-    let end = start + buffer.line(row).len();
+/// `row`: its bytes; `goes_on`: its line wraps onto the next row, where the caret at its end shows.
+fn lit_row(
+    buffer: &Buffer,
+    caret: &Caret,
+    row: std::ops::Range<usize>,
+    goes_on: bool,
+    visual: Option<&(std::ops::Range<usize>, bool)>,
+) -> Lit {
+    let std::ops::Range { start, end } = row;
     let on = |sel: &std::ops::Range<usize>| {
         let (from, to) = (sel.start.max(start), sel.end.min(end));
-        ((from < to).then(|| from - start..to - start), sel.start <= end && sel.end > end)
+        ((from < to).then(|| from - start..to - start), !goes_on && sel.start <= end && sel.end > end)
     };
+    let here = caret.head >= start && (caret.head < end || caret.head == end && !goes_on);
     let sel = if visual.is_some() { caret.head..caret.head } else { caret.selection() };
     let (selected, broken) = on(&sel);
     Lit {
         selected,
         broken,
-        caret: (buffer.line_of(caret.head) == row).then(|| caret.head - start),
+        caret: here.then(|| caret.head - start),
         forward: caret.head == sel.end,
         marked: caret.marked.as_ref().and_then(|m| {
             let (from, to) = (m.start.max(start), m.end.min(end));
             (from < to).then(|| from - start..to - start)
         }),
-        block_end: (buffer.line_of(caret.head) == row)
-            .then(|| ottospace_core::vim_edit::next(buffer, caret.head).min(end) - start),
+        block_end: here.then(|| ottospace_core::vim_edit::next(buffer, caret.head).min(end) - start),
         visual: visual.map(|(sel, lines)| {
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
@@ -3096,12 +3168,12 @@ fn lit_row(buffer: &Buffer, caret: &Caret, row: usize, visual: Option<&(std::ops
     }
 }
 
-/// Where byte `head` of `line` is drawn from its text's start, as far as a row draws
+/// Where byte `head` of the text on a `row` is drawn from its start, as far as a row draws
 /// (`MAX_DRAWN`): shaped as its rows last were (`shaper`), else by its characters' advances in the
 /// code font. Before layout, so a snap shows at once; the row as painted corrects it (`remeasure`).
-fn caret_x(buffer: &Buffer, line: usize, head: usize, shaper: Option<&Shaper>, cx: &gpui::App) -> f32 {
-    let text: String = buffer.line(line).chars().take(MAX_DRAWN).collect();
-    let at = head.saturating_sub(buffer.line_start(line)).min(text.len());
+fn caret_x(row: &str, head: usize, shaper: Option<&Shaper>, cx: &gpui::App) -> f32 {
+    let text: String = row.chars().take(MAX_DRAWN).collect();
+    let at = head.min(text.len());
     if let Some((system, font, size)) = shaper {
         let run = gpui::TextRun {
             len: text.len(),

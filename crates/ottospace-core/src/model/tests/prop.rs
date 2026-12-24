@@ -2608,6 +2608,11 @@ const MAKERS: &[Make] = &[
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
+        let mut one = |line| crate::wraps::Wrap { line, starts: (0..3).map(|_| g.rng.below(12) as u32).collect() };
+        let wraps = (0..3).map(&mut one).collect();
+        Action::ViewerWraps { pane: if g.rng.one_in(5) { g.file_pane() } else { editor::DRAFT }, wraps }
+    },
+    |g| {
         let mut one = crate::outline::Outline::default();
         let all = one.push("mod", "m".into(), [0, 40], None);
         for at in 0..g.rng.below(4) as u32 {
@@ -10863,6 +10868,7 @@ fn code(sent: &Envelope) -> String {
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
+            _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {

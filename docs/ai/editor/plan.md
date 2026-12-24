@@ -68,7 +68,8 @@ read and posted, with back-and-forth navigation.
   way, and takes a lock file's lines for a move.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
-  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.
+  retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: done (`model::editor::DRAFT`, a view of no pane
+  and no file), their long lines wrapped (`wraps.rs`: a line's next rows are held as an inset). Later: `dgj`, `⌘←` by row.
 
 - **PR threads, 2026-12-22** (`pr_threads`): a thread is a `DiffComment` from GitHub, so steps, folds and
   insets are the same. Placed by side and line at the head read, only where the line still has the text it

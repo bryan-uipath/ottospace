@@ -51,6 +51,9 @@ pub enum Motion {
     /// `j`, `k`: a line, the column kept.
     Down,
     Up,
+    /// `gj`, `gk`: a row, a wrapped line having several.
+    RowDown,
+    RowUp,
     /// `w`, `b`, `e`: the next word's start, the previous one's, a word's end.
     Word,
     Back,
@@ -434,6 +437,8 @@ impl Vim {
         self.count = None;
         let motion = match key {
             "g" if g => Motion::Top,
+            "j" | "down" if g => Motion::RowDown,
+            "k" | "up" if g => Motion::RowUp,
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
             _ if g => return Command::Unbound,
@@ -607,10 +612,14 @@ pub fn moved(
             let after = buffer.text()[at..start + buffer.line(line).len()].grapheme_indices(true).nth(times);
             after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
         }
-        Motion::Down | Motion::Up => {
+        // `gj`, `gk` are the view's (`Wraps::stepped`); here, by lines.
+        Motion::Down | Motion::Up | Motion::RowDown | Motion::RowUp => {
             let want = goal.unwrap_or(column);
-            let to =
-                if motion == Motion::Down { (line + times).min(last.max(line)) } else { line.saturating_sub(times) };
+            let to = if matches!(motion, Motion::Down | Motion::RowDown) {
+                (line + times).min(last.max(line))
+            } else {
+                line.saturating_sub(times)
+            };
             let text = buffer.line(to);
             let at = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
             return (normal_at(buffer, buffer.line_start(to) + at), Some(want));

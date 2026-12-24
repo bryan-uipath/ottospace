@@ -2892,8 +2892,12 @@ impl Workspace {
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
-        let effects = self.model.update(action.sent_by(origin));
+        let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
+        // A message's long lines broken again as it is typed, before they are drawn.
+        if let Some(wraps) = self.draft_wraps(cx) {
+            effects.extend(self.model.update(wraps.sent_by(Origin::System)));
+        }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
             self.unsaved_texts.agreed = loses;

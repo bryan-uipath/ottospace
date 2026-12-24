@@ -405,7 +405,6 @@ impl Model {
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
                 continue;
             }
-            let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
             // The next `x` is the text's, though the caret is still on a thread's byte.
             view.thread = None;
@@ -413,7 +412,7 @@ impl Model {
             if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
                 vim.mode = crate::vim_edit::Mode::Normal;
             }
-            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
+            if let Some(top) = view.follow_caret(buffer, clear) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }

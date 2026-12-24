@@ -358,6 +358,41 @@ mod tests {
     }
 
     #[test]
+    fn a_long_line_wraps_and_the_caret_goes_by_its_rows() {
+        let (mut m, _) = live();
+        typed(&mut m, "draft");
+        m.update(Action::EditorOpen);
+        written(&mut m, "one two three four\nab");
+        let wraps = |m: &mut Model, starts: Vec<u32>| {
+            let wraps = if starts.is_empty() { vec![] } else { vec![crate::wraps::Wrap { line: 0, starts }] };
+            m.update(Action::ViewerWraps { pane: DRAFT, wraps }.sent_by(Origin::System))
+        };
+        let scrolled = |pane, top, most, page| Action::ViewerScrolled { pane, top, most, page }.sent_by(Origin::System);
+        wraps(&mut m, vec![8, 14]);
+        m.update(scrolled(DRAFT, 0, 2, 2));
+        let at = |m: &Model| m.viewer(DRAFT).and_then(|v| v.caret.as_ref()).map(|c| c.head);
+        key(&mut m, "cmd-up");
+        for (press, head, top) in [("down", 8, 0), ("down", 14, 1), ("down", 19, 2), ("up", 14, 2), ("up", 8, 1)] {
+            key(&mut m, press);
+            assert_eq!((at(&m), m.viewer(DRAFT).map(|v| v.top)), (Some(head), Some(top)), "{press}");
+        }
+        key(&mut m, "shift-down");
+        assert_eq!(m.viewer_copy(), Some((DRAFT, "three ")));
+        // Narrower: the caret, on show, stays so.
+        wraps(&mut m, vec![4, 8, 14]);
+        assert_eq!(m.viewer(DRAFT).map(|v| v.caret_row(m.viewer_buffer(DRAFT).unwrap(), 14)), Some(3));
+        assert!(m.viewer(DRAFT).is_some_and(|v| (v.top..v.top + 2).contains(&3)), "{:?}", m.viewer(DRAFT));
+
+        // Vim: `j` a line, `gj` a row.
+        m.vim = true;
+        key(&mut m, "escape");
+        for (keys, head) in [("g g", 0), ("g j", 4), ("2 g j", 14), ("g k", 8), ("j", 19)] {
+            keys.split(' ').for_each(|k| drop(key(&mut m, k)));
+            assert_eq!(at(&m), Some(head), "{keys}");
+        }
+    }
+
+    #[test]
     fn an_editor_that_changes_nothing_leaves_the_draft() {
         let (mut m, one) = live();
         typed(&mut m, "keep me");

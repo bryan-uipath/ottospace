@@ -9,6 +9,7 @@ use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
+use crate::wraps::{Wrap, Wraps};
 
 /// Why a client's report of what was read or drawn of a file is refused.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
@@ -602,6 +603,26 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
+                    // Wrapped, by its lines' rows.
+                    if !view.wraps.is_empty() {
+                        let buffer = &doc.buffer;
+                        let was_at = view.caret_row(buffer, caret.head) as i64;
+                        let (by, end) = (top as i64 - was as i64, view.caret_row(buffer, buffer.text().len()) as i64);
+                        let (first, last) =
+                            (top as i64, (top as i64 + page.max(1) as i64 - 1).min(end).max(top as i64));
+                        let to = (was_at + by).clamp(first, last) - was_at;
+                        let moved =
+                            view.wraps.stepped(buffer, caret.head, caret.goal, to > 0, to.unsigned_abs() as u32);
+                        if let Some((head, goal)) = moved {
+                            let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+                            let anchor = if visual { caret.anchor } else { head };
+                            view.caret = Some(crate::caret::Caret::span(anchor, head, Some(goal)));
+                        }
+                        effects.extend(
+                            view.follow_caret(buffer, [0, 0]).map(|top| Effect::ViewerScroll { pane: id, top }),
+                        );
+                        return;
+                    }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
                     let end = doc.buffer.lines() as u32 - 1;
                     let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
@@ -802,6 +823,25 @@ impl Model {
         if view.insets.rows() > was && typed.is_some_and(|id| view.insets.span(id).is_some()) {
             view.reveal = typed;
         }
+    }
+
+    /// Viewer `pane`'s lines too long for its width, as the shell broke them: the caret, on show, stays so.
+    pub(super) fn viewer_wraps(&mut self, pane: PaneId, wraps: Vec<Wrap>, effects: &mut Vec<Effect>) {
+        // Wrapped, a line's rows are its insets: a pane's are its comments'.
+        if pane != super::editor::DRAFT {
+            return;
+        }
+        let clear = self.viewer_clear(pane);
+        let row = |view: &Viewer, doc: &super::editing::Doc| {
+            view.caret.as_ref().map(|caret| view.caret_row(&doc.buffer, caret.head))
+        };
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        let on = row(view, doc).is_some_and(|row| (view.top..view.top.saturating_add(view.page.max(1))).contains(&row));
+        view.wraps = Wraps::new(wraps);
+        let insets = view.wraps.insets();
+        self.viewer_insets(pane, insets);
+        let Some((view, doc)) = self.view_doc(pane).filter(|_| on) else { return };
+        effects.extend(view.follow_caret(&doc.buffer, clear).map(|top| Effect::ViewerScroll { pane, top }));
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.

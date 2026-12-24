@@ -26148,6 +26148,20 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     otto.wait_for("the caret drawn", |o| rect_opt(&state(o)["viewers"][DRAFT]["caret_rect"]));
     // `0 d w`, then a line under it.
     otto.user_key("0 d w o t h e space c i t y escape");
+    // A line too long wraps: more rows, the caret at its end within the text; `u` takes it back.
+    let long = "A space".to_string() + &" o n e space".repeat(60) + " escape";
+    otto.user_key(&long);
+    let view = |o: &Otto| state(o)["viewers"][DRAFT].clone();
+    let caret = otto.wait_for("the wrapped line's end", |o| {
+        let view = view(o);
+        let rows = view["insets"][0]["rows"].as_u64()?;
+        let (caret, lines) = (rect_opt(&view["caret_rect"])?, rect_opt(&view["lines_rect"])?);
+        (rows >= 2 && caret[0] < lines[0] + lines[2] && caret[1] >= lines[1] + 18. * (rows as f64 + 1.))
+            .then_some(caret)
+    });
+    otto.user_key("g k");
+    otto.wait_for("a row up", |o| rect_opt(&view(o)["caret_rect"]).filter(|now| now[1] < caret[1]));
+    otto.user_key("u");
     let back = otto.user_key("cmd-s");
     assert_eq!((&back["editor"], &back["state"]["compose"]), (&Value::Null, &json!("zoom\nthe city")));
     assert_eq!(back["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "nothing filed");
