@@ -3009,17 +3009,22 @@ impl Workspace {
         let when = Instant::now();
         let closer = matches!(step,CameraStep::Zoom {factor,..} if factor<1.);
         self.city_wheeled.set(Some((at, when)));
+        self.city_step(at, step, window, cx);
+        let view = self.model.city_view(at);
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            // Looked at again while its picture is of a step before (a slow one): two seconds at most.
+            // Not while its picture is of a step before (a slow one): two seconds at most.
             for _ in 0..12 {
                 cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
                 let behind = handle.update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         let floor = this.floor_of(at);
-                        let last = this.city_wheeled.get() == Some((at, when)) && this.at_of(floor) == at;
+                        // Nothing moved the camera since.
+                        let last = this.city_wheeled.get() == Some((at, when))
+                            && this.at_of(floor) == at
+                            && this.model.city_view(at) == view;
                         let behind = this.city_drawn.borrow().is_behind(floor);
-                        if closer && last {
+                        if closer && last && !behind {
                             this.inspect_roof(floor, position, window, roof::Look::Stopped, cx);
                         }
                         cx.notify();
@@ -3032,7 +3037,6 @@ impl Workspace {
             }
         })
         .detach();
-        self.city_step(at, step, window, cx);
         // Read on the way in: its page fades in as it nears, not once the wheel stops.
         if closer {
             self.inspect_roof(self.floor_of(at), position, window, roof::Look::Passing, cx);

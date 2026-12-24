@@ -30,10 +30,10 @@ pub(super) struct Roof {
     pub(super) selected: Option<Lines>,
 }
 
-/// What was read of a file: its sections, its edits, its page, and the commits its edits are between
+/// What was read of a file: its sections (none: no time to parse it), its edits, its page, and the commits its edits are between
 /// (none: some are not committed).
 struct Found {
-    sections: Vec<Part>,
+    sections: Option<Vec<Part>>,
     edits: Vec<Part>,
     page: Page,
     revisions: Option<(String, String)>,
@@ -265,9 +265,9 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
     let show = crate::viewer::Show { space: true, whole: false };
     let patch = crate::child::git_unfiltered(&top).map(|git| crate::viewer::patch_by(git, &between, &rels, show));
     let edits = match patch {
-        Some(Ok(patch)) => edits(patch, lines),
+        Some(Ok(patch)) if !patch.gone => edits(patch, lines),
         // All of it one edit, its lines in their own colours: no old line to tell them from.
-        Some(Err(_)) if !text.is_empty() && is_new(&top, rel) => {
+        Some(_) if !text.is_empty() && is_new(&top, rel) => {
             let (label, color) = (String::new(), theme::PICK);
             let all = Part { label, color, depth: 0, start: 0, end: lines, hunk: Some(0), gone: None };
             Edits { parts: vec![all], ..Edits::default() }
@@ -275,8 +275,9 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         _ => Edits::default(),
     };
     let (tree, marks) = crate::syntax::once(rel, &text, Duration::from_millis(100));
-    let sections = tree.map(|tree| scopes(&tree, &text)).unwrap_or_default();
-    let page = Page::new(&text, &marks, &sections, &edits);
+    let timed = tree.is_none() && ottospace_core::viewer::lang_of(rel).is_some();
+    let sections = tree.map(|tree| scopes(&tree, &text)).or((!timed).then(Vec::new));
+    let page = Page::new(&text, &marks, sections.as_deref().unwrap_or_default(), &edits);
     let revisions = commits.and_then(|(ancestor, head)| Some((ancestor, head?)));
     Some(Found { sections, edits: edits.parts, page, revisions })
 }
@@ -397,13 +398,13 @@ impl Workspace {
                 let mut drawn = this.city_drawn.borrow_mut();
                 let roof = drawn.places.get_mut(&floor).and_then(|p| p.roof.as_mut());
                 let Some(roof) = roof.filter(|r| r.requested == requested) else { return };
+                let again = roof.stale;
                 roof.reading = false;
                 // Compared with another commit since: not what it shows now.
                 if roof.base == of {
                     roof.take(result);
                     cx.notify();
                 }
-                let again = roof.stale;
                 drop(drawn);
                 if again {
                     this.read_parts(floor, cx);
@@ -437,13 +438,18 @@ impl Roof {
         }
     }
 
-    /// What was read of its file: nothing (gone, too large) closes its page. The section chosen is
-    /// followed by its name.
+    /// What was read of its file: nothing (gone, too large) closes its page; one there was no time to
+    /// parse leaves what it showed until the next read. The section chosen is followed by its name.
     fn take(&mut self, found: Option<Found>) {
         let Some(Found { sections, edits, mut page, revisions }) = found else {
             (self.parts, self.page, self.revisions, self.selected) = (Vec::new(), None, None, None);
             return;
         };
+        if sections.is_none() && self.parts.iter().any(|p| p.hunk.is_none()) {
+            self.stale = true;
+            return;
+        }
+        let sections = sections.unwrap_or_default();
         self.selected = self.selected.and_then(|of| {
             let was = self.parts.iter().find(|p| p.hunk.is_none() && p.lines() == of)?;
             let named = || sections.iter().filter(|p| p.label == was.label).map(Part::lines);
@@ -502,10 +508,9 @@ const TOP: f32 = 0.03;
 /// Where its edits' strips are across it, and where its lines begin and end.
 const GUTTER: [f32; 2] = [0.02, 0.045];
 const CODE: [f32; 2] = [0.07, 0.97];
-/// The most rows drawn: a longer file shows one in so many. The most runs of a row, and lines removed.
+/// The most rows drawn (a longer file shows one in so many), also of lines removed. The most runs of a row.
 const ROWS: usize = 1600;
 const RUNS: usize = 12;
-const GONE: usize = 1000;
 
 /// A page as laid out: its rows are the file's lines and, before the line each was at, those removed;
 /// a section has a row for its name too, all of them a third as long as the code.
@@ -527,7 +532,7 @@ impl Page {
         }
         // Each row: the line it is at, its text, its colour if an edit's.
         let (red, green) = (Status::Removed.colour(), Status::Added.colour());
-        let mut gone = edits.gone.iter().take(GONE).peekable();
+        let mut gone = edits.gone.iter().take(ROWS).peekable();
         let (mut rows, mut all) = (Vec::with_capacity(lines.len() + 1), Vec::new());
         for at in 0..=lines.len() {
             // All those left at the end.
@@ -689,8 +694,9 @@ pub(super) fn paint(
     let Some(page) = &roof.page else { return vec![] };
     let mut tiles = Vec::new();
     let mut names = Vec::new();
-    // The page's sections, then its edits' strips over them; a strip five points tall at least.
-    let (least, mut last) = (5. / tall, 0f32);
+    // The page's sections, then its edits' strips over them; a strip five points tall at least, all in the page.
+    let strips = roof.parts.iter().filter(|p| p.hunk.is_some()).count().max(1) as f32;
+    let (least, mut last) = ((5. / tall).min((1. - 2. * TOP) / strips), 0f32);
     let (mut section, mut named) = (0, f32::MIN);
     for part in &roof.parts {
         let (across, [t, d]) = if part.hunk.is_some() {
@@ -912,7 +918,7 @@ mod tests {
         let mut roof = Roof::new("a.rs".into());
         let mut take = |text: Option<&str>| {
             roof.take(text.map(|text| Found {
-                sections: sections("a.rs", text),
+                sections: Some(sections("a.rs", text)),
                 edits: Vec::new(),
                 page: page("a.rs", text, &[], &Edits::default()),
                 revisions: None,
@@ -929,10 +935,18 @@ mod tests {
         assert_eq!(take(Some("fn a() {}\nfn c() {}\nfn b() {}")), (3, 3, Some(3)), "followed, not its lines");
         assert_eq!(take(Some("const A: u8 = 1;")), (0, 1, None), "parsed, no section left");
         assert_eq!(take(Some("fn a() {}")), (1, 1, None));
-        assert_eq!(take(None), (0, 0, None), "its file gone");
+        // No time to parse it: as it was, to be read again.
+        let late =
+            Found { sections: None, edits: vec![], page: page("a.rs", "", &[], &Edits::default()), revisions: None };
+        let shown = |roof: &Roof| (roof.parts.len(), roof.page.as_ref().map(|page| page.rows.len()));
+        let was = shown(&roof);
+        roof.take(Some(late));
+        assert!(shown(&roof) == was && roof.stale);
+        roof.take(None);
+        assert_eq!((shown(&roof), roof.selected), ((0, None), None), "its file gone");
         let read = |text| {
             let page = page("a.rs", text, &[], &Edits::default());
-            Some(Found { sections: vec![], edits: vec![], page, revisions: None })
+            Some(Found { sections: Some(vec![]), edits: vec![], page, revisions: None })
         };
         let mut drawn = |text| {
             roof.take(read(text));
@@ -971,6 +985,12 @@ mod tests {
         let found = read(&root, "a.rs", None, std::slice::from_ref(&root)).unwrap();
         assert_eq!(found.edits.iter().map(|p| (p.start, p.end)).collect::<Vec<_>>(), [(1, 2)]);
         assert!(!ran.exists(), "the repository's filter ran");
+        // As one taken out of the index is: not a whole file removed.
+        git(&["config", "--unset", "filter.evil.clean"]);
+        git(&["rm", "-q", "--cached", "a.rs"]);
+        let found = read(&root, "a.rs", None, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(found.edits.iter().map(|p| (p.gone, p.start, p.end)).collect::<Vec<_>>(), [(None, 0, 2)]);
+        git(&["reset", "-q"]);
         // A file git does not know is one edit, all of it.
         std::fs::write(dir.join("new.rs"), "fn a() {}\nfn b() {}\n").unwrap();
         let found = read(&root, "new.rs", None, std::slice::from_ref(&root)).unwrap();
