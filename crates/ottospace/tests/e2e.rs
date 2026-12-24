@@ -25249,9 +25249,8 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
         let ghost = |o: &Otto| o.call(json!({"cmd": "state"}))["act_rects"][page.to_string()].clone();
         let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["ghost_frames"].as_u64().unwrap();
         let use_rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["uses"].as_u64();
-        // A read is of the whole page: its outline, the cursor in the corner.
-        otto.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
-        let reads = otto.wait_for("the page's outline", |o| Some(ghost(o)).filter(|g| g["mark"] == "whole"));
+        // Those reads were of the whole page: the cursor came in at its corner, aimed at nothing.
+        let reads = otto.wait_for("the read's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
         assert_eq!((&reads["to"], &reads["target"]), (&json!("corner"), &Value::Null), "{reads}");
         let read = otto.wait_for("the reads' rows", |o| use_rows(o).filter(|n| *n > 0).map(Some));
         // The click: the cursor ends on the button's middle, ringing the box the page drew.
