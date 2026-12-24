@@ -363,11 +363,15 @@ impl Model {
         }
     }
 
-    /// The user's ↵ or click on a task put away, or done: it is a task like any other again.
-    /// True if it was done: its session is gone on with.
+    /// The user's ↵ or click on a task put away, dismissed or done: it is a task like any other
+    /// again. True if it was dismissed or done: its session is gone on with.
     pub(super) fn revive(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> bool {
         let away = self.put_away(id);
         self.finish.away.retain(|task| *task != id);
+        let dismissed = self.tasks.get(id).is_some_and(|task| task.dismissed);
+        if dismissed {
+            self.tasks.show(id);
+        }
         let Some(state) = self.tasks.live(id).map(|t| t.state) else { return false };
         let done = state == State::Done;
         if done || (away && state == State::Parked) {
@@ -381,7 +385,7 @@ impl Model {
         if self.finish.offer.as_ref().is_some_and(|offer| offer.task == id) {
             self.finish.offer = None;
         }
-        done
+        done || dismissed
     }
 
     /// Its agent stops (as Stop stops it), it is `state`, off the rail, and the next task of its

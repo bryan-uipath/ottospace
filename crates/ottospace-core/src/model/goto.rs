@@ -8,8 +8,9 @@ use crate::edit::Field;
 use crate::goto::{Drill, Files, GoTo, Place, PlaceRow, Said, What};
 use crate::layout::Axis;
 use crate::repos::name_of;
+use crate::sessions::Found;
 use crate::talk::Subject;
-use crate::tasks::Heading;
+use crate::tasks::{Group, Heading, Made, State, Task, TaskId};
 
 /// Why a place's folder has no files listed: git runs only where the Repos section lists a checkout.
 pub const NOT_LISTED: &str = "not a checkout listed in Repos";
@@ -30,7 +31,8 @@ fn pane_words(kind: &Kind) -> Option<String> {
 
 impl Model {
     /// The tasks not done and the open workspaces, most recently selected first (`last_spaces`),
-    /// then by when each last did something; then each listed checkout. The one on show last.
+    /// then by when each last did something; each listed checkout; then the tasks done or
+    /// dismissed, the last first. The one on show last.
     pub(crate) fn goto_places(&self) -> GoTo {
         let home = self.home.as_deref();
         let current = self.tabs[self.active].space.clone();
@@ -41,17 +43,26 @@ impl Model {
             shown.map(|words| Said::new(What::Open, &words)).collect()
         };
         let mut rows: Vec<(PlaceRow, Option<Owner>)> = Vec::new();
-        for TaskPlace { heading, group, task } in self.task_places() {
-            if !task.undone() {
-                continue;
-            }
+        // Snoozed, its heading is Later while its mark says it runs: found by both.
+        let undone = self.task_places().into_iter().filter(|place| place.task.undone()).map(|place| {
+            let TaskPlace { heading, group, task } = place;
+            (task, group, format!("{} {}", heading.title(), Heading::from(group).title()))
+        });
+        let past = self.tasks.list.iter().filter(|task| !task.undone()).map(|task| {
+            let done = matches!(task.state, State::Done | State::Cleaned);
+            (task, Group::Done, if done { "Done" } else { "Dismissed" }.to_string())
+        });
+        for (task, group, state) in undone.chain(past) {
             let of = self.task_space(task.id);
-            // Snoozed, its heading is Later while its mark says it runs: found by both.
-            let mut said =
-                vec![Said::new(What::State, &format!("{} {}", heading.title(), Heading::from(group).title()))];
+            let mut said = vec![Said::new(What::State, &state)];
             said.extend(task.project.iter().map(|project| Said::new(What::Project, &format!("#{project}"))));
-            let folder = self.task_worktree(task.id).map(String::from);
-            let (detail, branch) = self.goto_where(folder.as_deref().or(task.dir().map(String::as_str)));
+            let folder = self.place_folder(&Place::Task(task.id));
+            let (mut detail, mut branch) = self.goto_where(folder.as_deref().or(task.dir().map(String::as_str)));
+            // Its worktree is gone: still found, and told apart, by it.
+            if let Some(made) = self.gone_tree(task) {
+                (detail, branch) =
+                    (format!("{} · {}", name_of(&made.repo), name_of(&made.path)), Some(made.branch.clone()));
+            }
             said.extend(branch.map(|branch| Said::new(What::Branch, &branch)));
             said.extend(folder.as_deref().map(|folder| Said::new(What::Folder, &name_of(folder))));
             said.extend(open(&of));
@@ -102,7 +113,8 @@ impl Model {
             let beside = !row.current && of.as_ref() == Some(&current);
             let picked = if beside { before.unwrap_or(0) } else { picked(of) };
             let behind = beside || row.id().is_some_and(|id| of.as_ref().and_then(|of| self.front(of)) != Some(id));
-            (row.current, matches!(row.place, Place::Checkout(_)), Reverse(picked), behind, Reverse(row.at))
+            let kind = if row.past() { 2 } else { u8::from(matches!(row.place, Place::Checkout(_))) };
+            (row.current, kind, Reverse(if row.past() { 0 } else { picked }), behind && !row.past(), Reverse(row.at))
         });
         let places = rows.into_iter().map(|(row, _)| row).collect();
         GoTo { places, recent: self.recent_files.clone(), ..GoTo::default() }
@@ -123,12 +135,22 @@ impl Model {
         (name_of(folder), None)
     }
 
+    /// The worktree made for `task`, once it is gone: removed by its Done, or outside ottospace.
+    fn gone_tree<'a>(&self, task: &'a Task) -> Option<&'a Made> {
+        let elsewhere = task.worktree.as_deref().is_some_and(|path| self.repo_listed(path));
+        task.made.as_ref().filter(|made| !elsewhere && (made.removed || !self.repo_listed(&made.path)))
+    }
+
     /// The folder a place's files come from now: a workspace's default, a checkout, a task's checkout.
     fn place_folder(&self, place: &Place) -> Option<String> {
         match place {
             Place::Workspace(id) => self.workbooks.get(*id).and_then(|book| book.worktree.clone()),
             Place::Checkout(path) => Some(path.clone()),
-            Place::Task(id) => self.task_worktree(*id).map(String::from),
+            // Its worktree removed, its repository's own files are not its.
+            Place::Task(id) => {
+                let task = self.tasks.get(*id)?;
+                self.task_checkout(task).filter(|_| self.gone_tree(task).is_none()).map(String::from)
+            }
         }
     }
 
@@ -137,17 +159,51 @@ impl Model {
         match place {
             Place::Workspace(id) => self.workbooks.listed().any(|book| book.id == *id),
             Place::Checkout(path) => self.repo_listed(path),
-            Place::Task(id) => self.tasks.live(*id).is_some_and(|task| task.undone()),
+            Place::Task(id) => self.tasks.get(*id).is_some(),
         }
     }
 
+    /// The session of a task done or dismissed, as ↵ looks at it: read-only, from its file, the
+    /// task left as it is. None: it has none here, or its agent runs.
+    pub fn past_session(&self, id: TaskId) -> Option<Found> {
+        let task = self.tasks.get(id).filter(|task| !task.undone() && task.machine.is_none())?;
+        let link = task.session.as_ref().filter(|_| !self.agent_runs(&Subject::Task(id)))?;
+        let known = self.facts(&link.runner, &link.id).flatten().or_else(|| self.history.find(&link.runner, &link.id));
+        // Else where its agent was started; its worktree may be gone, its file is not.
+        let made = task.made.as_ref().map(|made| &made.path);
+        let cwd = known.map(|found| &found.cwd).or(made).or(task.dir()).or(self.home.as_ref())?;
+        Some(Found {
+            runner: link.runner.clone(),
+            id: link.id.clone(),
+            cwd: cwd.clone(),
+            started: task.started_at,
+            last_activity: task.ended_at.max(task.finished_at),
+            title: Some(task.shown_name(self.briefing.names).to_string()),
+            ..Found::default()
+        })
+    }
+
+    /// The task done or dismissed whose session `subject` is, while it is looked at read-only.
+    pub fn looked_task(&self, subject: &Subject) -> Option<TaskId> {
+        let Subject::Session { runner, id } = subject else { return None };
+        let task = self.tasks.adopter(runner, id).filter(|task| !task.undone())?;
+        self.history_inspects(subject).then_some(task.id)
+    }
+
     /// Goes to `place` as its section's row does: a workspace opens, a checkout's row is
-    /// clicked, a task's conversation opens.
+    /// clicked, a task's conversation opens (done or dismissed: looked at alone).
     fn goto_go(&mut self, place: Place, effects: &mut Vec<Effect>) {
         match place {
             Place::Workspace(id) => self.workbook_open(id, effects),
             Place::Checkout(path) => self.act(Action::RepoClick { path, axis: Axis::Right }, effects),
-            Place::Task(id) => self.talk_to(Subject::Task(id), false, effects),
+            Place::Task(id) => match self.past_session(id) {
+                Some(found) => {
+                    let (runner, id) = (found.runner.clone(), found.id.clone());
+                    self.history.looked = Some(found);
+                    self.act(Action::HistoryOpen { runner, id }, effects);
+                }
+                None => self.talk_to(Subject::Task(id), false, effects),
+            },
         }
     }
 
@@ -186,7 +242,7 @@ impl Model {
     }
 
     /// Row `at` chosen; a file opens in a viewer `axis` of the focused pane (`Right`: in it, if
-    /// it is empty).
+    /// it is empty). `Down` (⌘↵) on a task takes it up again (`revive`).
     pub(crate) fn goto_choose_at(&mut self, at: usize, axis: Axis, effects: &mut Vec<Effect>) {
         let Some(palette) = &self.palette else { return };
         let Some(goto) = &palette.goto else { return };
@@ -199,8 +255,12 @@ impl Model {
         self.slot_pick = None;
         self.palette = None;
         self.palette_closed(effects);
-        if file.is_none() || !row.current {
-            self.goto_go(row.place, effects);
+        match row.place {
+            Place::Task(id) if file.is_none() && axis == Axis::Down => {
+                self.talk_to(Subject::Task(id), false, effects);
+            }
+            place if file.is_none() || !row.current => self.goto_go(place, effects),
+            _ => {}
         }
         if let (Some(file), Some(folder)) = (file, row.folder) {
             let path = format!("{}/{file}", folder.trim_end_matches('/'));

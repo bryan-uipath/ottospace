@@ -36865,6 +36865,47 @@ fn the_history_section_lists_a_repositorys_past_sessions_newest_first() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// ⌘P lists a task done: ↵ reads its session from its file and leaves it done; the banner's Resume
+/// takes it up again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn go_to_reads_a_done_task_and_its_resume_takes_it_up_again() {
+    let home = user_folder("goto-done", "{}").canonicalize().unwrap();
+    let (app, claude) = (home.join("app"), home.join("claude"));
+    fake_repo(&app);
+    let id = "11111111-1111-4111-8111-111111111111";
+    let transcript = claude.join("projects").join(ottospace_sessions::claude::slug(&app)).join(format!("{id}.jsonl"));
+    session_fixture(&format!("claude/projects/-work-app/{id}.jsonl"), &transcript, &app, Duration::from_secs(60));
+    let settings =
+        json!({"repos": [app], "sessions": true, "session_dirs": {"claude": [claude]}, "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({
+        "id": 1, "title": "made-up flicker", "state": "done", "dismissed": true, "repo": app,
+        "created": 1, "finished_at": 2, "session": {"runner": "claude", "id": id, "state": null}
+    });
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let otto = Otto::launch_with("goto-done", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.wait_for("the task listed", |o| {
+        let rows = o.user_key("escape cmd-p f l i c k e r")["goto_rows"].clone();
+        (rows[0]["place"] == "task").then_some(())
+    });
+    otto.user_key("enter");
+    let key = format!("claude:{id}");
+    otto.wait_for("its session read", |o| {
+        let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][&key].clone();
+        (chat["transcript"]["watched"] == true && !chat["transcript"]["entries"].as_array()?.is_empty()).then_some(())
+    });
+    let kept = || {
+        let text = std::fs::read_to_string(home.join("tasks/1.json")).unwrap();
+        let task: Value = serde_json::from_str(&text).unwrap();
+        (task["state"].clone(), task["dismissed"] == true)
+    };
+    assert_eq!(kept(), (json!("done"), true), "read only");
+    otto.user_click(at(otto.control("talk:chat-task-resume"), 0.5, 0.5));
+    otto.wait_for("the task taken up again", |_| (kept().0 != json!("done") && !kept().1).then_some(()));
+}
+
 /// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked
 /// files, then its branch's from main's merge base. A click opens a file's diff beside, a box marks it done;
 /// an untracked file opens as it is. Never a path or a line in the state.

@@ -130,6 +130,11 @@ impl PlaceRow {
         if let Place::Task(id) = self.place { Some(id) } else { None }
     }
 
+    /// A task done or dismissed: ↵ looks at it, ⌘↵ takes it up again.
+    pub fn past(&self) -> bool {
+        self.state == Some(Group::Done)
+    }
+
     /// How well `words` find it, all of them, each anywhere: the worst word's tier, then the sum.
     fn found(&self, words: &[Vec<char>]) -> Option<(Tier, i64)> {
         let (name, detail) = (lower(&self.name), lower(&self.detail));
@@ -271,7 +276,7 @@ pub struct Drill {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GoTo {
-    /// Tasks and workspaces, most recently used first, then the checkouts; the current place last.
+    /// Tasks and workspaces, most recently used first, the checkouts, the tasks done; the current place last.
     pub places: Vec<PlaceRow>,
     pub drill: Option<Drill>,
     /// Each folder's files, read once while the palette is open.

@@ -578,6 +578,10 @@ impl Workspace {
                 Some(Subject::Session { runner, id }) => Action::SessionAdopt { runner, id },
                 _ => return true,
             },
+            ("talk", "chat-task-resume", _) => match shown.and_then(|subject| self.model.looked_task(&subject)) {
+                Some(id) => Action::TaskTalk { id },
+                None => return true,
+            },
             ("talk", "talk-hide", _) => match shown {
                 Some(Subject::Session { runner, id }) => Action::SessionHide { runner, id },
                 _ => return true,

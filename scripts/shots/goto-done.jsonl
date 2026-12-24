@@ -1,0 +1,19 @@
+# Go to (⌘P): tasks done, behind the others (goto-done/home/tasks, made up); one found by its prompt,
+# its conversation read with ↵, and taken up again with ⌘↵.
+{"until":"repos_bar.0","exists":true}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"until":"goto_rows.0"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"places"}
+{"cmd":"key","keys":"f l i c k e r","as":"user"}
+{"until":"goto_rows.0"}
+{"shot":"done"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"shot":"read"}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"cmd":"key","keys":"f l i c k e r","as":"user"}
+{"until":"goto_rows.0"}
+{"cmd":"key","keys":"cmd-enter","as":"user"}
+{"settle":1500}
+{"shot":"resumed"}

@@ -12833,10 +12833,10 @@ impl Workspace {
             // ⌘↵ is the new-task box's "start" while it has the keyboard; in a conversation, its Done;
             // "send now" while there is one to send (`talk_sends`).
             .on_action(cx.listener(|this, _: &TalkGo, window, cx| {
-                // ⌘↵ in Go to's files: the file below (its binding comes before the palette's keys).
-                let files =
-                    this.model.palette.as_ref().is_some_and(|p| p.view() == ottospace_core::commands::View::Files);
-                if files {
+                // ⌘↵ in Go to: the file below, or a done task resumed (its binding comes before the palette's keys).
+                use ottospace_core::commands::View::{Files, Places};
+                let goto = this.model.palette.as_ref().is_some_and(|p| matches!(p.view(), Files | Places));
+                if goto {
                     this.dispatch(Action::GoToSplit, this.input, window, cx);
                 } else if this.model.bug.is_some() {
                     this.bug_send(false, window, cx);

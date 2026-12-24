@@ -1072,8 +1072,8 @@ pub enum Action {
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
     GoToDrill,
-    /// ⌘↵ in go-to's files: the highlighted file in a viewer below the focused pane (in it, if
-    /// it is empty, as ↵).
+    /// ⌘↵ in go-to: the highlighted file in a viewer below the focused pane (in it, if it is
+    /// empty, as ↵); a task done or dismissed is taken up again; else as ↵.
     GoToSplit,
     /// Out of a place's files, to the places again.
     GoToBack,
@@ -20014,6 +20014,72 @@ mod tests {
             go_type(&mut m, words);
             assert_eq!(goto_rows(&m), ["fix login"], "{words}");
             m.update(Action::ClosePalette);
+        }
+    }
+
+    /// `goto_places` with its task done in a worktree its Done removed, its session ended.
+    fn goto_past(dismissed: bool) -> Model {
+        let mut m = goto_places();
+        m.home = Some("/home".into());
+        let task = &mut m.tasks.list[0];
+        (task.state, task.dismissed, task.finished_at) = (State::Done, dismissed, Some(5));
+        (task.repo, task.name) = (Some("/code/app".into()), Some("Login".into()));
+        task.session = Some(sessions::Link { runner: "claude".into(), id: SESSION.into(), state: None });
+        task.made = Some(tasks::Made {
+            repo: "/code/app".into(),
+            branch: "feat/tokens".into(),
+            path: "/trees/amber-fox".into(),
+            asked: "/trees/amber-fox".into(),
+            root: "/trees".into(),
+            removed: true,
+            own: true,
+        });
+        m
+    }
+    const SESSION: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+
+    /// ↵ on a task done, or dismissed since, reads its session: the task, its worktree and its agent stay as they are.
+    #[test]
+    fn go_to_reads_a_done_task_and_changes_nothing_of_it() {
+        for (dismissed, home) in [(false, false), (true, false), (true, true)] {
+            let mut m = goto_past(dismissed);
+            if home {
+                m.update(Action::SpaceOpen { space: Owner::Home });
+            }
+            let was = m.tasks.list[0].clone();
+            goto_open(&mut m);
+            // Behind what is not done, and found by the worktree and branch it had.
+            assert_eq!(goto_rows(&m).last().map(String::as_str), Some("Login"));
+            go_type(&mut m, "amber feat/tok done");
+            assert_eq!(goto_rows(&m), ["Login"]);
+            // Its worktree is gone: no files to list.
+            assert!(m.update(Action::GoToDrill).is_empty());
+            let effects = m.update(Action::PaletteChoose { index: None });
+            let starts = |e: &Effect| {
+                matches!(e, Effect::StartAgent { .. } | Effect::ReadSession { .. } | Effect::AddWorktree { .. })
+            };
+            assert!(!effects.iter().any(starts), "{effects:?}");
+            assert_eq!(m.tasks.list[0], was);
+            let shown = Subject::Session { runner: "claude".into(), id: SESSION.into() };
+            assert_eq!(m.looked_task(&shown), Some(was.id));
+            // Read where its agent ran.
+            assert_eq!(m.watch_target().map(|(of, _, _, cwd)| (of, cwd)), Some((shown, "/trees/amber-fox".into())));
+            assert_eq!(m.session_title("claude", SESSION), "Login");
+        }
+    }
+
+    #[test]
+    fn cmd_enter_in_go_to_takes_a_done_task_up_again() {
+        for dismissed in [false, true] {
+            let mut m = goto_past(dismissed);
+            goto_open(&mut m);
+            go_type(&mut m, "login");
+            let effects = m.update(Action::GoToSplit);
+            // Its session read, then gone on with.
+            assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
+            let task = &m.tasks.list[0];
+            assert_eq!((task.state, task.dismissed), (State::NeedsYou, false));
+            assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(task.id)));
         }
     }
 

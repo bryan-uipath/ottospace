@@ -28,7 +28,7 @@ use ottospace_core::model::chat::{self, Key};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
-use ottospace_core::tasks::{Pasted, TaskId};
+use ottospace_core::tasks::{Pasted, State, TaskId};
 use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
@@ -1541,6 +1541,17 @@ impl Workspace {
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED));
+        // A done task's: the task is taken up again from here.
+        if let Some(id) = self.model.looked_task(subject) {
+            let resume = self.talk_button("chat-task-resume", "Resume", "Take the task up again: its agent goes on");
+            let resume = resume.on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::TaskTalk { id }, this.input, window, cx);
+            }));
+            let state = self.model.tasks.get(id).map(|task| task.state);
+            let done = if state == Some(State::Done) { "done" } else { "dismissed" };
+            let line = format!("Read-only: this task is {done}.");
+            return banner.child(div().flex_1().min_w_0().child(line)).child(resume);
+        }
         // History's look: nothing to take over.
         if self.model.history_inspects(subject) {
             let line = div().w_full().min_w_0().child("Read-only: from History.");
