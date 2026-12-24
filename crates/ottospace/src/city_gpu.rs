@@ -1163,11 +1163,21 @@ impl Gpu {
         clear.sort_by_cached_key(far);
         let solid: Vec<u32> = boxes.solid.iter().filter(shown).copied().collect();
         let solid_count = solid.len() as u32;
+        // Each occupied building's colour, its first agent's, by block: every box asks.
+        let mut there = vec![None; if scene.perched.is_empty() { 0 } else { scene.blocks.len() }];
+        for &(at, colour) in &scene.perched {
+            there[at].get_or_insert(colour);
+        }
         let placed = |i: &u32| {
             let block = boxes.owner[*i as usize] as usize;
             let (b, mut one) = (&scene.blocks[block], boxes.base[*i as usize]);
             // A closed box standing for a lit file glows in its colour.
-            if let Some(colour) = scene.glows(block) {
+            let own = |colour: &u32| !ottospace_core::review::change_colour(*colour);
+            let lit =
+                scene.glows(block).filter(own).or(if let Kind::Lit(colour) = b.kind { Some(colour) } else { None });
+            if let Some(colour) = there.get(block).copied().flatten().or(lit) {
+                one = inhabited(b, colour, one);
+            } else if let Some(colour) = scene.glows(block) {
                 one = instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], None, one[15], one[16], None);
             }
             one[..3].copy_from_slice(&b.min);
@@ -1183,7 +1193,7 @@ impl Gpu {
             }
             one
         };
-        // The agents' places, solid, after the solid boxes: a beam and a glowing roof or a page of code each.
+        // The agents' places, solid, after the solid boxes: a glowing roof or a page of code each.
         let mut perches = perches(scene);
         perches.extend(worked(scene));
         perches.extend(boxes.insets.iter().filter_map(|&(i, mut inset)| {
@@ -1403,39 +1413,32 @@ fn instance(
     ]
 }
 
+/// Box `b` (made as `one`) an agent is at: its walls and floors drawn in the agent's colour, the box itself
+/// only tinted, so what it is still shows; a folder a search covers fainter.
+fn inhabited(b: &Block, colour: u32, one: [f32; 21]) -> [f32; 21] {
+    let mix = |t| ottospace_core::strata::mix(crate::look::on_dark::hex(Token::CityTenanted), colour, t);
+    let body = if matches!(b.kind, Kind::Plate(_)) { mix(0.12) } else { mix(0.32) };
+    instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], Some(lit((body, colour))), one[15], one[16], None)
+}
+
 /// The agents' places (`Scene::perched`), each shown once, its first agent's: its roof glowing in
-/// its colour (a slab over its top, more than half way to white, edged whiter), and its beam, a
-/// shaft from the slab up to the icon's point (`Scene::beam`) in its colour a third of the way to
-/// white. Both lit (unfogged), standing (no rise), depth tested as any box.
+/// its colour (a slab over its top, edged whiter). Lit (unfogged), standing (no rise), depth tested as
+/// any box. A folder has none: it is tinted (`inhabited`). Its disc's light is the window's (`city::shine`).
 fn perches(scene: &Scene) -> Vec<[f32; 21]> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for &(i, colour) in &scene.perched {
         let Some(b) = scene.blocks.get(i).filter(|_| !seen.contains(&i) && scene.is_shown(i)) else { continue };
         seen.push(i);
-        let side = (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]);
         let top = roof_top(b);
         // A page of code is its slab (`worked`).
-        if scene.page(i).is_none() {
+        if scene.page(i).is_none() && !matches!(b.kind, Kind::Plate(_)) {
             let roof = Block { min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], top, b.max[2]], ..*b };
             let bright = ottospace_core::palette::dim(ottospace_core::palette::dim(colour, 0xffffff), 0xffffff);
             let edge = ottospace_core::palette::dim(bright, 0xffffff);
             let slab = Block { kind: Kind::Lit(colour), ..roof };
             out.push(instance(&slab, -1., Some(lit((bright, edge))), 1., roof.min[1], None));
         }
-        let Some(end) = scene.agent_tip(i).filter(|end| end[1] > top) else { continue };
-        let (x, z, w) =
-            ((b.min[0] + b.max[0]) / 2., (b.min[2] + b.max[2]) / 2., side * SHAFT / 2. * (1. - 0.8 * scene.opened(i)));
-        let shaft = Block { min: [x - w, top, z - w], max: [x + w, end[1], z + w], ..*b };
-        let hue = ottospace_core::palette::dim(colour, 0xffffff);
-        out.push(instance(
-            &Block { kind: Kind::Lit(colour), ..shaft },
-            -1.,
-            Some(lit((hue, hue))),
-            1.,
-            shaft.min[1],
-            None,
-        ));
     }
     out
 }
@@ -1517,9 +1520,8 @@ pub(crate) fn roof_top(b: &Block) -> f32 {
     b.max[1] + (b.max[0] - b.min[0]).min(b.max[2] - b.min[2]) * ROOF
 }
 
-/// A glowing roof's slab, and a beam's shaft, as shares of the building's shorter side.
+/// A glowing roof's slab, a share of the building's shorter side.
 const ROOF: f32 = 0.12;
-const SHAFT: f32 = 0.05;
 
 /// The fewest pixels a side of a change's inset is drawn: smaller, zoomed out, it flickered out.
 const MIN_INSET_PX: f32 = 6.;
