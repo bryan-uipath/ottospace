@@ -110,14 +110,17 @@ impl Workspace {
     pub(crate) const NOT_WRITTEN: &str = "settings.json was not written: ";
 
     /// Writes one of the settings' lists by `save`. A file that cannot be read as settings is
-    /// left alone, and the status bar says so.
-    pub fn save_list(&mut self, save: impl FnOnce() -> Result<(), String>) {
+    /// left alone, and the status bar says so. Whether it was written.
+    pub fn save_list(&mut self, save: impl FnOnce() -> Result<(), String>) -> bool {
         // The lists of a run that hosts only its test app are not the user's.
         if self.host_only.is_some() {
-            return;
+            return false;
         }
         match save() {
-            Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+            Err(why) => {
+                self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                false
+            }
             Ok(()) => {
                 let not_written = |text: &str| text.starts_with(Self::NOT_WRITTEN);
                 if self.error.as_deref().is_some_and(not_written) {
@@ -127,6 +130,7 @@ impl Workspace {
                 if self.bar_line.said.as_ref().is_some_and(|said| not_written(&said.text)) {
                     self.bar_line = Default::default();
                 }
+                true
             }
         }
     }
