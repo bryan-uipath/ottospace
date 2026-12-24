@@ -119,7 +119,9 @@ impl Model {
             let spot = c.spot.as_ref();
             let place = spot.iter().flat_map(|spot| [&spot.of.root, &spot.of.slug, &spot.path]);
             let mut texts = c.said.iter().chain(&c.quote).chain([&c.path, &c.shown]).chain(&c.base).chain(place);
-            kept(&c.space) && c.github.is_none() && free(spot.map(|spot| &spot.of)) && fits(&mut texts)
+            // A tour's stop goes with the tour, unless answered.
+            let tour = c.tour && c.said.len() == 1;
+            kept(&c.space) && !tour && c.github.is_none() && free(spot.map(|spot| &spot.of)) && fits(&mut texts)
         });
         let comments = comments.map(|(at, _)| at).collect();
         let replies = self.pr_replies.iter().enumerate().filter(|(_, r)| {
@@ -183,6 +185,7 @@ impl Model {
                 quote: c.quote,
                 lines: c.lines,
                 outdated: c.outdated,
+                tour: false,
                 github: None,
                 spot: c.spot,
             });

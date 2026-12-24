@@ -677,6 +677,8 @@ pub struct Review {
     pub brief: bool,
     /// The user moved its cursor, opened a row or marked one: the cursor is theirs.
     pub touched: bool,
+    /// Its agent's tour of the change, if any.
+    pub tour: crate::model::tour::Tour,
 }
 
 impl Review {

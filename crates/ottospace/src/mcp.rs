@@ -33,7 +33,7 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 
-const TOOLS: [Tool; 50] = [
+const TOOLS: [Tool; 51] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -365,6 +365,12 @@ const TOOLS: [Tool; 50] = [
         args: &[("comment", "integer", "N of [comment N]", true), ("text", "string", "max 4000 chars", true)],
     },
     Tool {
+        name: "review_tour",
+        about: "The tour of a review the user asked for: the changes that matter most, in reading order.",
+        cmd: Some("review_tour"),
+        args: &[("stops", "stops", "1 to 12", true)],
+    },
+    Tool {
         name: "task_evidence",
         about: "Attach proof: before/after shots, test log, HTML diagram; none lists.",
         cmd: Some("task_evidence"),
@@ -518,6 +524,13 @@ fn tools() -> Vec<Value> {
                         "text":{"type":"string"}, "replace":{"type":"boolean"}, "button":{"enum":["left", "right"]}, "key":{"type":"string"},
                         "gone":{"type":"boolean"}, "pattern":{"type":"string"}, "timeout_ms":{"type":"integer"},
                     }}}),
+                    // `ottospace_core::model::tour::Stop`.
+                    "stops" => json!({"type":"array", "minItems":1, "maxItems":12, "items":{"type":"object",
+                        "required":["file", "line", "title", "text"], "additionalProperties":false, "properties":{
+                        "file":{"type":"string", "description":"from the checkout's top"},
+                        "line":{"type":"integer", "description":"after the change"},
+                        "title":{"type":"string"}, "text":{"type":"string", "description":"what, why, what could go wrong"},
+                    }}}),
                     "whom" => json!({"anyOf": [
                         {"type":"object", "properties":{"task":{"type":"integer"}}, "required":["task"], "additionalProperties":false},
                         {"type":"object", "properties":{"runner":{"type":"string"}, "session":{"type":"string"}}, "required":["runner", "session"], "additionalProperties":false},
@@ -536,7 +549,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -638,6 +651,10 @@ fn request(tool: &Tool, args: &Value) -> Result<Option<String>, String> {
             "any" => true,
             // Its own words say which step is wrong and how.
             "steps" => match serde_json::from_value::<Vec<ottospace_core::web_steps::Step>>(value.clone()) {
+                Ok(_) => true,
+                Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
+            },
+            "stops" => match serde_json::from_value::<Vec<ottospace_core::model::tour::Stop>>(value.clone()) {
                 Ok(_) => true,
                 Err(why) => return Err(format!("{}: {key}: {why}", tool.name)),
             },
@@ -1162,6 +1179,7 @@ mod tests {
                         "ids" => json!([1]),
                         "whom" => json!({ "task": 1 }),
                         "array" => json!(["Wait"]),
+                        "stops" => json!([{"file": "a.rs", "line": 1, "title": "t", "text": "why"}]),
                         "steps" => json!([{"do": "click", "target": {"role": "menuitem", "name": "Debug"}}]),
                         _ => json!("^done$"),
                     };

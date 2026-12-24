@@ -1512,7 +1512,11 @@ says so.
   its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
-  as a page of its own, ticked as a file is (one edited since is no longer done). Local objects only: a partial clone fetches nothing. Read when opened, again once
+  as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
+  asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
+  line; none is there: the new-task box holds the ask. It waits until you start it (`gt` again); `]t` and `[t`
+  go between stops, across files, `r` asks about one (⌘↵ sends it), Esc or `]t` past the last ends it. A stop
+  you answered stays as a comment; the rest go. Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
   path or the base's name.
 - A city of a checkout lights its change from that base: added

@@ -67,7 +67,7 @@ impl Model {
                 || (scrolls(key) && view.pending.takes(key))
                 || (key == "escape" && (view.marked.is_some() || view.select.is_some()));
         }
-        if self.viewer_reads(key) {
+        if self.viewer_reads(key) || self.tour_keyed(key).is_some() {
             return true;
         }
         view.is_some_and(|view| {
@@ -471,6 +471,9 @@ impl Model {
         }
         if self.thread_key(id, key, effects) {
             return;
+        }
+        if self.tour_keyed(key).is_some() {
+            return self.tour_key(id, effects);
         }
         if self.viewer_reads(key) {
             self.viewers.entry(id).and_modify(Viewer::drop_typed);

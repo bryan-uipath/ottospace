@@ -212,7 +212,7 @@ impl Model {
 
     /// The review list that opened diff `id`, and its page there: not another diff of that file, beside
     /// the list too (a staged change's).
-    fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
+    pub(super) fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
         let view = self.viewers.get(&id)?;
         match self.review_shown(id)? {
             (list, Some(Pick::Brief)) => Some((list, Pick::Brief)),

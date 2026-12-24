@@ -1,0 +1,41 @@
+# A review's tour: asked of a task's stand-in agent (`gt`), its `review_tour` ready, each stop's words under its line
+# (`]t`), one answered. Made-up code.
+{"env": {"FAKE_SAY_PASS": "1"}}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    notes: Vec<Note>,\n}\n\nimpl Store {\n    pub fn open(&mut self) {\n        self.check(0);\n        self.notes.sort();\n    }\n\n    pub fn take(&mut self) {\n        self.check(1);\n        self.notes.sort();\n    }\n\n    pub fn count(&mut self) {\n        self.check(2);\n        self.notes.sort();\n    }\n\n    pub fn save(&mut self) {\n        self.check(3);\n        self.notes.sort();\n    }\n\n    pub fn sort(&mut self) {\n        self.check(4);\n        self.notes.sort();\n    }\n\n    pub fn drop_old(&mut self) {\n        self.check(5);\n        self.notes.sort();\n    }\n\n    pub fn find(&mut self) {\n        self.check(6);\n        self.notes.sort();\n    }\n\n    pub fn rename(&mut self) {\n        self.check(7);\n        self.notes.sort();\n    }\n\n    pub fn merge(&mut self) {\n        self.check(8);\n        self.notes.sort();\n    }\n\n    pub fn close(&mut self) {\n        self.check(9);\n        self.notes.sort();\n    }\n\n}\n"}
+{"write": "repos/notes/src/note.rs", "text": "pub struct Note;\n"}
+{"write": "repos/notes/src/say.rs", "text": "pub fn say(kept: usize) {\n    println!(\"{kept}\");\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store.\n"}
+{"commit": "repos/notes"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    notes: Vec<Note>,\n}\n\nimpl Store {\n    pub fn open(&mut self) {\n        self.check(0);\n        self.notes.sort();\n    }\n\n    pub fn take(&mut self) {\n        self.check(1);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n    pub fn count(&mut self) {\n        self.check(2);\n        self.notes.sort();\n    }\n\n    pub fn save(&mut self) {\n        self.check(3);\n        self.notes.sort();\n    }\n\n    pub fn sort(&mut self) {\n        self.check(4);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n    pub fn drop_old(&mut self) {\n        self.check(5);\n        self.notes.sort();\n    }\n\n    pub fn find(&mut self) {\n        self.check(6);\n        self.notes.sort();\n    }\n\n    pub fn rename(&mut self) {\n        self.check(7);\n        self.notes.sort();\n    }\n\n    pub fn merge(&mut self) {\n        self.check(8);\n        self.notes.sort();\n    }\n\n    pub fn close(&mut self) {\n        self.check(9);\n        let kept = self.notes.len();\n        self.say(kept);\n    }\n\n}\n"}
+{"write": "repos/notes/src/note.rs", "text": "/// A note, by its number.\npub struct Note(u32);\n"}
+{"write": "repos/notes/src/say.rs", "text": "pub fn say(kept: usize) {\n    println!(\"{kept} kept\");\n}\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nA made-up store that says what it kept.\n"}
+{"commit": "repos/notes", "branch": "feature"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "say what was kept >notes"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"keep_file": "agent-record/pass", "as": "PASS"}
+{"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}
+{"settle": 2500}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 2000}
+{"cmd": "key", "keys": "g t", "as": "user"}
+{"settle": 900}
+{"shot": "asked"}
+{"cmd": "review_tour", "stops": [{"file": "src/store.rs", "line": 16, "title": "take says how many it kept, and no longer sorts", "text": "The sort went with this change. find() still counts on sorted notes, so a take before a find can miss one."}, {"file": "src/store.rs", "line": 60, "title": "close does the same", "text": "Nothing reads the notes after close, so losing the sort is safe here."}, {"file": "src/note.rs", "line": 2, "title": "A note has a number now", "text": "The field is private and nothing sets it yet: whoever makes a Note outside this file no longer compiles."}], "pass": "{PASS}"}
+{"settle": 900}
+{"shot": "ready"}
+{"cmd": "key", "keys": "g t", "as": "user"}
+{"settle": 1800}
+{"shot": "first"}
+{"cmd": "key", "keys": "r", "as": "user"}
+{"keys_typed": "Who calls find after take?"}
+{"cmd": "key", "keys": "enter ] t", "as": "user"}
+{"settle": 1500}
+{"shot": "second"}
+{"cmd": "key", "keys": "] t", "as": "user"}
+{"settle": 2000}
+{"shot": "third"}

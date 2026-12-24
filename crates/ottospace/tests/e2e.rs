@@ -29240,6 +29240,106 @@ fn a_tasks_agent_answers_a_comment_in_its_thread() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A review's tour: `gt` asks the task's agent once, its `review_tour` waits until `gt` starts it,
+/// each stop's words open under its line across files (`]t`), one answered stays, Esc ends it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("review-tour", &fixtures, &[("FAKE_SAY_PASS", "1")]);
+    let app = root.join("repos/app");
+    let text = |changed: &[usize]| {
+        let line = |n| format!("line {n:02}{}\n", if changed.contains(&n) { " changed" } else { "" });
+        (1..=80).map(line).collect::<String>()
+    };
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    // A real one in the made-up one's place.
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    for name in ["a.rs", "b.rs"] {
+        std::fs::write(app.join(name), text(&[])).unwrap();
+    }
+    commit("two files");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("a.rs"), text(&[10, 60])).unwrap();
+    std::fs::write(app.join("b.rs"), text(&[40])).unwrap();
+    commit("the change");
+    env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
+    let otto = launch_env("review-tour", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
+    let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
+    let tour = |stops: Value| otto.raw(&json!({"cmd": "review_tour", "stops": stops, "pass": pass}).to_string());
+    let stop =
+        |file: &str, line: u32| json!({"file": file, "line": line, "title": "SECRET title", "text": "SECRET why"});
+    assert!(tour(json!([stop("a.rs", 60)]))["error"].as_str().is_some_and(|why| why.contains("no review is open")));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    let list = otto.wait_for("the review", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, list) = s["reviews"].as_object()?.iter().next()?;
+        (list["status"] == "read").then(|| id.clone())
+    });
+    let state = || otto.call(json!({"cmd": "state"}));
+    otto.user_key("enter");
+    let diff = |rows: &str| {
+        otto.wait_for(rows, |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let pane = s["state"]["focused"].as_u64()?;
+            (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(pane)
+        })
+    };
+    let pane = diff("the first file's diff");
+    otto.user_key("g t");
+    otto.wait_for("the agent asked", |_| read("stdin").filter(|said| said.contains("review_tour")));
+    assert_eq!(state()["reviews"][&list]["tour"], json!({"asked": true, "stops": 0, "at": null}));
+    assert!(tour(json!([stop("gone.rs", 1)]))["error"].as_str().is_some_and(|why| why.starts_with("stop 1:")));
+    assert_eq!(tour(json!([stop("a.rs", 60), stop("b.rs", 40)])), json!({"ok": true}));
+    let ready = state();
+    assert_eq!(ready["reviews"][&list]["tour"], json!({"asked": false, "stops": 2, "at": null}));
+    assert_eq!(ready["state"]["diff_comments"], json!([]), "nothing opens by itself");
+    // The stop's words are under line 60, drawn: its row is that line's, its inset on show.
+    let at = |stop: u32, row: u32| {
+        otto.wait_for(&format!("stop {stop}"), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let c = s["state"]["diff_comments"].as_array()?.iter().find(|c| c["said"] == 1)?.clone();
+            let placed = c["rows"][0].as_u64()? < 200 && c["tour"] == true && c["outdated"] == false;
+            let on = s["reviews"][&list]["tour"]["at"] == stop;
+            let reply = o.drawn()["viewers"][pane.to_string()]["threads"]["reply"].is_array();
+            (placed && on && reply).then(|| (c["rows"][0].as_u64().unwrap(), s))
+        })
+        .0 >= u64::from(row)
+    };
+    otto.user_key("g t");
+    assert!(at(1, 59));
+    otto.user_key("r w h o enter");
+    otto.user_key("] t");
+    assert!(at(2, 39));
+    let state_now = state();
+    let said: Vec<&Value> =
+        state_now["state"]["diff_comments"].as_array().unwrap().iter().map(|c| &c["said"]).collect();
+    assert_eq!(said, [&json!(2), &json!(1)], "the answered stop stays");
+    assert!(!state_now.to_string().contains("SECRET"), "its words are not in the state");
+    otto.user_key("escape");
+    let ended = state();
+    assert_eq!(ended["reviews"][&list]["tour"]["at"], Value::Null);
+    assert_eq!(ended["state"]["diff_comments"].as_array().map(Vec::len), Some(1));
+    // The list's button starts it again.
+    let button = otto.control(&format!("review-tour:{list}"));
+    otto.user_click([button[0] + button[2] / 2., button[1] + button[3] / 2.]);
+    otto.wait_for("the tour, by its button", |o| {
+        (o.call(json!({"cmd": "state"}))["reviews"][&list]["tour"]["at"] == 1).then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]
