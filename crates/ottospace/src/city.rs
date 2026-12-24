@@ -1048,9 +1048,16 @@ struct Floating {
     trail: Vec<String>,
     /// The lines its edit adds and removes, after its line (`Agent::edited`).
     edited: Option<(usize, usize)>,
+    /// The worktree it works in, by its branch, where that is not the city's own checkout.
+    tree: Option<String>,
 }
 
 impl Floating {
+    /// Its title as a hover says it, with its worktree: `fix the login · fix-login`.
+    fn named(&self) -> String {
+        self.tree.iter().fold(self.title.clone(), |title, tree| format!("{title} · {tree}"))
+    }
+
     /// The colour of its disc and its light: its own, amber while it needs the person.
     fn light(&self) -> theme::Token {
         if self.needs { theme::task(Group::NeedsYou) } else { self.colour }
@@ -1102,6 +1109,8 @@ struct Icon {
     /// Its turn is over, and how many faint lines run to files it touched.
     over: bool,
     trail: usize,
+    /// It works in another worktree of the city's repository.
+    elsewhere: bool,
 }
 
 /// A sub-agent's small icon as a paint drew it: where it is and its glide, its rect, whether it is over a building, its station.
@@ -1837,7 +1846,7 @@ impl Drawn {
                 let hovered = place.is_some_and(|place| place.hovered_agent.as_ref() == Some(&i.key));
                 serde_json::json!({
                     "task": i.task, "rect": rect(i.rect), "cone": i.cone, "rests": i.rests, "fan": [i.fan.0, i.fan.1], "hovered": hovered,
-                    "over": i.over, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
+                    "over": i.over, "elsewhere": i.elsewhere, "trail": i.trail, "pulsing": i.pulsing, "subagents": i.subagents, "needs": i.needs, "tool": i.tool, "rows": i.rows,
                     "station": i.station.map(|station| station.id()), "caption": i.caption.map(rect), "followed": i.followed,
                     "effect": i.effect.map(|effect| match effect { Around::Beam => "beam", Around::Antenna => "antenna" }),
                     "context": i.context.map(|(used, _)| f64::from((used * 100.).round()) / 100.),
@@ -2002,7 +2011,8 @@ impl Workspace {
             let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
             let exclude = exclude.clone();
             let lit = &mut on_show.entry(city.dir.to_string()).or_insert_with(|| (roots, exclude, Vec::new())).2;
-            for one in &city.lit {
+            // A worktree's own file is not in this checkout: a call there never reads its files again.
+            for one in city.lit.iter().filter(|one| one.from == city.dir) {
                 let one = (one.label.to_string(), one.running);
                 if !lit.contains(&one) {
                     lit.push(one);
@@ -2182,19 +2192,23 @@ impl Workspace {
         // Not read yet: its grid alone (`EMPTY`), where its city will rise.
         let read = plan.is_some();
         let plan = plan.unwrap_or_else(|| EMPTY.clone());
-        // The checkout's own name: a file in its root is labelled with it.
-        let folder =
-            Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        // A checkout's own name: a file in its root is labelled with it, an agent's by the one it works in.
+        let folder_of =
+            |dir: &str| Path::new(dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
                 let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
+                let folder = folder_of(lit.from);
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
         // Those a call is at now, not one just left.
         let running: Vec<String> = (city.lit.iter().filter(|lit| lit.running))
-            .flat_map(|lit| plan.labelled(lit.label, &folder).map(|place| place.id.clone()))
+            .flat_map(|lit| {
+                let folder = folder_of(lit.from);
+                plan.labelled(lit.label, &folder).map(|place| place.id.clone()).collect::<Vec<_>>()
+            })
             .collect();
         let trail = self.model.tour(at);
         let markers = trail.unwrap_or_default().to_vec();
@@ -2217,6 +2231,8 @@ impl Workspace {
         let glimpses = std::mem::take(&mut city.glimpses);
         let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
+                let folder = folder_of(agent.from);
+                let tree = (agent.from != city.dir).then(|| self.model.checkout_label(agent.from)).flatten();
                 let at = placed(Some(&plan), &folder, agent.at, &agent.near);
                 let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
                 // One that waits on the person is at its last file, its light whole.
@@ -2283,6 +2299,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                     // An agent CLI in a pane, by its process: its runner's glyph, no title of its own.
@@ -2313,6 +2330,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                     // A session no task has: its runner's glyph, in the colour of work going on.
@@ -2343,6 +2361,7 @@ impl Workspace {
                             over,
                             trail,
                             edited,
+                            tree: tree.map(String::from),
                         }
                     }
                 })
@@ -4180,8 +4199,8 @@ fn paint(
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
     let hovered_agent = over_icon.map(|icon| icon.key.clone());
     if let Some(icon) = over_icon {
-        let title = floating.iter().find(|f| f.key == icon.key).map(|f| f.title.as_str()).unwrap_or_default();
-        name_agent(icon.rect, title, icon.caption, bounds, window, cx, &shape);
+        let title = floating.iter().find(|f| f.key == icon.key).map(Floating::named).unwrap_or_default();
+        name_agent(icon.rect, &title, icon.caption, bounds, window, cx, &shape);
     }
     // A dot under the pointer names its files, over the box under it.
     let over_dot = pointer.and_then(|p| dot_under(&change_dots, p)).filter(|_| hovered_agent.is_none());
@@ -4940,6 +4959,7 @@ fn agents(
         }
         let subagents = agent.subagents;
         icons.push(Icon {
+            elsewhere: agent.tree.is_some(),
             task,
             key,
             glided,
