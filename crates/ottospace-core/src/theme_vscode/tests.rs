@@ -244,6 +244,8 @@ fn an_extensions_themes_are_those_its_manifest_names() {
         {"label": "%gone%", "uiTheme": "vs-dark", "path": "a.json"},
         {"label": "two\nlines", "uiTheme": "vs-dark", "path": "a.json"},
         {"label": "No file", "uiTheme": "vs-dark"},
+        {"label": "Turned \u202e round", "uiTheme": "vs-dark", "path": "a.json"},
+        {"id": " ", "label": "No id", "uiTheme": "vs-dark", "path": "a.json"},
         {"label": "Odd", "uiTheme": "odd", "path": "a.json"}, 7]}}"#;
     let made = |themes: Vec<Installed>| themes.into_iter().map(|t| (t.id, t.name, t.kind, t.path)).collect::<Vec<_>>();
     let one = |id: &str, name: &str, kind, path: &str| (id.to_string(), name.to_string(), kind, path.to_string());
@@ -252,7 +254,10 @@ fn an_extensions_themes_are_those_its_manifest_names() {
     let nls = r#"{"darkPlus": {"message": "Dark (Plus)"}}"#;
     assert_eq!(made(installed(manifest, Some(nls))), [plus, snow.clone()]);
     assert_eq!(made(installed(manifest, None)), [snow]);
-    for none in ["", "[]", r#"{"name": "a", "contributes": {"themes": []}}"#, r#"{"publisher": "a", "name": "b"}"#] {
+    let slashed = manifest.replace(r#""publisher": "vscode""#, r#""publisher": "a/b""#);
+    for none in
+        ["", "[]", &slashed, r#"{"name": "a", "contributes": {"themes": []}}"#, r#"{"publisher": "a", "name": "b"}"#]
+    {
         assert!(installed(none, None).is_empty(), "{none}");
     }
 }

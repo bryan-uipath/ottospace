@@ -328,6 +328,7 @@ Folders read: `~/.vscode/extensions/*/package.json` for `contributes.themes`, an
 its app. The user's folder has an `extensions.json` that says which are current: an old version's folder
 stays a while. VS Code's own names are placeholders (`%darkModernThemeLabel%`), looked up in `package.nls.json`
 beside it. Two extensions may use one name, so the setting keeps the ids; the list shows names. Only when the list opens or the setting names one, never at start for its own sake.
+An agent that asks for the settings is told the extension alone: a theme's name is its author's words.
 Cursor and Insiders are one more path each, when asked for. Nothing is fetched from a marketplace.
 
 **A theme file is untrusted data.** Anyone can publish one.

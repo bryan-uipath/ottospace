@@ -31,19 +31,22 @@ fn read(file: &str) -> Result<Theme, String> {
 /// The theme the installed extension's `id` names. Why none never says the author's words, only ours.
 fn read_installed(id: &str) -> Result<Theme, String> {
     let gone = || "that VS Code theme is not installed".to_string();
-    let name = id.split('/').next().and_then(|of| of.split_once('.')).ok_or_else(gone)?.1.to_lowercase();
-    // Its folder's name holds its own: the other extensions are not read.
-    let named = |dir: &PathBuf| dir.file_name().is_some_and(|dir| dir.to_string_lossy().to_lowercase().contains(&name));
-    let found = folders().iter().flat_map(|folder| extensions(folder)).filter(named).find_map(|dir| {
+    let extension = theme_vscode::parts(id).and_then(|(of, _)| of.split_once('.')).ok_or_else(gone)?.1.to_lowercase();
+    // Its folder is most often named after it: those first, or each highlight reads every extension.
+    let mut dirs: Vec<PathBuf> = folders().iter().flat_map(|folder| extensions(folder)).collect();
+    dirs.sort_by_cached_key(|dir| {
+        !dir.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains(&extension))
+    });
+    let found = dirs.into_iter().find_map(|dir| {
         let theme = brought(&dir).into_iter().find(|theme| theme.id == id)?;
         Some((dir, theme))
     });
     let (dir, theme) = found.ok_or_else(gone)?;
     let file = dir.join(&theme.path);
     let mut text = files(&file, None, Some(&dir));
-    let own =
-        |why: String, include: Option<&str>| if include.is_none() { "its file cannot be read".into() } else { why };
-    theme_vscode::read(Some(theme.kind), |include| text(include).map_err(|why| own(why, include)))
+    theme_vscode::read(Some(theme.kind), |include| {
+        text(include).map_err(|why| include.map_or("its file cannot be read".into(), |_| why))
+    })
 }
 
 /// The folders VS Code's extensions are in: the user's, then its own. A test run's are
@@ -51,7 +54,7 @@ fn read_installed(id: &str) -> Result<Theme, String> {
 fn folders() -> Vec<PathBuf> {
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let dirs = std::env::var_os("OTTOSPACE_THEMES_DIRS").unwrap_or_default();
-        return std::env::split_paths(&dirs).filter(|dir| !dir.as_os_str().is_empty()).collect();
+        return std::env::split_paths(&dirs).collect();
     }
     let home = PathBuf::from(config::user_home());
     let app = "Applications/Visual Studio Code.app/Contents/Resources/app/extensions";
@@ -63,10 +66,17 @@ fn folders() -> Vec<PathBuf> {
 fn extensions(folder: &Path) -> Vec<PathBuf> {
     let Ok(folder) = folder.canonicalize() else { return Vec::new() };
     let listed = text(&folder.join("extensions.json")).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    let names: Vec<PathBuf> = match listed.as_ref().and_then(|listed| listed.as_array()) {
-        Some(listed) => listed.iter().filter_map(|one| Some(one["relativeLocation"].as_str()?.into())).collect(),
+    // An older entry has its whole path alone.
+    let name = |one: &serde_json::Value| {
+        let path = || one["location"]["path"].as_str()?.rsplit('/').next();
+        Some(PathBuf::from(one["relativeLocation"].as_str().or_else(path)?))
+    };
+    let mut names: Vec<PathBuf> = match listed.as_ref().and_then(|listed| listed.as_array()) {
+        Some(listed) => listed.iter().filter_map(name).collect(),
         None => std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|one| one.file_name().into()).collect(),
     };
+    // The last version of one first, as names go: the first of an id is taken.
+    names.sort_by(|a, b| b.cmp(a));
     // A name alone, never a path out of the folder.
     let plain = |name: &PathBuf| matches!(name.components().collect::<Vec<_>>()[..], [Component::Normal(_)]);
     let dirs = names.into_iter().filter(plain).filter_map(|name| folder.join(name).canonicalize().ok());
@@ -119,17 +129,14 @@ fn files<'a>(
                     return Err("a test run reads only its own files".into());
                 }
                 folder = root.or(at.parent()).map(Path::to_path_buf).unwrap_or_default();
-                if !at.starts_with(&folder) {
-                    return Err(cannot());
-                }
             }
             Some(include) => {
                 let next = at.parent().unwrap_or(&folder).join(include);
                 at = next.canonicalize().map_err(|_| "a file it includes is not there".to_string())?;
-                if !at.starts_with(&folder) {
-                    return Err("it includes a file outside its folder".into());
-                }
             }
+        }
+        if !at.starts_with(&folder) {
+            return Err("it includes a file outside its folder".into());
         }
         text(&at).ok_or_else(cannot)
     }
@@ -165,17 +172,16 @@ impl Workspace {
     }
 
     /// Lists the installed themes, off the main thread: some manifests are 1 MB.
-    pub(crate) fn list_themes(&self, window: &Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
+    pub(crate) fn list_themes(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Another list on its way is dropped: it would be told after this one.
+        self.themes_list = Some(cx.spawn_in(window, async move |this, cx| {
             let list =
                 async { folders().iter().flat_map(|dir| extensions(dir)).flat_map(|dir| brought(&dir)).collect() };
             let themes = cx.background_executor().spawn(list).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.dispatch(Action::ThemesListed { themes }, Origin::System, window, cx);
-                cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Gives the page at `host` the theme's colours: it was made with those of the first page's moment.
@@ -234,16 +240,13 @@ mod tests {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         std::fs::write(root.join("loose.json"), "loose").unwrap();
-        let names = || {
-            let mut names: Vec<_> = extensions(&root).iter().map(|d| d.file_name().unwrap().to_owned()).collect();
-            names.sort();
-            names
-        };
-        assert_eq!(names(), ["up.a-0.9.0", "up.a-1.0.0", "up.b-1.0.0"]);
+        let names = || -> Vec<_> { extensions(&root).iter().map(|d| d.file_name().unwrap().to_owned()).collect() };
+        assert_eq!(names(), ["up.b-1.0.0", "up.a-1.0.0", "up.a-0.9.0"]);
         let listed = r#"[{"relativeLocation": "up.a-1.0.0"}, {"relativeLocation": "../up.b-1.0.0"},
-            {"relativeLocation": "/"}, {"relativeLocation": ".."}, {"relativeLocation": "gone"}, {}]"#;
+            {"relativeLocation": "/"}, {"relativeLocation": ".."}, {"relativeLocation": "gone"}, {},
+            {"location": {"path": "/elsewhere/up.b-1.0.0"}}]"#;
         std::fs::write(root.join("extensions.json"), listed).unwrap();
-        assert_eq!(names(), ["up.a-1.0.0"], "an old version, and a path out, left out");
+        assert_eq!(names(), ["up.b-1.0.0", "up.a-1.0.0"], "an old version, and a path out, left out");
 
         let dir = root.join("up.a-1.0.0");
         let manifest = r#"{"publisher": "up", "name": "a", "contributes": {"themes": [

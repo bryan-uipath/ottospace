@@ -37242,6 +37242,7 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     let broken = otto.user_key("up");
     assert_eq!(row(&broken["palette_rows"], 3).1, "cannot be used");
     assert_eq!(broken["theme"]["background"], "09090b");
+    assert_eq!(otto.user_key("enter")["palette_rows"][3]["key"], "cannot be used", "not chosen: the list stays");
     otto.user_key("down");
     otto.user_key("enter");
     let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});

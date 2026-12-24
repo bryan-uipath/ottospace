@@ -11321,12 +11321,9 @@ impl Model {
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
                 let query = Field::new("", MAX_FILTER);
-                let themes = matches!(action, Action::PaletteThemes).then(|| self.theme_choices());
+                let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                if themes.is_some() {
-                    effects.push(Effect::ListThemes);
-                }
                 self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
             }
             Action::PaletteGoTo => {
@@ -11390,11 +11387,11 @@ impl Model {
                 // Listing themes: the chosen one is written in the settings.
                 if palette.themes.is_some() {
                     match palette.theme_matches().get(at).map(|choice| (*choice).clone()) {
-                        Some(choice) => {
+                        Some(choice) if !choice.broken => {
                             self.palette_closed(effects);
                             self.theme_choose(choice, effects);
                         }
-                        None => self.palette = Some(palette),
+                        _ => self.palette = Some(palette),
                     }
                     return;
                 }

@@ -6,10 +6,16 @@ use super::{Effect, Model};
 use crate::commands::ThemeChoice;
 use crate::features::Feature;
 use crate::theme::Theme;
-use crate::theme_vscode::{File, Installed, Kind};
+use crate::theme_vscode::{self, File, Installed, Kind};
 
 /// Its own name for the theme it ships with.
 const OURS: &str = "ottospace";
+
+/// How the ids of VS Code's own start.
+const VSCODE: &str = "vscode.";
+
+/// The most installed themes listed.
+const MAX_INSTALLED: usize = 1000;
 
 /// The themes that come with ottospace, from VS Code's (`assets/themes/LICENSES.md`).
 const BUNDLED: [(&str, &str); 2] = [
@@ -61,8 +67,7 @@ impl<'de> serde::Deserialize<'de> for Choice {
         if let Some(name) = names().find(|name| value.as_str() == Some(name)) {
             return Ok(Choice::Named(name));
         }
-        let extension = |id: &str| id.split_once('/').is_some_and(|(of, theme)| of.contains('.') && !theme.is_empty());
-        if let Some(id) = value.as_str().filter(|id| extension(id)) {
+        if let Some(id) = value.as_str().filter(|id| theme_vscode::parts(id).is_some()) {
             return Ok(Choice::Installed(id.into()));
         }
         match value.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("file")?.as_str()) {
@@ -91,9 +96,8 @@ pub(super) struct Themes {
     preview: Option<Choice>,
     /// What the installed extensions bring, as last listed.
     installed: Vec<Installed>,
-    /// The installed one read for the preview, and those that make no theme, since the list opened.
-    read: Option<(Choice, Theme)>,
-    unusable: Vec<Choice>,
+    /// The installed ones read for the preview since the list opened. None: it makes no theme.
+    read: Vec<(Choice, Option<Theme>)>,
     /// As the shell draws now.
     drawn: Theme,
     /// Why the file named is not in use, as the settings' toast says it.
@@ -109,8 +113,7 @@ impl Default for Themes {
             name: OURS.into(),
             preview: None,
             installed: Vec::new(),
-            read: None,
-            unusable: Vec::new(),
+            read: Vec::new(),
             drawn: Theme::DARK,
             problem: None,
         }
@@ -151,14 +154,14 @@ impl Model {
         self.theme_draw(effects);
     }
 
-    /// Draws the highlighted theme, or the one in use. One not read yet: what is drawn stays.
+    /// Draws the highlighted theme, or the one in use. One not read yet is asked for: what is drawn stays.
     fn theme_draw(&mut self, effects: &mut Vec<Effect>) {
         let theme = match &self.themes.preview {
             Some(Choice::Named(name)) => named(name),
-            Some(lit) if self.themes.followed.as_ref() != Some(lit) && !self.themes.unusable.contains(lit) => {
-                match &self.themes.read {
-                    Some((read, theme)) if read == lit => theme.clone(),
-                    _ => return,
+            Some(lit @ Choice::Installed(_)) if self.themes.followed.as_ref() != Some(lit) => {
+                match self.themes.read.iter().find(|(read, _)| read == lit) {
+                    Some((_, theme)) => theme.as_ref().unwrap_or(&self.themes.theme).clone(),
+                    None => return effects.push(Effect::ReadTheme { theme: lit.clone() }),
                 }
             }
             _ => self.themes.theme.clone(),
@@ -175,14 +178,8 @@ impl Model {
         let palette = self.palette.as_ref();
         let lit = palette.and_then(|p| p.theme_matches().get(p.selected).map(|choice| choice.theme.clone()));
         if lit != self.themes.preview {
-            let read = |theme: &Choice| self.themes.read.as_ref().is_some_and(|(read, _)| read == theme);
-            let ask = lit.clone().filter(|lit| {
-                let asked = self.themes.followed.as_ref() == Some(lit) || self.themes.unusable.contains(lit);
-                matches!(lit, Choice::Installed(_)) && !asked && !read(lit)
-            });
             self.themes.preview = lit;
             self.theme_draw(effects);
-            effects.extend(ask.map(|theme| Effect::ReadTheme { theme }));
         }
     }
 
@@ -190,6 +187,13 @@ impl Model {
     #[cfg(test)]
     pub(super) fn theme_previewed(&self) -> bool {
         self.themes.preview.is_some() || self.themes.drawn != self.themes.theme
+    }
+
+    /// Color Theme… opens: its files are read again, they may be others now.
+    pub(super) fn themes_open(&mut self, effects: &mut Vec<Effect>) -> Vec<ThemeChoice> {
+        self.themes.read.clear();
+        effects.push(Effect::ListThemes);
+        self.theme_choices()
     }
 
     /// The settings ask for another theme while Color Theme… is open: its rows say so, the highlight
@@ -204,13 +208,16 @@ impl Model {
         palette.selected = at.unwrap_or(0);
     }
 
-    /// The installed ones, read as the list opens: dark ones, not one bundled again.
+    /// The installed ones, read as the list opens: dark ones, not VS Code's own of those bundled.
     pub(super) fn themes_listed(&mut self, mut themes: Vec<Installed>) {
-        themes.retain(|theme| theme.kind == Kind::Dark && names().all(|name| name != theme.name));
+        // The first of an id is the one its reader finds.
+        let mut seen = std::collections::HashSet::new();
+        themes.retain(|theme| seen.insert(theme.id.clone()));
+        let again = |theme: &Installed| theme.id.starts_with(VSCODE) && names().any(|name| name == theme.name);
+        themes.retain(|theme| theme.kind == Kind::Dark && !again(theme));
+        themes.truncate(MAX_INSTALLED);
         themes.sort_by_cached_key(|theme| (theme.name.to_lowercase(), theme.id.clone()));
-        themes.dedup_by(|a, b| a.id == b.id);
         self.themes.installed = themes;
-        self.themes.unusable.clear();
         self.theme_relist();
     }
 
@@ -218,23 +225,20 @@ impl Model {
     pub(super) fn theme_choices(&self) -> Vec<ThemeChoice> {
         let on = self.themes.followed.clone().unwrap_or(Choice::Named(OURS));
         let choice = |theme: Choice, name: &str, from: Option<&str>| {
-            let note = if self.themes.unusable.contains(&theme) { Some("cannot be used") } else { from };
-            ThemeChoice { on: theme == on, name: name.into(), note: note.map(String::from), theme }
+            let on = theme == on;
+            let failed = self.themes.read.iter().any(|(read, made)| *read == theme && made.is_none());
+            let broken = if on { self.themes.problem.is_some() } else { failed };
+            ThemeChoice { on, broken, name: name.into(), from: from.map(String::from), theme }
         };
+        let extension = |id| theme_vscode::parts(id).map(|(extension, _)| extension);
         let ours = names().map(|name| choice(Choice::Named(name), name, None));
         let installed = self.themes.installed.iter().map(|theme| {
-            let from = theme.id.split('/').next().unwrap_or_default();
-            // VS Code's own are extensions of it.
-            let from = if from.starts_with("vscode.") { "VS Code" } else { from };
-            choice(Choice::Installed(theme.id.clone()), &theme.name, Some(from))
+            let from = if theme.id.starts_with(VSCODE) { Some("VS Code") } else { extension(&theme.id) };
+            choice(Choice::Installed(theme.id.clone()), &theme.name, from)
         });
         let mut rows: Vec<ThemeChoice> = ours.chain(installed).collect();
         if rows.iter().all(|row| !row.on) {
-            let name = match &on {
-                Choice::Installed(id) => id.split_once('/').map_or(id.as_str(), |(_, theme)| theme),
-                on => on.name(),
-            };
-            rows.insert(1 + BUNDLED.len(), choice(on.clone(), name, None));
+            rows.insert(1 + BUNDLED.len(), choice(on.clone(), on.name(), None));
         }
         rows
     }
@@ -255,13 +259,8 @@ impl Model {
     pub(super) fn theme_read(&mut self, of: Choice, theme: Result<Box<Theme>, String>, effects: &mut Vec<Effect>) {
         if self.themes.followed.as_ref() != Some(&of) {
             if self.themes.preview.as_ref() == Some(&of) {
-                match theme {
-                    Ok(theme) => self.themes.read = Some((of, *theme)),
-                    Err(_) => {
-                        self.themes.unusable.push(of);
-                        self.theme_relist();
-                    }
-                }
+                self.themes.read.push((of, theme.ok().map(|theme| *theme)));
+                self.theme_relist();
                 self.theme_draw(effects);
             }
             return;
@@ -277,6 +276,7 @@ impl Model {
         let was = std::mem::replace(&mut self.themes.problem, now);
         if was != self.themes.problem {
             self.notice_hidden.retain(|hidden| Some(&hidden.text) != was.as_ref());
+            self.theme_relist();
         }
     }
 }
@@ -452,15 +452,17 @@ mod tests {
         };
         let rows = |m: &Model| -> Vec<(String, Option<String>)> {
             let rows = m.palette.as_ref().unwrap().theme_matches();
-            rows.into_iter().map(|c| (c.name.clone(), c.note.clone())).collect()
+            let note = |c: &ThemeChoice| if c.broken { Some("broken".into()) } else { c.from.clone() };
+            rows.into_iter().map(|c| (c.name.clone(), note(c))).collect()
         };
         let mut m = Model::default();
         assert_eq!(user(&mut m, Action::PaletteThemes), [Effect::ListThemes]);
         let themes = vec![
             one("vscode.theme-red/Red", "Red", Kind::Dark),
             one("made.up/Harbor", "Harbor", Kind::Dark),
-            one("made.up/Harbor", "Harbor", Kind::Dark),
+            one("made.up/Harbor", "Zebra", Kind::Dark),
             one("made.up/Snow", "Snow", Kind::Light),
+            one("made.up/Snow", "Snow", Kind::Dark),
             one("vscode.theme-defaults/Dark Modern", "Dark Modern", Kind::Dark),
         ];
         assert_eq!(ours(&mut m, Action::ThemesListed { themes }), []);
@@ -479,7 +481,14 @@ mod tests {
         let red = Choice::Installed("vscode.theme-red/Red".into());
         let refused = ours(&mut m, Action::ThemeRead { of: red, theme: Err("not JSON".into()) });
         assert_eq!((ground(&refused), m.settings_line()), (Some(0x09090b), None));
-        assert_eq!(rows(&m)[4], from("Red", "cannot be used"));
+        assert_eq!(rows(&m)[4], from("Red", "broken"));
+
+        // Listed again meanwhile: it still says so. ↵ on it writes nothing, the list stays.
+        let red = one("vscode.theme-red/Red", "Red", Kind::Dark);
+        ours(&mut m, Action::ThemesListed { themes: vec![red, one("made.up/Harbor", "Harbor", Kind::Dark)] });
+        assert_eq!(rows(&m)[4], from("Red", "broken"));
+        assert_eq!(user(&mut m, Action::PaletteChoose { index: None }), []);
+        assert!(m.palette.is_some());
 
         // ↵ writes its id, read again as the settings name it.
         user(&mut m, Action::PaletteMove { delta: -1 });
@@ -491,7 +500,23 @@ mod tests {
         // Uninstalled since: still listed, as the one in use.
         user(&mut m, Action::PaletteThemes);
         ours(&mut m, Action::ThemesListed { themes: Vec::new() });
-        assert_eq!(rows(&m)[3], ("Harbor".into(), None));
+        assert_eq!(rows(&m)[3], ("made.up/Harbor".into(), None));
         assert!(m.palette.as_ref().unwrap().theme_matches()[3].on);
+        read(&mut m, r#"{"theme": "made.up/Harbor"}"#);
+        ours(&mut m, Action::ThemeRead { of: harbor.clone(), theme: Err("gone".into()) });
+        assert_eq!(rows(&m)[3], from("made.up/Harbor", "broken"), "not in use");
+        user(&mut m, Action::ClosePalette);
+
+        // Opened again: read again, it may be another now.
+        read(&mut m, "{}");
+        for _ in 0..2 {
+            user(&mut m, Action::PaletteThemes);
+            ours(&mut m, Action::ThemesListed { themes: vec![one("made.up/Harbor", "Harbor", Kind::Dark)] });
+            assert!(
+                user(&mut m, Action::PaletteMove { delta: -1 }).contains(&Effect::ReadTheme { theme: harbor.clone() })
+            );
+            ours(&mut m, Action::ThemeRead { of: harbor.clone(), theme: made("#101820") });
+            user(&mut m, Action::ClosePalette);
+        }
     }
 }

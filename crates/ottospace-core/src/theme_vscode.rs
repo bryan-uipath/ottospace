@@ -73,8 +73,17 @@ pub struct Installed {
     pub path: String,
 }
 
-/// The longest id or name taken, in characters.
+/// The longest id or name taken, in characters, and the most themes of one extension.
 const MAX_NAME: usize = 120;
+const MAX_THEMES: usize = 100;
+
+/// `publisher.extension` and the theme of an installed one's id; none for what is no id.
+pub fn parts(id: &str) -> Option<(&str, &str)> {
+    let (extension, theme) = id.split_once('/')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let good = extension.contains('.') && extension.chars().all(plain) && !theme.trim().is_empty();
+    good.then_some((extension, theme))
+}
 
 /// The themes the extension of `manifest` brings. `nls`: its `package.nls.json`, the words its `%names%` stand
 /// for. One with a word missing, too long or not one line is left out.
@@ -83,8 +92,8 @@ pub fn installed(manifest: &str, nls: Option<&str>) -> Vec<Installed> {
     let Some::<Value>(manifest) = json(manifest) else { return Vec::new() };
     let nls: Value = nls.and_then(json).unwrap_or_default();
     let line = |text: &str| {
-        let good = !text.trim().is_empty() && text.chars().count() <= MAX_NAME && !text.chars().any(char::is_control);
-        good.then(|| text.trim().to_string())
+        let text = text.trim();
+        (!text.is_empty() && crate::capture::plain(text, MAX_NAME) == text).then(|| text.to_string())
     };
     let words = |text: &str| match text.strip_prefix('%').and_then(|t| t.strip_suffix('%')) {
         // A word is its text, or `{ "message": … }`.
@@ -99,13 +108,13 @@ pub fn installed(manifest: &str, nls: Option<&str>) -> Vec<Installed> {
         let name = words(theme["label"].as_str()?)?;
         let own = theme["id"].as_str().unwrap_or(&name);
         Some(Installed {
-            id: line(&format!("{publisher}.{extension}/{own}"))?,
+            id: line(&format!("{publisher}.{extension}/{own}")).filter(|id| parts(id).is_some())?,
             kind: Kind::named(theme["uiTheme"].as_str()?)?,
             path: theme["path"].as_str()?.into(),
             name,
         })
     };
-    themes.into_iter().flatten().filter_map(made).collect()
+    themes.into_iter().flatten().take(MAX_THEMES).filter_map(made).collect()
 }
 
 /// One file's colours, not yet judged.

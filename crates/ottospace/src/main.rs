@@ -1478,6 +1478,8 @@ struct Workspace {
     /// once it has held for one look, so a file an editor is still writing is not.
     settings_looked: Option<config::Stamp>,
     settings_read: Option<config::Stamp>,
+    /// The installed themes being listed (`list_themes`).
+    themes_list: Option<gpui::Task<()>>,
     /// False: the tasks folder could not be read, so nothing is written to it.
     keeping: bool,
     /// The last task that could not be written, until a write of it succeeds.
@@ -2565,6 +2567,7 @@ impl Workspace {
             notice,
             settings_looked: settings_read,
             settings_read,
+            themes_list: None,
             keeping,
             unsaved: None,
             stored: Vec::new(),

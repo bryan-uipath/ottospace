@@ -209,8 +209,10 @@ pub struct FeatureChoice {
 pub struct ThemeChoice {
     pub theme: crate::model::themes::Choice,
     pub name: String,
-    /// Where it is from, or why it is not drawn.
-    pub note: Option<String>,
+    /// The extension it is from.
+    pub from: Option<String>,
+    /// It was read, and makes no theme: it cannot be chosen.
+    pub broken: bool,
     pub on: bool,
 }
 
