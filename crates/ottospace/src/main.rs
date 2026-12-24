@@ -201,6 +201,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_store;
 mod task_times;
 mod terminal;
 mod text_runs;
@@ -1479,9 +1480,9 @@ struct Workspace {
     keeping: bool,
     /// The last task that could not be written, until a write of it succeeds.
     unsaved: Option<String>,
-    /// The tasks as last written to disk, to write only what changes.
-    stored: Vec<Task>,
-    /// What writing them costs the main thread.
+    /// The tasks' files and the thread that writes them.
+    task_store: task_store::TaskStore,
+    /// What keeping them costs the main thread.
     task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
@@ -1992,6 +1993,7 @@ impl Workspace {
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_unsaved(window, cx);
+                    this.sync_tasks(cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2563,7 +2565,7 @@ impl Workspace {
             settings_read,
             keeping,
             unsaved: None,
-            stored: Vec::new(),
+            task_store: task_store::TaskStore::new(std::iter::empty()),
             task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
@@ -2658,7 +2660,7 @@ impl Workspace {
         config::remove_stale_drafts();
         this.refresh_apps();
         this.offer_installed(cx);
-        this.stored = this.kept_tasks(); // what was read needs no writing back
+        this.task_store = task_store::TaskStore::new(this.model.tasks.all()); // what was read needs no writing back
         this.restore_key_use();
         this.restore_marks(cx);
         // The user's folder, for a `~/path` typed in a web address.
@@ -2748,6 +2750,7 @@ impl Workspace {
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
+        self.tasks_quit();
         self.store_key_use(true);
         // A transcript's file gets its end now: lines were written as they came.
         self.listen_quit();
@@ -3783,52 +3786,6 @@ impl Workspace {
         self.ask_filing.push((self.calls, ask, route));
     }
 
-    /// The tasks as they are kept on disk.
-    fn kept_tasks(&self) -> Vec<Task> {
-        self.model.tasks.all().cloned().collect()
-    }
-
-    /// `write_tasks`, timed: it runs after every action, on the main thread.
-    fn store_tasks(&mut self) {
-        let start = Instant::now();
-        let mut store = task_times::Store::default();
-        self.write_tasks(&mut store);
-        let now = Instant::now();
-        for (event, fields) in self.task_times.add(now, now - start, &store) {
-            event_log::event(event, fields);
-        }
-    }
-
-    /// Writes the tasks that changed since the last write, one file each. A task that could not
-    /// be written counts as changed still, so the next change to anything tries it again.
-    fn write_tasks(&mut self, store: &mut task_times::Store) {
-        let kept = self.kept_tasks();
-        store.tasks = kept.len();
-        if kept == self.stored || !self.keeping {
-            return;
-        }
-        let mut failed = None;
-        let mut stored = Vec::with_capacity(kept.len());
-        for task in kept {
-            let before = self.stored.iter().find(|t| t.id == task.id);
-            if before == Some(&task) {
-                stored.push(task);
-                continue;
-            }
-            let start = Instant::now();
-            let saved = config::save_task(&task);
-            store.saved(start.elapsed());
-            match saved {
-                Ok(()) => stored.push(task),
-                Err(err) => {
-                    failed = Some(format!("tasks: could not save task {}: {err}", task.id));
-                    stored.extend(before.cloned()); // what the file still holds, if there is one
-                }
-            }
-        }
-        (self.stored, self.unsaved) = (stored, failed);
-    }
-
     /// Reads `settings.json` again once a change to it has held for one look: a file an editor
     /// is still writing, or has briefly renamed away, is not read.
     fn watch_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -3952,7 +3909,7 @@ impl Workspace {
         // A save only while one is written; a card's bar only while its time runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due];
+        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -6604,6 +6561,8 @@ impl Workspace {
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
+                // Task saves the writer has not ended (`task_store`): 0, the files are as the state.
+                "task_saves": self.task_store.writing,
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
