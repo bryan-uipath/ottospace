@@ -6,6 +6,10 @@
 <!-- The conversation page's own look, verbatim: the prototypes use its tokens and parts. -->
 <link rel="stylesheet" href="../../../crates/ottospace/assets/conversation/mockup.css">
 <style>
+/* The colours the app fills in (`chat_page::theme_vars`). */
+:root { --surface: #09090b; --raised: #18181b; --overlay: #27272a; --hover: #3f3f46; --border: #27272a; --border-2: #3f3f46;
+  --fg: #fafafa; --fg-2: #d4d4d8; --muted: #9f9fa9; --subtle: #52525b; --brand-hi: #00b8db; --run: #00b8db;
+  --ok: #00d492; --warn: #ffb900; --err: #ff8484; --command: #ed6aff; --app: #ff8904; --merged: #a684ff; }
 html, body { margin: 0; background: #050507; color: var(--fg); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
 .top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 16px;
   background: rgba(9,9,11,.92); border-bottom: 1px solid var(--border); backdrop-filter: blur(8px); }
