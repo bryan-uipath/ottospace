@@ -142,6 +142,9 @@ pub struct City<'a> {
     pub changes: &'a [crate::review::File],
     /// The file a review list of its checkout on its tab has its cursor on: its beam.
     pub cursor: Option<&'a str>,
+    /// The repository's open pull requests whose files are read, the newest first, `MAX_PRS` at most (`city_prs`):
+    /// on its own folder alone.
+    pub prs: Vec<&'a crate::prs::Pr>,
     /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
     pub goto: GotoLit<'a>,
 }
@@ -159,6 +162,9 @@ pub struct GotoLit<'a> {
 
 /// The most agents whose turn is over a city draws: the newest tasks' that have a building there.
 pub const MAX_OVER: usize = 4;
+
+/// The most pull requests a city draws: more would hide it.
+pub const MAX_PRS: usize = 24;
 
 /// The most of go-to's matches a city lights: the rest are too far down the list to matter.
 pub const GOTO_LIT: usize = 50;
@@ -441,12 +447,15 @@ impl Model {
     /// The tab on show draws its city in a pane: a city pane, or an empty one not offering a window
     /// nor too small for a city (`CitySmall`).
     fn city_shown(&self) -> bool {
-        let draws = |id: PaneId| match self.pane(id).map(|pane| &pane.kind) {
+        self.shown_panes().into_iter().any(|id| self.pane_draws_city(id))
+    }
+
+    fn pane_draws_city(&self, id: PaneId) -> bool {
+        match self.pane(id).map(|pane| &pane.kind) {
             Some(crate::Kind::City) => true,
             Some(crate::Kind::Empty) => !self.offer_waits(id) && !self.city_small.contains(&id),
             _ => false,
-        };
-        self.shown_panes().into_iter().any(draws)
+        }
     }
 
     /// The empty panes the shell last said are too small for a city.
@@ -803,7 +812,8 @@ impl Model {
             .collect();
         let (changes, cursor) = self.city_changes(at, dir);
         let goto = self.goto_lit(dir);
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
+        let prs = self.city_prs(at, dir);
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, prs, goto })
     }
 
     /// The checkout whose files go-to lists: its city is lit and not dimmed.
@@ -1315,6 +1325,29 @@ impl Model {
             _ => None,
         });
         (changes, cursor)
+    }
+
+    /// Whether `at`'s city of `dir` shows its repository's open pull requests (`city_prs`): its own folder's,
+    /// in no task's space (as `city_dirs`), with no review list of it on that tab (its change alone shows).
+    fn has_prs(&self, at: At, dir: &str) -> bool {
+        let own = self.city_task(at).is_none() && self.repos.iter().any(|repo| repo.path == dir);
+        own && self.city_layers.prs && self.review_list_on(dir, self.tab_at(at)).is_none()
+    }
+
+    fn city_prs(&self, at: At, dir: &str) -> Vec<&crate::prs::Pr> {
+        let read = self.prs.iter().find(|(repo, ..)| repo == dir).filter(|_| self.has_prs(at, dir));
+        let mut prs: Vec<_> = read.into_iter().flat_map(|(_, open, _)| open).collect();
+        prs.retain(|pr| pr.files.as_ref().is_some_and(|files| !files.is_empty()));
+        prs.sort_by_key(|pr| std::cmp::Reverse(pr.number));
+        prs.truncate(MAX_PRS);
+        prs
+    }
+
+    /// The repositories whose cities on show want their pull requests' files (`has_prs`): the shell reads them.
+    pub fn city_prs_wanted(&self) -> Vec<String> {
+        let drawn = |at: &At| !matches!(at, At::Pane(id) if !self.pane_draws_city(*id));
+        let shown = self.empty_places().into_iter().filter(drawn);
+        shown.filter_map(|at| self.empty_folder(at).filter(|dir| self.has_prs(at, dir))).map(String::from).collect()
     }
 
     /// How far the review of `changes`, those of the checkout at `dir`, is. Comments: its pull request's
@@ -2691,6 +2724,51 @@ src/main.rs:9:loop
         m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
         assert_eq!((dir(&m), from(&m)[0]), (Some("/code/app"), ("/code/app-fix", Some("src/main.rs"))));
+    }
+
+    /// A repository's own city has its open pull requests, those whose files are read, the newest first; a
+    /// worktree's, a task's space's and with the layer off, none, and none is asked for. The user's click
+    /// opens one; a client's opens none.
+    #[test]
+    fn the_repositorys_own_city_has_its_open_pull_requests() {
+        fn numbers(m: &Model) -> Vec<u32> {
+            city(m).unwrap().prs.iter().map(|pr| pr.number).collect()
+        }
+        let mut m = listed();
+        let open = |m: &mut Model, path: &str| {
+            m.update(Action::SpaceOpen { space: Owner::Home });
+            m.update(Action::OpenRepo { path: path.into(), axis: Axis::Right });
+            m.update(Action::Close { pane: None });
+        };
+        open(&mut m, "/code/app");
+        assert_eq!(m.city_prs_wanted(), ["/code/app"]);
+        // In a pane too small for a city none is on show.
+        m.update(Action::OpenRepo { path: "/code/app".into(), axis: Axis::Right });
+        m.update(Action::Open { kind: crate::Kind::Empty, axis: Axis::Right, beside: None });
+        let empty = m.panes.iter().find(|pane| pane.kind == crate::Kind::Empty).unwrap().id;
+        assert_eq!(m.city_prs_wanted(), ["/code/app"]);
+        m.update(Action::CitySmall { panes: vec![empty] }.sent_by(Origin::System));
+        assert_eq!(m.city_prs_wanted(), Vec::<String>::new());
+        m.update(Action::CitySmall { panes: vec![] }.sent_by(Origin::System));
+        open(&mut m, "/code/app");
+        let list = r#"[{"number":7,"url":"https://github.com/o/app/pull/7"},{"number":9},{"number":8}]"#;
+        let mut prs = crate::prs::parse(list).unwrap();
+        let files = r#"[{"number":7,"author":{"login":"sam"},"files":[{"path":"src/main.rs","additions":3}]},
+            {"number":9,"files":[{"path":"src/lib.rs"}]},{"number":8,"files":[]}]"#;
+        crate::prs::with_files(&mut prs, &crate::prs::parse(files).unwrap());
+        assert_eq!(prs[0].author.as_ref().unwrap().login, "sam");
+        let branch = crate::prs::Branch { path: "/code/app".into(), ..Default::default() };
+        m.update(Action::SetPrs { repo: "/code/app".into(), prs, branches: vec![branch] }.sent_by(Origin::System));
+        assert_eq!(numbers(&m), [9, 7]);
+        let click = Action::CityPrOpen { repo: "/code/app".into(), number: 7, browser: true };
+        assert_eq!(m.refusal(&click, Origin::Socket), Some(crate::prs::USERS_ALONE));
+        let url = "https://github.com/o/app/pull/7".to_string();
+        assert!(m.update(click.sent_by(Origin::User)).contains(&Effect::OpenPr { url }));
+        open(&mut m, "/code/app-fix");
+        assert_eq!((numbers(&m), m.city_prs_wanted()), (vec![], vec![]));
+        open(&mut m, "/code/app");
+        m.city_layers.prs = false;
+        assert_eq!((numbers(&m), m.city_prs_wanted()), (vec![], vec![]));
     }
 
     /// Only the user's own click on an agent goes to its task.
