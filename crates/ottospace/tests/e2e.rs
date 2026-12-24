@@ -20925,6 +20925,29 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A conversation whose page Chromium stops painting as it is laid out (`OTTOSPACE_E2E_FRAMES_LOST`): it opens again
+/// by itself, whole, no Reload asked for. Stopped again, it is not opened a third time: Reload.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_page_chromium_stops_painting_opens_again_by_itself_once_in_chromium() {
+    let reopens = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["page_reopens"].as_u64().unwrap();
+    for (when, name) in [("once", "frames-once"), ("always", "frames-always")] {
+        let extra = [("OTTOSPACE_E2E_FRAMES_LOST".to_string(), when.to_string())];
+        let (otto, root, _) = web_started(name, &[("turn1.jsonl", said("Done."))], "", &extra);
+        otto.wait_for("it opened again", |o| (reopens(o) >= 1).then_some(()));
+        if when == "once" {
+            page_field(&otto);
+            assert!(talk_stop(&otto).is_none());
+        } else {
+            let stop = otto.wait_for("it counts as stopped", talk_stop);
+            assert_eq!((&stop["stop"], &stop["reload"]), (&json!("silent"), &json!(true)), "{stop}");
+        }
+        assert_eq!(reopens(&otto), 1, "{when}");
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Each key typed one at a time into the page's composer, its echo's time (key to the frame that
 /// shows it) by the app's own measure (`drawer.page.echo`); the transcript `turn`'s.
 fn echo_times(turn: String) -> Value {
