@@ -102,7 +102,9 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
 4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it;
    the pointer a cross over every app (`ottospace_mac::cursor`); the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a
-   click takes it, a drag its box, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
+   click takes it, a drag its box, a right click or Esc ends. A scroll is the
+   app's: the panels let the pointer through until 250 ms after the last one, while an event tap
+   (`guard.rs`) keeps the clicks for the mode, so none presses what is under it. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
 5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with

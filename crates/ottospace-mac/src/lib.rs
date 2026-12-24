@@ -11,6 +11,7 @@ pub mod capture;
 pub mod context_menu;
 pub mod cursor;
 pub mod display;
+pub mod guard;
 pub mod hotkey;
 pub mod icon;
 pub mod image;

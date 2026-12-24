@@ -4,6 +4,8 @@
 //! nothing in another app is pressed, set or moved. In a test run no panel opens and no real
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
+use std::time::{Duration, Instant};
+
 use gpui::{
     AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
     actions, div, prelude::*, px, rgba,
@@ -16,6 +18,7 @@ use ottospace_core::model::comment::ScreenWindow;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::Pasted;
 use ottospace_core::{Action, Kind, Origin, bug, rules, theme};
+use ottospace_mac::guard::{Guard, Heard};
 use ottospace_mac::hotkey::{self, CommentKey};
 use ottospace_mac::{ax, on_screen as screen};
 use serde::Deserialize;
@@ -74,6 +77,18 @@ pub(crate) const FIXTURE_PID: i32 = 1;
 /// Ticks between two looks at a still pointer: a window may have come or gone under it.
 const LOOK_AGAIN: u32 = 15;
 
+/// With no scroll for this long, the panels take the pointer again.
+const SCROLLED: Duration = Duration::from_millis(250);
+
+/// The panels let the pointer through, for the app under them to scroll.
+struct Through {
+    /// Keeps the clicks meanwhile.
+    guard: Guard,
+    scrolled: Instant,
+    /// The left button is down: heard by the guard, macOS is not told.
+    down: bool,
+}
+
 /// What the shell holds while comment mode is on.
 #[derive(Default)]
 pub(crate) struct Comments {
@@ -92,9 +107,12 @@ pub(crate) struct Comments {
     asking: Option<(u32, Frame)>,
     /// Raised windows (a clear helper, a pill) that cannot be read or a rule ignores: looked through.
     passed: Vec<u32>,
-    /// The panels' clicks and wheel, carried out on the next tick in the main window: a panel
+    /// The panels' clicks, carried out on the next tick in the main window: a panel
     /// closes with the take, and what it started must not end with it.
     queued: Vec<Input>,
+    /// The wheel turned over the panels, in points: for the app under them.
+    wheel: Option<[f32; 2]>,
+    through: Option<Through>,
     /// Counts the modes started: an answer of an earlier one is dropped.
     session: u64,
     /// What the panels last drew: the outline, and whether it read, built or refined.
@@ -140,6 +158,7 @@ impl Workspace {
                 ottospace_mac::cursor::restore();
             }
         }
+        self.comment_through(None, cx);
         let session = self.comments.session + u64::from(on);
         let fixture = self.comments.fixture.take();
         let (panels, preshot) = (std::mem::take(&mut self.comments.panels), self.comments.preshot.take());
@@ -180,6 +199,7 @@ impl Workspace {
             self.comments.covers = covers;
             self.sync_comment_panels(true, cx);
         }
+        self.comment_scroll(window, cx);
         let key = hotkey::take_comment_key().map(|key| match key {
             CommentKey::Escape => Key::Escape,
             CommentKey::Up => Key::Up,
@@ -195,11 +215,82 @@ impl Workspace {
         }
         // Then where the pointer is: after a button let go (its release may not be here yet), its
         // move since is no drag.
-        let let_go = self.comments.pressed.is_some() && !ottospace_mac::input::left_button_down();
-        if self.model.comment.is_some() && !let_go && std::env::var_os("OTTOSPACE_E2E").is_none() {
+        let down = self.comments.through.as_ref().map(|through| through.down);
+        let let_go = self.comments.pressed.is_some() && !down.unwrap_or_else(ottospace_mac::input::left_button_down);
+        // What scrolls is outlined once it stops.
+        let scrolls = down == Some(false);
+        if self.model.comment.is_some() && !let_go && !scrolls && std::env::var_os("OTTOSPACE_E2E").is_none() {
             let at = ottospace_mac::wheel::pointer();
             self.comment_input(Input::At([at.x, at.y]), window, cx);
         }
+    }
+
+    /// A scroll goes to the app under the panels: they let the pointer through until it stops, a click
+    /// meanwhile still comment mode's.
+    fn comment_scroll(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let wheel = self.comments.wheel.take().filter(|_| self.comments.pressed.is_none() && !self.comments.taking);
+        if wheel.is_some() && self.comments.through.is_none() {
+            // No guard, no way through: a click could press what is under the pointer.
+            let Some(guard) = Guard::start() else { return };
+            self.comment_through(Some(Through { guard, scrolled: Instant::now(), down: false }), cx);
+            // What was outlined moves: looked for and read again after.
+            let at = ottospace_mac::wheel::pointer();
+            self.dispatch(Action::CommentPoint { at: [at.x, at.y], window: None }, Origin::User, window, cx);
+            self.comments.last = None;
+            self.comment_drawn(cx);
+        }
+        let Some(through) = &mut self.comments.through else { return };
+        if wheel.is_some() {
+            through.scrolled = Instant::now();
+        }
+        for heard in through.guard.heard() {
+            let input = match heard {
+                Heard::Scroll => {
+                    through.scrolled = Instant::now();
+                    continue;
+                }
+                Heard::LeftDown(at) => Input::Press(at),
+                Heard::LeftUp(at) => Input::Release(at),
+                Heard::RightDown => Input::Click(Click::Right),
+            };
+            through.down = match input {
+                Input::Press(_) => true,
+                Input::Release(_) => false,
+                _ => through.down,
+            };
+            self.comments.queued.push(input);
+        }
+        if through.guard.lapsed() || (!through.down && through.scrolled.elapsed() >= SCROLLED) {
+            return self.comment_through(None, cx);
+        }
+        // This one the panels took: sent again, now that they let it through.
+        if let Some([dx, dy]) = wheel {
+            cx.defer(move |_| {
+                ottospace_mac::wheel::scroll(ottospace_mac::wheel::pointer(), dx.round() as i32, dy.round() as i32)
+            });
+        }
+    }
+
+    /// The panels let the pointer through, or take it again.
+    fn comment_through(&mut self, through: Option<Through>, cx: &mut Context<Self>) {
+        let on = through.is_some();
+        let was = std::mem::replace(&mut self.comments.through, through);
+        if was.is_some() == on {
+            return;
+        }
+        let panels: Vec<_> = self.comments.panels.iter().filter_map(|panel| panel.handle()).collect();
+        cx.defer(move |cx| {
+            for panel in panels {
+                let _ = panel.update(cx, |_, window, _| {
+                    if let Some(view) = ns_view(window) {
+                        // SAFETY: GPUI's own view of a live window, on the main thread.
+                        unsafe { ottospace_mac::window::click_through(view, on) };
+                    }
+                });
+            }
+            // The guard goes once the panels take clicks again.
+            drop(was);
+        });
     }
 
     /// The user's hand in comment mode: the pointer, a key, a click, a drag.
@@ -647,7 +738,7 @@ impl Workspace {
 
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
     /// on the main display what the keys do. A click takes it, a drag takes the box drawn, a right
-    /// click or Esc ends, the wheel sizes it.
+    /// click or Esc ends, a scroll is the app's under it.
     fn draw_comment_panel(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cover) = self.comments.covers.get(at).copied() else { return div().into_any_element() };
         // Drawn from where the panel is, not where it was asked to be: macOS may keep a window
@@ -745,10 +836,12 @@ impl Workspace {
                 cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Right), cx)),
             )
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                let dy = f32::from(event.delta.pixel_delta(px(16.)).y);
-                if dy.abs() >= 1. {
-                    let key = if dy > 0. { Key::Up } else { Key::Down };
-                    this.comment_queue(Input::Key(key), cx);
+                let by = event.delta.pixel_delta(px(16.));
+                let (dx, dy) = (f32::from(by.x), f32::from(by.y));
+                if (dx, dy) != (0., 0.) && !ottospace_mac::wheel::sent_again() {
+                    let [x, y] = this.comments.wheel.unwrap_or_default();
+                    this.comments.wheel = Some([x + dx, y + dy]);
+                    cx.notify();
                 }
             }))
             .children(outline)
