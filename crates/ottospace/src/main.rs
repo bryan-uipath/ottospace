@@ -9812,7 +9812,7 @@ impl Workspace {
         div().flex_1().min_h_0().flex().flex_col().child(list).children(footer)
     }
 
-    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
+    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
@@ -12104,10 +12104,16 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
 
 /// A task's priority and title (its name: the user's, or with `named`, `task_names` on, the summarizer's), as cells of a row.
 fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
-    // Only P1 is said: the other priorities are on the card.
-    let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    let title = task.shown_name(named);
-    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
+    // P1 in red, P2 in plain text; P3, the default, unsaid; lower ones dimmed, title too.
+    let color = match task.priority {
+        1 => Some(theme::ERROR),
+        2 => Some(theme::TEXT),
+        3 => None,
+        _ => Some(theme::MUTED),
+    };
+    let label = color.map(|c| div().flex_none().text_xs().text_color(rgb(c)).child(format!("P{}", task.priority)));
+    let title = cut_text(task.shown_name(named).to_string()).flex_1();
+    label.into_iter().chain([title.when(task.priority > 3, |d| d.text_color(rgb(theme::MUTED)))])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.

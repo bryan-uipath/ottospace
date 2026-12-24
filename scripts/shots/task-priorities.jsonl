@@ -1,0 +1,9 @@
+# Each priority on its row: P1 red, P2 plain, P3 (the default) unsaid, P4 and P5 dimmed with their titles.
+{"cmd":"task_add","title":"Fix the made-up retry loop","priority":1,"state":"needs_you"}
+{"cmd":"task_add","title":"Review the made-up export","priority":2,"state":"needs_you"}
+{"cmd":"task_add","title":"Look into the made-up asset bug","priority":3,"state":"needs_you"}
+{"cmd":"task_add","title":"Tidy the made-up fixtures","priority":4,"state":"needs_you"}
+{"cmd":"task_add","title":"Rename the made-up helper","priority":5,"state":"needs_you"}
+{"cmd":"section","section":"tasks"}
+{"settle":300}
+{"shot":"list"}
