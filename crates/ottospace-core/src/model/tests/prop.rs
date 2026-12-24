@@ -3610,7 +3610,21 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
-    |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
+    |g| Action::PageOpen {
+        page: match g.rng.coin() {
+            true => crate::model::web::Page::Report { task: g.task() },
+            false => crate::model::web::Page::App { id: g.name(&["wheel", "notes", "draw"]) },
+        },
+    },
+    |g| {
+        // A few made-up apps, one sometimes twice or broken.
+        let app = |g: &mut Gen| crate::applets::App {
+            id: g.name(&["wheel", "notes", "draw", "Not One"]),
+            name: g.text(),
+            why: g.rng.coin().then(|| g.text()),
+        };
+        Action::SetApplets { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| app(g)).collect() }
+    },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
         let arm = |g: &mut Gen| crate::routines::Arm {
@@ -10583,6 +10597,8 @@ fn code(sent: &Envelope) -> String {
         ("choice", "crate::caret::Choice"),
         ("report", "Report"),
         ("page", "crate::model::web::Page"),
+        // An app's `applets::App`, a struct whose name a pane's kind also has.
+        ("listed", "crate::applets"),
         ("end", "RendererEnd"),
         ("result", "crate::clone::Failure"),
         // A review's files: `review::File`, a struct whose name a pane's kind also has.

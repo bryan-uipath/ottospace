@@ -742,6 +742,8 @@ pub enum Section {
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The user's own apps (`applets`). Only with the `apps` flag, while there is a home.
+    Apps,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
     Skills,
     /// The workspace checkout's changes: local, then its branch's from its base (`changes`).
@@ -761,6 +763,7 @@ impl Section {
             Section::Tasks => "tasks",
             Section::Agents => "agents",
             Section::Routines => "routines",
+            Section::Apps => "apps",
             Section::Skills => "skills",
             Section::Calendar => "calendar",
             Section::Marks => "marks",
@@ -778,6 +781,7 @@ impl Section {
             Section::Tasks => "Tasks",
             Section::Agents => "Agents",
             Section::Routines => "Routines",
+            Section::Apps => "Apps",
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
             Section::Marks => "Marks",
@@ -3384,6 +3388,11 @@ pub enum Action {
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
     },
+    /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
+    SetApplets {
+        on: bool,
+        listed: Vec<crate::applets::App>,
+    },
     /// There is a home to read skills in (`on`), the workspace folder read (`dir`), and the skills
     /// as last read (none until a read). The shell's alone.
     SetSkills {
@@ -4669,6 +4678,7 @@ impl Action {
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
+            | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::HistoryOpen { .. }
@@ -4923,6 +4933,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::PaletteThemes => Some(Feature::Themes),
+            Action::PageOpen { page: web::Page::App { .. } } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -5489,6 +5500,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetRoutines { .. }
+            | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
             | Action::SetSavedAgents { .. }
@@ -7461,6 +7473,9 @@ pub struct Model {
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
     pub curtain_noted: bool,
+    /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
+    #[serde(skip)]
+    pub applets: crate::applets::Apps,
     /// The Skills section's list. Not in the state: names and paths are the user's (`skills_bar`).
     #[serde(skip)]
     pub skills: crate::skills::Skills,
@@ -7896,6 +7911,7 @@ impl Default for Model {
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
+            applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
@@ -8374,6 +8390,7 @@ impl Model {
             // A project's note opens only by the user's hand: a client's open would put its path
             // in the state, which never gives one.
             Action::ProjectOpen { .. } => Some(crate::projects::USERS_ALONE),
+            Action::PageOpen { page: web::Page::App { .. } } => Some(crate::applets::USERS_ALONE),
             // A run starts an agent: the user's alone, as is arming one to fire by itself. ↵ on a row opens its run.
             Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
@@ -10528,6 +10545,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Apps with its flag off or no home.
+            Action::ToggleSection { section: Section::Apps } if !self.applets.on => {}
             // Nor Skills without a home.
             Action::ToggleSection { section: Section::Skills } if !self.skills.on => {}
             // Nor History while no session is read.
@@ -11169,6 +11188,7 @@ impl Model {
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
+                Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
                     if let Some(path) = self.skills.listed.iter().find(|s| s.at == at).map(|s| s.file.clone()) {
@@ -11795,6 +11815,7 @@ impl Model {
                     Some(
                         Section::Projects
                             | Section::Routines
+                            | Section::Apps
                             | Section::Skills
                             | Section::Changes
                             | Section::History
@@ -12449,6 +12470,15 @@ impl Model {
                     self.section_gone(Section::Routines);
                 }
                 self.armed_diffs(effects);
+            }
+            Action::SetApplets { on, listed } => {
+                // A read may reorder rows: list mode stays on its app.
+                let kept = self.list_row();
+                self.applets.set(on, listed);
+                self.list_back(kept);
+                if !on {
+                    self.section_gone(Section::Apps);
+                }
             }
             Action::SetSkills { on, dir, listed } => {
                 self.skills.on = on;
@@ -14567,6 +14597,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Apps => self.applets.on,
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
@@ -16604,6 +16635,7 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
@@ -18480,6 +18512,7 @@ mod tests {
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetRoutines { .. },
+        Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
         Action::HistoryOpen { .. },
@@ -19232,6 +19265,7 @@ mod tests {
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
             Action::HistoryOpen { runner: "claude".into(), id: "h".into() },

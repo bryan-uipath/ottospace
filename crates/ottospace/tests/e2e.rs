@@ -35416,6 +35416,112 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
+/// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
+    let temp = support::temp(&format!("ottospace-e2e-apps-{}", std::process::id()));
+    let home = temp.join("home");
+    let put = |file: &str, text: &str| {
+        let path = home.join("apps").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // Counts its opens, tries each way out, and keeps what came of it.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let port = server.local_addr().unwrap().port();
+    let page = r##"<!doctype html><title>Made up</title><h1 id=n></h1><script type=module>
+        const out = "http://127.0.0.1:PORT/";
+        const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code || "refused"; } };
+        const opens = (await otto.store.get("opens") ?? 0) + 1;
+        new Image().src = out + "image";
+        window.open(out + "open");
+        const got = {
+            opens,
+            fetched: await tried(() => fetch(out)),
+            socket: await tried(() => new Promise((yes, no) => {
+                const s = new WebSocket("ws://127.0.0.1:PORT/"); s.onopen = yes; s.onerror = no; })),
+            local: await tried(() => { localStorage.setItem("a", "b"); }),
+            empty: await tried(() => otto.store.set("", 1)),
+            big: await tried(() => otto.store.set("big", "x".repeat(3 << 20))),
+            large: await tried(() => otto.store.set("large", "x".repeat(900000))),
+            same: (await otto.store.get("large"))?.length,
+            many: (await Promise.all([...Array(200).keys()].map(i => otto.store.get("none" + i)))).length,
+            proto: Object.getPrototypeOf(await otto.store.get("none") ?? {}) === Object.prototype,
+            ground: getComputedStyle(document.body).backgroundColor,
+            origin: location.origin,
+        };
+        await otto.store.set("large", null);
+        await otto.store.set("got", got);
+        await otto.store.set("opens", opens);
+        document.querySelector("#n").textContent = opens;
+        await otto.ready();
+        location.href = out + "left";
+    </script>"##;
+    put("made-up-wheel/app.json", r#"{"name": "Made-up wheel"}"#);
+    put("made-up-wheel/index.html", &page.replace("PORT", &port.to_string()));
+    put("made-up-torn/app.json", "{");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
+    let otto = Otto::launch_with("apps", &env);
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let rows = otto.wait_for("two apps drawn", |o| {
+        let rows = o.drawn()["apps_bar"]["rows"].as_array()?.clone();
+        (rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+    });
+    assert_eq!((&rows[0]["broken"], &rows[1]["broken"]), (&json!(false), &json!(true)), "by name");
+    let bar = otto.call(json!({"cmd": "state"}))["apps_bar"].to_string();
+    assert!(!bar.contains("made-up") && !bar.contains("Made-up"), "no name in the state: {bar}");
+
+    let click = |as_user: bool| {
+        let [x, y] = at(rect(&rows[0]["row"]), 0.3, 0.5);
+        for action in ["down", "up"] {
+            let mut event = json!({"cmd": "mouse", "action": action, "x": x, "y": y});
+            if as_user {
+                event["as"] = json!("user");
+            }
+            otto.call(event);
+        }
+    };
+    let panes = |o: &Otto| -> Vec<Value> {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().clone();
+        panes.into_iter().filter(|p| p["kind"]["type"] == "page").collect()
+    };
+    click(false);
+    assert!(panes(&otto).is_empty(), "a client opens no app");
+    let kept = || -> Value {
+        let text = std::fs::read_to_string(home.join("app-data/made-up-wheel/store.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    for opens in [1, 2] {
+        click(true);
+        otto.wait_for("the app drew", |o| {
+            (o.call(json!({"cmd": "state"}))["apps_bar"]["ready"].as_array()?.len() == 1).then_some(())
+        });
+        let kept = kept();
+        assert_eq!(kept["opens"], opens, "{kept}");
+        let want = json!({
+            "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
+            "big": "too_big", "large": "went", "same": 900000, "many": 200, "proto": true,
+            "ground": "rgb(9, 9, 11)", "origin": "ottospace://app-made-up-wheel",
+        });
+        assert_eq!(kept["got"], want);
+        assert_eq!(kept["large"], Value::Null, "taken out");
+        let pane = panes(&otto)[0]["id"].clone();
+        otto.call(json!({"cmd": "close", "pane": pane}));
+        otto.wait_for("its pane closed", |o| panes(o).is_empty().then_some(()));
+    }
+    let count = otto.call(json!({"cmd": "state"}))["counts"]["link_opens"].clone();
+    assert_eq!(count, 0, "no link opened");
+    assert!(server.accept().is_err(), "nothing reached the server");
+    drop(otto);
+
+    // Off: no cell, nothing read.
+    let otto = Otto::launch_with("apps-off", &env[..1]);
+    assert_eq!(otto.call(json!({"cmd": "state"}))["apps_bar"], json!({"on": false, "rows": [], "ready": []}));
+}
+
 /// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
 /// neither its cell nor the section.
 #[test]
