@@ -971,8 +971,6 @@ enum Mark {
     ToastNewTask(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// The new-task box's Switch, while it is pinned to another space.
-    ComposeSwitch,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
     Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
@@ -6387,7 +6385,7 @@ impl Workspace {
                 "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.
-                "switch": marks.get(&Mark::ComposeSwitch).copied().map(rect).filter(|_| self.model.compose_elsewhere()),
+                "switch": self.controls.bounds("compose-switch").map(rect).filter(|_| self.model.compose_elsewhere()),
             })),
             // Nothing is open yet: the drawer shows the new task by itself.
             "welcome": self.model.welcome(),
@@ -12587,6 +12585,8 @@ impl Workspace {
             .on_modifiers_changed(cx.listener(|this, _, window, cx| {
                 this.modifiers_changed(window, cx);
                 this.link_hover_at(window.mouse_position(), window.modifiers().platform, cx);
+                // The box's outline follows ⌥ with the pointer still.
+                this.compose_hover(this.hover_at, window.modifiers().alt, cx);
             }))
             .map(|root| self.command_actions(root, cx))
             // On the root, so a selection drag keeps going over other panes.
@@ -13092,7 +13092,6 @@ impl Render for Workspace {
                     | Mark::ToastNewTask(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
-                    | Mark::ComposeSwitch
                     | Mark::Heading(..)
                     | Mark::StatusMode
                     | Mark::StatusResting
