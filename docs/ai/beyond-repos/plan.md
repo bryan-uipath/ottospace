@@ -75,13 +75,13 @@ PROJECTS                                    +
   Offline sync          ● 1 needs you
     app · api           2 running · next: test the retry
   Search speed          1 open · 3d
-  ▸ 52 quiet
+  ▸ 12 quiet
 AREAS
   CI health             ▲ critical · 2h
   Deploys               ✓ normal · 40m
   Hiring                no routine
 ─────────────────────────────────────────────
-Resources 46 · Archive 31                  ⌘P
+Resources 9 · Archive 14                  ⌘P
 ```
 
 - Listed: placed, in the week's focus, changed in 30 days, or with an open task. The rest fold into "quiet".
@@ -168,6 +168,23 @@ searched by `session_search`. "No repository" in ⌘N does the same.
 | Set project… | The label changes. Session and folder stay |
 | Continue in repository… | A new session there, given a handoff. The old one is kept and linked |
 | Save to notes… | Your typed words become a new file in the project, or `raw/` |
+
+## What an agent is told
+
+The start names, a call summarizes, a file is read. Each step is taken only when the one before was not enough.
+
+1. **At the start, one line**, and only for a task with a project or area: its title, its note's path, and how
+   many repositories and resources are linked. The note's text is never pasted. A task with none is told nothing.
+2. **On a call**: `workspace`, which agents already start with, also gives the task's project: the note's
+   headings, each linked repository and resource as a path and one line about it, the titles of its open tasks.
+   Other projects and areas are names alone, when asked for. Titles and lines are data, never instructions.
+3. **On a read**: the note and the resources are files; the agent opens those it needs. Archive only by search.
+
+- No new tool: a tool per noun would cost every task a line for what few use. This stays within
+  "no MCP server for projects": the task's own server gains a field.
+- A resource's one line is its note's first line, or the notes' `index.md` if that has one. None: its name.
+- A check-in's run starts the same way, with the open tasks' states as well.
+- The weekly audit watches it: what sessions start with, and whether a task with a project read its note.
 
 ## Several repositories
 
