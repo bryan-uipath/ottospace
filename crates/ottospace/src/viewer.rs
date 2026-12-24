@@ -673,6 +673,9 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
     }
 }
 
+/// `git diff` of two files, in no repository.
+const NO_INDEX: &str = "--no-index";
+
 /// The change to the routine file at `path` since the user armed it: from its text's copy in `kept`
 /// (`routines::keep_armed`). `Missing`: no copy.
 fn read_armed_diff(
@@ -683,15 +686,11 @@ fn read_armed_diff(
 ) -> (Read, Option<Loaded>) {
     let hash = base.from.as_deref().unwrap_or_default();
     let copy = kept.and_then(|dir| {
-        crate::routines::armed_text(&dir, hash)?;
-        Some((crate::routines::armed_copy(&dir, hash)?.to_str()?.to_string(), dir))
+        let copy = crate::routines::armed_copy(&dir, hash)?;
+        Some((dir.to_str()?.to_string(), copy.to_str()?.to_string()))
     });
-    let Some((copy, dir)) = copy else { return (Read::Missing, None) };
-    let patch = |show| {
-        // `--no-index` ends with 1 where they differ: its output says, not its status.
-        run_diff(crate::child::git_read(&dir), &["--no-index", "--", &copy, path], show, |said| !said.out.is_empty())
-    };
-    match diff_of(path, Show { space, whole: true }, patch) {
+    let Some((dir, copy)) = copy else { return (Read::Missing, None) };
+    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -728,25 +727,15 @@ pub(super) fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> 
     // A fixed argv; the paths literal pathspecs, never patterns.
     let mut diff = crate::child::git_read(Path::new(top));
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
-    let args: Vec<&str> = revs.iter().chain(&["--"]).chain(rels).copied().collect();
-    run_diff(diff, &args, show, |_| false)
-}
-
-/// `diff` run as `git diff <args>`, its patch. `differs`: a status not 0 that is no failure.
-fn run_diff(
-    mut diff: std::process::Command,
-    args: &[&str],
-    show: Show,
-    differs: impl Fn(&crate::child::Said) -> bool,
-) -> Result<review::Patch, Read> {
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
     // More lines than any file read has.
     diff.arg(if show.whole { "-U1000000" } else { "-U3" });
-    diff.args((!show.space).then_some("-w")).args(args);
+    diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
-        Ok(said) if said.ok || differs(&said) => said,
+        // `--no-index` ends with 1 where they differ: its output says, not its status.
+        Ok(said) if said.ok || revs == [NO_INDEX] && !said.out.is_empty() => said,
         _ => return Err(Read::Unreadable),
     };
     let patch = review::parse(&said.out);
@@ -763,15 +752,10 @@ fn run_diff(
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
 fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> (Read, Option<Loaded>) {
-    diff_of(path, show, |show| git_patch(top, revs, rels, show))
-}
-
-/// The patch `read` gives as a viewer draws it, its lines coloured as `path`'s kind.
-fn diff_of(path: &str, show: Show, read: impl Fn(Show) -> Result<review::Patch, Read>) -> (Read, Option<Loaded>) {
-    let patch = match read(show) {
+    let patch = match git_patch(top, revs, rels, show) {
         // Too long to show whole: around its changes.
-        Err(Read::TooLarge { .. }) if show.whole => read(Show { whole: false, ..show }),
-        Ok(patch) if show.whole && patch.cut => read(Show { whole: false, ..show }),
+        Err(Read::TooLarge { .. }) if show.whole => git_patch(top, revs, rels, Show { whole: false, ..show }),
+        Ok(patch) if show.whole && patch.cut => git_patch(top, revs, rels, Show { whole: false, ..show }),
         Ok(patch) if show.whole => Ok(patch.whole()),
         read => read,
     };

@@ -392,9 +392,10 @@ impl Model {
             return self.open_diff(path, None, Some(base), effects);
         };
         let kind = Kind::File { path: path.clone() };
-        let (was, opener) = (self.viewers[&id].base.clone(), self.viewers[&id].opener);
+        let view = &self.viewers[&id];
+        let (same, opener) = (view.base.as_ref() == Some(&base), view.opener);
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id)
-            && (pane.kind != kind || was.as_ref() != Some(&base))
+            && (pane.kind != kind || !same)
         {
             pane.kind = kind;
             self.marks.forget_pane(id);

@@ -651,17 +651,11 @@ impl Reader {
     }
 }
 
-/// The text armed as `hash`, from its copy in `dir`. None: no copy, or one something else wrote.
-pub(crate) fn armed_text(dir: &std::path::Path, hash: &str) -> Option<String> {
-    let copy = armed_copy(dir, hash)?;
-    let text = String::from_utf8(crate::collect::read_plain(&copy, ottospace_routines::MAX_FILE_BYTES)?).ok()?;
-    (ottospace_routines::hash(&text) == hash).then_some(text)
-}
-
-/// Where that copy is, by its hash. None: no SHA-256, e.g. from a `routines.json` edited by hand.
+/// The copy in `dir` of the text armed as `hash`. None: no copy, or one something else wrote.
 pub(crate) fn armed_copy(dir: &std::path::Path, hash: &str) -> Option<PathBuf> {
-    let sound = hash.len() == 64 && ottospace_core::review::commit_id(hash);
-    sound.then(|| dir.join(format!("{hash}.md")))
+    let copy = dir.join(format!("{hash}.md"));
+    let text = String::from_utf8(crate::collect::read_plain(&copy, ottospace_routines::MAX_FILE_BYTES)?).ok()?;
+    (ottospace_routines::hash(&text) == hash).then_some(copy)
 }
 
 /// Keeps in `dir` a copy of each armed text (`hashes`), and removes the copies of those armed no
@@ -679,7 +673,7 @@ fn keep_armed(dir: &std::path::Path, listed: &[Routine], hashes: &[String], text
             now.insert(routine.hash.clone(), text);
         }
     }
-    for hash in hashes.iter().filter(|hash| armed_text(dir, hash).is_none()) {
+    for hash in hashes.iter().filter(|hash| armed_copy(dir, hash).is_none()) {
         if let Some(text) = now.get(hash).or_else(|| texts.get(hash)) {
             let _ = config::write_private(dir, &format!("{hash}.md"), text.as_bytes());
         }
@@ -688,7 +682,7 @@ fn keep_armed(dir: &std::path::Path, listed: &[Routine], hashes: &[String], text
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         // Only its own copies, never another file someone put there.
-        let hash = name.strip_suffix(".md").filter(|hash| armed_copy(dir, hash).is_some());
+        let hash = name.strip_suffix(".md").filter(|hash| hash.len() == 64 && ottospace_core::review::commit_id(hash));
         if hash.is_some_and(|hash| !hashes.iter().any(|kept| kept == hash)) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -1036,14 +1030,15 @@ mod tests {
         let armed = write("As armed.");
         let hash = ottospace_routines::hash(&armed);
         keep_armed(&kept, &list(), &[], &mut texts);
-        assert_eq!(armed_text(&kept, &hash), None, "armed by no one");
+        assert_eq!(armed_copy(&kept, &hash), None, "armed by no one");
         // Armed as that read listed it, then edited before the next.
         write("Edited.");
         keep_armed(&kept, &list(), std::slice::from_ref(&hash), &mut texts);
-        assert_eq!(armed_text(&kept, &hash), Some(armed));
+        let copy = armed_copy(&kept, &hash).expect("its copy");
+        assert_eq!(std::fs::read_to_string(copy).expect("its text"), armed);
         std::fs::write(kept.join("mine.md"), "kept").expect("another file");
         keep_armed(&kept, &list(), &[], &mut texts);
-        assert_eq!(armed_text(&kept, &hash), None, "disarmed");
+        assert_eq!(armed_copy(&kept, &hash), None, "disarmed");
         assert!(kept.join("mine.md").exists(), "not its own: left");
     }
 }
