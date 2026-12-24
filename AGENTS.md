@@ -284,6 +284,10 @@ Design note: `docs/ai/attention/plan.md`.
     its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
     battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
     minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
+  - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
+    `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
+    diff's file), `diff` (its read, as a viewer's), `drawn`. Controls: `side-rail:file-<n>` and
+    `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`. Null outside a test run: a path is the user's data.
   - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
     (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
     `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -315,14 +319,15 @@ Design note: `docs/ai/attention/plan.md`.
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
     windows on screen comment mode finds, as if listed and read (a test run reads
-    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
-    user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
-    the user points at a window.
+    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`,
+    `{"press": [x, y]}`, `{"release": [x, y]}`) the user's pointer, keys, clicks and drags over its
+    overlay (a test run opens none). Outside a test run only the user points at a window.
   - `sneak_app_tree`: a fixture tree as if read from the focused pane's window while sneak mode
     is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
     (null outside a test run) lists each press a label asked for.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
-    `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
+    `place` (`workspace`, `checkout`, `task`), `name` (its lit chars: `hits`), `detail` and `why` (`label` and `text`:
+    the words it was found by that the row does not show), or each `file` (a path in the
     place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
     `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile, and outside a test run while Color Theme… lists. Null outside a test run: a file's path is in
     no other state.
@@ -344,6 +349,8 @@ Design note: `docs/ai/attention/plan.md`.
     Null outside a test run.
   - State field `counts.cell_art`: terminal cells drawn as shapes (box drawing, blocks), each frame's
     added up. Null outside a test run, as all of `counts`.
+  - State field `counts.task_saves`: tasks whose files are behind the state (`task_store.rs`: written on a thread).
+    A test waits for it before it reads a task's file (`Otto::tasks_on_disk`).
   - State field `clone`: the clone dialog (From GitHub… of the Repos section's +) while open, its `rows`
     (`owner/name`), `selected`, `destination` (in full) and `said`; and the clone on its way (`repo`,
     `dest`, gh's last `line`, `cancelled`). `counts.folder_picks` counts Local folder…'s folder pickers
@@ -390,6 +397,9 @@ Design note: `docs/ai/attention/plan.md`.
     while it shows) were drawn; never the words. Null outside a test run.
   - State field `viewers[n].marked_rect` (drawn): where a viewer's first marked line is drawn, while
     its pane shows. Null outside a test run.
+  - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
+    (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
+    `after` the line). Absent outside a test run: only `editor` says one is open.
   - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
   - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
     caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
@@ -490,9 +500,9 @@ Design note: `docs/ai/attention/plan.md`.
   - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
     Outside a test run only the user opens their microphone; a test run never
     opens one (`OTTOSPACE_DICTATE_FIXTURE`).
-  - `input_method` (`"mark"`, `"selected"`, or `"commit"`): the input method's words in the field with the
+  - `input_method` (`"mark"`, `"selected"`, or `"commit"`): the input method's words in the field or editor with the
     keyboard, as the user's, as macOS hands them to its handler; the reply is the candidate window's
-    rect (`candidate`), not the state. The page composer's `drawer.page.foot.marked` counts the
+    rect (`candidate`; null in an editor), not the state. The page composer's `drawer.page.foot.marked` counts the
     marked UTF-16 units. Outside a test run only the user's input method types.
   - `display_change`: the displays changed, as macOS's reconfiguration callback says (a test
     cannot unplug one). The shell then kicks GPUI to draw again, as after a real change

@@ -124,6 +124,8 @@ pub fn region(buffer: &Buffer, at: usize, op: Op, over: &Over, count: Option<u32
         Motion::Down | Motion::NextLine => return Some(lines(buffer, line, (line + times).min(last))),
         Motion::Up if line == 0 => return None,
         Motion::Up => return Some(lines(buffer, line.saturating_sub(times), line)),
+        // Rows as shown are the view's: no operator takes them yet.
+        Motion::RowDown | Motion::RowUp => return None,
         Motion::Top | Motion::Bottom => {
             let to = buffer.line_of(to());
             return Some(lines(buffer, line.min(to), line.max(to)));

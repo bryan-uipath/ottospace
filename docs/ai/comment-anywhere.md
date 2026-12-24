@@ -20,7 +20,7 @@ captured … never the screen, never a window it does not host". Capture itself 
 
 1. 💬 (top bar or menu bar) or the key. Only the user's own click or key starts it
    (`Origin::User`; the core refuses `Socket` and `System`, as `CaptureStart`).
-2. A clear overlay covers every display. A pill: "Comment · click a block · ↑↓ size · Esc".
+2. A clear overlay covers every display. A pill: "Comment · click a block or drag a box · ↑↓ size · Esc".
 3. **Hover**: the frontmost window under the pointer (never the overlay) is found, its tree read
    once (cached per window, read again when it moves or resizes), and `ottospace_core::block::Pick::at` chooses
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
@@ -29,7 +29,10 @@ captured … never the screen, never a window it does not host". Capture itself 
    `block::nest`): each pane (not an app's), a viewed file's rows or markdown blocks on show and a
    terminal's rows, with their text, and its controls by id.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
-   and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead.
+   and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead,
+   for an app whose tree has no good block (Bryan, 2026-12-23: "a click-and-drag gesture if there
+   isn't a clean highlighting"): on the window it began on and cut to it, also where the tree is
+   empty or not read yet. Under 6 points it is a click; a box thinner than 8 takes nothing.
 5. The overlay closes; the new-task box opens with the pill. ↵ files the task with the brief,
    fenced untrusted exactly as capture's.
    Its repository is the listed one the window's title names as a whole word (a GitHub tab's
@@ -52,7 +55,7 @@ then smallest; a node with no frame is passed through, never chosen):
 A `Pick` is a value of the tree it came from: a tree read again is picked again.
 
 Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
-`AXRangeForPosition`), and the picture fallback for apps that expose no tree.
+`AXRangeForPosition`).
 
 ## Trust
 
@@ -66,11 +69,12 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
   visited is not a client's to see). Once the write's watch ends (`AxModeFilled`), the window under
   the pointer is read again (Bryan, 2026-12-06: "for slack, i can't pick a conversation - i can only pick the whole
   screen").
-  Until then (the check, then the build: about 2 s in Chrome) nothing is outlined or taken: the
-  thin tree's blocks are wrong (Chrome's page is one empty group). The state's `comment.refining`
+  Until then (the check, then the build: about 2 s in Chrome) no block is outlined or taken
+  (a box drawn is, its text said to be cut): the thin tree's blocks are wrong (Chrome's page is one empty group). The state's `comment.refining`
   says so; the overlay frames the window, dashed, and a 🧐 follows the pointer (Bryan,
   2026-12-17: an emoji, not words).
-- A window the window rules ignore is never picked; nor a secure text field's value (macOS gives
+- A window the window rules ignore is never picked, nor one that could not be read while a rule may
+  be for it (`rules::may_ignore`); nor a secure text field's value (macOS gives
   none).
 - Everything taken is untrusted input to the brief's reader (capture.md, Trust): fenced, prefixed,
   invisible characters removed.
@@ -83,11 +87,12 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `CommentStart` (the shell's draft name and word), `CommentPoint { at, window }` (the window
    under the pointer; a new one asks `Effect::CommentRead`), `CommentTree` (the shell's answer,
    `System` only; a tree of a window no longer under is dropped), `CommentWiden`/`Narrow`,
-   `CommentTake`, `CommentEnd`; `Effect::CommentOverlay`. A take is a material with no pane
+   `CommentDraw { from, to }` (the drag, outlined in the block's place), `CommentTake`,
+   `CommentEnd`; `Effect::CommentOverlay`. A take is a material with no pane
    (`Material.pane: None`), its block a box in 0..1 of the window's picture, the tree its text; it
    joins the box's ✎ draft (the box opens, centred) and asks `Effect::CommentShot`, answered by
    `CaptureTaken`. The state's `comment`: `outline` (window, frame, role) and `reading`, never
-   text or a title. Drag-to-draw is not built yet.
+   text or a title.
 3. **Platform** (built): `ottospace_mac::on_screen` (the windows on screen, the pointer),
    `block::front_at` (the frontmost window under a point, floating panels and system dialogs
    such as Force Quit too, up to `TOP_LAYER`: ottospace's main one, never another of its own;
@@ -96,7 +101,7 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
 4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it; the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a
-   click takes it, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
+   click takes it, a drag its box, a right click or Esc ends, the wheel sizes. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
 5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with
@@ -115,5 +120,5 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    artifact"): the marked picture of each capture the task was filed with (💬, ✎, a bug report), a
    thumbnail under the user's words, big on a click (`chat_page::pictures`). Drawn only: the agent
    reads the brief, as before.
-7. **Not built yet**: a key from any app, drag-to-draw, saying a missing permission, e2e-apps
+7. **Not built yet**: a key from any app, saying a missing permission, e2e-apps
    on the canary.

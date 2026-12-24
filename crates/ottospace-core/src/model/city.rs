@@ -1314,7 +1314,7 @@ impl Model {
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
     /// base, if it is in the change. Through a review list of the checkout on its tab (its
-    /// viewer reused), else in the empty place the city is in.
+    /// viewer reused), else in the empty place the city is in. The rail's: on the rail's display.
     pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
         let Some(dir) = self.empty_folder(at).filter(|_| self.empty_places().contains(&at)).map(String::from) else {
@@ -1325,13 +1325,16 @@ impl Model {
             return;
         }
         let Some(base) = self.city_diff_base(at, id) else { return };
+        if at == At::Rail {
+            return self.rail_file(id, base, hunk);
+        }
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             self.review_pick(list, id, effects);
         } else {
             let pane = match at {
                 At::Pane(pane) => Some(pane),
-                At::Tab(_) | At::Rail => None,
+                _ => None,
             };
             self.open_diff(path.clone(), pane, Some(base), effects);
         }
@@ -1339,16 +1342,8 @@ impl Model {
             self.pane(*p).is_some_and(|p| matches!(&p.kind, crate::Kind::File { path: file } if file == &path))
         }) && let Some(view) = self.viewers.get_mut(&pane).filter(|v| v.diff)
         {
-            if let Some(hunk) = hunk
-                && let Some(base) = &mut view.base
-                && crate::review::commit_id(&hunk.head)
-                && crate::review::commit_id(&hunk.base)
-            {
-                // The displayed strip belongs to a particular pair of commits.
-                base.base = hunk.base;
-                base.head = Some(hunk.head);
-                view.start_hunk = Some(hunk.row);
-            }
+            // The displayed strip belongs to a particular pair of commits.
+            hunk.map(|hunk| view.pin(hunk));
         }
     }
 
@@ -1358,7 +1353,7 @@ impl Model {
 
     /// Where the diff a click opens starts. A removed file's too from the rail's list: it has a row there,
     /// no building.
-    pub fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+    pub(crate) fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
         if at == At::Rail { self.base_of(at, id).map(|(_, base)| base) } else { self.city_base(at, id) }
     }
 
@@ -3388,9 +3383,9 @@ src/main.rs:9:loop
         let tab = m.empty_places()[0];
         assert!(m.city_diff_base(At::Rail, "old.rs").is_some() && m.city_diff_base(tab, "old.rs").is_none());
         assert!(!m.city_changed(At::Rail, "old.rs"), "no building");
+        let panes = m.panes.len();
         m.update(Action::CityDiff { at: At::Rail, id: "old.rs".into(), hunk: None }.sent_by(Origin::User));
-        let shown = m.focused.and_then(|p| m.pane(p)).map(|p| p.kind.clone());
-        assert_eq!(shown, Some(Kind::File { path: "/code/app/old.rs".into() }));
+        assert_eq!((m.rail_diff().map(|(path, _)| path), m.panes.len()), (Some("old.rs"), panes));
     }
 
     /// ⌘P over a checkout's city: its best matches lit, the highlighted one brighter,
@@ -3410,6 +3405,7 @@ src/main.rs:9:loop
             m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
             m.update(Action::FieldEdit { edit: Edit::Insert(text.into()) });
         };
+        m.update(Action::PaletteGoTo);
         assert_eq!(m.update(Action::PaletteGoTo), [Effect::ListFiles { folder: "/code/app".into() }]);
         let paths = ["src/main.rs", "src/model.rs", "README.md"].map(String::from).to_vec();
         m.update(
@@ -3425,7 +3421,8 @@ src/main.rs:9:loop
         assert_eq!(goto(&m), (vec!["README.md".into()], Some("README.md".into())));
         // Another checkout's files: this city lights none, and is dimmed.
         m.update(Action::GoToBack);
-        typed(&mut m, "web/");
+        typed(&mut m, "web");
+        m.update(Action::GoToDrill);
         assert_eq!((goto(&m), m.goto_over_city()), ((Vec::new(), None), false));
         // Closed: none.
         m.update(Action::ClosePalette);
@@ -3438,6 +3435,7 @@ src/main.rs:9:loop
         let mut m = listed();
         m.update(Action::RepoClick { path: "/code/app".into(), axis: Axis::Right });
         m.update(Action::Close { pane: None });
+        m.update(Action::PaletteGoTo);
         m.update(Action::PaletteGoTo);
         let paths: Vec<String> = (0..GOTO_LIT * 2).map(|n| format!("f{n:03}.rs")).collect();
         m.update(
