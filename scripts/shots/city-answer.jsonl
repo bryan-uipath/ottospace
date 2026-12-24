@@ -1,5 +1,5 @@
 # A waiting agent answered from its city: f0's agent asks to run `git push`; ⌘J shows its card in the
-# city pane beside its conversation (`next`); alone in its tab, a click on it opens the card there (`card`);
+# city pane beside its conversation (`next`); a click on it gives that card the keys (`card`);
 # a Deny's words written in it (`deny`). A build before the card opens the task instead.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{REPO}/crates/ottospace-agents/tests/fakes","OTTOSPACE_E2E_WEB":"1"}}
 {"tree":"repos/app","files":60}
@@ -9,7 +9,6 @@
 {"cmd":"section","section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
-{"cmd":"key","keys":"cmd-shift-r","as":"user"}
 {"cmd":"open_space","space":{"kind":"task","id":1}}
 {"until":"city.agents.0.needs","is":true,"timeout_ms":30000}
 {"settle":1500}
