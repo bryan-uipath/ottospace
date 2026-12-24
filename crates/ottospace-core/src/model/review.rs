@@ -962,9 +962,10 @@ mod tests {
         use super::super::pr_comments::tests::thread;
         let (mut m, id) = opened();
         with_pr(&mut m);
-        let marks = |m: &Model| -> Vec<(String, bool, usize)> {
-            let files = m.review(id).unwrap().files().to_vec();
-            m.city_marks(ROOT, &files).iter().map(|k| (k.path.to_string(), k.read, k.comments)).collect()
+        let marks = |m: &Model| -> Vec<(String, (bool, usize))> {
+            let mut all: Vec<_> = m.city_reviewed(ROOT, m.review(id).unwrap().files()).into_iter().collect();
+            all.sort();
+            all
         };
         assert_eq!(marks(&m), []);
         let row = |m: &Model, path: &str| m.review_pages(id).iter().find(|p| p.name() == path).unwrap().row;
@@ -974,7 +975,7 @@ mod tests {
             |id, resolved| crate::pr_threads::Thread { path: "src/store.rs".into(), ..thread(id, resolved, &["?"]) };
         let threads = vec![on("A", false), on("B", true), thread("C", false, &["elsewhere"])];
         m.update(Action::SetPrThreads { of, threads, mine: true, brief: "# t".into() }.sent_by(Origin::System));
-        let said = |read, comments| [("src/store.rs".to_string(), false, comments), ("README.md".into(), read, 0)];
+        let said = |read, comments| [("README.md".to_string(), (read, 0)), ("src/store.rs".into(), (false, comments))];
         assert_eq!(marks(&m), said(true, 1), "one resolved, one on a file not in the change");
         m.update(Action::ReviewClick { pane: id, row: row(&m, "src/store.rs") });
         let page = m.focused.unwrap();
@@ -998,7 +999,13 @@ mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
         m.update(Action::MarkSubmit);
         assert_eq!(marks(&m), said(true, 2), "the user's own too");
-        assert_eq!(m.city_marks("/other", m.review(id).unwrap().files()), []);
+        assert!(m.city_reviewed("/other", m.review(id).unwrap().files()).is_empty());
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.to = super::super::threads::Audience::Me;
+        assert_eq!(marks(&m), said(true, 2), "one kept to themselves");
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.base = Some("main at 0123456, not checked out".into());
+        assert_eq!(marks(&m), said(true, 1), "on another pull request's diff of that file");
     }
 
     /// The first page is the pull request's description: opened, read, and unread again once its words change.

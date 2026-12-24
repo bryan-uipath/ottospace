@@ -32,7 +32,9 @@ use ottospace_core::city_walls::{self, Sign, WALL_TIERS, tier_of};
 use ottospace_core::empty::{self, Backdrop};
 use ottospace_core::lod;
 use ottospace_core::model::Origin;
-use ottospace_core::model::city::{At, CameraStep, Glimpse, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who};
+use ottospace_core::model::city::{
+    At, CameraStep, Glimpse, Reviewed, SPIN_STEPS, TOUR_PATH, TOUR_STOPS, TOUR_TRAIL, Who,
+};
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::Status;
 use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
@@ -2203,8 +2205,8 @@ impl Workspace {
             changes
         };
         let cursor = city.cursor.map(String::from);
-        let reviewed: Reviewed = city.marks.iter().map(|m| (m.path.to_string(), (m.read, m.comments))).collect();
         let dots = self.on(ottospace_core::features::Feature::ChangeDots);
+        let reviewed = if dots { self.model.city_reviewed(city.dir, city.changes) } else { Reviewed::new() };
         let goto: Vec<String> = city.goto.files.iter().map(|file| file.to_string()).collect();
         let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
@@ -3771,9 +3773,6 @@ fn with_asked_camera(drawn: &Shared, floor: Floor, paint: impl FnOnce()) {
     }
 }
 
-/// A change's files the user read or that have open comments, by path: whether read, and how many comments.
-type Reviewed = HashMap<String, (bool, usize)>;
-
 /// The picture made for this folder, as large as its area (a stale one stretched until the new
 /// one comes); a backing behind the hints, so they read over any building; and the root's
 /// folders' names, none behind the hints.
@@ -3984,7 +3983,7 @@ fn paint(
         if reviewed.is_empty() {
             return (false, 0);
         }
-        member_path(made, *m).and_then(|path| reviewed.get(&path).copied()).unwrap_or_default()
+        member_path(made, *m).and_then(|path| reviewed.get(path).copied()).unwrap_or_default()
     };
     let dots =
         if !made.key.dots || made.key.rise < 1000 { Vec::new() } else { made.tree.change_dots(&made.scene, [w, h]) };
@@ -4024,14 +4023,13 @@ fn paint(
         // One still to be read before one that was.
         wanted.sort_by_cached_key(|d| (!has(d), of(d).0, !kept(d), std::cmp::Reverse(d.lines)));
         wanted.truncate(SHAPED);
-        let texts: Vec<String> = (wanted.iter())
-            .map(|d| d.members.first().and_then(|m| member_path(made, *m)).unwrap_or_default())
-            .zip(&wanted)
-            .map(|(p, d)| pin_text(p.rsplit('/').next().unwrap_or_default(), of(d)))
+        let lines: Vec<gpui::ShapedLine> = (wanted.iter())
+            .map(|d| {
+                let path = d.members.first().and_then(|m| member_path(made, *m)).unwrap_or_default();
+                let text = pin_text(path.rsplit('/').next().unwrap_or_default(), of(d));
+                shape(&text, rgb(if of(d).0 { theme::MUTED } else { theme::TEXT }).into(), theme::TEXT_2XS, window)
+            })
             .collect();
-        let ink = |d: &lod::Dot| Hsla::from(rgb(if of(d).0 { theme::MUTED } else { theme::TEXT }));
-        let lines: Vec<gpui::ShapedLine> =
-            texts.iter().zip(&wanted).map(|(t, d)| shape(t, ink(d), theme::TEXT_2XS, window)).collect();
         let anchors: Vec<([f32; 2], [f32; 2])> = (wanted.iter().zip(&lines))
             .map(|(d, line)| ([d.at[0] * w, d.at[1] * h], [f32::from(line.width) + 8., theme::TEXT_2XS + 4.]))
             .collect();
@@ -4474,12 +4472,12 @@ fn cursor_member(made: &Made, id: &str) -> Option<lod::Member> {
 }
 
 /// A dot's file's path from the checkout's top.
-fn member_path(made: &Made, m: lod::Member) -> Option<String> {
+fn member_path(made: &Made, m: lod::Member) -> Option<&str> {
     match m {
         lod::Member::File(i) => (made.scene.blocks.get(i).and_then(|b| b.place))
             .and_then(|p| made.plan.places.get(p))
-            .map(|p| p.id.trim_end_matches('/').to_string()),
-        lod::Member::Removed(k) => made.tree.removed_path(k).map(str::to_string),
+            .map(|p| p.id.trim_end_matches('/')),
+        lod::Member::Removed(k) => made.tree.removed_path(k),
     }
 }
 
@@ -4488,8 +4486,7 @@ fn pin_text(name: &str, (read, comments): (bool, usize)) -> String {
     let tick = if read { "✓ " } else { "" };
     match comments {
         0 => format!("{tick}{name}"),
-        1 => format!("{tick}{name}  1 comment"),
-        n => format!("{tick}{name}  {n} comments"),
+        n => format!("{tick}{name}  {}", ottospace_core::model::pr_post::counted(n)),
     }
 }
 
@@ -4497,7 +4494,7 @@ fn pin_text(name: &str, (read, comments): (bool, usize)) -> String {
 fn dot_names(made: &Made, dot: &lod::Dot) -> String {
     let name = |m: &lod::Member| {
         let path = member_path(made, *m)?;
-        Some(if matches!(m, lod::Member::Removed(_)) { format!("deleted {path}") } else { path })
+        Some(if matches!(m, lod::Member::Removed(_)) { format!("deleted {path}") } else { path.to_string() })
     };
     let names: Vec<String> = dot.members.iter().filter_map(name).collect();
     match &names[..] {
@@ -5285,8 +5282,6 @@ fn beacon(
 mod tests {
     use super::*;
 
-    /// A rise waits at its start for its first frame, plays once over `RISE`, and never again:
-    /// not though its city has yet to show.
     #[test]
     fn a_changed_files_pin_says_read_and_its_comments() {
         assert_eq!(pin_text("a.rs", (false, 0)), "a.rs");
@@ -5294,6 +5289,8 @@ mod tests {
         assert_eq!(pin_text("a.rs", (false, 3)), "a.rs  3 comments");
     }
 
+    /// A rise waits at its start for its first frame, plays once over `RISE`, and never again:
+    /// not though its city has yet to show.
     #[test]
     fn a_rise_starts_at_its_first_frame_and_plays_once() {
         let (t, ms) = (Instant::now(), Duration::from_millis);

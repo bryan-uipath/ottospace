@@ -137,21 +137,13 @@ pub struct City<'a> {
     pub changes: &'a [crate::review::File],
     /// The file a review list of its checkout on its tab has its cursor on: its beam.
     pub cursor: Option<&'a str>,
-    /// Those of `changes` the user ticked as read, or that have open comments.
-    pub marks: Vec<Marked<'a>>,
     /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
     pub goto: GotoLit<'a>,
 }
 
-/// What the review of a changed file has come to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Marked<'a> {
-    pub path: &'a str,
-    /// Ticked, its change the same since.
-    pub read: bool,
-    /// Its pull request's threads not resolved, and the user's own comments not sent.
-    pub comments: usize,
-}
+/// How far the review of a change's files is, by path: whether the user ticked it, its change the same since,
+/// and its open comments. Of those read or commented on alone.
+pub type Reviewed = HashMap<String, (bool, usize)>;
 
 /// The files go-to lights, best first (`GOTO_LIT` at most), and its highlighted row's, brighter.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -781,8 +773,8 @@ impl Model {
             })
             .collect();
         let (changes, cursor) = self.city_changes(at, dir);
-        let (goto, marks) = (self.goto_lit(dir), self.city_marks(dir, changes));
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, marks, goto })
+        let goto = self.goto_lit(dir);
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
     }
 
     /// The checkout whose files go-to lists: its city is lit and not dimmed.
@@ -1293,27 +1285,30 @@ impl Model {
         (changes, cursor)
     }
 
-    /// The review's marks on `changes`, those of the checkout at `dir`.
-    pub(super) fn city_marks<'a>(&self, dir: &str, changes: &'a [crate::review::File]) -> Vec<Marked<'a>> {
+    /// How far the review of `changes`, those of the checkout at `dir`, is. Comments: its pull request's
+    /// threads not resolved, and the user's own not sent.
+    pub fn city_reviewed(&self, dir: &str, changes: &[crate::review::File]) -> Reviewed {
         use crate::changes::Area;
-        if changes.is_empty() {
-            return Vec::new();
-        }
         let done = self.done.iter().filter(|(root, area, ..)| root == dir && *area == Area::Branch);
         let done: HashSet<(&str, &str)> = done.map(|(_, _, path, seen)| (path.as_str(), seen.as_str())).collect();
-        let mut comments: HashMap<&str, usize> = HashMap::new();
-        let threads = self.review_brief(dir).into_iter().flat_map(|read| &read.threads);
-        let own = self.diff_comments.iter().filter(|c| c.github.is_none() && (c.waits() || c.for_pr()));
+        let pr = self.review_pr(dir);
+        let own = self.diff_comments.iter().filter(|c| c.unsent() && c.on_checkout(pr.as_ref()));
         let own = own.filter_map(|c| c.path.strip_prefix(dir.trim_end_matches('/'))?.strip_prefix('/'));
+        let threads = self.review_brief(dir).into_iter().flat_map(|read| &read.threads);
+        let mut comments: HashMap<&str, usize> = HashMap::new();
         for path in threads.filter(|t| !t.resolved).map(|t| t.path.as_str()).chain(own) {
             *comments.entry(path).or_default() += 1;
         }
-        let marked = changes.iter().map(|file| Marked {
-            path: &file.path,
-            read: done.contains(&(file.path.as_str(), file.seen.as_str())),
-            comments: comments.get(file.path.as_str()).copied().unwrap_or(0),
-        });
-        marked.filter(|m| m.read || m.comments > 0).collect()
+        // Most cities, each frame: no walk of the change.
+        if done.is_empty() && comments.is_empty() {
+            return Reviewed::new();
+        }
+        let of = |file: &crate::review::File| {
+            let read = done.contains(&(file.path.as_str(), file.seen.as_str()));
+            let comments = comments.get(file.path.as_str()).copied().unwrap_or(0);
+            (read || comments > 0).then(|| (file.path.clone(), (read, comments)))
+        };
+        changes.iter().filter_map(of).collect()
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's

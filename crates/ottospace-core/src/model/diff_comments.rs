@@ -212,6 +212,20 @@ impl DiffComment {
         self.to == Audience::Agent && self.sent < self.said.len()
     }
 
+    /// The user's own words that no other has: to an agent, a pull request or no one.
+    pub fn unsent(&self) -> bool {
+        self.waits() || self.for_pr() || self.to == Audience::Me
+    }
+
+    /// Whether it is on its checkout's own files, whose pull request is `pr`: not on another's diff, read
+    /// there with none of it checked out.
+    pub(super) fn on_checkout(&self, pr: Option<&super::pr_comments::Of>) -> bool {
+        match &self.spot {
+            Some(spot) => pr.is_some_and(|pr| super::pr_post::same_pr(&spot.of, pr)),
+            None => !self.base.as_ref().is_some_and(|base| base.ends_with(NOT_CHECKED_OUT)),
+        }
+    }
+
     /// Its last words are the agent's.
     pub fn answered_by_agent(&self) -> bool {
         self.agents.last().is_some_and(|at| at + 1 == self.said.len())
@@ -237,11 +251,14 @@ impl DiffComment {
     }
 }
 
+/// How the base of another pull request's diff ends.
+const NOT_CHECKED_OUT: &str = ", not checked out";
+
 /// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
 /// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
     view.base.as_ref().map(|base| match base.head.as_deref() {
-        Some(head) => format!("{} at {}, not checked out", base.base, &head[..head.len().min(7)]),
+        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base.base, &head[..head.len().min(7)]),
         None => base.base.clone(),
     })
 }

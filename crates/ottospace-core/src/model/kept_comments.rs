@@ -212,10 +212,8 @@ impl Model {
             file.spaces.iter().enumerate().filter(move |(at, _)| tabbed(*at)).map(|(_, space)| space)
         });
         let spaces: Vec<&SavedSpace> = spaces.collect();
-        let comment = |c: &&DiffComment| {
-            let unsent = c.waits() || c.for_pr() || c.to == Audience::Me;
-            unsent && !spaces.iter().any(|space| space.comments.iter().any(|on| on.id == c.id))
-        };
+        let comment =
+            |c: &&DiffComment| c.unsent() && !spaces.iter().any(|space| space.comments.iter().any(|on| on.id == c.id));
         let reply = |r: &&Reply| {
             let same = |on: &SavedReply| (&on.thread, &on.words, &on.of) == (&r.thread, &r.words, &r.of);
             !spaces.iter().any(|space| space.replies.iter().any(same))
