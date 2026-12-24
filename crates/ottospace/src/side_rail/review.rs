@@ -73,7 +73,7 @@ type Reading = Receiver<(Read, Option<RailRead>)>;
 const MAP_MS: f32 = 360.;
 const CARD_SHARE: f32 = 0.25;
 /// The longest it waits for its image.
-const HELD_MS: u128 = 250;
+const HELD: Duration = Duration::from_millis(250);
 /// The file before fades over this long; past `RAIN_MS` the wait shows. Its clock's length: no read's.
 const FADE_MS: f32 = 160.;
 const RAIN_MS: f32 = 280.;
@@ -282,13 +282,14 @@ impl Workspace {
             // Off its live layer first: that shows only where the page leaves room.
             let live = calm.is_none() && self.rail_city_live();
             let (map, held) = (self.side_rail.map.get_or_insert_with(new), &mut self.side_rail.map_held);
-            let waits = live
-                && map.open() != files_shown
-                && held.get_or_insert_with(Instant::now).elapsed().as_millis() < HELD_MS;
-            if waits {
-                window.request_animation_frame();
-            } else {
-                *held = None;
+            let hold = || {
+                let mut hold = Clock::new(Anim::RailMap, None, HELD);
+                hold.begin(Instant::now());
+                hold
+            };
+            let waits = live && map.open() != files_shown && held.get_or_insert_with(hold).frame(window).is_some();
+            if !waits && let Some(mut hold) = held.take() {
+                hold.end();
             }
             let (share, moves) = map.frame(Anim::RailMap, files_shown != waits, calm, MAP_MS, window);
             (share, moves || waits)

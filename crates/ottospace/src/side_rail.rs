@@ -195,8 +195,8 @@ pub(crate) struct SideRail {
     slide: Slide,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
     map: Option<Slide>,
-    /// Since when it waits for an image of its city to glide.
-    map_held: Option<std::time::Instant>,
+    /// While it waits for an image of its city to glide.
+    map_held: Option<crate::motion::Clock>,
     /// It slides: each tick looks.
     moves: bool,
     /// Whether its panel lets clicks through, as last set.
