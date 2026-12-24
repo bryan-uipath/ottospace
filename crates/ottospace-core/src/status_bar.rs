@@ -270,23 +270,26 @@ pub enum Holder {
     Agent(Subject),
 }
 
-/// A space whose processes weigh the most: their total footprint, its largest program and how
-/// many of it run.
+/// A space whose processes use the most memory or CPU: their total (bytes, or millionths of the
+/// Mac's CPU), and its largest programs, each with how many of it run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heavy {
     pub space: Owner,
-    pub bytes: u64,
-    pub top: String,
-    pub count: usize,
+    pub amount: u64,
+    pub programs: Vec<(String, usize)>,
 }
 
 /// The most spaces the Mem hover names, and the least memory one needs to be named: an idle shell is not.
 pub const HEAVIEST: usize = 3;
 pub const HEAVY: u64 = 100_000_000;
+/// The least CPU a space needs to be named, in millionths of the Mac's: 2%.
+pub const BUSY: u64 = 20_000;
+/// The most programs named for a space: its largest, and those using at least a tenth of what it does.
+const PROGRAMS: usize = 3;
 
-/// The heaviest spaces, heaviest first, from each root's processes (name, footprint in bytes) by
-/// its space: a space's panes and agents add up.
-pub fn heaviest(trees: &[(Owner, Vec<(String, u64)>)]) -> Vec<Heavy> {
+/// The spaces using the most, most first, from each root's processes (name, amount) by its space:
+/// a space's panes and agents add up. Under `least` none is named (`HEAVY`, `BUSY`).
+pub fn heaviest(trees: &[(Owner, Vec<(String, u64)>)], least: u64) -> Vec<Heavy> {
     let mut spaces: Vec<(&Owner, Vec<(&str, u64, usize)>)> = Vec::new();
     for (space, procs) in trees {
         let at = match spaces.iter().position(|(of, _)| *of == space) {
@@ -307,16 +310,23 @@ pub fn heaviest(trees: &[(Owner, Vec<(String, u64)>)]) -> Vec<Heavy> {
     }
     let mut heavy: Vec<Heavy> = spaces
         .into_iter()
-        .filter_map(|(space, programs)| {
-            let bytes = programs.iter().map(|(_, bytes, _)| bytes).sum::<u64>();
-            let (top, _, count) = programs.iter().max_by_key(|(_, bytes, _)| *bytes)?;
-            Some(Heavy { space: space.clone(), bytes, top: top.to_string(), count: *count })
+        .map(|(space, mut programs)| {
+            let amount = programs.iter().map(|(_, amount, _)| amount).sum::<u64>();
+            programs.sort_by(|a, b| b.1.cmp(&a.1));
+            let large = programs.iter().enumerate().filter(|(at, (_, n, _))| *at == 0 || *n >= amount / 10);
+            let programs = large.take(PROGRAMS).map(|(_, (name, _, count))| (name.to_string(), *count)).collect();
+            Heavy { space: space.clone(), amount, programs }
         })
-        .filter(|heavy| heavy.bytes >= HEAVY)
+        .filter(|heavy| heavy.amount >= least)
         .collect();
-    heavy.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    heavy.sort_by(|a, b| b.amount.cmp(&a.amount));
     heavy.truncate(HEAVIEST);
     heavy
+}
+
+/// Millionths of the Mac's CPU as the hover says them: whole percents.
+pub fn percent(millionths: u64) -> u64 {
+    (millionths + 5_000) / 10_000
 }
 
 impl Model {
@@ -331,11 +341,24 @@ impl Model {
         holders.into_iter().filter_map(|(holder, pid)| Some((space(&holder)?, pid))).collect()
     }
 
-    /// The Mem hover's lines: `Fix the form 28 GB · tsc ×5`.
+    /// The hover's lines under Memory: `Fix the form 28 GB · tsc ×5, node`.
     pub fn heavy_lines(&self, heavy: &[Heavy]) -> Vec<String> {
+        self.use_lines(heavy, bytes_text)
+    }
+
+    /// The hover's lines under CPU, each a share of the whole Mac's: `Fix the form 34% · tsc ×5`.
+    pub fn busy_lines(&self, busy: &[Heavy]) -> Vec<String> {
+        self.use_lines(busy, |millionths| format!("{}%", percent(millionths)))
+    }
+
+    fn use_lines(&self, heavy: &[Heavy], said: impl Fn(u64) -> String) -> Vec<String> {
+        let program = |(name, count): &(String, usize)| match count {
+            1 => name.clone(),
+            n => format!("{name} ×{n}"),
+        };
         let line = |h: &Heavy| {
-            let top = if h.count > 1 { format!("{} ×{}", h.top, h.count) } else { h.top.clone() };
-            format!("{} {} · {top}", self.space_title(&h.space), bytes_text(h.bytes))
+            let programs = h.programs.iter().map(program).collect::<Vec<_>>().join(", ");
+            format!("{} {} · {programs}", self.space_title(&h.space), said(h.amount))
         };
         heavy.iter().map(line).collect()
     }
@@ -719,14 +742,24 @@ mod tests {
             (task(2), procs(&[("node", 0.11)])),
             (task(3), procs(&[("zsh", 0.01)])),
         ];
-        let heavy = heaviest(&trees);
+        let heavy = heaviest(&trees, HEAVY);
         assert_eq!(
             m.heavy_lines(&heavy),
-            ["Fix the form 13 GB · tsc ×2", "Migrate 0.1 GB · rustc", "Docs 0.1 GB · node"],
+            ["Fix the form 13 GB · tsc ×2", "Migrate 0.1 GB · claude, rustc", "Docs 0.1 GB · node"],
             "the three heaviest; Idle under {HEAVY} bytes"
         );
-        assert_eq!(heaviest(&trees[3..]).len(), 1, "an idle shell is not named");
-        assert_eq!(heaviest(&[]), vec![]);
+        assert_eq!(heaviest(&trees[3..], HEAVY).len(), 1, "an idle shell is not named");
+        assert_eq!(heaviest(&[], HEAVY), vec![]);
+        // CPU, in millionths of the Mac's: 34.6% and 1%.
+        let cpu = |list: &[(&str, u64)]| list.iter().map(|(name, n)| (name.to_string(), *n)).collect::<Vec<_>>();
+        let trees = [
+            (task(0), cpu(&[("tsc", 200_000), ("tsc", 100_000), ("node", 40_000), ("zsh", 6_000)])),
+            (task(1), cpu(&[("claude", 10_000)])),
+        ];
+        assert_eq!(m.busy_lines(&heaviest(&trees, BUSY)), ["Fix the form 35% · tsc ×2, node"], "Migrate is idle");
+        // Many small programs, none a tenth: the largest is named all the same.
+        let many: Vec<_> = (0..16).map(|n| (format!("test-{n}"), 20_000 + n)).collect();
+        assert_eq!(m.busy_lines(&heaviest(&[(task(0), many)], BUSY)), ["Fix the form 32% · test-15"]);
     }
 
     #[test]

@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_listchildpids(parent: c_int, buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut c_void) -> c_int;
+    fn mach_absolute_time() -> u64;
     fn sysctl(
         name: *const c_int,
         len: u32,
@@ -220,31 +221,75 @@ struct RusageV0 {
 }
 const _: () = assert!(size_of::<RusageV0>() == 96);
 
-/// The physical footprint of process `pid`, in bytes. `None`: it is gone, or another user's.
-pub fn footprint(pid: i32) -> Option<u64> {
+/// What process `pid` uses. `None`: it is gone, or another user's.
+fn rusage(pid: i32) -> Option<RusageV0> {
     if pid <= 0 {
         return None;
     }
     let mut info = RusageV0::default();
     // SAFETY: the buffer is a whole `rusage_info_v0`, all the kernel writes for this flavor.
     let read = unsafe { proc_pid_rusage(pid, RUSAGE_V0, (&raw mut info).cast()) };
-    (read == 0).then_some(info.phys_footprint)
+    (read == 0).then_some(info)
 }
 
 /// The most processes `tree` reads: a fork bomb's tree is not walked to its end.
 const TREE_MAX: usize = 2000;
 
-/// Process `root` and everything under it, each by name and footprint (`footprint`): a
-/// terminal's shell and its jobs, e.g. `[("zsh", 4 MB), ("claude", 300 MB), ("tsc", 6 GB)]`.
-/// Those gone or unreadable meanwhile are left out.
-pub fn tree(root: i32) -> Vec<(String, u64)> {
+/// A process as `tree` found it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Proc {
+    pub pid: i32,
+    pub name: String,
+    /// Its physical footprint.
+    pub bytes: u64,
+    /// When it started and the CPU it has used since, both in Mach ticks (`ticks`).
+    pub began: u64,
+    pub cpu: u64,
+}
+
+/// Now, in Mach ticks: the unit of `Proc::began` and `Proc::cpu`.
+pub fn ticks() -> u64 {
+    // SAFETY: no arguments; it only reads the clock.
+    unsafe { mach_absolute_time() }
+}
+
+/// Each process's share of the Mac's CPU between two looks.
+#[derive(Default)]
+pub struct Shares {
+    at: Option<u64>,
+    /// CPU used at the last look, by pid and start: a pid used again is another process.
+    seen: std::collections::HashMap<(i32, u64), u64>,
+}
+
+impl Shares {
+    /// Each tree's processes by name and CPU since the last look, in millionths of all `cores`.
+    /// A process new since counts from its start; one first seen but older, and the first look, 0.
+    pub fn since(&mut self, now: u64, cores: usize, trees: &[Vec<Proc>]) -> Vec<Vec<(String, u64)>> {
+        let last = self.at.replace(now);
+        let room = last.map_or(0, |last| u128::from(now.saturating_sub(last)) * cores as u128);
+        let used = |p: &Proc| match self.seen.get(&(p.pid, p.began)) {
+            Some(before) => p.cpu.saturating_sub(*before),
+            None if last.is_some_and(|last| p.began >= last) => p.cpu,
+            None => 0,
+        };
+        let share = |p: &Proc| (u128::from(used(p)) * 1_000_000).checked_div(room).unwrap_or(0) as u64;
+        let shares = trees.iter().map(|tree| tree.iter().map(|p| (p.name.clone(), share(p))).collect()).collect();
+        self.seen = trees.iter().flatten().map(|p| ((p.pid, p.began), p.cpu)).collect();
+        shares
+    }
+}
+
+/// Process `root` and everything under it: a terminal's shell and its jobs, e.g. `zsh`, `claude`,
+/// `tsc`. Those gone or unreadable meanwhile are left out.
+pub fn tree(root: i32) -> Vec<Proc> {
     let (mut found, mut queue, mut seen) = (Vec::new(), vec![root], std::collections::HashSet::new());
     while let Some(pid) = queue.pop() {
         if seen.len() >= TREE_MAX || !seen.insert(pid) {
             continue;
         }
-        if let (Some(name), Some(bytes)) = (name(pid), footprint(pid)) {
-            found.push((name, bytes));
+        if let (Some(name), Some(info)) = (name(pid), rusage(pid)) {
+            let (bytes, [began, _], [user, system]) = (info.phys_footprint, info.start_end, info.times);
+            found.push(Proc { pid, name, bytes, began, cpu: user + system });
         }
         queue.extend(children(pid));
     }
@@ -308,6 +353,35 @@ mod tests {
     }
 
     #[test]
+    fn a_share_is_the_cpu_used_since_the_last_look() {
+        let proc = |pid, began, cpu| Proc { pid, name: "tsc".into(), bytes: 0, began, cpu };
+        let mut shares = Shares::default();
+        let mut look = |now, procs: &[Proc]| {
+            shares.since(now, 2, &[procs.to_vec()])[0].iter().map(|(_, share)| *share).collect::<Vec<_>>()
+        };
+        assert_eq!(look(1_000, &[proc(1, 10, 500)]), [0], "the first look");
+        // 100 ticks on 2 cores: 50 used is a quarter. New since: from its start. Older, first seen: 0.
+        assert_eq!(look(1_100, &[proc(1, 10, 550), proc(2, 1_050, 20), proc(3, 5, 900)]), [250_000, 100_000, 0]);
+        // Pid 1 used again by a new process.
+        assert_eq!(look(1_200, &[proc(1, 1_150, 40)]), [200_000]);
+    }
+
+    /// The clocks agree: a process spinning on one core reads as about one core's share.
+    #[test]
+    fn a_spinning_child_uses_about_a_core() {
+        let mut child = std::process::Command::new("/usr/bin/yes").stdout(std::process::Stdio::null()).spawn().unwrap();
+        let pid = child.id() as i32;
+        let mut shares = Shares::default();
+        shares.since(ticks(), 1, &[tree(pid)]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let share = shares.since(ticks(), 1, &[tree(pid)])[0][0].1;
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        // Low on a loaded Mac; in the wrong units it would be 40 times over.
+        assert!((1..1_200_000).contains(&share), "{share}");
+    }
+
+    #[test]
     fn a_child_is_listed_with_its_parent_until_it_is_gone() {
         let own = std::process::id() as i32;
         let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().expect("spawn");
@@ -328,11 +402,10 @@ mod tests {
         assert_eq!(args(empty.id() as i32), None);
         empty.kill().expect("kill");
         empty.wait().expect("wait");
-        // Its footprint, and its tree from ours: it and us, each named.
-        assert!(footprint(pid).is_some_and(|bytes| bytes > 0) && footprint(i32::MAX).is_none());
+        // Its tree from ours: it and us, each named, with its footprint.
         let ours = tree(own);
-        assert!(ours.iter().any(|(name, _)| name == "sleep"), "{ours:?}");
-        assert!(ours.iter().any(|(name, _)| name.starts_with("ottospace_mac")), "{ours:?}");
+        assert!(ours.iter().any(|p| p.name == "sleep" && p.pid == pid && p.bytes > 0), "{ours:?}");
+        assert!(ours.iter().any(|p| p.name.starts_with("ottospace_mac")), "{ours:?}");
         assert_eq!(tree(i32::MAX), vec![]);
         child.kill().expect("kill");
         child.wait().expect("wait");

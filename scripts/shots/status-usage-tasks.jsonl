@@ -1,12 +1,13 @@
 {"env":{"OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":23,\"gpu\":8,\"memory\":91,\"disk\":[41200000000,994000000000]}"}}
-# The Mem hover: memory high (amber), and under it the terminals whose processes weigh the most,
-# each with its largest program (made-up perl processes holding 1.2 GB and 400 MB).
+# The load's hover: memory high (amber), under it the terminals whose processes weigh the most, and
+# under CPU the busiest, each with its largest programs (made-up perl processes holding 1.2 GB and
+# 4 × 100 MB, the four spinning).
 {"cmd":"split"}
 {"cmd":"wait","pane":1,"pattern":"\\$"}
 {"cmd":"type","pane":1,"text":"clear; perl -e '$x = \"a\" x 1_200_000_000; sleep 600'\r"}
 {"cmd":"split"}
 {"cmd":"wait","pane":2,"pattern":"\\$"}
-{"cmd":"type","pane":2,"text":"clear; perl -e '$x = \"a\" x 400_000_000; sleep 600'\r"}
+{"cmd":"type","pane":2,"text":"clear; perl -e 'fork; fork; alarm 60; $x = \"a\" x 100_000_000; 1 while 1'\r"}
 {"settle":5000}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"hover":{"rect":"status_bar.usage.rect"},"at":[0.6,0.5]}
