@@ -16697,13 +16697,10 @@ fn streamed_turn(steps: usize, pause: f64) -> String {
     turn.join("\n")
 }
 
-/// A turn over while a background task it started runs does not look at rest: the page says it
-/// waits, as its row does, never the task's words in the state. Once it ends: how long ago it spoke.
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn a_turn_over_with_a_background_task_running_says_it_waits() {
+/// A turn that starts a background task and is over; the task (`Zebra run`) ends `secs` later.
+fn waits_turn(secs: u32) -> String {
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
-    let turn = [
+    [
         format!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default",{S}}}"#),
         format!(
             r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"tool_use","id":"toolu_k","name":"Bash","input":{{"command":"made-up","run_in_background":true}}}}]}}}}"#
@@ -16718,12 +16715,70 @@ fn a_turn_over_with_a_background_task_running_says_it_waits() {
             r#"{{"type":"assistant","parent_tool_use_id":null,{S},"message":{{"content":[{{"type":"text","text":"It runs."}}]}}}}"#
         ),
         format!(r#"{{"type":"result","subtype":"success","is_error":false,{S}}}"#),
-        r#"{"_sleep":10}"#.to_string(),
+        format!(r#"{{"_sleep":{secs}}}"#),
         format!(
             r#"{{"type":"system","subtype":"task_notification","task_id":"k","tool_use_id":"toolu_k","status":"completed","summary":"done",{S}}}"#
         ),
-    ];
-    let (otto, root, _) = web_started("page-waits", &[("turn1.jsonl", turn.join("\n"))], "", &[]);
+    ]
+    .join("\n")
+}
+
+/// While its background task runs a task's dot breathes in the list: frames while it waits, none
+/// once the task ends, none under Reduce Motion.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_waiting_tasks_dot_breathes_until_its_background_task_ends() {
+    for calm in [false, true] {
+        let extra: &[(&str, &str)] = if calm { &[("OTTOSPACE_REDUCE_MOTION", "1")] } else { &[] };
+        let name = if calm { "breath-calm" } else { "breath" };
+        let (_root, _record, env) = native_setup(name, &[("turn1.jsonl", waits_turn(20))], extra);
+        let otto = launch_env(name, &env);
+        let frames = |o: &Otto| o.call(json!({"cmd": "state"}))["counts"]["breath_frames"].as_u64().unwrap();
+        let waits = |o: &Otto| {
+            let state = o.call(json!({"cmd": "state"}));
+            let sections = state["tasks_bar"]["sections"].as_array().cloned().unwrap_or_default();
+            sections.iter().flat_map(|s| s["rows"].as_array().cloned().unwrap_or_default()).any(|r| r["waits"] == true)
+        };
+        otto.call(json!({"cmd": "split", "kind": "empty"}));
+        otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        assert_eq!(frames(&otto), 0, "none before it waits");
+        otto.start_task(1);
+        otto.wait_for("the wait", |o| waits(o).then_some(()));
+        // The list alone: the conversation's own dot breathes too, and would count.
+        let state = otto.call(json!({"cmd": "state"}))["state"].clone();
+        let pane = state["panes"].as_array().unwrap().iter().find(|pane| pane["kind"]["type"] == "conversation");
+        otto.user_click(at(otto.control(&format!("close:{}", pane.expect("its conversation")["id"])), 0.5, 0.5));
+        if otto.control_opt("task:1").is_none() {
+            otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+        otto.wait_for("its row alone", |o| {
+            let state = o.call(json!({"cmd": "state"}))["state"].clone();
+            let gone = state["panes"].as_array()?.iter().all(|pane| pane["kind"]["type"] != "conversation");
+            (gone && o.control_opt("task:1").is_some()).then_some(())
+        });
+        let start = frames(&otto);
+        if calm {
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(waits(&otto), "it waits still");
+            assert_eq!(frames(&otto), 0, "still under Reduce Motion");
+            continue;
+        }
+        otto.wait_for("its breath's frames", |o| (frames(o) > start + 5).then_some(()));
+        otto.wait_for("the task's end", |o| (!waits(o)).then_some(()));
+        std::thread::sleep(Duration::from_millis(200));
+        let after = frames(&otto);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(frames(&otto), after, "none once it ended");
+    }
+}
+
+/// A turn over while a background task it started runs does not look at rest: the page says it
+/// waits, as its row does, never the task's words in the state. Once it ends: how long ago it spoke.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_turn_over_with_a_background_task_running_says_it_waits() {
+    let (otto, root, _) = web_started("page-waits", &[("turn1.jsonl", waits_turn(10))], "", &[]);
     let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
     let waits = otto.wait_for("the wait", |o| Some(rows(o)).filter(|r| r["waiting"] == true));
     assert_eq!((&waits["working"], &waits["said"]), (&json!(false), &json!(false)), "{waits}");
