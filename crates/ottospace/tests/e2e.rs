@@ -35518,10 +35518,17 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
     let otto = Otto::launch_with("apps", &env);
     otto.call(json!({"cmd": "section", "section": "apps"}));
-    let rows = otto.wait_for("two apps drawn", |o| {
-        let rows = o.drawn()["apps_bar"]["rows"].as_array()?.clone();
-        (rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
-    });
+    // The rows where they stay: the section done sliding in.
+    let rows_at_rest = || {
+        otto.wait_for("two apps drawn, at rest", |o| {
+            let drawn = o.drawn();
+            let rows = drawn["apps_bar"]["rows"].as_array()?.clone();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            (rest && rows.len() == 2 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+        })
+    };
+    let rows = rows_at_rest();
     assert_eq!((&rows[0]["broken"], &rows[1]["broken"]), (&json!(false), &json!(true)), "by name");
     let bar = otto.call(json!({"cmd": "state"}))["apps_bar"].to_string();
     assert!(!bar.contains("made-up") && !bar.contains("Made-up"), "no name in the state: {bar}");
@@ -35538,6 +35545,11 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
         serde_json::from_str(&text).unwrap_or_default()
     };
     for opens in [1, 2] {
+        // An app that opens hides the section over it.
+        if opens == 2 {
+            otto.call(json!({"cmd": "section", "section": "apps"}));
+            rows_at_rest();
+        }
         otto.user_click(row);
         otto.wait_for("the app drew", |o| {
             (o.call(json!({"cmd": "state"}))["apps_bar"]["ready"].as_array()?.len() == 1).then_some(())
