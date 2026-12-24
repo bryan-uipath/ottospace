@@ -330,8 +330,7 @@ pub fn tone(rgb: u32) -> &'static str {
 
 /// One of a terminal's 16 colours by its place, whatever a theme makes it: a light theme's text is no `dim`.
 pub fn ansi_tone(index: u8) -> &'static str {
-    let names = ["dim", "red", "green", "yellow", "blue", "magenta", "cyan", "default"];
-    if index == 8 { "dim" } else { names[index as usize % 8] }
+    ["dim", "red", "green", "yellow", "blue", "magenta", "cyan", "default"][index as usize % 8]
 }
 
 pub(super) fn hash(value: &impl Serialize) -> u64 {

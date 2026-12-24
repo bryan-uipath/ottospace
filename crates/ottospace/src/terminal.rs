@@ -1116,11 +1116,8 @@ fn screen_of<T: EventListener>(term: &Term<T>, rows: usize) -> Screen {
         }
         let selected = selection.is_some_and(|s| s.contains(cell.point));
         // Nothing painted: the ground by its name, or a program's 24-bit colour equal to it (it asked OSC 11).
-        let plain = match ground {
-            Color::Named(name) => name == NamedColor::Background,
-            Color::Spec(_) => bg == crate::look::hex(theme::BACKGROUND),
-            Color::Indexed(_) => false,
-        };
+        let plain = ground == Color::Named(NamedColor::Background)
+            || matches!(ground, Color::Spec(_)) && bg == crate::look::hex(theme::BACKGROUND);
         let bg = if selected { Some(crate::look::hex(theme::SELECTION)) } else { (!plain).then_some(bg) };
         let bold = cell.flags.contains(Flags::BOLD);
         let italic = cell.flags.contains(Flags::ITALIC);
@@ -1274,10 +1271,8 @@ fn remote_screen_of<T>(term: &Term<T>) -> serde_json::Value {
         let mut runs: Vec<(String, &'static str, bool, bool)> = Vec::new();
         for cell in cells {
             let word = match cell.fg {
-                Color::Indexed(i) if i < 16 => ansi_tone(i),
-                Color::Named(name) if (name as usize) < 16 => ansi_tone(name as u8),
-                Color::Named(NamedColor::Background) => "dim",
-                Color::Named(_) => "default",
+                Color::Indexed(i @ 0..16) => ansi_tone(i),
+                Color::Named(name) => u8::try_from(name as usize).map_or("default", ansi_tone),
                 other => tone(colour(other)),
             };
             let fg = match word {
@@ -1649,9 +1644,8 @@ fn colour(color: Color) -> u32 {
     match color {
         Color::Spec(c) => (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32,
         Color::Indexed(i) => crate::look::theme().xterm(i),
-        Color::Named(NamedColor::Background) => crate::look::hex(theme::BACKGROUND),
-        // The 16 ANSI names are 0-15. The rest (foreground, cursor, dim) draw as foreground.
-        Color::Named(name) => crate::look::theme().queried(if (name as usize) < 16 { name as usize } else { 256 }),
+        // Its names are numbered as a query's: 0-15 ANSI, 257 the ground, any other the text.
+        Color::Named(name) => crate::look::theme().queried(name as usize),
     }
 }
 
