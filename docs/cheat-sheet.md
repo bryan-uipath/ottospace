@@ -46,12 +46,12 @@ ottospace            # opens on the Repos list
 | Browse the checkout's files | ⌘O: the File Explorer (⌘⇧O below). `j` `k` `gg` `G` move, `l` / `h` open and close folders, `o` or ↵ opens a file beside, `/` finds a name (`n` `N` again). Ignored files faded; Hide ignored in its header. Right click a row for Reveal, Copy path, Terminal here |
 | See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): the whole file beside, its changes since the last commit marked; `]c` / `[c` next and previous change (in a Review, on to the next file), `za` or a click folds unchanged lines, `zM` / `zR` (or Only changes / Whole file in the header) all of them, `gb` the file before or after, `go` from moved code to where it came from or went (`za` folds it), `gw` hides or shows changes of white space |
 | Go by a file's breadcrumbs | Click a folder, module, type or function in its header, or `gs` (a diff, or vim's keys): `j` `k` in the list, `h` `l` along the path, ↵ goes |
-| Comment on a diff's lines | In a diff: c comments on the change `]c` went to, or V selects lines, moves extend it, then c (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent, Note or `PR #n`, `gp` writes an answer or a note up for the pull request, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
+| Comment on a diff's lines | In a diff: c comments on the change `]c` went to, or V selects lines, moves extend it, then c (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G the editor in a bigger box, ⌃G back); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent, Note or `PR #n`, `gp` writes an answer or a note up for the pull request, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
 | Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order, the PR's description first (`pr_threads`); ↵ a file's diff, Space or its box marks it done (again clears it); in the diff, Space marks it done and turns to the next not done, the header's marks light as you see each change, and the bar over the list says how far you are; `]f` / `[f` next and previous file; `gt` asks the agent for a tour of what matters most, then takes it (`]t` / `[t` stops, `r` asks, Esc ends). Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
 | Find a file in the workspace | ⌘P ⌘P, or ⌘P `/`: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
 | Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
 | Go back to the task before | ⌘P ↵ |
-| Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
+| Edit the settings | ⌘, (Open Settings): `settings.json` in the editor, in a tab of its own; ⌘S saves and applies |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks |
@@ -212,6 +212,7 @@ Key Counts forgets it.
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`this checkout`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
+| Answer an agent from its code city | Click it while it needs you: its card opens beside it. `a` allow, `d` deny, `m` deny with a message, or 1–9 and ↵; Esc closes it, answering nothing; Open conversation goes there |
 | The next task that needs me | ⌘J: its space and chat; again: the one after |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
@@ -274,7 +275,7 @@ ottospace ctl '{"cmd":"state"}' | jq --argjson pane "$OTTOSPACE_PANE" '.state.ta
 
 ## Settings
 
-`~/.ottospace/settings.json`, read at start. ⌘, (Open Settings) edits it in `$VISUAL`/`$EDITOR`; on
+`~/.ottospace/settings.json`, read at start. ⌘, (Open Settings) edits it in the editor; on
 save a toast says what is wrong (`settings.json:3:1 trailing comma`) or which keys need a
 restart, and the rest applies at once:
 

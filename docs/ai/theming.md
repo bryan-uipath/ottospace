@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 9a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 10 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -272,9 +272,11 @@ one is loaded again on a switch. An agent is still told the dark values. Unmarke
 **The code city.** Done for dark themes (slice 6b): its greys were picked against our ground, so each stands
 as far from the theme's (`palette::on_ground`), fog and the grid's cyan with them; folder hues stay. A picture's key
 holds the theme (`look::id`), so a switch draws it again; an inspected roof's lines are read again. Synthwave keeps
-its lights, its black ground moves the same way, or it is a black hole in a lighter theme. Light needs its own: folder hues sit at lightness 0.34 with lighter edges, made for black,
-and glass and glows add light. Until then (as built, 8b: `look::on_dark`) the whole city, names, their backings and the fill round it
-in its pane included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
+its lights, its black ground moves the same way, or it is a black hole in a lighter theme. Under a light
+theme (slice 10) each box's colour, picked for a dark ground, is turned over: its hue kept, as dark as it was light
+(`palette::by_day`), so buildings are pale with dark edges and a lit one is deep, not bright. Sides are shaded less,
+the commits behind it are ink, not light, and there is no synthwave: its lights add to black. Names, icons and beams are
+the theme's. Behind a see-through pane the city stays off in light: the floor in `behind-panes.md` was measured on dark.
 
 **Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.
 The cube and the grey ramp stay xterm's. Done in slice 4:
@@ -308,7 +310,7 @@ All three are one reader. The setting names one, and a palette command, Color Th
 { "theme": "Dracula" }                                  // bundled, by name
 { "theme": "dracula-theme.theme-dracula/Dracula" }      // installed: extension/theme id
 { "theme": { "file": "~/themes/mine.json" } }
-{ "theme": { "dark": "Dracula", "light": "GitHub Light", "follow_system": true } }
+{ "theme": { "dark": "Dracula", "light": "GitHub Light" } }        // as macOS is
 ```
 
 The list (slice 7a) shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
@@ -359,8 +361,8 @@ Each is one PR and works alone.
 | 8b | It in Color Theme…; shadows and tints; `NSAppearance`; the city pinned to dark | light | the whole gallery in light |
 | 8c | Least contrast in light terminals | words of programs set to dark, on their own fills and a selection too | a program's near-white text, before and after |
 | 9a | Light VS Code themes, made on `Theme::LIGHT` by their ground, whatever their extension says; GitHub Light bundled | light ones in the list | property test on light grounds; a picture |
-| 9b | Follow the system: a theme for dark, one for light | | |
-| 10 | The city in light | | city pictures |
+| 9b | Follow the system: a theme for dark, one for light. Color Theme… changes the one in use | `theme` with both follows macOS | a run in both |
+| 10 | The city in light, but behind panes | a pale city | city pictures |
 | Later | `Variable`, `Operator`, `fontStyle`, selectors with a space | | |
 
 Slices 1 and 2 touch most of the shell: each lands in a day or it rots. Slices 3, 4 and 5 can go side by

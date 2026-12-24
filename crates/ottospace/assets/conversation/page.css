@@ -295,6 +295,12 @@ body.box .drawer::after, body.box .head, body.box .scroll, body.box #asks, body.
 body.box .foot { padding: 0; }
 body.box .composer { margin: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-hi) 8%, transparent), 0 0 32px -12px color-mix(in srgb, var(--brand-hi) 55%, transparent); }
 body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
+/* A waiting agent's card in a code city (`chat_page::city_card`): the card alone, its frame the app's. */
+html.city, html.city body { height: auto; overflow: hidden; background: transparent; }
+body.city .drawer { position: static; background: transparent; }
+body.city .drawer::after, body.city .head, body.city .scroll, body.city #asks, body.city .latest { display: none; }
+body.city .foot { padding: 0; max-height: 100vh; }
+body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; border: 0; border-radius: 0; box-shadow: none; }
 .boxline { padding: 0 2px 8px; font: 12px var(--sans); color: var(--brand-hi); }
 .boxline .to { color: var(--fg); cursor: pointer; }
 .boxline .to:hover { text-decoration: underline; }

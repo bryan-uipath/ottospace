@@ -1237,6 +1237,10 @@ impl Workspace {
             _ => false,
         };
         let field = self.model.field().map(|(of, _)| of).filter(|_| writes);
+        // The city's card's words: once its page painted it.
+        if field == Some("card") && !self.city_card_drawn() {
+            return true;
+        }
         if self.box_unseen(action) || (field == Some("compose") && self.box_page_off()) {
             return true;
         }

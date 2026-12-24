@@ -35,6 +35,7 @@ use crate::ui;
 use crate::web::{ChatHost, Pointer};
 
 mod ask_slip;
+pub(crate) mod city_card;
 mod task_box;
 
 /// Each token's value in the theme, by the variable `chat_page::css` names; its shadows' strength and its
@@ -413,6 +414,16 @@ fn new_thumbs(thumbs: &mut HashMap<String, bool>, images: &[ottospace_core::task
         }
     }
     (!new.is_empty()).then_some(Value::Object(new))
+}
+
+/// What a press on a permission card's button does, as its key.
+fn card_action(card: CardId, act: CardAct) -> Action {
+    match act {
+        CardAct::Allow => Action::TalkAnswer { card, allow: true },
+        CardAct::Deny | CardAct::Send => Action::TalkAnswer { card, allow: false },
+        CardAct::All => Action::TalkExpand { card },
+        CardAct::Note => Action::TalkDenyNote { card },
+    }
 }
 
 /// The shelf's pictures (a screenshot, a pair's two) not sent yet, each a `data:` URL by
@@ -850,6 +861,7 @@ impl Workspace {
             ChatHost::Pane(pane) => RefMut::filter_map(self.drawer.kept.borrow_mut(), |kept| kept.get_mut(&pane)).ok(),
             ChatHost::Compose => Some(self.drawer.task_box.borrow_mut()),
             ChatHost::Ask => Some(self.ask.page.borrow_mut()),
+            ChatHost::City => Some(self.city_card.page.borrow_mut()),
         }
     }
 
@@ -981,7 +993,7 @@ impl Workspace {
         match host {
             ChatHost::Talk => self.talk_clear(subject),
             ChatHost::Pane(pane) => self.model.pane_opacity(pane) < 1.,
-            ChatHost::Compose | ChatHost::Ask => true,
+            ChatHost::Compose | ChatHost::Ask | ChatHost::City => true,
         }
     }
 
@@ -991,7 +1003,7 @@ impl Workspace {
         let drawn = match host {
             ChatHost::Talk => self.chat_page_heads(subject) && self.chat_page_shown(),
             ChatHost::Pane(_) => self.page_shown(host),
-            ChatHost::Compose | ChatHost::Ask => false,
+            ChatHost::Compose | ChatHost::Ask | ChatHost::City => false,
         };
         if !drawn {
             return None;
@@ -2427,17 +2439,11 @@ impl Workspace {
             // Nor before its first paint: the press was on what stood there.
             Ask::Card { card, .. } | Ask::Question { card, .. } if !self.card_drawn(&card) => {}
             Ask::Card { card, act } => {
-                let action = match act {
-                    CardAct::Allow => Action::TalkAnswer { card, allow: true },
-                    CardAct::Deny | CardAct::Send => Action::TalkAnswer { card, allow: false },
-                    CardAct::All => Action::TalkExpand { card },
-                    CardAct::Note => {
-                        // Its words are typed: the keyboard to the drawer first.
-                        self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
-                        Action::TalkDenyNote { card }
-                    }
-                };
-                drop(self.dispatch(action, Origin::User, window, cx));
+                if act == CardAct::Note {
+                    // Its words are typed: the keyboard to the drawer first.
+                    self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx);
+                }
+                drop(self.dispatch(card_action(card, act), Origin::User, window, cx));
             }
             // A question card's control as its key: the core refuses it if another card is first.
             Ask::Question { card, act } => {

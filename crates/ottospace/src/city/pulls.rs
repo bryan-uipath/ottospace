@@ -11,7 +11,7 @@ use ottospace_core::prs::{Look, Pr};
 use ottospace_core::theme;
 
 use super::{Made, box_of, glass, shine, shown_for};
-use crate::look::on_dark::rgb;
+use crate::look::rgb;
 use crate::rect;
 
 /// A pull request's disc across, in points: smaller than an agent's.

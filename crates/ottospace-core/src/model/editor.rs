@@ -1,9 +1,10 @@
 //! Compose in the editor (⌃G): a conversation's draft, or the new-task box's line, in a file
-//! viewer's editor with no pane and no file (`DRAFT`), in the drawer. ⌃G or ⌘S puts its text back
+//! viewer's editor with no pane and no file (`DRAFT`), in the drawer; a comment's words, in its inset. ⌃G or ⌘S puts its text back
 //! in that same draft, never sent. Only the user opens it, types in it or closes it.
 
 use super::{Effect, Mode, Model, PaneId, editing};
 use crate::caret::Caret;
+use crate::marks::MarkInput;
 use crate::talk::Subject;
 use crate::viewer::{Read, Shows, Viewer};
 
@@ -28,6 +29,8 @@ pub enum Target {
     Chat(Subject),
     /// The new-task box's line, in the drawer.
     Compose,
+    /// The comment being typed (`mark_input`), in its inset.
+    Comment,
 }
 
 /// The editor that is open, one at a time.
@@ -62,6 +65,17 @@ impl Model {
         self.compose_modal() && self.editing.as_ref().is_some_and(|editing| editing.target == Target::Compose)
     }
 
+    /// True if the editor runs on the comment being typed.
+    pub fn edits_comment(&self) -> bool {
+        self.editing.as_ref().is_some_and(|editing| editing.target == Target::Comment)
+            && matches!(self.mark_input, Some(MarkInput::Comment { tall: true, .. }))
+    }
+
+    /// The editor is drawn: in the drawer, or in a comment's inset.
+    pub fn editor_drawn(&self) -> bool {
+        self.editor_shown() || self.edits_comment()
+    }
+
     /// The conversation still keeps a draft: its transcript is here, and its task is not dismissed.
     fn keeps_draft(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some() && subject.task().is_none_or(|id| self.tasks.there(id).is_some())
@@ -73,6 +87,7 @@ impl Model {
         let Some(editing) = &self.editing else { return false };
         match &editing.target {
             Target::Compose => self.compose_modal(),
+            Target::Comment => false,
             // The new-task box takes the drawer over any conversation.
             Target::Chat(_) if self.compose.is_some() || self.welcome() => false,
             Target::Chat(subject) => {
@@ -82,15 +97,16 @@ impl Model {
         }
     }
 
-    /// The drawer's editor has the keyboard: keys go to it, never to the composer or a card.
+    /// The editor has the keyboard: keys go to it, never to the composer, a card or a comment's field.
     pub fn editor_keys(&self) -> bool {
         let Some(editing) = &self.editing else { return false };
         let mode = match editing.target {
             Target::Compose => Mode::Compose,
             Target::Chat(_) => Mode::Talk,
+            Target::Comment => Mode::Mark,
         };
         // The slot dialog's title words take the keys over all else (`Model::field`); the cookie import's filter over it.
-        self.editor_shown() && self.mode() == mode && self.slot_words().is_none() && self.cookie_import.is_none()
+        self.editor_drawn() && self.mode() == mode && self.slot_words().is_none() && self.cookie_import.is_none()
     }
 
     /// What the toast says of the last text the editor gave back, until dismissed (its card's time up too).
@@ -115,12 +131,34 @@ impl Model {
             }
             return;
         }
-        let Some(target) = self.editor_target() else { return };
+        if let Some(target) = self.editor_target() {
+            self.editor_start(target, effects);
+        }
+    }
+
+    /// Typed in on a comment: on show again, had its file been scrolled off it.
+    pub(super) fn editor_typed(&mut self, effects: &mut Vec<Effect>) {
+        if self.edits_comment() {
+            self.comment_typed(effects);
+        }
+    }
+
+    /// The comment the editor was on is gone: so is the editor.
+    pub(super) fn settle_editor(&mut self, effects: &mut Vec<Effect>) {
+        if self.editing.as_ref().is_some_and(|editing| editing.target == Target::Comment) && !self.edits_comment() {
+            self.editor_done(effects);
+        }
+    }
+
+    pub(super) fn editor_start(&mut self, target: Target, effects: &mut Vec<Effect>) {
         let chat = matches!(target, Target::Chat(_));
         let (given, untrusted) = match &target {
             Target::Compose => (self.compose_line().cloned().unwrap_or_default(), self.compose_theirs),
             Target::Chat(subject) => {
                 self.chat(subject).map(|chat| (chat.draft.text().to_string(), chat.untrusted)).unwrap_or_default()
+            }
+            Target::Comment => {
+                (self.field_of("comment").map(|field| field.text().to_string()).unwrap_or_default(), false)
             }
         };
         self.editor_view(&given);
@@ -148,10 +186,16 @@ impl Model {
     /// The editor closes: its text replaces the draft it was opened on, never sent; the same text
     /// leaves the draft as it was. A draft that is gone (its task dismissed): the text goes to the
     /// clipboard, and is said.
-    fn editor_done(&mut self, effects: &mut Vec<Effect>) {
+    pub(crate) fn editor_done(&mut self, effects: &mut Vec<Effect>) {
         let text = self.viewer_buffer(DRAFT).map(|buffer| buffer.text().to_string());
         let (Some(text), Some(Editing { target, given, untrusted })) = (text, self.editing.take()) else { return };
         let text = text.as_str();
+        // Back in its small field, where ↵ keeps it.
+        let mut comment = None;
+        if let (Target::Comment, Some(MarkInput::Comment { tall, text, .. })) = (&target, &mut self.mark_input) {
+            *tall = false;
+            comment = Some(text);
+        }
         let now = self.now;
         let said = |model: &mut Model, text: &str| model.editor_note = Some((text.to_string(), now));
         if text == given {
@@ -161,20 +205,25 @@ impl Model {
             // A client's words never become a capture's title: the clipboard has them.
             Target::Compose if untrusted && self.capture.is_some() => (None, 0),
             Target::Compose => (self.compose.as_mut(), crate::tasks::MAX_PROMPT),
+            Target::Comment => (comment, super::diff_comments::MAX_COMMENT),
             Target::Chat(subject) if self.keeps_draft(subject) => {
                 (self.chat_mut(subject).map(|chat| &mut chat.draft), super::chat::MAX_DRAFT)
             }
             _ => (None, 0),
         };
+        let (what, gone) = match target {
+            Target::Comment => ("comment", "The comment was left"),
+            _ => ("message", "The message's draft is gone"),
+        };
         match field.map(|field| field.replace_all(text)) {
             Some(true) => {}
             Some(false) => said(
                 self,
-                &format!("The editor's text was longer than a message: its first {limit} characters are kept"),
+                &format!("The editor's text was longer than a {what}: its first {limit} characters are kept"),
             ),
             None => {
                 effects.push(Effect::Clip { text: text.to_string() });
-                said(self, "The message's draft is gone: your text is on the clipboard");
+                said(self, &format!("{gone}: your text is on the clipboard"));
             }
         }
         // Still a client's words, in a box opened since too.
