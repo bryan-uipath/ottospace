@@ -85,7 +85,7 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 - **Test runs.** A test run sets no presentation options, holds no power assertion, opens no
   `LAContext` and covers no screen: the curtain draws inside the test window, and the state counts
   what it would have done. Tests draw and answer it through requests that answer only under
-  `OTTOSPACE_E2E` (`control::test_refusal`), documented in CLAUDE.md, never in the guide.
+  `OTTOSPACE_E2E` (`control::test_refusal`), documented in `docs/test-runs.md`, never in the guide.
 
 ## Slices
 

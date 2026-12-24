@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 8b (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 8c (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -283,12 +283,13 @@ The cube and the grey ramp stay xterm's. Done in slice 4:
 - A phone's terminal gets a word for each colour. A named colour or index 0 to 15 gives its word by name
   (`remote::ansi_tone`); the cube, the ramp and 24-bit ones by hue and lightness (`remote::tone`), as before.
 - An OSC 10, 11, 12 or 4 is answered from the theme in use when it is asked (`look::theme`).
-Left:
-- **Programs pinned to dark.** Bryan's own Claude Code is set to `"theme": "dark"`: near-white 24-bit
-  text on white is 1.04:1. OSC 11 already answers with our ground, so programs that ask are right at
-  their next start. For the rest, do as VS Code does: move text to a least contrast of 4.5:1
-  (`terminal.integrated.minimumContrastRatio`, its default), in light only at first. A running program
-  is not told of a switch: `alacritty_terminal` 0.26 has no mode 2031. Out of scope.
+- **Programs pinned to dark** (slice 8c). Claude Code set to `"theme": "dark"` prints near-white 24-bit text:
+  1.04:1 on white. In a light terminal text moves in lightness, its hue kept, to 4.5:1 on what is under it
+  (`palette::readable`), as VS Code does (`terminal.integrated.minimumContrastRatio`, its default); faint text
+  to half that. So does our text on a program's black fill, and coloured text on a selection. Lines, blocks
+  and powerline separators keep their colour. Dark themes draw what was printed.
+- OSC 11 answers with our ground, so programs that ask are right at their next start. A running one is not
+  told of a switch: `alacritty_terminal` 0.26 has no mode 2031. Out of scope.
 
 **The curtain** stays dark: it is a cover, not a page. **The worker's window** and **the phone's page**
 stay as they are; each runs where the main app's theme may not be.

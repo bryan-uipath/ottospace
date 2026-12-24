@@ -70,6 +70,7 @@ ottospace            # opens on the Repos list
 | See a checkout as a 3D city, the file its agents are at lit | An empty tab or pane of a task, a workspace with a default worktree, or a repository's tab |
 | Highlight busy files or likely fixes in the city | Its layers button (bottom right) ▸ Hot spots or Fixes. `city_layer` in the settings sets the minimum count |
 | See when commits landed, and how much they changed | Behind the city: point at a bar. In a review, those that touched its files are lit. Its layers button ▸ Commit skyline turns it off |
+| See where the open pull requests change a repository | Its own folder's city: a disc each, over its files. Point at one for its title, click to open it. Its layers button ▸ Pull requests turns them off |
 | Name a building or district of the city | Point at it |
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |

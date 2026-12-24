@@ -335,6 +335,9 @@ pub struct Settings {
     /// `false`: no commits behind the city. On by default.
     #[serde(default)]
     pub city_commits: Option<bool>,
+    /// `false`: no open pull requests over a repository's own city. On by default.
+    #[serde(default)]
+    pub city_prs: Option<bool>,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -1355,6 +1358,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Told to the core again on each good read (`city_layers`).
         city_layer: _,
         city_commits: _,
+        city_prs: _,
         city_synthwave: _,
         // Read at each Done.
         done_style: _,
