@@ -2986,8 +2986,23 @@ const MAKERS: &[Make] = &[
     }
     },
     |g| Action::ThemeRead {
-        file: g.rng.pick(&["~/a.json", "b.json"]).to_string(),
+        of: match g.rng.coin() {
+            true => themes::Choice::File(g.rng.pick(&["~/a.json", "b.json"]).to_string()),
+            false => themes::Choice::Installed(g.rng.pick(&["made.up/Harbor", "made.up/Fog"]).to_string()),
+        },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
+    },
+    |g| Action::ThemesListed {
+        themes: ["Harbor", "Fog"]
+            .into_iter()
+            .filter(|_| g.rng.coin())
+            .map(|name| crate::theme_vscode::Installed {
+                id: format!("made.up/{name}"),
+                name: name.into(),
+                kind: crate::theme_vscode::Kind::Dark,
+                path: "a.json".into(),
+            })
+            .collect(),
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -8770,7 +8785,7 @@ impl Run {
                     ensure!(read && m.settings_errors() == 0, "{origin:?} applied settings: {action:?}");
                 }
                 // A theme is the settings': no client changes the colours.
-                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } | Effect::ListThemes => {
                     ensure!(origin != Origin::Socket, "{origin:?}'s {action:?} changed the theme");
                 }
                 // A history goes to a terminal that has just started, of the user's opening, and is clean.
@@ -10891,9 +10906,12 @@ fn code(sent: &Envelope) -> String {
         }
         at = end;
     }
-    if let Action::ThemeRead { file, theme: Ok(_) } = &sent.action {
+    if let Action::ThemeRead { of, theme: Ok(_) } = &sent.action {
         // Its values are its own to make: `MAKERS` sends ours.
-        out = format!("Action::ThemeRead {{ file: {file:?}.into(), theme: Ok(Box::new(crate::theme::Theme::DARK)) }}");
+        out = format!(
+            "Action::ThemeRead {{ of: themes::Choice::{of:?}, theme: Ok(Box::new(crate::theme::Theme::DARK)) }}"
+        )
+        .replace("\"),", "\".into()),");
     }
     format!("{out}.sent_by(Origin::{:?})", sent.origin)
 }

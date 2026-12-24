@@ -37755,6 +37755,40 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
 }
 
+/// Color Theme… lists the themes of the installed VS Code extensions (made-up ones): one is drawn as it is
+/// highlighted, one that cannot be read says so, and the chosen one is kept by its id.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn color_theme_lists_the_themes_of_installed_extensions() {
+    let home = user_folder("theme-installed", r#"{"features": {"themes": true}}"#);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vscode-extensions");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_THEMES_DIRS", folder)];
+    let otto = Otto::launch_with("theme-installed", &env);
+    otto.user_key("cmd-shift-p");
+    otto.user_key("c o l o r t h e m e");
+    otto.user_key("enter");
+    let rows = otto.wait_for("the installed themes", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
+        (rows.as_array()?.len() == 5).then_some(rows)
+    });
+    let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
+    assert_eq!(row(&rows, 3), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
+    assert_eq!(row(&rows, 4), (json!("Harbor Night"), json!("made-up.harbor")));
+    // Up from the first is the last.
+    let shown = otto.user_key("up");
+    assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
+    let broken = otto.user_key("up");
+    assert_eq!(row(&broken["palette_rows"], 3).1, "cannot be used");
+    assert_eq!(broken["theme"]["background"], "09090b");
+    assert_eq!(otto.user_key("enter")["palette_rows"][3]["key"], "cannot be used", "not chosen: the list stays");
+    otto.user_key("down");
+    otto.user_key("enter");
+    let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
+    otto.wait_for("it is in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["theme"], "made-up.harbor/Harbor");
+}
+
 /// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
 /// one that cannot be used, said, the last kept.
 #[test]

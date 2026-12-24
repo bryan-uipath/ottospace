@@ -195,6 +195,9 @@ Design note: `docs/ai/attention/plan.md`.
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+- `OTTOSPACE_THEMES_DIRS` (made-up folders of VS Code extensions, `:` between them) are those Color Theme…
+  lists and an installed theme is read from, read only under `OTTOSPACE_E2E`; a test run that names none
+  finds none, never the user's.
 - `OTTOSPACE_CHROME_HOME` (a made-up Chrome folder: `Local State` and a profile's cookie file) and
   `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
   Keychain item in a cookie import (a web pane's ⋯), read only under `OTTOSPACE_E2E`; a test
