@@ -46,6 +46,16 @@ impl LiveLayer {
         Some(LiveLayer { view, layer, motions })
     }
 
+    /// Whether it is under `gpui_view`: not once that view's window closed and another opened.
+    ///
+    /// # Safety
+    /// As `below`.
+    pub unsafe fn under(&self, gpui_view: *mut c_void) -> bool {
+        // SAFETY: the caller's view, and ours; a view in a window has its content view as superview.
+        let gpui = unsafe { (gpui_view as *const NSView).as_ref().and_then(|view| view.superview()) };
+        gpui.is_some_and(|parent| unsafe { self.view.superview() }.is_some_and(|ours| ours == parent))
+    }
+
     /// The `CAMetalLayer`, held, for a GPU surface on another thread.
     pub fn metal_layer(&self) -> MetalLayer {
         MetalLayer(self.layer.clone())

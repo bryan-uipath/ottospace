@@ -195,6 +195,8 @@ pub(crate) struct SideRail {
     slide: Slide,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
     map: Option<Slide>,
+    /// Since when it waits for an image of its city to glide.
+    map_held: Option<std::time::Instant>,
     /// It slides: each tick looks.
     moves: bool,
     /// Whether its panel lets clicks through, as last set.
@@ -644,7 +646,12 @@ impl Workspace {
         let rail = self.model.side_rail().filter(|rail| rail.code)?;
         self.side_rail.code_bars.begin();
         let muted = |says: String| div().text_xs().text_color(rgb(theme::MUTED)).child(says);
-        let panel = div().id("side-rail-code").relative().size_full().overflow_hidden().bg(rgb(theme::BACKGROUND));
+        let panel = div().id("side-rail-code").relative().size_full().overflow_hidden();
+        // Open where its city is on a live layer, under this window's content.
+        let panel = match self.rail_background(window) {
+            Some(around) => panel.child(around),
+            None => panel.bg(rgb(theme::BACKGROUND)),
+        };
         // As the workspace's root: the city's hover and drags follow the pointer.
         let panel = panel
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {

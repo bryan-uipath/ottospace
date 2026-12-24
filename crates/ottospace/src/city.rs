@@ -2474,20 +2474,26 @@ impl Workspace {
                 // Its live layer under GPUI's view, on its rectangle; the window transparent there.
                 let id = window.window_handle().window_id();
                 let in_main = window.window_handle() == main;
-                let live = in_main && floor != Floor::Rail && !small && !over_behind;
+                // The rail's has a window of its own (a test run draws it over the main one's content).
+                let live = in_main != (floor == Floor::Rail) && !small && !over_behind;
                 held.live_shown.remove(&floor);
                 // Another folder (a workspace switched): a new layer over the old, which goes
                 // `UNCOVER` later. Drawn into, the old one showed the new city through the last
                 // frame's hole before that frame was replaced.
-                if live && held.live_views.get(&floor).is_some_and(|(_, of)| *of != dir) {
+                // So has another window (the rail's closed and opened again).
+                let view_of = crate::ns_view(window);
+                // SAFETY: this window's own view, alive while it draws.
+                let under = |layer: &ottospace_mac::live_layer::LiveLayer| {
+                    view_of.is_none_or(|view| unsafe { layer.under(view) })
+                };
+                if live && held.live_views.get(&floor).is_some_and(|(layer, of)| *of != dir || !under(layer)) {
                     let Drawn { live_views, leaving, presented, .. } = &mut *held;
                     leaving.extend(live_views.remove(&floor).map(|(old, _)| (old, Instant::now())));
                     presented.remove(&floor);
                 }
                 if live && !held.live_views.contains_key(&floor) {
                     // SAFETY: this window's own view, alive while it draws.
-                    let made = crate::ns_view(window)
-                        .and_then(|view| unsafe { ottospace_mac::live_layer::LiveLayer::below(view) });
+                    let made = view_of.and_then(|view| unsafe { ottospace_mac::live_layer::LiveLayer::below(view) });
                     if let Some(layer) = made {
                         held.live_views.insert(floor, (layer, dir.clone()));
                     }
@@ -2496,14 +2502,19 @@ impl Workspace {
                     window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
                 }
                 let live = live && held.live_views.contains_key(&floor);
+                // On its way to another size it is an image: only the page's own room is open to a layer.
+                let gliding = held.places.get(&floor).is_some_and(|place| place.goal.is_some());
                 // Its rectangle opens only while the picture shown is a live one of this folder and
                 // the layer holds a present of it: never onto an empty layer, nor another folder's.
                 let open = (held.places.get(&floor).and_then(|place| held.picture(place)))
                     .is_some_and(|made| made.live && made.key.dir == dir)
                     && held.presented.get(&floor).is_some_and(|key| key.dir == dir);
+                let made_at = held.presented.get(&floor).map(|key| key.size);
                 let Drawn { live_views, unshown, .. } = &mut *held;
                 if let Some((layer, _)) = live_views.get(&floor) {
-                    let r = rect(bounds).map(f64::from);
+                    // Made at another size, it covers its hole: never stretched.
+                    let over = made_at.filter(|_| floor == Floor::Rail).map_or(bounds, |made| covering(bounds, made));
+                    let r = rect(over).map(f64::from);
                     // Shown once it holds a present of its folder: the frame its hole opens. Hidden
                     // `UNCOVER` after its hole closed, never in the frame that closes it.
                     if live && shows && open {
@@ -2514,12 +2525,19 @@ impl Workspace {
                     } else {
                         window.request_animation_frame();
                     }
-                    if let Ok(mut targets) = targets.lock() {
+                    if let Some(mut targets) = targets.lock().ok().filter(|_| !gliding) {
                         targets.insert(floor, (layer.metal_layer(), (size(w), size(h))));
                     }
                     if live && shows && open {
                         held.live_shown.insert(floor, bounds);
                     }
+                }
+                // Kept from its last time at this size, a live one holds no pixels: made again at the end.
+                if gliding {
+                    let kept = |key: &Key| key.live && key.dir == dir && key.size == (size(w), size(h));
+                    let old: Vec<Key> = held.pictures.keys().filter(|key| kept(key)).cloned().collect();
+                    let old: Vec<_> = old.iter().filter_map(|key| held.pictures.remove(key)).collect();
+                    held.retired.extend(old.into_iter().map(|made| made.image));
                 }
                 let place = held.places.entry(floor).or_default();
                 place.since.get_or_insert_with(Instant::now);
@@ -2553,7 +2571,7 @@ impl Workspace {
                     moving,
                     detail_at,
                     calm: crate::dial::calm(),
-                    live,
+                    live: live && !gliding,
                     // None behind panes.
                     walls: !behind,
                     scale: (scale * 100.).round() as u32,
@@ -3610,11 +3628,14 @@ impl Workspace {
 /// The window's background, painted everywhere but the rectangles this frame's live layers show
 /// in (`Drawn::live_shown`, read as it paints: after every place placed its layer), behind the
 /// rest of its content: a live layer shows through them, and nothing else does.
-fn background_around(drawn: Shared) -> AnyElement {
+fn background_around(drawn: Shared, rail: bool) -> AnyElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let holes: Vec<Bounds<Pixels>> = drawn.borrow().live_shown.values().copied().collect();
+            // This window's: the rail's city is in another.
+            let drawn = drawn.borrow();
+            let here = drawn.live_shown.iter().filter(|(floor, _)| (**floor == Floor::Rail) == rail);
+            let holes: Vec<Bounds<Pixels>> = here.map(|(_, hole)| *hole).collect();
             // The window's, not the city's: light under a light theme.
             paint_around(bounds, &holes, Hsla::from(crate::look::rgb(theme::BACKGROUND)), window);
         },
@@ -3719,9 +3740,22 @@ impl Workspace {
     pub(crate) fn city_background(&self, window: &Window) -> Option<AnyElement> {
         let mut drawn = self.city_drawn.borrow_mut();
         // Opened again by this frame's places, as they place their layers.
-        drawn.live_shown.clear();
+        drawn.live_shown.retain(|floor, _| *floor == Floor::Rail);
         let transparent = drawn.transparent.contains(&window.window_handle().window_id());
-        transparent.then(|| background_around(self.city_drawn.clone()))
+        transparent.then(|| background_around(self.city_drawn.clone(), false))
+    }
+
+    /// The side rail's backdrop's, in its own window. None in the main one (a test run).
+    pub(crate) fn rail_background(&self, window: &Window) -> Option<AnyElement> {
+        // Opened again by this frame's city, if it draws one.
+        self.city_drawn.borrow_mut().live_shown.remove(&Floor::Rail);
+        (window.window_handle() != self.main_window).then(|| background_around(self.city_drawn.clone(), true))
+    }
+
+    /// Whether the rail's city on show is on its live layer: no image to glide yet.
+    pub(crate) fn rail_city_live(&self) -> bool {
+        let drawn = self.city_drawn.borrow();
+        drawn.places.get(&Floor::Rail).and_then(|place| drawn.picture(place)).is_some_and(|made| made.live)
     }
 }
 
