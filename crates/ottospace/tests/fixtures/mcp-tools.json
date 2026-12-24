@@ -756,6 +756,43 @@
       }
     },
     {
+      "name": "terminal_open",
+      "description": "Open a terminal in your workspace, beside your conversation; its pane id. The user watches it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "terminal_type",
+      "description": "Type into a terminal you opened with terminal_open, or one at See and act, as the user's shell. End a command with a newline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pane": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string",
+            "description": "max 4000 chars"
+          }
+        },
+        "required": [
+          "pane",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "pane_focus",
       "description": "User picks a pane. Returns 1-based choice or decline.",
       "inputSchema": {
