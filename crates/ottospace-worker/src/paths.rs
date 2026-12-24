@@ -341,28 +341,11 @@ fn pattern_ok(pattern: &str) -> bool {
     })
 }
 
-/// Runner settings and instructions a job could rewrite to widen what its next run may do:
-/// `.claude/`, `.codex/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, `.git/` (hooks), at any depth.
+/// Runner settings and instructions a job could rewrite to widen what its next run may do, at any depth.
 pub(crate) fn runner_config(folder: &str, path: &str) -> bool {
     let Ok(rel) = Path::new(path).strip_prefix(folder) else { return false };
     rel.components().any(|c| match c {
-        Component::Normal(name) => {
-            // Folded as a case-insensitive disk may: `ſ` is `s` (APFS, NTFS), `ı` is `i` (NTFS),
-            // so `.mcp.jſon` is `.mcp.json`.
-            let name: String = name
-                .to_string_lossy()
-                .chars()
-                .map(|c| match c {
-                    'ſ' => 's',
-                    'ı' => 'i',
-                    '\u{212A}' => 'k',
-                    c => c.to_ascii_lowercase(),
-                })
-                .collect();
-            matches!(name.as_str(), ".claude" | ".codex" | ".git" | ".mcp.json" | "agents.md")
-                || name.starts_with("claude.") && name.ends_with(".md")
-                || name == "claude.md"
-        }
+        Component::Normal(name) => ottospace_core::paths::runner_config(&name.to_string_lossy()),
         _ => false,
     })
 }
@@ -623,6 +606,8 @@ mod tests {
             "/w/.mcp.json",
             "/w/CLAUDE.md",
             "/w/a/AGENTS.md",
+            "/w/AGENTS.override.md",
+            "/w/.agents/skills/x/SKILL.md",
             "/w/.git/hooks/pre-commit",
             "/w/CLAUDE.local.md",
         ] {
