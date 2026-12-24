@@ -10211,7 +10211,6 @@ fn the_boxs_pen_captures_a_pane_and_comes_back_to_the_box() {
         "the box tucked away, no bar"
     );
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10251,7 +10250,6 @@ fn with_tabs_in_panes_the_capture_keys_draft_is_the_boxs() {
     let marking = otto.call(json!({"cmd": "capture_start"}));
     assert_eq!(marking["mode"], "annotate", "{marking}");
     let state = pictured(&otto);
-    assert_eq!(state["capture"]["bar"], Value::Null, "no bar opens");
     let picture = rect(&state["capture"]["picture"]);
     otto.user_drag(at(picture, 0.1, 0.1), at(picture, 0.4, 0.3));
     let back = otto.user_key("enter");
@@ -10844,12 +10842,8 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     let state = pictured(&otto);
     assert_eq!(state["state"]["capture"]["materials"][0]["content"], "terminal", "its rows were read with the picture");
     let picture = rect(&state["capture"]["picture"]);
-    // No bar opens: the picture is the pane's content, no cut edge.
-    assert_eq!(
-        (picture, &state["capture"]["bar"]),
-        (rect(&state["bounds"]["1"]), &Value::Null),
-        "the picture is the pane's content"
-    );
+    // No cut edge.
+    assert_eq!(picture, rect(&state["bounds"]["1"]), "the picture is the pane's content");
     // The picture is frozen: what the shell prints from now on is not on it.
     otto.call(json!({"cmd": "type", "pane": 1, "text": "echo later-$((1+1))\r"}));
     otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^later-2$", "timeout_ms": 40000}));

@@ -37,7 +37,7 @@ impl Workspace {
     pub(crate) fn drawer_body(&self, inner: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The inspector is in its pane (`Kind::Inspector`), the transcript over the left rail
         // (`overlays_drawn`): not here.
-        self.render_draft(cx).or_else(|| self.render_drawer(inner, cx))
+        self.render_drawer(inner, cx)
     }
 
     /// The drawer rail's width: none.

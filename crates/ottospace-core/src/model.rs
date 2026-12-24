@@ -395,16 +395,6 @@ impl Confirm {
     }
 }
 
-/// Where the new-task box is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Host {
-    /// The drawer, in its new-task state: the workspace stays in use beside it.
-    Drawer,
-    /// The title of the draft in the drawer's collecting state.
-    Bar,
-}
-
 /// A new-task line put aside, with what its tags pointed at.
 #[derive(Clone, Debug, PartialEq)]
 struct KeptDraft {
@@ -2207,7 +2197,7 @@ pub enum Action {
     /// one) and annotate it, as a material of the draft in the right bar. The bar opens if it
     /// is closed, with `draft` as its name; the new-task box's line moves there. A live app is
     /// parked first. `facts`: what the shell read of the panes on show. `images`: pictures are
-    /// kept. With no pane to capture, only the bar opens.
+    /// kept. With no pane to capture, only the box opens.
     /// `word`: letters and digits made up by the shell for this draft (see `Collection::word`).
     /// Only the user starts a capture: it takes a picture of a pane, and reads its text.
     CaptureStart {
@@ -2350,7 +2340,7 @@ pub enum Action {
     CaptureRemove {
         material: u32,
     },
-    /// × or Esc on the draft in the bar: it goes, after a question if it holds captures.
+    /// Esc on a box with captures: it goes, after a question if it holds captures.
     CaptureCancel,
     /// The answer to that question.
     CaptureDiscard {
@@ -9031,7 +9021,7 @@ impl Model {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
-        // The draft's title or a picture taking the keyboard is the box opening, in the bar.
+        // The draft's title or a picture taking the keyboard is the box opening.
         let opens = matches!(
             action,
             Action::OpenCompose { .. }
@@ -9191,9 +9181,7 @@ impl Model {
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
         // Where the keyboard was before the step: a tab change moves it out of the drawer.
-        // A capture draft's title is in the bar, not the drawer.
-        let boxed = self.composing() && self.compose_host() == Some(Host::Drawer);
-        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || boxed;
+        let drawer_keys = self.talk.as_ref().is_some_and(|talk| talk.open && talk.keys) || self.composing();
         // Home before the step: what the user makes there is a new workspace's (`settle_home`).
         let home = spaces::HomeStep {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
@@ -9332,7 +9320,7 @@ impl Model {
         self.settle_page_uses(&mut effects);
         self.count_stops(&effects);
         self.settle_preview();
-        // Comment mode first: its end (a draft in the bar) ends its apps' reasons in the same step.
+        // Comment mode first: its end ends its apps' reasons in the same step.
         self.settle_comment(&mut effects);
         self.settle_ax_mode(origin, sneak_was, &mut effects);
         self.settle_images(&mut effects);
@@ -9495,13 +9483,6 @@ impl Model {
                 if (!user && self.holds_keyboard()) || self.waits(&Action::TaskGo { id: None }).is_some() =>
             {
                 Action::TaskFromLine { line, known, open: false, body, by }
-            }
-            // The same for the draft in the bar, which can be added while the picker, the key
-            // reference or visual mode has the keyboard: the task is filed, the view stays.
-            Action::ComposeSubmit { open: true }
-                if self.bar_draft().is_some() && self.waits(&Action::TaskGo { id: None }).is_some() =>
-            {
-                Action::ComposeSubmit { open: false }
             }
             action => action,
         };
@@ -10567,7 +10548,7 @@ impl Model {
                 } else if self.dropdown().is_some() {
                     self.menu = Menu { key: self.menu_key(), dismissed: true, moved: None };
                 } else if self.capture.is_some() {
-                    // The draft's title: Esc is the bar's ×; again, "yes" to its question.
+                    // The box with captures: Esc asks; again, "yes" to its question.
                     self.capture_cancel(effects);
                 } else if self.compose_placed() {
                     // At an empty place's foot: Esc blurs it, its line kept for the next look.
@@ -10685,8 +10666,7 @@ impl Model {
             Action::ComposeMore { marks } => self.picker_more(marks),
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
-            // From the box, and not over a draft in the bar: the capture key's draft is the bar's.
-            Action::ComposePen if self.composing() && self.capture.as_ref().is_none_or(|bar| bar.boxed) => {
+            Action::ComposePen if self.composing() => {
                 self.compose_pen = true;
                 effects.push(Effect::PenStart);
             }
@@ -13248,8 +13228,8 @@ impl Model {
         self.leave(effects);
         self.list = None;
         // The drawer shows one thing: the new task being written gives way, kept for the box's
-        // next opening. A capture's draft is not the drawer's to close.
-        if self.compose_host() == Some(Host::Drawer) {
+        // next opening.
+        if self.compose.is_some() {
             self.put_compose_aside();
         }
         // A session no task has is looked at where the user is: its
@@ -13570,14 +13550,6 @@ impl Model {
         compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true))
     }
 
-    /// Where the new-task box is drawn: in the right bar while a draft is collected there; else in
-    /// place on the home screen while it shows, else over the workspace. `None`: it is not open.
-    pub fn compose_host(&self) -> Option<Host> {
-        // The box's own ✎ draft keeps it the drawer's.
-        let host = if self.capture.as_ref().is_some_and(|bar| !bar.boxed) { Host::Bar } else { Host::Drawer };
-        self.compose.as_ref().map(|_| host)
-    }
-
     /// Opens the new-task box with `text`. `kept`: an empty one takes back the line a
     /// conversation put aside.
     pub(crate) fn open_box(&mut self, text: String, kept: bool, effects: &mut Vec<Effect>) {
@@ -13610,13 +13582,12 @@ impl Model {
     }
 
     /// The box is drawn centred over the dimmed panes, not in the drawer: the user's ⌘N.
-    /// Still the drawer's box to every rule (`compose_host`); ↵ grows it into the drawer.
     /// Not while the user's editor has its line (⌃G), nor once nothing is open: the drawer has it then.
     pub fn compose_centred(&self) -> bool {
         // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
         // are centred too.
         // Nor beside the side rail, on the other display.
-        self.compose_host() == Some(Host::Drawer) && !self.pen_marking() && !self.side_rail_box()
+        self.compose.is_some() && !self.pen_marking() && !self.side_rail_box()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -14061,7 +14032,7 @@ impl Model {
             Some(_) if !self.compose_elsewhere() => BINDS_TOO,
             _ => "",
         };
-        // ⌃G only where it edits this line: not a capture's title in the bar.
+        // ⌃G only where it edits this line.
         let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
@@ -16365,7 +16336,7 @@ impl Model {
     }
 
     /// A field by whose it is: `picker`, `note`, `mark` or `compose`. Two can show at once
-    /// (the draft's title in the bar, and a note or a filter), so the shell asks for each by name.
+    /// (the box's line, and a note or a filter), so the shell asks for each by name.
     pub fn field_of(&self, of: &str) -> Option<&Field> {
         match of {
             "picker" => self.picker.as_ref().map(|picker| &picker.query),
@@ -22894,7 +22865,7 @@ mod tests {
         new_workspace(&mut m);
         m.update(Action::ComposeEscape);
         m.update(Action::OpenCompose { text: "half".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
         m.update(Action::SelectTab { index: 0 }.sent_by(Origin::Socket));
         assert_eq!((m.active, m.compose_line().cloned()), (1, Some("half".into())));
         m.update(Action::SelectTab { index: 0 });
@@ -25558,20 +25529,20 @@ mod tests {
     fn the_box_is_the_drawers_new_task_state() {
         let mut m = Model::default();
         // Nothing open: the drawer shows itself, in its new-task state.
-        assert!(m.welcome() && m.compose_host().is_none());
+        assert!(m.welcome() && m.compose.is_none());
         m.update(Action::OpenCompose { text: "tidy up".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
         // ⌘⇧↵ files it for later: the box closes. Nothing is open but a task: no welcome.
         m.update(Action::ComposeSubmit { open: false });
-        assert_eq!((m.tasks.list.len(), m.compose_host(), m.mode(), m.welcome()), (1, None, Mode::Normal, false));
+        assert_eq!((m.tasks.list.len(), m.compose.is_some(), m.mode(), m.welcome()), (1, false, Mode::Normal, false));
         // ↵ adds and starts: its conversation opens, so the box goes.
         m.update(Action::OpenCompose { text: "start me".into() });
         m.update(Action::ComposeEnter);
-        assert_eq!((m.compose_host(), m.talk.as_ref().and_then(|talk| talk.task.task())), (None, Some(2)));
+        assert_eq!((m.compose.is_some(), m.talk.as_ref().and_then(|talk| talk.task.task())), (false, Some(2)));
         // With a pane showing it is the drawer too.
         term(&mut m);
         m.update(Action::OpenCompose { text: "over panes".into() });
-        assert_eq!(m.compose_host(), Some(Host::Drawer));
+        assert!(m.compose.is_some());
     }
 
     #[test]
@@ -26195,7 +26166,7 @@ mod tests {
         );
         assert_eq!(m.task_tags(task), ">app · @codex · 1 path · 1 skill");
         // Filed: the box closes.
-        assert_eq!(m.compose_host(), None);
+        assert!(m.compose.is_none());
         // A line filed from outside brings what was read for it, and leaves what the box knows
         // alone: the line the user is typing keeps its tags.
         m.update(Action::OpenCompose { text: "mine $deploy".into() });
@@ -29135,7 +29106,7 @@ mod tests {
         // The drawer shows one thing: opening a conversation closes the new task being written.
         m.update(Action::OpenCompose { text: "half".into() });
         started(&mut m, Action::TaskTalk { id: 1 });
-        assert_eq!((m.compose_host(), m.talk.as_ref().map(|talk| talk.open)), (None, Some(true)));
+        assert_eq!((m.compose.is_some(), m.talk.as_ref().map(|talk| talk.open)), (false, Some(true)));
         // The line is kept: the box opened empty takes it back; one opened with text leaves it.
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(m.compose_line().map(String::as_str), Some("half"));

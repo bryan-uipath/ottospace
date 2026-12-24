@@ -23,7 +23,7 @@ pub const CLICK: f64 = 4.0;
 pub const NEAR: f64 = 8.0;
 
 /// Why a capture that is not the user's own is refused.
-pub const USERS_ALONE: &str = "only the user starts a capture: with the capture key, the menu or the bar";
+pub const USERS_ALONE: &str = "only the user starts a capture: with the capture key, the menu or the box";
 /// Why a client's key, click or request does nothing to a draft.
 pub const DRAFT_USERS: &str =
     "the draft in the right bar is the user's: only they type in it, draw on it, add or drop it";

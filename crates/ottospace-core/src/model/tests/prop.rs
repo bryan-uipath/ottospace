@@ -4180,7 +4180,6 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 
 fn check_comment(m: &Model) -> Result<(), String> {
     let Some(comment) = &m.comment else { return Ok(()) };
-    ensure!(m.bar_draft().is_none(), "comment mode with a draft in the bar");
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
         ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
@@ -5361,7 +5360,6 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(m.compose.is_some() || !kept, "the box is closed and something of its line is kept");
     let offered: Vec<String> = m.ref_candidates().into_iter().map(|(r, _)| r.name).collect();
     ensure!(unique(&offered), "two things are offered by one name: {offered:?}");
-    ensure!(m.compose_host().is_some() == m.compose.is_some(), "the box is open nowhere, or closed somewhere");
     // One line under an open box says what ↵ does; the tags' sheet only while asked for.
     ensure!(m.compose_status().is_some() == m.compose.is_some(), "an open box with no status line, or the reverse");
     ensure!(m.compose_hint().is_none() || m.compose_sheet, "the tags' sheet shows unasked");
@@ -5400,7 +5398,6 @@ fn check(m: &Model) -> Result<(), String> {
     }
     if let Some((of, field)) = m.open_field() {
         let most = match of {
-            "compose" if m.bar_draft().is_some() => MAX_TITLE,
             "compose" => crate::tasks::MAX_PROMPT,
             "mark" | "workbook" | "tab" => marks::MAX_NAME,
             "worktree" => crate::repos::MAX_BRANCH,
@@ -5412,7 +5409,7 @@ fn check(m: &Model) -> Result<(), String> {
         let text = field.text();
         ensure!(text.chars().count() <= most, "the {of} field holds {} characters", text.chars().count());
         // A field of several lines (the box, a composer) keeps its line breaks; no other control.
-        let breaks = matches!(of, "talk" | "btw") || (of == "compose" && m.bar_draft().is_none());
+        let breaks = matches!(of, "talk" | "btw") || of == "compose";
         let control = |c: &char| c.is_control() && !(breaks && *c == '\n');
         ensure!(!text.chars().any(|c| control(&c)), "the {of} field holds a control character: {text:?}");
         let (cursor, selection) = (field.cursor(), field.selection());
@@ -6606,7 +6603,6 @@ impl Run {
         let empty_before: Vec<(PaneId, String)> =
             m.panes.iter().filter(|p| p.kind == Kind::Empty).filter_map(|p| Some((p.id, p.cwd.clone()?))).collect();
         // A draft started now, tabs in panes: it is the box's, never the drawer's.
-        let undrafted = m.capture.is_none();
         // Owned app panes and their windows, and the window "New window" waited for.
         let owned_before: Vec<(PaneId, u32)> = m
             .panes
@@ -8234,7 +8230,6 @@ impl Run {
                 | Action::NewEmptyTab
                 | Action::PickerChoose { .. }
         );
-        ensure!(!(undrafted && m.bar_draft().is_some()), "{origin:?}'s {action:?} put a draft in the drawer");
         for pane in m.panes.iter().filter(|p| unnamed && p.kind == Kind::Terminal) {
             if kinds_before.iter().any(|(id, kind)| *id == pane.id && *kind == Kind::Terminal) {
                 continue;

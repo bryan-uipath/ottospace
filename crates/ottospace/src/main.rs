@@ -1346,7 +1346,6 @@ struct Workspace {
     shots: HashMap<u32, collect::Shot>,
     /// Where the picture being annotated and the right bar were last drawn.
     annotate_at: Rc<Cell<Bounds<Pixels>>>,
-    bar_at: Rc<Cell<Bounds<Pixels>>>,
     /// Briefs of tasks, as added in this run or read from their folders.
     briefs: HashMap<TaskId, collect::Shown>,
     /// The folders whose brief could not be read: not tried again in this run.
@@ -2389,7 +2388,6 @@ impl Workspace {
             btw_field: field::Shared::default(),
             shots: HashMap::new(),
             annotate_at: Rc::default(),
-            bar_at: Rc::default(),
             briefs: HashMap::new(),
             no_brief: Default::default(),
             pending: Vec::new(),
@@ -6378,7 +6376,7 @@ impl Workspace {
             "compose_read": self.model.compose_read(),
             // Where the new-task box is: `drawer` (its new-task state), `bar` (the title of the
             // draft being collected), or null while it is closed.
-            "compose_host": self.model.compose_host(),
+            "compose_host": self.model.compose.as_ref().map(|_| "drawer"),
             // The user's box is drawn centred over the dimmed panes, not in the drawer.
             "compose_centred": self.model.compose_centred(),
             "compose_placed": self.model.compose_placed(),

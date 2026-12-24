@@ -155,7 +155,7 @@ impl Model {
         let (field, limit) = match &target {
             // A client's words never become a capture's title: the clipboard has them.
             Target::Compose if untrusted && self.capture.is_some() => (None, 0),
-            Target::Compose if self.bar_draft().is_none() => (self.compose.as_mut(), crate::tasks::MAX_PROMPT),
+            Target::Compose => (self.compose.as_mut(), crate::tasks::MAX_PROMPT),
             Target::Chat(subject) if self.keeps_draft(subject) => {
                 (self.chat_mut(subject).map(|chat| &mut chat.draft), super::chat::MAX_DRAFT)
             }

@@ -17,12 +17,10 @@ brief is built: ↵ in the capture's title starts it, told the brief's path.
    `OTTOSPACE_CAPTURE_KEY`, `"off"`; Tasks ▸ Capture the Pane). Not ⌃⌥Space: macOS gives that to
    "Select next source in Input menu".
 2. If a hosted app is live it is parked, so ottospace can draw over its picture. The way back
-   ("↩ back to Slack") is offered in the bar, and in the status bar once the draft is gone.
-3. The right bar opens with a draft: the new-task line as its title, then the captures
-   ("materials"). The workspace stays in use beside it. ⌘N stays the quick box; with a draft in
-   the bar ⌘N goes to its title. If the box was open, its line moves to the bar.
-4. The pane in use is then frozen, at the size it has beside the bar, so the picture has no cut
-   edge: an app pane's stream frame, a terminal's rows. That is about a tenth of a second after
+   ("↩ back to Slack") is offered in the status bar.
+3. The draft is the new-task box's: its line is the title, its pills the captures ("materials").
+   The box opens if it was closed, and is tucked away while a pane is marked.
+4. The pane in use is then frozen, so the picture has no cut edge: an app pane's stream frame, a terminal's rows. That is about a tenth of a second after
    the key (at most 1.2 s, for a window whose stream sends no frame of the new size). What the
    pane shows after that is not in the picture. From visual mode the picture is taken before the
    cursor goes, so a terminal scrolled back is captured as it is on show.
@@ -46,8 +44,7 @@ the keyboard). It is the capture key's capture, started for the box (`Action::Co
 the core refuses a `ComposePen` of any other origin, and still refuses their `CaptureStart`.
 
 - The box tucks away to a line at the bottom that says the keys; the pane in use freezes in
-  annotate mode as above. No bar opens: the draft is the box's (`Collection::boxed`). A click on
-  another pane captures that one too, in the same round.
+  annotate mode as above. A click on another pane captures that one too, in the same round.
 - ↵ goes back to the box, centred, its line as typed. Each capture is a pill in its field: the
   part marked, cropped from the picture (`capture::crop`: the marks' bounding box, 4 % wider each
   side, within the picture), where it is from and how many marks; × on it drops that capture.
@@ -56,7 +53,6 @@ the core refuses a `ComposePen` of any other origin, and still refuses their `Ca
 - Filing is as for a draft: the whole picture, the annotated one and the text under the marks go
   into the task's brief, quoted and labelled untrusted; each material's `crop` is in it too. In the
   quick note one brief holds both the capture and what the note was filed with.
-- ✎ does nothing while a draft is in the bar: that draft is the capture key's.
 
 ## The picture is the material
 

@@ -1,4 +1,4 @@
-//! The draft in the right bar: what the capture key collects, and how it ends. The rules of
+//! The new-task box's captures: what the capture key and its ✎ collect, and how they end. The rules of
 //! `Model` for it; the geometry and the brief are in `capture`.
 
 use serde::Serialize;
@@ -9,13 +9,13 @@ use crate::complete::Enter;
 use crate::edit::Field;
 use crate::model::comment::ScreenWindow;
 use crate::model::{Action, Effect, Kind, Model, Pane, PaneId};
-use crate::tasks::{MAX_TITLE, TaskId};
+use crate::tasks::{MAX_PROMPT, TaskId};
 
-/// Why a client's `compose` is refused while a draft is in the bar: its text has no box to go to.
-pub const DRAFT_OPEN: &str = "a draft is open in the right bar";
+/// Why a client's `compose` is refused while the box holds captures: its text would join them.
+pub const DRAFT_OPEN: &str = "the new-task box holds the user's captures";
 
-/// The draft in the right bar: what was collected for the task being written. Its title is
-/// the new-task line (`Model::compose`). One at a time.
+/// What was collected for the task being written, pills in its box. Its title is the new-task
+/// line (`Model::compose`). One at a time.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Collection {
     /// The draft's name, made by the shell: what it keeps of the draft is under that name
@@ -26,7 +26,7 @@ pub struct Collection {
     pub materials: Vec<Material>,
     /// The capture being annotated, by its number: its picture is drawn over its pane.
     pub annotating: Option<u32>,
-    /// × or Esc was pressed with captures collected: the bar asks before it discards them.
+    /// × or Esc was pressed with captures collected: the box asks before it discards them.
     pub asked: bool,
     /// Pictures are kept on disk.
     pub images: bool,
@@ -39,10 +39,6 @@ pub struct Collection {
     pub facts: Vec<Facts>,
     #[serde(skip)]
     next: u32,
-    /// The box's own (✎): no bar opens, its captures are pills in the box, ↵ after marking goes
-    /// back to it. One the capture key started in the bar is not.
-    #[serde(skip)]
-    pub boxed: bool,
     /// While the box's ✎ marks up: the first capture of this round. Esc drops it and those after.
     #[serde(skip)]
     pub round: Option<u32>,
@@ -76,25 +72,19 @@ impl Collection {
 }
 
 impl Model {
-    /// The new-task line has the keyboard: in its box, or as the title of the draft in the bar.
+    /// The new-task line has the keyboard.
     pub fn compose_keys(&self) -> bool {
         self.compose.is_some() && self.capture.as_ref().is_none_or(|draft| draft.typing)
     }
 
-    /// The new-task line is in its box over the workspace, not in the bar (the box's own ✎
-    /// draft stays in it).
+    /// The new-task box is open over the workspace, not tucked away while its ✎ marks up.
     pub fn compose_modal(&self) -> bool {
-        self.compose.is_some() && self.capture.as_ref().is_none_or(|bar| bar.boxed && bar.annotating.is_none())
-    }
-
-    /// The draft in the right bar: the capture key's, not the box's own ✎ draft.
-    pub fn bar_draft(&self) -> Option<&Collection> {
-        self.capture.as_ref().filter(|bar| !bar.boxed)
+        self.compose.is_some() && self.capture.as_ref().is_none_or(|bar| bar.annotating.is_none())
     }
 
     /// The box's ✎ is marking up: the box is tucked away.
     pub fn pen_marking(&self) -> bool {
-        self.capture.as_ref().is_some_and(|bar| bar.boxed && bar.annotating.is_some())
+        self.capture.as_ref().is_some_and(|bar| bar.annotating.is_some())
     }
 
     /// The capture being annotated.
@@ -181,33 +171,17 @@ impl Model {
         let source = target.and_then(|id| self.source_of(self.pane(id)?, &facts));
         // The box's ✎: the draft is the box's, which stays as it was (where it goes, a quick note).
         let pen = std::mem::take(&mut self.compose_pen);
-        // No drawer holds a draft. The capture key's is the box's, as ✎'s, the box opening centred
-        // if it is closed.
-        let key = !pen && self.capture.as_ref().is_none_or(|bar| bar.boxed);
-        if key && self.compose.is_none() {
+        // The capture key's is the box's too, the box opening centred if it is closed.
+        if !pen && self.compose.is_none() {
             self.open_box(String::new(), false, effects);
         }
-        let pen = pen || key;
         // The box's line becomes the draft's title, unless someone else wrote in it: then it
         // starts empty, the ✎'s box still the box it was.
         if self.compose.is_none() || (self.capture.is_none() && self.compose_theirs) {
             let was = (self.compose_centred, self.quick.take());
-            self.compose = Some(Field::new("", MAX_TITLE));
+            self.compose = Some(Field::lines_of("", MAX_PROMPT));
             self.compose_reset();
-            if pen {
-                (self.compose_centred, self.quick) = was;
-            }
-        }
-        let boxed = pen && self.capture.as_ref().is_none_or(|bar| bar.boxed);
-        // The box's text as the bar's title: one line, a title's length (the box holds up to
-        // `MAX_PROMPT`, several lines).
-        if !boxed && let Some(field) = self.compose.as_ref() {
-            self.compose = Some(Field::new(&field.text().replace('\n', " "), MAX_TITLE));
-        }
-        // A draft in the bar is no box of the drawer: its task goes where the user is, also once
-        // filed. Nor a quick note: its pills are not the draft's.
-        if !boxed && self.capture.as_ref().is_none_or(|bar| !bar.boxed) {
-            (self.compose_to, self.quick) = (None, None);
+            (self.compose_centred, self.quick) = was;
         }
         let at = self.now;
         let bar = self.capture.get_or_insert_with(|| Collection {
@@ -220,7 +194,6 @@ impl Model {
             word,
             facts: Vec::new(),
             next: 0,
-            boxed,
             round: None,
         });
         bar.facts = facts;
@@ -229,9 +202,7 @@ impl Model {
             (Some(pane), Some(source)) if bar.materials.len() < MAX_MATERIALS => {
                 bar.next += 1;
                 let n = bar.next;
-                if bar.boxed {
-                    bar.round = bar.round.or(Some(n));
-                }
+                bar.round = bar.round.or(Some(n));
                 let marks = Marks::default();
                 bar.materials.push(Material {
                     n,
@@ -249,8 +220,7 @@ impl Model {
                 effects.push(Effect::Snapshot { draft: bar.draft.clone(), material: n, pane });
                 self.focused = Some(pane);
             }
-            // Nothing to take a picture of: the bar is open for the title; the box's ✎ round
-            // ends with what it marked.
+            // Nothing to take a picture of: the round ends with what it marked.
             _ => (bar.typing, bar.round) = (true, None),
         }
         self.leave(effects);
@@ -269,7 +239,7 @@ impl Model {
     ) {
         let w = taken.under.frame;
         let named = self.capture.is_some() || crate::tasks::materials_dir(0, &word).is_some();
-        if !named || self.bar_draft().is_some() || w.w <= 0.0 || w.h <= 0.0 {
+        if !named || w.w <= 0.0 || w.h <= 0.0 {
             return;
         }
         // The box opens, or starts empty if someone else wrote in it: a brief's ask is the user's.
@@ -292,7 +262,6 @@ impl Model {
             word,
             facts: Vec::new(),
             next: 0,
-            boxed: true,
             round: None,
         });
         if bar.materials.len() >= MAX_MATERIALS {
@@ -375,8 +344,8 @@ impl Model {
         })
     }
 
-    /// What an action means while a draft is in the bar. ⌘N goes to its title, and the text it
-    /// may come with is dropped: one draft at a time. While the bar asks before discarding, Esc or
+    /// What an action means while the box holds captures. ⌘N goes to its title, and the text it
+    /// may come with is dropped: one draft at a time. While the box asks before discarding, Esc or
     /// × again says yes, and ↵ says no; ⇧↵ over a list's row takes it, as ↵ does.
     pub(crate) fn capture_route(&mut self, action: Action) -> Action {
         let adds = self.enter() == Enter::Add;
@@ -384,9 +353,7 @@ impl Model {
         let asked = bar.asked;
         let action = match action {
             // ⌘N while the box's ✎ marks up: back to the box, with what was marked, as ↵.
-            Action::OpenCompose { .. } if bar.boxed && bar.annotating.is_some() => {
-                Action::AnnotateLeave { title: true }
-            }
+            Action::OpenCompose { .. } if bar.annotating.is_some() => Action::AnnotateLeave { title: true },
             Action::OpenCompose { .. } => Action::CaptureTitle,
             Action::ComposeSubmit { open } if asked && (open || adds) => Action::CaptureDiscard { yes: false },
             // On the picture: Esc again discards; ↵ (to the title) keeps it, below.
@@ -414,7 +381,7 @@ impl Model {
     /// The box's ✎ round ends: ↵ (`keep`) goes back to the box with what was marked, Esc with
     /// nothing of this round; the line is as it was either way.
     pub(crate) fn pen_done(&mut self, keep: bool, effects: &mut Vec<Effect>) {
-        let Some(bar) = self.capture.as_mut().filter(|bar| bar.boxed) else { return };
+        let Some(bar) = &mut self.capture else { return };
         bar.stop_annotating();
         bar.typing = true;
         let round = bar.round.take();
@@ -436,8 +403,7 @@ impl Model {
             self.capture_drop(effects);
         }
         // The box's draft with nothing in it, not marking up: gone, the box as it was.
-        if let Some(bar) = self.capture.take_if(|bar| bar.boxed && bar.materials.is_empty() && bar.annotating.is_none())
-        {
+        if let Some(bar) = self.capture.take_if(|bar| bar.materials.is_empty() && bar.annotating.is_none()) {
             effects.push(Effect::CaptureDropped { draft: bar.draft, material: None });
         }
         if let Some(bar) = &mut self.capture
@@ -449,7 +415,7 @@ impl Model {
         // The box's own draft, not marking up, is the box: a round that ended any other way than
         // ↵ or Esc (its tab put away, its capture removed) ends as ↵ ends it, and the line has the
         // keys whatever came after (a press that reached no picture, seed 42928).
-        let ended = |bar: &Collection| bar.boxed && bar.annotating.is_none() && (!bar.typing || bar.round.is_some());
+        let ended = |bar: &Collection| bar.annotating.is_none() && (!bar.typing || bar.round.is_some());
         if let Some(bar) = self.capture.as_mut().filter(|bar| ended(bar)) {
             (bar.typing, bar.round) = (true, None);
             self.leave(effects);
@@ -517,7 +483,7 @@ mod tests {
     }
 
     fn bar(m: &Model) -> &Collection {
-        m.capture.as_ref().expect("a draft in the bar")
+        m.capture.as_ref().expect("a draft")
     }
 
     fn shapes(m: &Model, n: u32) -> &[Shape] {
@@ -696,7 +662,7 @@ mod tests {
         let mut m = terminal_and_app();
         m.update(Action::ToggleVisual);
         assert_eq!(start(&mut m, None), [snapshot(1, 1), Effect::Visual { pane: 1, on: false }]);
-        // The new-task box is open: its line moves to the bar, with what was typed.
+        // The new-task box is open: its line stays, with what was typed.
         let mut m = terminal_and_app();
         m.update(Action::OpenCompose { text: "fix it".into() });
         assert!(m.compose_modal());
@@ -982,7 +948,7 @@ mod tests {
             start(&mut m, None);
             assert_eq!((title(&m), m.compose_theirs), (Some(""), false));
         }
-        // The user's own line moves to the bar as it is.
+        // The user's own line stays as it is.
         let mut m = terminal_and_app();
         m.update(Action::OpenCompose { text: String::new() });
         typed(&mut m, "mine");
@@ -1058,13 +1024,13 @@ mod tests {
         })
     }
 
-    /// The capture key's draft is the box's, as ✎'s: the box opens centred, no bar opens, ↵ after
+    /// The capture key's draft is the box's, as ✎'s: the box opens centred, ↵ after
     /// marking is the box with the capture a pill.
     #[test]
     fn the_capture_keys_draft_is_the_boxs() {
         let mut m = terminal_and_app();
         start(&mut m, None);
-        assert_eq!((m.pen_marking(), m.bar_draft().is_some()), (true, false));
+        assert!(m.pen_marking());
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
         m.update(Action::AnnotateLeave { title: true });
         assert_eq!((m.mode(), m.pen_marking(), m.compose_centred()), (Mode::Compose, false, true));
@@ -1074,7 +1040,7 @@ mod tests {
         start(&mut m, None);
         drag(&mut m, [0.5, 0.5], [0.7, 0.7]);
         m.update(Action::AnnotateLeave { title: true });
-        assert_eq!((bar(&m).materials.len(), m.bar_draft().is_some()), (2, false));
+        assert_eq!(bar(&m).materials.len(), 2);
         assert!(m.compose_line().is_some_and(|line| line.contains('\n')), "{:?}", m.compose_line());
     }
 
@@ -1093,7 +1059,6 @@ mod tests {
         // A press on the panes is a mark: the box is not dismissed by it.
         m.update(Action::OverlayDismiss);
         assert!(m.pen_marking() && m.compose.is_some());
-        assert_eq!(m.compose_host(), Some(crate::model::Host::Drawer), "no bar opens");
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
         m.update(Action::AnnotateLeave { title: true });
         assert_eq!(
@@ -1172,7 +1137,7 @@ mod tests {
         assert_eq!((title(&m), m.compose_theirs, m.pen_marking()), (Some(""), false, true));
         drag(&mut m, [0.2, 0.2], [0.4, 0.5]);
         m.update(Action::AnnotateLeave { title: true });
-        assert_eq!((m.compose_centred(), m.bar_draft().is_none()), (true, true));
+        assert!(m.compose_centred());
     }
 
     /// The system puts the marked pane's tab away: the round ends as ↵ ends it, the box back with
@@ -1232,10 +1197,7 @@ mod tests {
         assert!(m.refusal(&theirs, Origin::Socket).is_some());
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
-        assert_eq!(
-            (m.compose_host(), m.update(Action::ComposePen)),
-            (Some(crate::model::Host::Drawer), vec![Effect::PenStart])
-        );
+        assert_eq!((m.compose.is_some(), m.update(Action::ComposePen)), (true, vec![Effect::PenStart]));
     }
 
     /// The quick note with a ✎ capture: one brief holds both, the note's pills and the capture.

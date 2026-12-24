@@ -314,7 +314,7 @@ impl Model {
         let root = self.repo_dirs.worktrees.clone()?;
         // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
         // Nor on a worker: it runs in the folder shared there.
-        if self.compose_host() != Some(super::Host::Drawer)
+        if self.compose.is_none()
             || self.box_sends()
             || self.compose_folder().is_some()
             || self.compose_routine

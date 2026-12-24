@@ -183,9 +183,9 @@ impl Model {
         }
     }
 
-    /// The new task in the drawer has the keyboard. A capture's draft title is not the drawer's.
+    /// The new task has the keyboard.
     fn drawer_compose(&self) -> bool {
-        self.compose_keys() && self.compose_host() == Some(super::Host::Drawer)
+        self.compose_keys()
     }
 
     /// The new task being typed in the drawer gives up the keyboard: its line is kept for the
