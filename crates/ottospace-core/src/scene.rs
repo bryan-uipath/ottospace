@@ -152,6 +152,8 @@ pub struct Scene {
     pub rows_room: f32,
     /// The roof whose file's own lines are drawn (`Open`).
     pub open: Option<Open>,
+    /// The commits behind the city, and where they stand.
+    pub ranges: Option<(Arc<crate::ranges::Ranges>, crate::ranges::Wall)>,
 }
 
 /// A roof near enough to read: its block, its file's lines, and the picture's height in points.
@@ -667,6 +669,7 @@ impl Layout {
                 worked: Vec::new(),
                 rows_room: 0.,
                 open: None,
+                ranges: None,
             };
         };
         let camera = fit.camera(view, self.aspect);
@@ -689,6 +692,7 @@ impl Layout {
             worked: Vec::new(),
             rows_room: 0.,
             open: None,
+            ranges: None,
         }
     }
 }
@@ -798,7 +802,7 @@ pub fn layout_over(atlas: &Atlas, lit: &[(&str, u32)], aspect: f32, lower: f32, 
 impl Camera {
     /// The ray from the eye through a point of the picture (shares of it, 0,0 top left): its
     /// direction, not of unit length.
-    fn ray(&self, x: f32, y: f32) -> [f32; 3] {
+    pub(crate) fn ray(&self, x: f32, y: f32) -> [f32; 3] {
         let (r, u, f) = self.axes();
         let tan = (self.fov / 2.).tan();
         let (dx, dy) = ((2. * x - 1.) * tan * self.aspect, (1. - 2. * y + 2. * self.shift) * tan);
