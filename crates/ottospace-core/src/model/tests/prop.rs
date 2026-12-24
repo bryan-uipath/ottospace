@@ -2402,6 +2402,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MarkBackspace,
     |_| Action::MarkSubmit,
     |_| Action::MarkCancel,
+    |_| Action::MarkLeave,
     |g| Action::ListMarkEdit { field: g.rng.pick(&[marks::Field::Name, marks::Field::Key]) },
     |g| Action::ListReorder { delta: g.delta() },
     |g| Action::CaptureStart {
@@ -2606,6 +2607,12 @@ const MAKERS: &[Make] = &[
         };
         let insets = (0..g.rng.below(4) as u32).map(|id| one(g, id)).collect();
         Action::ViewerInsets { pane: g.file_pane(), insets }
+    },
+    |g| {
+        let mut one = |line| crate::wraps::Wrap { line, starts: (0..3).map(|_| g.rng.below(12) as u32).collect() };
+        let wraps = (0..3).map(&mut one).collect();
+        let [most, page] = [g.rng.below(9), g.rng.below(6)].map(|n| n as u32);
+        Action::ViewerWraps { wraps, most, page, edited: g.rng.coin() }
     },
     |g| {
         let mut one = crate::outline::Outline::default();
@@ -3246,17 +3253,6 @@ const MAKERS: &[Make] = &[
     |g| Action::BtwUse { id: g.btw().1 },
     |_| Action::BtwClose,
     |_| Action::EditorOpen,
-    |g| {
-        // Nothing (an error), the draft as given, another text, or a hostile one.
-        let given = g.m.editing.as_ref().map(|editing| format!("{}\n", editing.given));
-        let saved = match g.rng.below(4) {
-            0 => None,
-            1 => given.or(Some(String::new())),
-            2 => Some("two\nlines\n".into()),
-            _ => Some(g.text()),
-        };
-        Action::EditorDone { saved, more: g.rng.one_in(5) }
-    },
     |g| Action::TaskTalk { id: g.task() },
     |g| Action::TaskCard { id: g.task(), ticket: g.rng.coin().then(|| g.rng.below(3) as u64) },
     |_| Action::TalkStart,
@@ -3358,7 +3354,37 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(18) {
+        Action::SideRail(match g.rng.below(24) {
+            18..=21 => {
+                use crate::model::rail_review::{Line, Step};
+                let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
+                let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
+                let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
+                let at = g.rng.below(40) as u32;
+                Act::Review(match g.rng.below(8) {
+                    0 => Step::City { on: g.rng.coin() },
+                    1 => Step::Tree { on: g.rng.coin() },
+                    2 => Step::Expand,
+                    3 => Step::Folder { path },
+                    4 => Step::Done { path, folder: g.rng.coin() },
+                    7 => Step::DoneShown,
+                    5 => Step::Fold { at },
+                    _ => Step::Moved { at },
+                })
+            }
+            22 => {
+                use crate::model::rail_review::Reads;
+                use crate::viewer::Read as R;
+                let (hunks, ends, folds) = (vec![12], vec![14], vec![[0, 8], [18, 30]]);
+                let (added, removed, cut, gone, moved) = (2, 1, false, false, Vec::new());
+                let diff = R::Diff { rows: 40, hunks, ends, added, removed, cut, gone, folds, moved };
+                let of = g.m.rail_reads().unwrap_or(Reads {
+                    path: "/x".into(),
+                    base: Default::default(),
+                    seen: String::new(),
+                });
+                Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
+            }
             15 => Act::Covered,
             17 => Act::Seen { look: g.look() },
             16 => {
@@ -3489,7 +3515,8 @@ const MAKERS: &[Make] = &[
             note: g.rng.coin().then(|| "/projects/note.md".to_string()),
             modified: g.time(),
         };
-        Action::SetProjects { on: g.rng.coin(), listed: (0..g.rng.below(5)).map(|_| project(g)).collect() }
+        let some = |g: &mut Gen| (0..g.rng.below(5)).map(|_| project(g)).collect();
+        Action::SetProjects { on: g.rng.coin(), listed: some(g), areas: some(g) }
     },
     |g| {
         // A few made-up routines, a name sometimes twice, and files that did not read.
@@ -3627,6 +3654,7 @@ const MAKERS: &[Make] = &[
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
+    |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(3)] },
     |g| Action::PageOpen { page: crate::model::web::Page::Report { task: g.task() } },
     |g| Action::RoutineArm { name: format!("routine-{}", g.rng.below(4)), on: g.rng.coin() },
     |g| {
@@ -3849,6 +3877,7 @@ const MAKERS: &[Make] = &[
             Act::Open { n: 3, browser: false },
             Act::Proof(1),
             Act::Proof(2),
+            Act::OldProof,
             take,
         ]);
         // Mostly the shown composer's task, whose suggestion a take may fill.
@@ -3953,6 +3982,10 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
+    |g| {
+        let mut at = || [g.rng.pick(&[5.0, 30.0, 150.0, 700.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        Action::CommentDraw { from: at(), to: at() }
+    },
     |_| Action::CommentTake,
     |_| Action::CommentEnd,
     SLOT_MAKERS[0],
@@ -4053,6 +4086,7 @@ const WAYS_OUT: &[Action] = &[
     Action::Leave,
     Action::LeaveList,
     Action::MarkCancel,
+    Action::MarkLeave,
     Action::AnnotateLeave { title: false },
 ];
 
@@ -4260,7 +4294,12 @@ fn check_comment(m: &Model) -> Result<(), String> {
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
         ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
-        ensure!(comment.tree.is_some(), "{outline:?} with no tree");
+        // A box drawn needs no tree, a block does; the box is on its window.
+        ensure!(comment.tree.is_some() || comment.drawing(), "{outline:?} with no tree");
+        ensure!(
+            !comment.drawing() || under.is_some_and(|u| u.frame.holds(&outline.frame)),
+            "{outline:?} off its window"
+        );
     }
     ensure!(!comment.reading || comment.tree.is_none(), "reading a tree it holds");
     Ok(())
@@ -4769,6 +4808,8 @@ fn check(m: &Model) -> Result<(), String> {
     if let Some(rail) = m.side_rail() {
         ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
+        let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
+        ensure!(read <= m.rail_done(), "more files drawn read than are");
     }
     check_run_folds(m)?;
     check_asleep(m)?;
@@ -4980,8 +5021,11 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(!projects_shown || m.projects.on, "the Projects section with no folder");
     let order: Vec<&String> = m.projects.ordered().into_iter().map(|p| &p.path).collect();
     ensure!(unique(&order) && order.len() == m.projects.listed.len(), "projects listed as {order:?}");
-    let rows = m.projects.rows();
-    ensure!(rows.windows(2).all(|w| w[0].placed || !w[1].placed), "a placed project after one not placed");
+    let rows = m.project_rows();
+    let first = |w: &[crate::projects::Row]| w[0].placed || !w[1].placed || w[0].group != w[1].group;
+    ensure!(rows.windows(2).all(first), "a placed project after one not placed");
+    ensure!(rows.is_sorted_by_key(|row| row.group), "the headings out of order");
+    ensure!(!rows.iter().any(|r| r.placed && r.group == crate::projects::Group::Quiet), "a placed project is quiet");
     // Routines is open, or has the rail's keyboard, only while there is a folder; each name once,
     // a row for each routine and each file that did not read.
     let routines_shown =
@@ -6054,6 +6098,12 @@ fn check_viewers(m: &Model) -> Result<(), String> {
     for file in m.buffers.keys() {
         ensure!(!m.file_viewers(file).is_empty(), "the text of {file} kept with no viewer on it");
     }
+    ensure!(
+        m.editing.is_some() == m.viewers.contains_key(&editor::DRAFT),
+        "{:?} edited, its view says otherwise",
+        m.editing
+    );
+    ensure!(!m.unsaved_texts().any(|(file, ..)| file.is_empty()), "a message kept as a file's text");
     for pane in &m.panes {
         if let Kind::File { path } = &pane.kind {
             ensure!(crate::viewer::sound(path), "pane {} shows a file by {path:?}", pane.id);
@@ -6062,7 +6112,8 @@ fn check_viewers(m: &Model) -> Result<(), String> {
     }
     for (id, view) in &m.viewers {
         let file = m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
-        ensure!(file, "a view for pane {id}, no viewer");
+        // Or the editor on a message, while it is open.
+        ensure!(file || *id == editor::DRAFT, "a view for pane {id}, no viewer");
         ensure!(view.most.is_none_or(|most| view.top <= most), "viewer {id} at {} past {:?}", view.top, view.most);
         ensure!(view.opener.is_none_or(|o| o != *id && m.pane(o).is_some()), "viewer {id} opened by {:?}", view.opener);
         if let Some(at) = view.marked {
@@ -7771,10 +7822,7 @@ impl Run {
         // A draft's title and drawings are the user's: nobody else changes them, and a line
         // someone else wrote is never a draft's title.
         if let (Some(before), Some(draft), false) = (&drafted, &m.capture, origin == Origin::User) {
-            // What the user's own editor saved (⌃G) is their title.
-            let saved = origin == Origin::System && matches!(action, Action::EditorDone { .. });
-            let title = if saved { before.0.clone() } else { m.compose_line().cloned() };
-            let now = (title, draft.materials.iter().map(drawn).collect());
+            let now = (m.compose_line().cloned(), draft.materials.iter().map(drawn).collect());
             ensure!(*before == now, "a draft's title or drawings changed, and not by the user: {before:?}");
         }
         ensure!(m.capture.is_none() || !m.compose_theirs, "a draft's title holds what a client wrote");
@@ -8048,12 +8096,7 @@ impl Run {
                 chat.subject
             );
         }
-        // A composer's draft is the user's words alone: it starts empty, and only the user changes
-        // it, or the user's editor it was given to, as the shell reports it ended.
-        let saved = matches!(action, Action::EditorDone { .. }) && origin == Origin::System;
-        let edited = |subject: &Subject| {
-            saved && editing_before.as_ref().is_some_and(|e| e.target == editor::Target::Chat(subject.clone()))
-        };
+        // A composer's draft is the user's words alone: it starts empty, and only the user changes it.
         // Or the user's own message comes back to it: one that waited on a start that failed, or a
         // send its agent never got (`AgentSendFailed`, a session no task owns).
         let returned = |chat: &chat::Chat| {
@@ -8065,15 +8108,13 @@ impl Run {
             };
             [waited, failed].into_iter().flatten().any(|text| chat.draft.text().ends_with(text.as_str()))
         };
-        for chat in m.chats.iter().filter(|chat| !user && !edited(&chat.subject) && !returned(chat)) {
+        for chat in m.chats.iter().filter(|chat| !user && !returned(chat)) {
             let before = drafts.iter().find(|(subject, _)| *subject == chat.subject).map(|(_, text)| text.as_str());
             ensure!(before.unwrap_or("") == chat.draft.text(), "{origin:?} changed the draft of {:?}", chat.subject);
         }
         // What the user types to is theirs to move: no one else opens the editor, moves the keyboard
-        // to it or from it, or ends it, but the shell's report that it exited. An adopted session's
-        // draft is its task's, the editor's with it.
+        // to it or from it, or ends it. An adopted session's draft is its task's, the editor's with it.
         if !user && m.editing != editing_before {
-            let ended = saved && m.editing.is_none();
             let renamed = match (&editing_before, &m.editing) {
                 (Some(was), Some(now)) => {
                     let moved = matches!(
@@ -8084,11 +8125,7 @@ impl Run {
                 }
                 _ => false,
             };
-            ensure!(
-                ended || renamed,
-                "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}",
-                m.editing
-            );
+            ensure!(renamed, "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}", m.editing);
         }
         // A count of a key is no input: it ends no mode or wait.
         let counted = matches!(
@@ -8120,6 +8157,7 @@ impl Run {
                 | Action::MarkBackspace
                 | Action::MarkSubmit
                 | Action::MarkCancel
+                | Action::MarkLeave
                 | Action::AppWheel { .. }
                 // These start the typing of a workbook's name.
                 | Action::WorkbookEdit { .. }
@@ -8764,13 +8802,7 @@ impl Run {
                     let at = m.viewer(*pane).map(|view| view.top);
                     ensure!(at == Some(*top), "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}");
                 }
-                // The editor opens only on the user's ⌃G, on the draft it then edits, one at a time.
-                Effect::OpenEditor { text } => {
-                    let given = m.editing.as_ref().map(|editing| editing.given.as_str());
-                    let opened = user && matches!(action, Action::EditorOpen) && editing_before.is_none();
-                    ensure!(opened && given == Some(text.as_str()), "{origin:?}'s {action:?} opened the editor");
-                }
-                // Only what the editor saved goes to the clipboard, when the shell says it ended,
+                // Only the editor's text goes to the clipboard, when the user ends it,
                 // the folder the user's own click on the status bar copies, and the past notice they chose.
                 Effect::Clip { text } => {
                     let ended = editing_before.is_some() && m.editing.is_none();
@@ -8779,7 +8811,7 @@ impl Run {
                         && matches!(action, Action::RowMenuChoose { .. })
                         && menu_before.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices)
                         && m.notice_log.past().any(|past| past.notice.text == *text);
-                    ensure!((saved && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
+                    ensure!((user && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
                 }
                 // Only the shell's read of the file applies settings, and only one with no problem.
                 Effect::ApplySettings { .. } => {
@@ -9651,6 +9683,12 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
+                Effect::RailScroll { row } => ensure!(
+                    m.rail_diff().is_some_and(|(_, view)| *row < view.rows()),
+                    "{action:?} scrolled the rail's diff to {row}, past it"
+                ),
+                Effect::RailShift { .. } => ensure!(m.rail_diff().is_some(), "{action:?} moved no diff"),
+                Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
                 Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
@@ -10622,6 +10660,7 @@ fn code(sent: &Envelope) -> String {
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
+        ("group", "crate::projects::Group"),
     ];
     // A mark is long, and half of it is JSON already: it is given as its file's text.
     if let Action::RestoreMarks { marks, extra } = &sent.action {
@@ -10807,6 +10846,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
@@ -10883,6 +10923,7 @@ fn code(sent: &Envelope) -> String {
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
+            _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
@@ -16079,7 +16120,7 @@ fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
         .sent_by(Origin::User),
         Action::SpaceHideAsked { index: None, running: vec![] }.sent_by(Origin::Socket),
         Action::EditorOpen.sent_by(Origin::User),
-        Action::EditorDone { saved: Some("a title".into()), more: false }.sent_by(Origin::System),
+        Action::EditorOpen.sent_by(Origin::User),
     ])
     .unwrap();
 }

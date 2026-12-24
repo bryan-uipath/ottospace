@@ -172,13 +172,15 @@ pub fn transcripts_dir() -> Option<PathBuf> {
     Some(named.unwrap_or_else(|| home.join("transcripts")))
 }
 
-/// The projects folder: `projects_dir` (`~` expanded; a relative path is inside the ottospace
-/// folder). None by default, and in a test run with no folder of its own: nothing is read.
-pub fn projects_dir() -> Option<PathBuf> {
+/// The notes folder: `notes_dir` (`~` expanded; a relative path is inside the ottospace folder),
+/// else `notes` there; and whether it is that one, ottospace's own to make. None in a test run with
+/// no folder of its own: nothing is read or made.
+pub fn notes_dir() -> Option<(PathBuf, bool)> {
     let home = get().home.as_ref()?;
     // An empty one is none: joined, it would be the ottospace folder.
-    let dir = live().projects_dir.clone().filter(|dir| !dir.trim().is_empty())?;
-    Some(home.join(expand_home(&dir, &user_home())))
+    let named = live().notes_dir.clone().filter(|dir| !dir.trim().is_empty());
+    let dir = named.as_ref().map_or_else(|| home.join("notes"), |dir| home.join(expand_home(dir, &user_home())));
+    Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).

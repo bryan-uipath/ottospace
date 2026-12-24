@@ -157,7 +157,7 @@ pictures with the `pr-image-upload` skill, never commit them.
 - **When.** A state reply waits for the frame that draws its request; each shot waits for that,
   then 150 ms for the window server.
 - **Recordings.** `--record` films the window with ScreenCaptureKit through the test-only
-  `record_start`/`record_stop` requests (AGENTS.md, "Tests"): a frame per change, timed by the
+  `record_start`/`record_stop` requests (`docs/test-runs.md`): a frame per change, timed by the
   app, resampled to a steady 30 fps MP4 and a 15 fps GIF. A debug build draws motion at about
   20 frames a second. While it records, `screencapture -l` sees only the sliver, so a shot then
   comes from the recording's last frame, at one pixel a point. A `measure` step adds each frame's

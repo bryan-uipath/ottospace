@@ -908,7 +908,8 @@ pub enum Request {
         windows: Vec<crate::comment::FixtureWindow>,
     },
     /// For tests (`test_refusal`): the user's hand in comment mode: `{"at": [x, y]}` (global
-    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends).
+    /// points), `{"key": "up"}` (`escape`, `up`, `down`), `{"click": "left"}` (`right` ends),
+    /// `{"press": [x, y]}` and `{"release": [x, y]}` (between them `at` draws a box).
     /// Outside a test run only the user points, sizes and takes a block.
     CommentInput {
         input: crate::comment::Input,
@@ -1028,7 +1029,7 @@ pub enum Request {
         #[serde(default)]
         shift: bool,
     },
-    /// For tests (`test_refusal`): the input method's words in the field with the keyboard, as
+    /// For tests (`test_refusal`): the input method's words in the field or editor with the keyboard, as
     /// macOS hands them over: `mark` composing (marked; `selected` the caret in it, UTF-16), else
     /// `commit` final. The reply: where the candidate window goes (`candidate`, the window's
     /// points), not the state. Refused outside a test run: only the user's input method types.

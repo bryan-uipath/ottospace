@@ -128,10 +128,14 @@ pub struct Settings {
     /// A transcript also hears the microphone: the user's voice, its lines `me`. Default: true.
     #[serde(default)]
     pub transcribe_mic: Option<bool>,
-    /// The folder of projects the Projects section lists: each folder in it, or
-    /// lone `.md` file, is one. Only read, never written. None (the default): nothing is read.
+    /// Your notes: a folder with `projects`, `areas` and `resources` at its top, those missing
+    /// made. The Projects section lists what is in the first two. Default: `~/.ottospace/notes`.
     #[serde(default)]
-    pub projects_dir: Option<String>,
+    pub notes_dir: Option<String>,
+    /// Retired: `notes_dir` names the folder over it. Still read, so a file that has it is not
+    /// refused; a toast says what to set.
+    #[serde(default)]
+    pub projects_dir: Option<serde::de::IgnoredAny>,
     /// Each worktree's open pull request, read with `gh`: `auto`, `on` or `off`. See `prs::Setting`.
     #[serde(default)]
     pub repos_prs: Option<crate::prs::Setting>,
@@ -228,6 +232,12 @@ pub struct Settings {
     /// Four at most. A click opens the app and fills the rail's display with its front window.
     #[serde(default)]
     pub rail_apps: Vec<String>,
+    /// Whether the side rail's code view lists a change's files as a tree (default) or, `false`, a list.
+    #[serde(default)]
+    pub rail_tree: Option<bool>,
+    /// Whether the side rail's code view shows the code city (default); `false`, the files and their diffs alone.
+    #[serde(default)]
+    pub rail_city: Option<bool>,
     /// Where each app's windows go on the side rail's display (`side_rail` flag), by bundle id, else name: `rank`, its
     /// windows' roles, the highest first (it takes the big area while open), and `big`, that area's width as a share of
     /// the display. Set from the panel of the app's icon on the rail.
@@ -843,6 +853,9 @@ pub struct Watch {
 const RETIRED: &str = "settings.json: calendar_window_hours is retired (the band shows calendar_workday): remove it";
 const RETIRED_PASTE: &str = "settings.json: paste_confirm is retired (⌘V never asks): remove it";
 
+const RETIRED_PROJECTS: &str =
+    "settings.json: projects_dir is retired: notes_dir names the folder your projects folder is in";
+
 /// The longest problem the status bar shows, in characters.
 const MAX_PROBLEM: usize = 240;
 
@@ -862,7 +875,8 @@ impl Watch {
         self.problems = problems;
         // Each read's, a wrong one's too: the header never flags a key already removed.
         self.retired = (settings.calendar_window_hours.is_some().then_some(RETIRED))
-            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE));
+            .or(settings.paste_confirm.is_some().then_some(RETIRED_PASTE))
+            .or(settings.projects_dir.is_some().then_some(RETIRED_PROJECTS));
         if !self.problems.is_empty() {
             return None;
         }
@@ -1269,6 +1283,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         transcripts_dir: _,
         // Read at each start.
         transcribe_mic: _,
+        notes_dir: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,
@@ -1305,6 +1320,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         desktop_arrange: _,
         // Told to the core again on each good read.
         rail_apps: _,
+        rail_tree: _,
+        rail_city: _,
         // Told to the core again on each good read.
         window_layouts: _,
         // Told to the core again on each good read.
@@ -2032,6 +2049,8 @@ mod tests {
         assert_eq!((watch.errors(), watch.line(), watch.warning().as_deref()), (0, None, Some(RETIRED)));
         assert!(watch.read(r#"{"paste_confirm": "never", "tasks_view": "project"}"#, false).is_some());
         assert_eq!(watch.warning().as_deref(), Some(RETIRED_PASTE));
+        assert!(watch.read(r#"{"projects_dir": "~/n/projects", "tasks_view": "project"}"#, false).is_some());
+        assert_eq!(watch.warning().as_deref(), Some(RETIRED_PROJECTS));
         // Removed in a save that is wrong elsewhere: the warning goes, the problem stays.
         assert_eq!(watch.read(r#"{"tasks_view": "bogus"}"#, false), None);
         assert_eq!((watch.errors(), watch.warning()), (1, None));

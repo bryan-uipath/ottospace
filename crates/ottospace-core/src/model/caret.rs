@@ -43,7 +43,9 @@ impl Model {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let review = self.posting.is_some() || self.review_drafts().is_some();
         let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
+        // A message takes no comment.
         !typing
+            && id != super::editor::DRAFT
             && self
                 .viewer(id)
                 .is_some_and(|view| view.selectable() && ((view.select.is_some() && view.thread.is_none()) || tray))
@@ -83,6 +85,18 @@ impl Model {
         let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
         let mut now = match caret::key_move(key) {
             // In Visual every move grows the selection.
+            // A wrapped line's rows are gone through one by one.
+            Some((to @ (caret::Move::Up | caret::Move::Down), extend))
+                if let Some((head, goal)) = view.wraps.stepped(
+                    buffer,
+                    was.head,
+                    was.goal,
+                    if to == caret::Move::Down { 1 } else { -1 },
+                    buffer.lines() - 1,
+                ) =>
+            {
+                Caret::span(if extend || visual { was.anchor } else { head }, head, Some(goal))
+            }
             Some((to, extend)) => was.moved(buffer, to, extend || visual),
             None if key == "cmd-a" => Caret::all(buffer),
             // Esc: the selection collapses to the caret.
@@ -95,11 +109,10 @@ impl Model {
             now = crate::vim_edit::inclusive(buffer, &now);
             vim.mode = if key == "cmd-a" { crate::vim_edit::Mode::VisualLine } else { crate::vim_edit::Mode::Visual };
         }
-        let line = buffer.line_of(now.head) as u32;
         // A count typed before it is dropped, as another key would.
         (view.caret, view.pending) = (Some(now), Default::default());
         // The caret's line on show.
-        if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
+        if let Some(top) = view.follow_caret(buffer, clear) {
             effects.push(Effect::ViewerScroll { pane: id, top });
         }
         true

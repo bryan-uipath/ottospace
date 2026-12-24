@@ -51,6 +51,9 @@ pub enum Motion {
     /// `j`, `k`: a line, the column kept.
     Down,
     Up,
+    /// `gj`, `gk`: a row, a wrapped line having several.
+    RowDown,
+    RowUp,
     /// `w`, `b`, `e`: the next word's start, the previous one's, a word's end.
     Word,
     Back,
@@ -229,6 +232,12 @@ impl Serialize for Vim {
 }
 
 impl Vim {
+    /// `up` or `down` by the rows shown, as `gj`: not after an operator, nor as what `f` looks for.
+    pub fn press_row(&mut self, key: &str) -> Command {
+        self.g |= self.pending().is_none_or(|typed| typed.parse::<u32>().is_ok()) && self.typing.is_none();
+        self.press(key)
+    }
+
     /// A key in Normal or Visual mode, named as the shell names it (`j`, `G`, `$`, `escape`).
     pub fn press(&mut self, key: &str) -> Command {
         // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
@@ -434,6 +443,8 @@ impl Vim {
         self.count = None;
         let motion = match key {
             "g" if g => Motion::Top,
+            "j" | "down" if g => Motion::RowDown,
+            "k" | "up" if g => Motion::RowUp,
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
             _ if g => return Command::Unbound,
@@ -607,6 +618,8 @@ pub fn moved(
             let after = buffer.text()[at..start + buffer.line(line).len()].grapheme_indices(true).nth(times);
             after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
         }
+        // The view's (`Wraps::stepped`).
+        Motion::RowDown | Motion::RowUp => return (at, goal),
         Motion::Down | Motion::Up => {
             let want = goal.unwrap_or(column);
             let to =

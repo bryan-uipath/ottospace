@@ -522,7 +522,7 @@ pub fn path_rows(typed: &str, listed: &[String]) -> (Vec<(String, Vec<usize>)>, 
 }
 
 /// A text's characters, each lowered to one: an index stays that of the text.
-fn lower(text: &str) -> Vec<char> {
+pub(crate) fn lower(text: &str) -> Vec<char> {
     text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
 }
 
