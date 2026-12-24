@@ -315,14 +315,15 @@ Design note: `docs/ai/attention/plan.md`.
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
     windows on screen comment mode finds, as if listed and read (a test run reads
-    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
-    user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
-    the user points at a window.
+    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`,
+    `{"press": [x, y]}`, `{"release": [x, y]}`) the user's pointer, keys, clicks and drags over its
+    overlay (a test run opens none). Outside a test run only the user points at a window.
   - `sneak_app_tree`: a fixture tree as if read from the focused pane's window while sneak mode
     is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
     (null outside a test run) lists each press a label asked for.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
-    `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
+    `place` (`workspace`, `checkout`, `task`), `name` (its lit chars: `hits`), `detail` and `why` (`label` and `text`:
+    the words it was found by that the row does not show), or each `file` (a path in the
     place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
     `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile, and outside a test run while Color Theme… lists. Null outside a test run: a file's path is in
     no other state.

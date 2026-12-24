@@ -5,7 +5,8 @@
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use gpui::{
-    AnyElement, Bounds, Context, MouseButton, Pixels, ScrollWheelEvent, Window, actions, div, prelude::*, px, rgba,
+    AnyElement, Bounds, Context, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window,
+    actions, div, prelude::*, px, rgba,
 };
 use ottospace_core::ax::{Frame, Node};
 use ottospace_core::ax_mode::{self, Family};
@@ -39,12 +40,15 @@ pub(crate) struct FixtureWindow {
     pub(crate) filled: Option<Node>,
 }
 
-/// The user's hand over the panels, in a test run (`comment_input`): the pointer at, a key, a click.
+/// The user's hand over the panels, in a test run (`comment_input`): the pointer at, a key, a
+/// click, the button down and up (between them the pointer draws a box).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Input {
     At([f64; 2]),
     Key(Key),
+    Press([f64; 2]),
+    Release([f64; 2]),
     /// `left` takes, `right` ends.
     Click(Click),
 }
@@ -80,6 +84,8 @@ pub(crate) struct Comments {
     /// Where the pointer was last looked under, and the ticks since.
     last: Option<[f64; 2]>,
     since: u32,
+    /// Where the button went down, while it is: that window stays the one looked at.
+    pressed: Option<[f64; 2]>,
     /// The window last found under it, its facts read once while the pointer stays on it.
     known: Option<ScreenWindow>,
     /// The window whose facts are being read (id, frame).
@@ -160,8 +166,8 @@ impl Workspace {
         }
     }
 
-    /// Each tick of the main window while comment mode is on: the displays, the pointer, then
-    /// its keys from any app and the panels' clicks.
+    /// Each tick of the main window while comment mode is on: the displays, its keys from any app
+    /// and the panels' clicks, then the pointer.
     pub(crate) fn comment_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.model.comment.is_none() {
             return;
@@ -170,11 +176,6 @@ impl Workspace {
         if covers != self.comments.covers {
             self.comments.covers = covers;
             self.sync_comment_panels(true, cx);
-        }
-        // First where the pointer is: a click takes what is under it now.
-        if std::env::var_os("OTTOSPACE_E2E").is_none() {
-            let at = ottospace_mac::wheel::pointer();
-            self.comment_input(Input::At([at.x, at.y]), window, cx);
         }
         let key = hotkey::take_comment_key().map(|key| match key {
             CommentKey::Escape => Key::Escape,
@@ -185,18 +186,52 @@ impl Workspace {
         for input in key.map(Input::Key).into_iter().chain(queued) {
             self.comment_input(input, window, cx);
         }
+        // Then where the pointer is: after a button let go (its release may not be here yet), its
+        // move since is no drag.
+        let let_go = self.comments.pressed.is_some() && !ottospace_mac::input::left_button_down();
+        if self.model.comment.is_some() && !let_go && std::env::var_os("OTTOSPACE_E2E").is_none() {
+            let at = ottospace_mac::wheel::pointer();
+            self.comment_input(Input::At([at.x, at.y]), window, cx);
+        }
     }
 
-    /// The user's hand in comment mode: the pointer, a key, a click.
+    /// The user's hand in comment mode: the pointer, a key, a click, a drag.
     pub(crate) fn comment_input(&mut self, input: Input, window: &Window, cx: &mut Context<Self>) {
+        // The take under way is of what was let go on: the pointer goes on without it.
+        if self.comments.taking && !matches!(input, Input::Key(Key::Escape) | Input::Click(Click::Right)) {
+            return;
+        }
+        match (input, self.comments.pressed) {
+            (Input::Press(at), _) => {
+                self.comments.pressed = None;
+                // A new drag: one whose release was lost holds its window no more.
+                self.dispatch(Action::CommentDraw { from: at, to: at }, Origin::User, window, cx);
+                self.comment_input(Input::At(at), window, cx);
+                self.comments.pressed = Some(at);
+                return;
+            }
+            (Input::At(to) | Input::Release(to), Some(from)) => {
+                self.comments.pressed = None;
+                self.comment_input(Input::At(from), window, cx);
+                self.dispatch(Action::CommentDraw { from, to }, Origin::User, window, cx);
+                self.comment_drawn(cx);
+                match input {
+                    Input::Release(_) => self.comment_input(Input::Click(Click::Left), window, cx),
+                    _ => self.comments.pressed = Some(from),
+                }
+                return;
+            }
+            _ => {}
+        }
         // A click takes what is under it now: a dialog may have come over a still pointer.
         if input == Input::Click(Click::Left)
-            && !self.comments.taking
             && let Some(at) = self.comments.last.take()
         {
             self.comment_input(Input::At(at), window, cx);
         }
         let action = match input {
+            // A drag stays on the window it began on.
+            Input::At(_) if self.model.comment.as_ref().is_some_and(|c| c.drawing()) => return,
             Input::At(at) => {
                 self.comments.since += 1;
                 if self.comments.last == Some(at) && self.comments.since < LOOK_AGAIN {
@@ -208,7 +243,7 @@ impl Workspace {
             Input::Key(Key::Escape) | Input::Click(Click::Right) => Action::CommentEnd,
             Input::Key(Key::Up) => Action::CommentWiden,
             Input::Key(Key::Down) => Action::CommentNarrow,
-            Input::Click(Click::Left) if self.comments.taking => return,
+            Input::Press(_) | Input::Release(_) => return,
             Input::Click(Click::Left) => match self.own_outlined() {
                 Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
                 _ => Action::CommentTake,
@@ -336,9 +371,13 @@ impl Workspace {
                         return;
                     }
                     this.comments.asking = None;
-                    match found.layer > 0 && (!read || under.ignored) {
-                        true => this.comments.passed.push(under.id),
-                        false => this.comments.known = Some(under),
+                    match read {
+                        // A busy app did not say which window: not taken, nor seen through; asked at the next look.
+                        Read::Part if under.ignored => return,
+                        _ if found.layer > 0 && (read == Read::No || under.ignored) => {
+                            this.comments.passed.push(under.id)
+                        }
+                        _ => this.comments.known = Some(under),
                     }
                     // Looked at again now, with its facts.
                     this.comments.since = LOOK_AGAIN;
@@ -385,7 +424,8 @@ impl Workspace {
                     read.map(|(_, tree)| (tree.root, truncated))
                 }
             };
-            tree.unwrap_or_default()
+            // Not read is not the same as nothing there: a box drawn on it says its text is cut.
+            tree.unwrap_or_else(|| (Node::default(), true))
         });
         cx.spawn_in(window, async move |this, cx| {
             let (root, truncated) = work.await;
@@ -599,8 +639,8 @@ impl Workspace {
     }
 
     /// A panel over display `at`: a faint wash, the outline of the block a click takes, and
-    /// on the main display what the keys do. A click takes it, a right click or Esc ends, the
-    /// wheel sizes it.
+    /// on the main display what the keys do. A click takes it, a drag takes the box drawn, a right
+    /// click or Esc ends, the wheel sizes it.
     fn draw_comment_panel(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cover) = self.comments.covers.get(at).copied() else { return div().into_any_element() };
         // Drawn from where the panel is, not where it was asked to be: macOS may keep a window
@@ -631,7 +671,7 @@ impl Workspace {
         let words: String = match (refining, reading) {
             (true, _) => format!("Comment · 🧐 {app}"),
             (false, true) => "Comment · reading…".into(),
-            (false, false) => "Comment · click a block · ↑↓ size · Esc".into(),
+            (false, false) => "Comment · click a block or drag a box · ↑↓ size · Esc".into(),
         };
         // While its tree is refined, in place of an outline that would be wrong: the window under
         // the pointer framed, dashed, and a 🧐 beside the pointer.
@@ -656,6 +696,11 @@ impl Workspace {
             let y = (if y + 10. + ROOM > cover.y + cover.h { y - 10. - ROOM } else { y + 10. }) - origin.y;
             div().absolute().left(px(x as f32)).top(px(y as f32)).text_xl().child("🧐")
         });
+        let on_screen =
+            move |p: Point<Pixels>| [origin.x + f64::from(f32::from(p.x)), origin.y + f64::from(f32::from(p.y))];
+        let release = move |this: &mut Self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.comment_queue(Input::Release(on_screen(e.position)), cx)
+        };
         let pill = (at == 0).then(|| {
             div().absolute().top(px(12.)).w_full().flex().justify_center().child(
                 div()
@@ -678,8 +723,16 @@ impl Workspace {
             .cursor_crosshair()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Left), cx)),
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    this.comment_queue(Input::Press(on_screen(e.position)), cx)
+                }),
             )
+            .on_mouse_up(MouseButton::Left, cx.listener(release))
+            // Let go over another display: macOS still tells the panel pressed.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(release))
+            // With ⌃ held GPUI calls it the right button's. With no drag it does nothing.
+            .on_mouse_up(MouseButton::Right, cx.listener(release))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(release))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _, _, cx| this.comment_queue(Input::Click(Click::Right), cx)),
@@ -705,17 +758,32 @@ fn own_window(window: &Window) -> Option<u32> {
     u32::try_from(id).ok().filter(|id| *id > 0)
 }
 
+/// How much of a window's title, subrole and identifier its app told.
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    Whole,
+    /// The window is there, but one got no answer in time: which rule is for it is not known.
+    Part,
+    No,
+}
+
 /// A real window found under the pointer: its app's name, bundle and family, its title (asked with
-/// a short wait), and whether a rule ignores it; and whether it could be read at all.
-fn read_under(found: Listed) -> (ScreenWindow, bool) {
+/// a short wait), and whether a rule ignores it (or may, if not all was read).
+fn read_under(found: Listed) -> (ScreenWindow, Read) {
     let (bundle, name) = ax::app_identity(found.pid);
     let name = name.or_else(|| ottospace_mac::capture::name_of(found.pid)).unwrap_or_default();
     let facts = ax::Window::find(found.pid, found.id).map(|w| {
         w.quick(|w| {
-            (w.title().unwrap_or_default(), w.subrole().unwrap_or_else(|| "AXStandardWindow".into()), w.identifier())
+            let subrole = w.subrole_read()?.unwrap_or_else(|| "AXStandardWindow".into());
+            Some((w.title_read()?.unwrap_or_default(), subrole, w.identifier_read()?))
         })
     });
-    let read = facts.is_some();
+    let read = match &facts {
+        None => Read::No,
+        Some(None) => Read::Part,
+        Some(Some(_)) => Read::Whole,
+    };
+    let facts = facts.flatten();
     let (title, subrole, identifier) = facts.unwrap_or_default();
     let window = rules::Facts {
         app: &name,
@@ -724,7 +792,8 @@ fn read_under(found: Listed) -> (ScreenWindow, bool) {
         subrole: &subrole,
         identifier: identifier.as_deref(),
     };
-    let ignored = rules::ignores(&config::live().windows, &window);
+    let ignores = if read == Read::Whole { rules::ignores } else { rules::may_ignore };
+    let ignored = ignores(&config::live().windows, &window);
     let source = Source::App { name: name.clone(), bundle: bundle.clone(), title: title.clone() };
     let family = ax_mode::family(&ottospace_mac::ax_mode::frameworks(found.pid));
     let under = ScreenWindow { id: found.id, pid: found.pid, frame: found.frame, source, ignored, family, live: false };

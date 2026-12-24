@@ -10472,6 +10472,41 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A drag in comment mode draws a box where the tree has no block: outlined on the window it began
+/// on, taken when the button goes up; ottospace's own window too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_takes_a_box_dragged_where_there_is_no_block() {
+    let home = user_folder("comment-drag", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("comment-drag", &env);
+    let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
+    let window = json!({"id": 4244, "frame": frame, "app": "Made-up Canvas", "title": "Board",
+        "tree": {"role": "AXWindow", "frame": frame}});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    assert_eq!(input(json!({"at": [300, 250]}))["state"]["comment"]["outline"], Value::Null);
+    input(json!({"press": [300, 250]}));
+    // Past the window's right edge: cut to it.
+    let drawn = input(json!({"at": [950, 400]}))["state"]["comment"]["outline"].clone();
+    assert_eq!(drawn["window"], 4244, "{drawn}");
+    assert_eq!(drawn["frame"], json!({"x": 300.0, "y": 250.0, "w": 600.0, "h": 150.0}));
+    let taken = input(json!({"release": [700, 400]}));
+    assert_eq!((&taken["mode"], &taken["state"]["comment"]), (&json!("compose"), &Value::Null), "{}", taken["state"]);
+    otto.user_key("f i x space i t");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let material = &brief["materials"][0];
+    assert!(material["captured"].to_string().contains("Made-up Canvas"), "{material}");
+    assert_eq!(material["annotations"].as_array().map(Vec::len), Some(1), "the box drawn: {material}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Comment mode over an Electron app's window (Slack's): its tree is one web area
 /// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
 /// read again once it fills, and a message is outlined; the mode ends and it goes off.
@@ -13442,7 +13477,7 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     assert_eq!(reply["mode"], "palette");
     assert_eq!(
         reply["goto_rows"][0],
-        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": null, "kind": null, "heading": null})
+        json!({"place": "checkout", "name": "app-fix", "detail": "app · fix", "file": null, "hits": [0, 1, 2, 4, 5, 6], "kind": null, "heading": null, "why": null})
     );
     otto.user_key("enter");
     let landed = |o: &Otto| {
@@ -13453,17 +13488,17 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
     let reply = otto.wait_for("the worktree's workspace", landed);
     assert_eq!(reply["mode"], "normal");
 
-    // ⌘P there: its files at once, read by git; a name and ↵ open one in a viewer. ⌫ lists the
-    // places, Tab goes back into the highlighted one's files.
-    otto.user_key("cmd-p");
+    // ⌘P twice there: its files, read by git; a name and ↵ open one in a viewer. ⌫ lists the
+    // places, Tab goes into the highlighted one's files.
+    otto.user_key("cmd-p cmd-p");
     let files = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array()?.iter().any(|row| row["file"] == "src/login.rs").then_some(())
     };
-    otto.wait_for("the worktree's files at once", files);
-    assert_eq!(otto.user_key("backspace")["goto_rows"][0]["file"], Value::Null);
-    otto.user_key("escape");
-    otto.user_key("cmd-p backspace a p p f i x tab");
+    otto.wait_for("the worktree's files", files);
+    let places = otto.user_key("escape a p p f i x");
+    assert_eq!((&places["mode"], &places["goto_rows"][0]["file"]), (&json!("palette"), &Value::Null));
+    otto.user_key("tab");
     let file = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array()?.iter().any(|row| row["file"] == "src/login.rs").then_some(())
@@ -13484,14 +13519,28 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         s["state"]["panes"].as_array()?.iter().any(|p| p["kind"] == json!({"type": "file", "path": path})).then_some(())
     };
     otto.wait_for("the file in a viewer", viewer);
-    // ⌘P again, nothing typed: the file just opened under `recent`, the others under `files`.
-    otto.user_key("cmd-p");
+    // A slash first, nothing typed after it: the file just opened under `recent`, the others under `files`.
+    otto.user_key("cmd-p /");
     let headed = |o: &Otto| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         (rows[0]["heading"] == "recent").then_some(rows)
     };
     let rows = otto.wait_for("the recent file headed", headed);
     assert_eq!((&rows[0]["file"], &rows[1]["heading"]), (&json!("src/login.rs"), &json!("files")));
+    // ⌘P on the files closes it.
+    assert_eq!(otto.user_key("cmd-p")["mode"], "normal");
+
+    // A task by words of its name and its repository.
+    otto.call(json!({"cmd": "task_new", "line": "Retry the gateway >app"}));
+    let row = otto.user_key("cmd-p r e t r y space a p p")["goto_rows"][0].clone();
+    assert_eq!(
+        (&row["place"], &row["name"], &row["detail"]),
+        (&json!("task"), &json!("Retry the gateway"), &json!("app"))
+    );
+    // What is typed is never in the state: a pasted address may carry a token.
+    let typed = otto.call(json!({"cmd": "state"}));
+    let hidden = (&typed["state"]["palette"]["query"], &typed["field"]["of"], &typed["field"]["text"]);
+    assert_eq!(hidden, (&json!(""), &json!("palette"), &json!("")));
     otto.user_key("escape");
 
     // `>`: the commands, as ⌘⇧P lists them; ↵ runs one.
@@ -32886,7 +32935,7 @@ fn a_citys_roofs_show_each_files_kind() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// Go-to over a city: the user's ⌘P on a checkout's emptied tab lights its query's
+/// Go-to over a city: the user's ⌘P twice on a checkout's emptied tab lights its query's
 /// matches on their buildings, the highlighted one brighter; ↓ moves that light, Esc ends them.
 /// Nothing typed lights none. Never a path in the state.
 #[test]
@@ -32894,7 +32943,7 @@ fn a_citys_roofs_show_each_files_kind() {
 fn go_to_lights_its_matches_in_the_city() {
     let (otto, root, home) = city_shown("city-goto");
     let goto = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["goto"].clone();
-    otto.user_key("cmd-p");
+    otto.user_key("cmd-p cmd-p");
     otto.wait_for("the checkout's files", |o| {
         let rows = o.call(json!({"cmd": "state"}))["goto_rows"].clone();
         rows.as_array().filter(|rows| rows.len() == 4).map(|_| ())
@@ -33331,6 +33380,14 @@ fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let mood = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0]["mood"].clone();
         otto.wait_for(want, |o| (mood(o) == json!(want)).then_some(()));
+        // At no file: over the building, near it, not at the picture's top.
+        let (icon, roof, picture) = otto.wait_for("the icon and the building", |o| {
+            let c = o.call(json!({"cmd": "state"}))["city"].clone();
+            let (icon, roof) = (c["agents"][0]["rect"].clone(), c["spots"]["file"].clone());
+            (icon.is_array() && roof.is_array()).then(|| (rect(&icon), roof[1].as_f64().unwrap(), rect(&c["bounds"])))
+        });
+        let (above, below) = (icon[1] - picture[1], roof - icon[1] - icon[3]);
+        assert!(above > 60. && below > 0. && below < above, "{icon:?} over {roof} in {picture:?}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -3951,6 +3951,10 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
+    |g| {
+        let mut at = || [g.rng.pick(&[5.0, 30.0, 150.0, 700.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        Action::CommentDraw { from: at(), to: at() }
+    },
     |_| Action::CommentTake,
     |_| Action::CommentEnd,
     SLOT_MAKERS[0],
@@ -4258,7 +4262,12 @@ fn check_comment(m: &Model) -> Result<(), String> {
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
         ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
-        ensure!(comment.tree.is_some(), "{outline:?} with no tree");
+        // A box drawn needs no tree, a block does; the box is on its window.
+        ensure!(comment.tree.is_some() || comment.drawing(), "{outline:?} with no tree");
+        ensure!(
+            !comment.drawing() || under.is_some_and(|u| u.frame.holds(&outline.frame)),
+            "{outline:?} off its window"
+        );
     }
     ensure!(!comment.reading || comment.tree.is_none(), "reading a tree it holds");
     Ok(())
