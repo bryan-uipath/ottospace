@@ -44,6 +44,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
         MenuOf::SpaceTasks(_) => Some("space-tasks".into()),
         MenuOf::Back => Some("top:back".into()),
@@ -457,6 +458,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Permission(_)
                 | ottospace_core::row_menu::Item::Snooze(_)
                 | ottospace_core::row_menu::Item::Awake(_)
+                | ottospace_core::row_menu::Item::CityLayer(_)
                 | ottospace_core::row_menu::Item::AgentColour(_)
                 | ottospace_core::row_menu::Item::Priority(_)
                 | ottospace_core::row_menu::Item::Start(..)

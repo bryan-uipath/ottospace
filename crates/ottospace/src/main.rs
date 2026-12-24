@@ -2259,6 +2259,8 @@ impl Workspace {
         for action in awake::from_settings(&config::get().settings, &model.awake) {
             model.update(action.sent_by(Origin::System));
         }
+        let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
+        model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
         model.update(Action::SessionsRange { range }.sent_by(Origin::System));
         let settings = &config::get().settings;
@@ -3189,6 +3191,7 @@ impl Workspace {
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
+                Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
@@ -3542,6 +3545,8 @@ impl Workspace {
                     apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
+                    let layers = ottospace_core::city_layers::Layers::from_settings(settings);
+                    agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
                 }
                 // The text read at ⌘V, into the pane it was read for.
@@ -5182,8 +5187,8 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node } => {
-                    self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
+                Request::WebClick { pane, node, button } => {
+                    self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), pass, reply, window, cx);
                     continue;
                 }
                 Request::WebType { pane, node, text, replace } => {
@@ -6504,6 +6509,7 @@ impl Workspace {
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
                 "folder_picks": self.folder_picks,
+                "web_menus": web::MENUS.load(std::sync::atomic::Ordering::Relaxed),
                 "web_file_picks": web::FILE_PICKS.load(std::sync::atomic::Ordering::Relaxed),
                 // Windows the picker's second step asked to host (a test run hosts none).
                 "window_picks": self.window_picks,

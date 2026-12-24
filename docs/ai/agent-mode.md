@@ -304,7 +304,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
   `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,
-  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`),
+  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`; `button: "right"` for the page's own menu),
   `web_type` (`DOM.describeNode`: a credential field, `ax_web::secret`, is refused; `DOM.focus`;
   then what has the keys, `document.activeElement`, must be that field and no credential one;
   `Input.insertText`, at most 4000 characters), `web_key` (named keys, `ax_web::key`),

@@ -221,6 +221,8 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - `web_steps` when you know the next steps: up to 20 in one call (`click`, `type`, `key`, `wait`, `read`,
   `snapshot`, `requests`), each `target` found by `role` and `name` as its step runs, and waited for. It
   stops at the first that fails and says which and why: go on from there, never from the start.
+- A menu under a right-click: `"button":"right"` on `web_click` or a `click` step, then click its `menuitem`,
+  or `escape`. A `note` in the result: the page showed no menu of its own (the browser's is never opened).
 - `web_wait` instead of sleeping: until a node shows, is `gone`, or the page's requests go `quiet`
   (`requests`: only those whose address has it).
 - `web_console`: errors and warnings since the page loaded. `web_network`: the requests made while your

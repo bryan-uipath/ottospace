@@ -215,6 +215,7 @@ Design note: `docs/ai/attention/plan.md`.
   terminal links the user's ⌘-click opened (`Effect::OpenWeb`); a test run opens none, and no URL is in the state.
   `counts.report_opens` (test runs only) counts the HTML reports the user's ▤ opened (`Effect::OpenReport`); a test run opens none.
   `counts.web_file_picks` (test runs only) counts the file pickers web pages would have opened; a test run shows none.
+  `counts.web_menus` (test runs only) counts the browser's menus the user's right-clicks would have opened; a test run shows none.
   `counts.browser_opens` (test runs only) counts the pages the user's title menu opened in the browser
   (`Effect::OpenFileInBrowser`); a test run opens none.
 - Feature flags (`ottospace-core/src/features.rs`) are off in an E2E run, a preview one too, unless its
@@ -439,6 +440,8 @@ Design note: `docs/ai/attention/plan.md`.
     searches' effects asked for (none once they end, none under Reduce Motion). `view` (its camera: `yaw`, `pitch`, `zoom`, `pan`), `grabbed` (a drag of a
     city's camera is in flight); `counts.city_frames`: frames a camera's reset or glide asked for while easing
     back (none at rest, none under Reduce Motion). Never a path or a name; a task's title is drawn, never in the state.
+    `ranges` (the commits behind it: the front row's `bars`, their `commits`, how much they show at this zoom, `shown`, and the
+    bar under the user's pointer, `hovered`, `lines` (the front row's) or `commits` (the back's) and its number; null with none read, or off).
     Null outside a test run and while none is on show. `OTTOSPACE_CITY_NO_GPU` (read only under
     `OTTOSPACE_E2E`) stands for a machine with no GPU: every picture fails, the lattice stays. A
     number above 1 fails only the first that many opens (`=2`), logged as `city_gpu_failed` (a streak's 1st, 2nd, 4th..);

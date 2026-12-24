@@ -46,6 +46,7 @@ below; a folder scripts/shots/<name>/ beside it is copied into the instance's ow
                               "executable":true: its mode 755 (a change of mode alone)
                               "first":true: written before the app starts (what it reads only then: a kept task)
   {"remove":"repos/app/old.md"} a file in the instance's own folder removed (a rename: remove, write, commit)
+  {"history":"repos/big","commits":300}   that many made-up commits on it, over the last 90 days
   {"tree":"repos/big","files":2000}   a made-up git repository there: nested folders, most files small
   {"commit":"repos/app"}      a git repository there (made if none), all of it committed: what a diff is from
                               "branch":"feature": on a new branch from there (a change from its base)
@@ -258,7 +259,7 @@ def made_up_tree(at, count):
             f.write(("x" * 39 + "\n") * (5 + r * r * r // 800000))
         paths.append((path, r))
     git = ["git", "-C", at, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
-           "-c", "core.hooksPath=/dev/null"]
+           "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false", "-c", "gc.auto=0"]
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "files"], check=True)
     for c in range(2, 26):
@@ -267,6 +268,29 @@ def made_up_tree(at, count):
                 with open(path, "a") as f:
                     f.write("y\n")
         subprocess.run([*git, "commit", "-qam", f"change {c}"], check=True)
+
+
+def made_up_history(at, count):
+    """`count` made-up commits on the repository at `at`, over the last 90 days, busy weeks and quiet ones,
+    the same shape every run: each writes one of 12 files anew, longer or shorter."""
+    now, out = int(time.time()), []
+    head = subprocess.run(["git", "-C", at, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    peaks = [(0.06, 0.5), (0.2, 1), (0.33, 0.6), (0.52, 0.8), (0.72, 0.45), (0.9, 1)]
+    height = lambda t: max(0.04, *(h * max(0, 1 - abs(t - p) / 0.09) for p, h in peaks))
+    share = [height((i + 0.5) / 900) for i in range(900)]
+    done, total, i = 0, sum(share), 0
+    for c in range(count):
+        while done + share[i] < (c + 0.5) / count * total:
+            done, i = done + share[i], i + 1
+        r = (c * 7919) % 1000
+        lines = int(4 + share[i] * r * r / 1200)
+        text = "".join(f"line {c} {n}\n" for n in range(lines))
+        at_time = now - int((900 - i) / 900 * 90 * 86400)
+        out.append(f"commit refs/heads/made-up\ncommitter t <t@t> {at_time} +0000\ndata 6\nchange\n"
+                   + (f"from {head.stdout.strip()}\n" if c == 0 else "")
+                   + f"M 100644 inline history/h{c % 12}.rs\ndata {len(text)}\n{text}\n")
+    subprocess.run(["git", "-C", at, "fast-import", "--quiet"], input="".join(out), text=True, check=True)
+    subprocess.run(["git", "-C", at, "-c", "core.hooksPath=/dev/null", "reset", "-q", "--hard", "made-up"], check=True)
 
 
 def commit_all(root, rel, branch=None, remote=None, stage=False, start=None):
@@ -970,6 +994,8 @@ def run_scenario(binary, scenario, out, record=False, flags=(), key_captions=Tru
                 os.remove(path)
             elif "tree" in step:
                 made_up_tree(os.path.join(inst.root, step["tree"]), step["files"])
+            elif "history" in step:
+                made_up_history(os.path.join(inst.root, step["history"]), step["commits"])
             elif "commit" in step:
                 commit_all(inst.root, step["commit"], step.get("branch"), step.get("remote"), step.get("stage", False),
                            step.get("from"))

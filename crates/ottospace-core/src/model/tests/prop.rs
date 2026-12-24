@@ -471,6 +471,10 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => {
+                let places = self.m.empty_places();
+                MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
+            }
             7 if self.rng.coin() => MenuOf::DesktopApps,
             7 => MenuOf::Tab(self.tab_id()),
             // Mostly the selected space's: the only one that opens.
@@ -2085,6 +2089,12 @@ const MAKERS: &[Make] = &[
         Action::ToggleGroup { heading: g.rng.pick(&[NeedsYou, Running, Later, Done, Sessions]) }
     },
     |g| Action::TasksView { view: g.rng.pick(&[TasksView::State, TasksView::Project]) },
+    |g| {
+        let layers = (0..g.rng.below(3)).fold(crate::city_layers::Layers::default(), |layers, _| {
+            layers.picked(g.rng.pick(&crate::city_layers::PICKS))
+        });
+        Action::CityLayers { layers }
+    },
     |g| {
         let until = g.time();
         let modes = [crate::awake::Mode::Off, crate::awake::Mode::Auto, crate::awake::Mode::On { until, hours: 4 }];
@@ -5762,6 +5772,7 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::Awake => true,
+            MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
             // The shown conversation's agent runs natively on a runner that changes models.
@@ -9498,6 +9509,11 @@ impl Run {
                 Effect::SaveTasksView { view } => {
                     ensure!(user && m.tasks_view == *view, "{origin:?} wrote tasks_view {view:?}")
                 }
+                Effect::SaveCityLayers { layers } => {
+                    let pick = |a: Option<&Action>| matches!(a, Some(Action::CityLayers { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
+                    ensure!(user && picked && m.city_layers == *layers, "{origin:?}'s {action:?} wrote {layers:?}")
+                }
                 Effect::SaveAwake { mode, unlocked } => {
                     let held = m.awake.mode.saved() == *mode && m.awake.unlocked == *unlocked;
                     // Its own action, or a row of the ☕ menu that stands for one.
@@ -10552,6 +10568,10 @@ fn code(sent: &Envelope) -> String {
             sent.origin
         );
     }
+    if let Action::CityLayers { layers } = &sent.action {
+        let layers = serde_json::to_string(layers).unwrap_or_default();
+        return format!("city_layers({layers:?}).sent_by(Origin::{:?})", sent.origin);
+    }
     if let Action::SessionSendDecide { draft, act } = &sent.action {
         let act = format!("crate::chat_page::RowAct::{act:?}");
         return format!(
@@ -10916,6 +10936,11 @@ fn restore_evidence(kept: &str) -> Action {
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet
 fn set_routine_arms(kept: &str) -> Action {
     Action::SetRoutineArms { kept: serde_json::from_str(kept).expect("routines.json is JSON") }
+}
+
+#[allow(dead_code)] // for a regression `code` writes; none is pasted yet
+fn city_layers(layers: &str) -> Action {
+    Action::CityLayers { layers: serde_json::from_str(layers).unwrap() }
 }
 
 #[allow(dead_code)] // for a regression `code` writes; none is pasted yet

@@ -979,13 +979,15 @@ At See and act, the task acts on a web page: each node of a web page's `app_read
 
 ```sh
 ottospace ctl '{"cmd":"web_click","pane":4,"ref":12}'
+ottospace ctl '{"cmd":"web_click","pane":4,"ref":12,"button":"right"}'
 ottospace ctl '{"cmd":"web_type","pane":4,"ref":13,"text":"made-up words"}'
 ottospace ctl '{"cmd":"web_key","pane":4,"key":"enter"}'
 ottospace ctl '{"cmd":"web_scroll","pane":4,"dy":600}'
 ottospace ctl '{"cmd":"web_go","pane":4,"url":"https://example.com/"}'
 ```
 
-`web_click` clicks the middle of node `ref`, scrolled into view; `web_type` focuses field `ref`
+`web_click` clicks the middle of node `ref`, scrolled into view (`"button":"right"`: a right-click, for the
+page's own menu; it shows none, `note` in the reply says so, as the browser's is never opened for you); `web_type` focuses field `ref`
 and types (at most 4000 characters; `"replace":true`, in place of what it holds, empty to clear it; a password field is refused: ask the user to type it);
 `web_key` presses `enter`, `tab`, `escape`, `backspace`, `delete`, `space` (these three only in a text field), an arrow, `home`,
 `end`, `pageup` or `pagedown`; `web_scroll` scrolls by `dy` points (down positive, at most
@@ -1089,7 +1091,7 @@ ottospace ctl '{"cmd":"web_steps","pane":4,"steps":[{"do":"type","target":{"role
 Each of its 1 to 20 `steps` is allowed as its single tool is (a click needs See and act), all of
 them checked before the first runs:
 
-- `click`, `type` (`text`, `replace`), `key` (`key`): as `web_click`, `web_type`, `web_key`.
+- `click` (`button`), `type` (`text`, `replace`), `key` (`key`): as `web_click`, `web_type`, `web_key`.
 - `wait`: until its target shows, or with `"gone":true` until none does.
 - `read`: its target's subtree, or the page's; 500 nodes at most over all the reads.
 - `snapshot`: a picture, as `app_look` (5 at most). `requests` (`pattern`): as `web_network`, never a `body`.
