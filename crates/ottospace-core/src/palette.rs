@@ -75,17 +75,47 @@ pub fn on_ground(hex: u32, ground: u32) -> u32 {
     })
 }
 
+/// `hex`, picked for the code city on our own dark ground, as a city on the light `ground` has it: its hue
+/// kept, as dark as it was light. The ground's own grey is the ground, and near-greys take its tint.
+pub fn by_day(hex: u32, ground: u32) -> u32 {
+    let [night, day, colour] = [Theme::DARK.hex(theme::BACKGROUND), ground, hex].map(oklab);
+    let up = ((colour[0] - night[0]) / (1. - night[0])).clamp(0., 1.);
+    let tint = (1. - (colour[1] - night[1]).hypot(colour[2] - night[2]) / GREY).max(0.) * (1. - up);
+    let [a, b] = [1, 2].map(|i| colour[i] + (day[i] - night[i]) * tint);
+    in_gamut(day[0] - up * (day[0] - DUSK), a, b)
+}
+
+/// How far from the ground's own grey (OKLab) a colour is one of its own, with none of the ground's tint.
+const GREY: f32 = 0.03;
+
+/// The lightness (OKLab) white has by day.
+const DUSK: f32 = 0.38;
+
 #[cfg(test)]
 mod tests {
-    use super::{dim, is_drawing, on_ground, readable};
+    use super::{by_day, dim, is_drawing, on_ground, readable};
     use crate::theme::{BACKGROUND, SELECTION, TEXT, Theme};
-    use crate::theme_vscode::contrast;
+    use crate::theme_vscode::{contrast, oklab};
 
     #[test]
     fn a_grey_is_as_far_from_another_ground_as_from_ours() {
         assert_eq!(on_ground(0x111115, 0x09090b), 0x111115, "ours is as it was");
         assert_eq!(on_ground(0x111115, 0x282a36), 0x303240);
         assert_eq!((on_ground(0, 0x09090b), on_ground(0xf0f0f0, 0x282a36)), (0, 0xffffff), "within bounds");
+    }
+
+    #[test]
+    fn a_city_by_day_is_its_ground_and_as_dark_as_it_was_light() {
+        for ground in [0xffffff, 0xfdf6e3, 0xffff80] {
+            assert_eq!(by_day(0x09090b, ground), ground, "the ground is the ground");
+            let l = |hex| oklab(by_day(hex, ground))[0];
+            let steps = [0x09090b, 0x1f2632, 0x50505e, 0x9a9aac, 0xffffff].map(l);
+            assert!(steps.is_sorted_by(|a, b| a > b), "{steps:?}");
+            let hue = |hex| oklab(hex)[2].atan2(oklab(hex)[1]);
+            for lit in [0xff6467, 0x51a2ff, 0x394f74] {
+                assert!((hue(by_day(lit, ground)) - hue(lit)).abs() < 0.15, "{lit:06x} keeps its hue");
+            }
+        }
     }
 
     #[test]
