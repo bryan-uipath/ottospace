@@ -128,7 +128,7 @@ impl Model {
     }
 
     /// The keyboard to the editor, in the drawer.
-    pub(super) fn editor_keys_to(&mut self, effects: &mut Vec<Effect>) {
+    fn editor_keys_to(&mut self, effects: &mut Vec<Effect>) {
         if !self.editor_shown() {
             return;
         }
@@ -366,10 +366,6 @@ mod tests {
         // The shell gives the editor its keys: `chat::key` is never asked, so `a` answers nothing.
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.cards.len() == 1));
         m.update(Action::TalkKeys { on: false });
-        for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(m.update(Action::EditorKeys.sent_by(origin)), []);
-            assert!(!m.editor_keys(), "{origin:?} moved the keyboard");
-        }
         // ⌃G: back to the editor, no second one.
         assert_eq!(m.update(Action::EditorOpen), []);
         assert!(m.editor_keys());

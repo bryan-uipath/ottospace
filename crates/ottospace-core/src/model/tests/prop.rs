@@ -3110,7 +3110,6 @@ const MAKERS: &[Make] = &[
     |g| Action::BtwUse { id: g.btw().1 },
     |_| Action::BtwClose,
     |_| Action::EditorOpen,
-    |_| Action::EditorKeys,
     |g| {
         // Nothing (an error), the draft as given, another text, or a hostile one.
         let given = g.m.editing.as_ref().map(|editing| format!("{}\n", editing.given));

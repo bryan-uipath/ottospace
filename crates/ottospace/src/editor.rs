@@ -273,7 +273,6 @@ impl Workspace {
             self.dispatch(Action::Leave, self.input, window, cx);
             self.dispatch(Action::TalkKeys { on: true }, self.input, window, cx);
         }
-        self.dispatch(Action::EditorKeys, self.input, window, cx);
         cx.notify();
     }
 

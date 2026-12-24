@@ -19296,6 +19296,66 @@ fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A crashed page's draft takes nothing and goes nowhere: ⌘V, a letter, ↵ and ⌘↵ leave it as it was, unsent.
+/// After Reload it is there, and ↵ sends it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_crashed_pages_draft_is_neither_written_nor_sent() {
+    let fixtures = vec![("turn1.jsonl", said("Planned.")), ("turn2.jsonl", said("Done."))];
+    let (otto, root, record) = web_chat("page-crash-draft", &fixtures, "", &[]);
+    page_field(&otto);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let draft = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
+    let sent = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("hidden");
+    otto.user_key("h i d d e n");
+    otto.wait_for("the draft", |o| (draft(o) == 6).then_some(()));
+    // Something to paste.
+    otto.user_key("cmd-a");
+    otto.user_key("cmd-c");
+    otto.wait_for("copied", |o| (state(o)["copied"] == "hidden").then_some(()));
+    otto.user_key("right");
+    kill_renderers(&otto);
+    otto.wait_for("the page crashed", talk_stop);
+    assert_eq!(state(&otto)["state"]["talk"]["keys"], true);
+    for key in ["cmd-v", "x", "backspace", "enter", "cmd-enter"] {
+        otto.user_key(key);
+        assert_eq!(draft(&otto), 6, "{key} changed a draft no page shows");
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!sent(), "sent unseen");
+    otto.user_click(at(otto.control("page-reload:talk"), 0.5, 0.5));
+    otto.wait_for("the page again", |o| talk_stop(o).is_none().then_some(()));
+    page_field(&otto);
+    otto.user_key("enter");
+    otto.wait_for("sent once seen", |_| sent().then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With no Chromium, Esc on a question nobody sees declines nothing: it stops the turn.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn esc_on_an_unseen_question_stops_the_turn() {
+    let input = json!({"questions": [{"question": "Which cache?", "header": "Cache", "multiSelect": false,
+        "options": [{"label": "Redis", "description": "a"}, {"label": "Memory", "description": "b"}]}]});
+    let request = json!({"type": "control_request", "request_id": "9", "request": {"subtype": "can_use_tool",
+        "tool_name": "AskUserQuestion", "input": input, "tool_use_id": "toolu_9"}});
+    let fixtures = vec![("turn1.jsonl", format!("{}\n{request}\n", said("Planned.").lines().next().unwrap()))];
+    let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
+    let (otto, root, record) = web_started("chromium-off-ask", &fixtures, "", &extra);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.wait_for("the question", |o| {
+        let chats = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"].clone();
+        (chats["1"]["transcript"]["cards"].as_array()?.len() == 1).then_some(())
+    });
+    otto.user_key("1 enter escape");
+    otto.wait_for("the interrupt", |_| stdin().contains(r#""subtype":"interrupt""#).then_some(()));
+    assert!(!stdin().contains("behavior"), "answered unseen: {}", stdin());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Whether the quit in the event log of `root`'s home opens the app again.
 fn relaunches(root: &Path) -> bool {
     let log = std::fs::read_to_string(root.join("home/log")).expect("the event log");

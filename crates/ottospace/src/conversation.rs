@@ -1163,27 +1163,27 @@ impl Workspace {
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
+        let drawn = self.chat_page_draws(&subject);
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
-        let suggested = || self.model.suggestion_key(key, mods);
-        let what = self.model.mention_key(key, mods).or_else(suggested).or_else(queued);
+        let suggested = || self.model.suggestion_key(key, mods).filter(|_| drawn);
+        let what = self.model.mention_key(key, mods).filter(|_| drawn).or_else(suggested).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
-            // A card not drawn takes no answer: nobody saw what it asks.
+            // A card not drawn takes no answer: nobody saw what it asks. Esc still leaves, or stops the turn.
+            Key::Act(Action::TalkAsk { .. }) if key == "escape" && !self.chat_card_drawn(&subject) => {
+                Key::Act(Action::TalkEscape)
+            }
             Key::Act(
                 Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
-            ) if !footed => Key::Swallow,
-            // Nor is a draft with no page to show it written or sent. Esc still leaves, or stops the turn.
-            Key::Newline | Key::Field | Key::Act(Action::TalkSend | Action::TalkSendNow | Action::EditorOpen)
-                if !self.chat_page_draws(&subject) =>
-            {
-                Key::Swallow
-            }
+            ) if !self.chat_card_drawn(&subject) => Key::Swallow,
+            // Nor is a draft with no page to show it written (`draft_unseen`); btw's column is drawn natively.
+            Key::Newline | Key::Field if !drawn && !self.model.btw_typing() => Key::Swallow,
             what => what,
         };
-        // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
+        // Timed from here to its echo drawn (`chat_page::Sent::echoes`).
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         crate::chat_trace::mark("key", || serde_json::json!({}));
         match what {
@@ -1202,6 +1202,23 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The user's `action` would write or send the shown conversation's draft while nothing draws it (its page
+    /// stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
+    pub(crate) fn draft_unseen(&self, action: &Action) -> bool {
+        let typing = || self.model.field().is_some_and(|(of, _)| of == "talk");
+        let drafts = match action {
+            Action::TalkSend | Action::TalkSendNow | Action::TalkMention { .. } => true,
+            Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
+            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => typing(),
+            // One on already may stop.
+            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => {
+                self.model.dictation.is_none() && typing()
+            }
+            _ => false,
+        };
+        drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
     }
 
     /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
@@ -1395,8 +1412,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The conversation: its page; where none draws it (stopped, or no Chromium), why, over the native
-    /// working row, first card and composer.
+    /// The conversation: its page; where none draws it (stopped, or no Chromium), why.
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else {
             let dock = self.asks_dock(subject, cx);
@@ -1404,14 +1420,27 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
+        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
-        if self.chat_page_held().as_ref() == Some(subject)
-            && let Some(stop) = self.page_stop_at(None)
-        {
-            return self.page_stop_body(None, stop, cx);
-        }
-        if let Some((why, again)) = self.web.off() {
-            return self.chromium_off_body(subject, why, again, cx);
+        let held = self.chat_page_held().as_ref() == Some(subject);
+        let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
+            (Some(stop), _) => Some(self.page_stop_body(None, stop, cx)),
+            (_, Some((why, again))) => Some(self.chromium_off_body(subject, why, again, cx)),
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            // What is native goes on beside it: Take over, the rows that ask, an ended agent's details.
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(watching(cx))
+                .child(div().flex_1().min_h_0().child(notice))
+                .children(self.asks_dock(subject, cx))
+                .children(self.chat_ended(subject, chat, cx))
+                .into_any_element();
         }
         // The page draws the whole of it, the composer too; native stay the context dot (with the
         // page's header it is over the page: `chat_page_body`), the watch banner and an ended agent's
@@ -1421,7 +1450,7 @@ impl Workspace {
                 let input = self.page_input("talk", None, None, false, cx);
                 div().relative().flex_1().min_h_0().child(input).into_any_element()
             });
-            let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+            let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
             let context =
                 chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
@@ -2159,7 +2188,6 @@ impl Workspace {
         let editing = self.model.edits(subject);
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
-            _ if editing && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
             _ if editing => ("", "⌃G back to the editor"),
             // ↵ meanwhile: sent once the session is gone on with, after the process is gone.
             _ if ending => ("Stopping…", ""),

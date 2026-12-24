@@ -210,9 +210,7 @@ impl Model {
         let Action::QuitGo { row } = sent.action else { return None };
         let question = self.confirm.as_ref().filter(|confirm| sent.origin == Origin::User && confirm.quits());
         let go = question.and_then(|confirm| confirm.unsent.get(row))?;
-        // An editor's row gives the keyboard to the editor, not the composer under it.
         let keys = match go.kind {
-            Kind::Editor => Action::EditorKeys,
             Kind::Btw => Action::BtwKeys { on: true },
             _ => Action::TalkKeys { on: true },
         };

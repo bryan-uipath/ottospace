@@ -29,7 +29,7 @@ pub struct View {
     pub said: Option<u64>,
     /// Reduce Motion, or nothing to sweep for (`Model::working_sweeps`): every glyph still.
     pub still: bool,
-    /// The composer and what docks on it; `None`: drawn natively (a card waits).
+    /// The composer and what docks on it; `None`: a kept pane's.
     pub foot: Option<Foot>,
     /// The task header (mockup §7); `None`: drawn natively (a sub-agent's, the editor's, a watched one's).
     pub head: Option<Head>,
@@ -1712,7 +1712,7 @@ pub struct BoxChip {
 /// How many of the things it points at the box's row shows; more are behind "+2".
 pub const BOX_CHIPS: usize = 2;
 
-/// The offer line (`restart_line`): which of its links show.
+/// The offer line: which of its links show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Offer {
     pub restart: bool,

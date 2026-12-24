@@ -9,7 +9,7 @@
   const trace = (ev, f) => { if (window.__trace) console.log("ottospace-trace:" + JSON.stringify({ ev, us: T(), ...f })); };
   window.__ping = r => trace("pong", { r });
   const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
-  // No account_switch: how to get Try another account (`finish::UNSET`).
+  // No account_switch: how to get Try another account.
   const UNSET = "Set account_switch in settings.json to try another account";
   // A resume's local time, as the native line's (`finish::resume_time`): 16:41, or Mon 16 Nov 16:41.
   const when = ms => {

@@ -2794,6 +2794,10 @@ impl Workspace {
         if self.quit_done {
             return Vec::new();
         }
+        // Nothing writes or sends a draft the user cannot see.
+        if origin == Origin::User && self.draft_unseen(&action) {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // Pasted or dictated into the composer: ⌘A is its.

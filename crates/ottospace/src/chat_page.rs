@@ -127,6 +127,8 @@ pub(crate) struct Sent {
     head: String,
     /// The permission card's JSON as sent (`CardView`).
     card: String,
+    /// The first waiting card's ticket, and the push that first had it (`chat_card_drawn`).
+    asked: Option<(u64, u64)>,
     /// The dispatcher's ask's JSON as sent (`Dispatched`, `DispatchNote`).
     pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
@@ -477,6 +479,8 @@ fn spread(times: &[f32]) -> Value {
 
 /// The way out while nothing draws a conversation.
 const TERMINAL_HINT: &str = "Choose Terminal in the header to read this conversation in its CLI's own view.";
+/// While it cannot switch (`Model::talk_switchable`): a turn runs, or a request waits.
+const STOP_HINT: &str = "Stop its turn first (Stop, or esc) to choose Terminal in the header.";
 
 /// What stands in a page's place: a title, what it means, the error, and its buttons.
 fn page_notice(
@@ -509,8 +513,10 @@ impl Workspace {
         let kept = |pane| self.chat_pages_kept().into_iter().find(|(at, _)| *at == pane).map(|(_, subject)| subject);
         let conversation = pane.map_or_else(|| self.chat_page_held(), kept);
         // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
-        let hint = conversation.as_ref().filter(|_| stop.webrtc()).map(|_| TERMINAL_HINT);
-        let waiting = conversation.as_ref().and_then(|subject| self.waiting_words(subject));
+        let hint = conversation.as_ref().filter(|_| stop.webrtc()).and_then(|subject| self.terminal_hint(subject));
+        let kept = if stop.reloads() { "Reload shows its request." } else { "Its request cannot be shown here." };
+        let waiting = conversation.as_ref().and_then(|subject| self.waiting_words(subject, kept));
+        let sends = conversation.as_ref().filter(|_| pane.is_none()).and_then(|subject| self.start_sends(subject));
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
@@ -519,7 +525,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
         let start = conversation.filter(|_| pane.is_none()).and_then(|_| self.start_button(cx));
-        let summary = [Some(stop.summary().to_string()), waiting.map(Into::into), hint.map(Into::into)];
+        let summary = [Some(stop.summary().to_string()), waiting, hint.map(Into::into), sends];
         page_notice(
             stop.title().into(),
             summary.into_iter().flatten(),
@@ -530,10 +536,26 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// What waits for the user in `subject`'s conversation, which nothing draws: its request is kept.
-    fn waiting_words(&self, subject: &Subject) -> Option<&'static str> {
+    /// A request waits in `subject`'s conversation, which nothing draws; `then`: how to come to it.
+    fn waiting_words(&self, subject: &Subject, then: &str) -> Option<String> {
         let waits = self.model.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
-        waits.then_some("Its agent waits for your answer. The request is here once the conversation is.")
+        waits.then(|| format!("Its agent waits for your answer. {then}"))
+    }
+
+    /// How to read `subject` in its CLI's own view. None where it has none (a worker's, a call's).
+    fn terminal_hint(&self, subject: &Subject) -> Option<&'static str> {
+        let busy = self.model.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.busy());
+        match self.model.talk_switchable() {
+            true => Some(TERMINAL_HINT),
+            false => (busy && !self.model.on_worker(subject)).then_some(STOP_HINT),
+        }
+    }
+
+    /// The draft that Start agent sends (`Action::TalkStart`), shown before it does.
+    fn start_sends(&self, subject: &Subject) -> Option<String> {
+        let chat = self.model.chat(subject).filter(|chat| chat.transcript.preview)?;
+        let draft = chat.draft.text().trim();
+        (!draft.is_empty()).then(|| format!("Start agent sends what you wrote: {draft}"))
     }
 
     /// In `subject`'s conversation's place while Chromium, which draws it, does not run: `why`, and
@@ -552,11 +574,12 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
         });
         let summary = [
-            Some("It draws conversations and web pages. Agents run without it."),
-            self.waiting_words(subject),
-            Some(TERMINAL_HINT),
+            Some("It draws conversations and web pages. Agents run without it.".to_string()),
+            self.waiting_words(subject, "A relaunch ends its turn; Resume session then goes on."),
+            self.terminal_hint(subject).map(Into::into),
+            self.start_sends(subject),
         ];
-        let summary = summary.into_iter().flatten().map(Into::into);
+        let summary = summary.into_iter().flatten();
         // An agent starts, or goes on, without it.
         let buttons = relaunch.into_iter().chain(self.start_button(cx));
         page_notice("Chromium is not running".into(), summary, why.to_string(), buttons).into_any_element()
@@ -693,6 +716,14 @@ impl Workspace {
     /// The page draws `subject`'s composer: placed, and on show.
     pub(crate) fn chat_page_footed(&self, subject: &Subject) -> bool {
         self.chat_page_placed(subject) && self.chat_page_shown()
+    }
+
+    /// The page painted `subject`'s first waiting card: a key may answer it. Not one that came since its
+    /// last paint (as ⌃G's editor closed over it).
+    pub(crate) fn chat_card_drawn(&self, subject: &Subject) -> bool {
+        let ticket = self.model.chat(subject).and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket);
+        let sent = |sent: &Sent| sent.asked.is_some_and(|(of, at)| Some(of) == ticket && sent.painted >= at);
+        self.chat_page_footed(subject) && sent(&self.drawer.page.borrow())
     }
 
     /// The page painted the conversation it holds, at its size: it shows, its cover gone.
@@ -997,7 +1028,7 @@ impl Workspace {
                 .collect(),
             _ => Vec::new(),
         };
-        // As the native row (`chat_summary`): only while no turn runs, the queue's slot.
+        // Only while no turn runs, the queue's slot.
         let briefed = self.model.briefing().briefs && t.turn.is_none() && t.items().next().is_some();
         let brief = task.filter(|_| briefed).and_then(|id| chat_page::brief(&self.model, id));
         let handoff = task.and_then(|id| chat_page::handoff(&self.model, id));
@@ -1320,6 +1351,10 @@ impl Workspace {
         sent.serial += 1;
         if reset {
             (sent.began, sent.fitted) = (sent.serial, false);
+        }
+        let ticket = chat.and_then(|chat| chat.transcript.cards.front()).map(|card| card.ticket);
+        if reset || sent.asked.map(|(ticket, _)| ticket) != ticket {
+            sent.asked = ticket.map(|ticket| (ticket, sent.serial));
         }
         let mut patch = json!({
             "key": key,
@@ -2294,7 +2329,7 @@ impl Workspace {
 }
 
 /// The page's state for the socket: never a word, only that it is on and what it drew; in a test
-/// run, its keys' echo times (the native field's too) and its last scroll's frame times.
+/// run, its keys' echo times and its last scroll's frame times.
 pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
     let rows = sent.view.as_ref().map(|view| {
         let count = |kind: fn(&Row) -> bool| view.rows.iter().filter(|row| kind(row)).count();

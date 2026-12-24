@@ -684,7 +684,7 @@ never sent.
 The property check holds that a btw step sends no message, answers no card, interrupts nothing
 and leaves the transcript as it was.
 
-**Shell** (`btw.rs`). "btw" at the composer's foot, or ⌘⇧K in the conversation (a key of the
+**Shell** (`btw.rs`). ⌘⇧K in the conversation (a key of the
 conversation's own, `btw::is_key`, not a binding), opens the column left of the conversation; the
 drawer widens by its width. Headed "btw · read-only", ×, the thread (answers as markdown, as a
 reply is drawn), its input. The state has `drawer.native.chats.<key>.btw`: `offered`, `open`,
