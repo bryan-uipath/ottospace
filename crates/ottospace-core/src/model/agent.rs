@@ -627,7 +627,8 @@ impl Model {
             .filter(|id| self.agent.panes.contains_key(id) && !self.is_terminal(*id));
         let elsewhere = apps.filter_map(view).collect();
         let profiles = self.profile_views();
-        Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true, profiles })
+        let project = task.and_then(|task| self.project_view(task));
+        Ok(WorkspaceView { task, space, name, project, tabs, elsewhere, agent_mode: true, profiles })
     }
 
     /// The user sees the real destination, never a label supplied by the requesting agent.

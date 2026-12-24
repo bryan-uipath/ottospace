@@ -248,6 +248,29 @@ impl Projects {
 /// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
+/// The most open tasks a `workspace` request lists of a project.
+const MAX_VIEW_TASKS: usize = 20;
+
+/// A task's project as its own agent's `workspace` request gives it. Titles are the user's words: data.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProjectView {
+    pub title: String,
+    /// An area, not a project.
+    pub area: bool,
+    /// Its folder, or the `.md` file it is.
+    pub path: String,
+    pub note: Option<String>,
+    /// Its other open tasks, what needs the user first.
+    pub tasks: Vec<TaskView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct TaskView {
+    pub id: crate::tasks::TaskId,
+    pub title: String,
+    pub state: crate::tasks::Group,
+}
+
 /// A task open under a project, and the group it is in.
 type Open<'a> = (crate::tasks::Group, &'a crate::tasks::Task);
 
@@ -279,6 +302,60 @@ impl crate::model::Model {
         }
         open.values_mut().for_each(|tasks| tasks.sort_by_key(|(group, _)| *group));
         open
+    }
+
+    /// The project or area of the notes task `id` is in: the first read of its name, as `open_projects`.
+    fn noted_project(&self, id: crate::tasks::TaskId) -> Option<&Project> {
+        let name = self.tasks.get(id)?.project.as_deref()?;
+        self.project_named(name)
+    }
+
+    fn project_named(&self, name: &str) -> Option<&Project> {
+        let name = name.to_lowercase();
+        let mut all = self.projects.listed.iter().chain(&self.projects.areas);
+        all.find(|p| crate::focus::project_name(&p.path).to_lowercase() == name)
+    }
+
+    /// Where work on the project `name` runs with no other place: its folder; a lone file's, the notes'.
+    pub(crate) fn project_home(&self, name: &str) -> Option<String> {
+        let project = self.project_named(name)?;
+        if project.note.as_deref() != Some(project.path.as_str()) {
+            return Some(project.path.clone());
+        }
+        let top = project.path.rsplitn(3, '/').nth(2)?;
+        (!top.is_empty()).then(|| top.to_string())
+    }
+
+    /// The line task `id`'s new session is told of its project: where the note is, never its text. None
+    /// to a worker's: the file is on this Mac.
+    pub(crate) fn project_line(&self, id: crate::tasks::TaskId) -> Option<String> {
+        self.tasks.get(id).filter(|task| task.machine.is_none())?;
+        let project = self.noted_project(id)?;
+        let kind = if self.is_area(project) { "area" } else { "project" };
+        let at = match &project.note {
+            Some(note) => format!("Its note is the file {}", crate::agents::plain(note)),
+            None => format!("Its notes are in the folder {}", crate::agents::plain(&project.path)),
+        };
+        let title = crate::agents::plain(&project.title);
+        Some(format!("This task is part of the user's {kind} \"{title}\". {at}: read it when you need the context."))
+    }
+
+    fn is_area(&self, project: &Project) -> bool {
+        self.projects.areas.iter().any(|area| area.path == project.path)
+    }
+
+    /// Task `id`'s project for its own agent's `workspace` request.
+    pub(crate) fn project_view(&self, id: crate::tasks::TaskId) -> Option<ProjectView> {
+        let project = self.noted_project(id)?;
+        let others = self.project_tasks(&project.path).into_iter().filter(|(_, task)| task.id != id);
+        let tasks = others.map(|(state, task)| TaskView { id: task.id, title: task.title.clone(), state });
+        Some(ProjectView {
+            title: project.title.clone(),
+            area: self.is_area(project),
+            path: project.path.clone(),
+            note: project.note.clone(),
+            tasks: tasks.take(MAX_VIEW_TASKS).collect(),
+        })
     }
 
     /// The open tasks of the project or area at `path`.
@@ -847,6 +924,62 @@ mod tests {
         m.update(open);
         m.update(Action::RowMenuChoose { index: Some(1) });
         assert_eq!(m.tasks.get(id).unwrap().project.as_deref(), Some("launch"));
+    }
+
+    #[test]
+    fn a_tasks_agent_is_told_where_its_projects_note_is_and_works_there_with_no_repository() {
+        use crate::model::{Action, Effect, Model, Origin};
+        use crate::tasks::Caller;
+        use crate::talk::Subject;
+        let mut m = Model::default();
+        let mut atlas = project("/n/projects/atlas", "Atlas launch", 1);
+        atlas.note = Some("/n/projects/atlas/README.md".into());
+        let mut ci = project("/n/areas/ci.md", "CI", 1);
+        ci.note = Some(ci.path.clone());
+        let listed = vec![atlas, project("/n/projects/bare", "bare", 1)];
+        m.update(Action::SetProjects { on: true, listed, areas: vec![ci] }.sent_by(Origin::System));
+        // The user's ⌘↵ on a line: what its agent is asked, and where.
+        let start = |m: &mut Model, line: &str| {
+            m.update(Action::OpenCompose { text: line.into() });
+            m.update(Action::ComposePick { mark: '>', name: None });
+            let place = m.compose_shown().into_iter().find(|s| s.mark == '>').map(|s| s.label);
+            let told = format!("{:?} {:?}", m.compose_plan(), m.compose_choices().map(|c| c.place));
+            assert!(!told.contains("/n"), "the state gives no path of the notes: {told}");
+            // Not ↵: the `#` list, open at the line's end, would take it.
+            let effects = m.update(Action::ComposeSubmit { open: true });
+            let found = effects.into_iter().find_map(|effect| match effect {
+                Effect::StartAgent {
+                    task: Subject::Task(id), start: crate::agents::Start::New(launch), cwd, ..
+                } => Some((id, launch.body, cwd)),
+                _ => None,
+            });
+            let (id, body, cwd) = found.expect("started");
+            assert_eq!(m.tasks.get(id).unwrap().folder, cwd, "where it resumes");
+            (id, body, cwd, place.unwrap())
+        };
+        let (first, body, cwd, place) = start(&mut m, "plan it #Atlas");
+        let line = "This task is part of the user's project \"Atlas launch\". Its note is the file \
+                    /n/projects/atlas/README.md: read it when you need the context.";
+        assert_eq!((body.as_deref(), cwd.as_deref()), (Some(line), Some("/n/projects/atlas")));
+        assert!(place.starts_with("its notes folder"), "{place}");
+        let (_, body, cwd, _) = start(&mut m, "look #ci");
+        assert!(body.unwrap().contains("area \"CI\". Its note is the file /n/areas/ci.md:"));
+        assert_eq!(cwd.as_deref(), Some("/n"), "a lone file's: the notes' top");
+        let (_, body, ..) = start(&mut m, "look #bare");
+        assert!(body.unwrap().contains("Its notes are in the folder /n/projects/bare:"));
+        // A task of no project of the notes is told nothing.
+        let (other, body, cwd, _) = start(&mut m, "look #zebra");
+        assert_eq!((body, cwd), (None, None));
+        // On a call: its project, and the project's other open tasks.
+        let (second, ..) = start(&mut m, "ship it #atlas");
+        let view = |id| m.workspace_view(Caller::Task(id), None).unwrap().project;
+        let atlas = view(second).unwrap();
+        assert_eq!((atlas.title.as_str(), atlas.area), ("Atlas launch", false));
+        assert_eq!(atlas.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), [first]);
+        assert_eq!(view(other), None);
+        // A worker's file is not this Mac's.
+        m.tasks.get_mut(second).unwrap().machine = Some(crate::workers::WorkerId(1));
+        assert_eq!(m.project_line(second), None);
     }
 
     #[test]

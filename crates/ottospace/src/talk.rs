@@ -264,7 +264,8 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in (both resolved).
+    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in; for a
+    /// project's task, its folder in the notes (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
@@ -279,7 +280,13 @@ impl Workspace {
                 .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
-        let home = home.and_then(|home| std::fs::canonicalize(home).ok());
+        // A project's with no repository: the folder of the notes it started in.
+        let notes = || {
+            let folder = std::fs::canonicalize(task?.folder.as_deref()?).ok()?;
+            let (notes, _) = crate::config::notes_dir()?;
+            folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
+        };
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(notes);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
             _ => self.in_checkout(dir),

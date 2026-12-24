@@ -24,12 +24,11 @@ use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, 
 /// Where a row under a project starts: past its chevron.
 const UNDER: f32 = 26.;
 
-/// What the reader is asked: make what `dir` lacks, then read it if `read`.
+/// What the reader is asked: make what `dir` lacks, then read it.
 struct Ask {
     dir: PathBuf,
     /// ottospace's own folder (no `notes_dir`): made if it is not there.
     own: bool,
-    read: bool,
 }
 
 /// What one read of the folder found: its projects and areas, or why it could not be used.
@@ -63,9 +62,6 @@ impl Reader {
                     ask = newer;
                 }
                 let ready = set_up(&ask.dir, ask.own);
-                if !ask.read {
-                    continue;
-                }
                 let found = ready.map(|()| (read(&ask.dir.join("projects")), read(&ask.dir.join("areas"))));
                 if done.send(Read { dir: ask.dir, found }).is_err() {
                     return;
@@ -88,7 +84,8 @@ impl Workspace {
             self.dispatch(set, Origin::System, window, cx);
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
             if let Some((dir, own)) = notes.clone() {
-                let _ = self.projects.asks.send(Ask { dir, own, read: false });
+                // Read too: a task that starts before any list shows is told of its project.
+                let _ = self.projects.asks.send(Ask { dir, own });
             }
         }
         // The week's focus editor and the new-task box list the projects too.
@@ -101,7 +98,7 @@ impl Workspace {
         let now = now_ms();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
-            let _ = self.projects.asks.send(Ask { dir, own, read: true });
+            let _ = self.projects.asks.send(Ask { dir, own });
         }
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.

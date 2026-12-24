@@ -328,6 +328,9 @@ pub struct WorkspaceView {
     pub space: Owner,
     /// The space's name on the top row: a task's title is the user's words, data only.
     pub name: String,
+    /// The caller's task's project; none for another's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::projects::ProjectView>,
     pub tabs: Vec<TabView>,
     /// The app and web panes of every other workspace: every task may read them too.
     pub elsewhere: Vec<PaneView>,
