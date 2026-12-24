@@ -1591,6 +1591,10 @@ pub enum Action {
     Tick {
         now: u64,
     },
+    /// A pick of a city's layers menu (the user's), or the settings' own (the shell's).
+    CityLayers {
+        layers: crate::city_layers::Layers,
+    },
     /// The ☕ menu's pick (the user's), or the settings' `awake` (the shell's, at launch).
     Awake {
         mode: crate::awake::Mode,
@@ -4524,6 +4528,7 @@ impl Action {
             | Action::RemoteCity { .. }
             | Action::RemoteRoutines
             | Action::QuickPill { .. }
+            | Action::CityLayers { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
             | Action::CurtainStir { .. }
@@ -4865,6 +4870,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -5752,6 +5758,10 @@ pub enum Effect {
     SaveDesktopGrant {
         app: String,
         level: crate::agent_mode::Level,
+    },
+    /// The user's pick of a city's layers: write `city_layer` and `city_commits` in the settings file.
+    SaveCityLayers {
+        layers: crate::city_layers::Layers,
     },
     /// The user's ☕ pick: write `awake` and `awake_unlocked` in the settings file.
     SaveAwake {
@@ -7322,6 +7332,8 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// What the code city shows (`city_layers`).
+    pub city_layers: crate::city_layers::Layers,
     /// The conversation whose usage limits were on show at the last `LimitsAsk`.
     pub(crate) limits_seen: Option<Subject>,
     /// The Curtain over ottospace while it is up. In the state: when, its prompt, its ask.
@@ -7749,6 +7761,7 @@ impl Default for Model {
             routines: crate::routines::Routines::default(),
             later: crate::later::Arms::default(),
             zone: crate::later::Zone::default(),
+            city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
             limits_seen: None,
             curtain: None,
@@ -8243,6 +8256,7 @@ impl Model {
                 Some(crate::routines::SHELLS_ALONE)
             }
             Action::SetLaterArms { .. } if origin != Origin::System => Some(crate::later::SHELLS_ALONE),
+            Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
             Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                 Some(crate::awake::USERS_ALONE)
             }
@@ -8368,6 +8382,16 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
+                Some(crate::city_layers::USERS_ALONE)
+            }
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if (self.row_menu.as_ref())
+                    .is_some_and(|menu| matches!(menu.row, crate::row_menu::MenuOf::CityLayers(_))) =>
+            {
+                Some(crate::city_layers::USERS_ALONE)
             }
             // A worktree row's menu holds only Delete worktree…: its own words, not a workspace's.
             Action::RowMenu { row: crate::row_menu::MenuOf::Row(ListRow::Repo(_)), .. } => Some(repos::DELETE_USERS),
@@ -12278,6 +12302,12 @@ impl Model {
             Action::SetLaterArms { .. } => {}
             Action::SetZone { zone } if !self.by_user => self.zone = zone,
             Action::SetZone { .. } => {}
+            Action::CityLayers { layers } => {
+                self.city_layers = layers;
+                if self.by_user {
+                    effects.push(Effect::SaveCityLayers { layers });
+                }
+            }
             Action::Awake { mode } => {
                 self.awake.mode = mode;
                 self.save_awake(effects);
@@ -18164,6 +18194,7 @@ mod tests {
         Action::SetRoutineArms { .. },
         Action::SetLaterArms { .. },
         Action::SetZone { .. },
+        Action::CityLayers { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
         Action::CurtainDraw { .. },
@@ -18898,6 +18929,7 @@ mod tests {
             Action::SetRoutineArms { kept: crate::routines::Kept::default() },
             Action::SetLaterArms { arms: Vec::new() },
             Action::SetZone { zone: crate::later::Zone::default() },
+            Action::CityLayers { layers: Default::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
             Action::CurtainDraw { now: 0, seed: 0 },
@@ -19887,6 +19919,7 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
                     Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                         Some(crate::awake::USERS_ALONE)
                     }
@@ -30833,6 +30866,7 @@ mod tests {
                     }
                     Action::SetLaterArms { .. } if origin == Origin::Socket => Some(crate::later::SHELLS_ALONE),
                     Action::SetZone { .. } if origin == Origin::Socket => Some(crate::later::ZONE_SHELLS),
+                    Action::CityLayers { .. } if origin == Origin::Socket => Some(crate::city_layers::USERS_ALONE),
                     Action::Awake { .. } | Action::AwakeUnlocked { .. } if origin == Origin::Socket => {
                         Some(crate::awake::USERS_ALONE)
                     }

@@ -1,0 +1,292 @@
+//! The commit ranges behind the code city: a repository's newest commits over equal steps of time, the
+//! newest on the right, as two rows of bars. The front is as tall as the lines changed, the back as the
+//! number of commits. Design: `docs/ai/code-city/meta-ui.md`, "Commit history behind the city".
+
+use crate::scene::{Camera, Fit, View, cross, dot, sub, unit};
+
+/// The most commits read, and the bars they are shared over.
+pub const COMMITS: usize = 400;
+pub const BARS: usize = 168;
+
+/// A commit: when (seconds since 1970), and the lines it added and removed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Commit {
+    pub at: u64,
+    pub added: u64,
+    pub removed: u64,
+}
+
+/// A bar's time: its commits, their lines, and how tall it stands (0 to 1).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bar {
+    pub commits: u32,
+    pub added: u64,
+    pub removed: u64,
+    pub height: f32,
+}
+
+/// What a bar's lines say: more added, more removed, or about as many of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Grew,
+    Shrank,
+    Even,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ranges {
+    /// Oldest first: `BARS` by lines, and half as many by commits.
+    pub lines: Vec<Bar>,
+    pub commits: Vec<Bar>,
+    /// The first and last commit's time.
+    pub span: (u64, u64),
+}
+
+impl Bar {
+    pub fn tone(&self) -> Tone {
+        let (all, net) = (self.added + self.removed, self.added.abs_diff(self.removed));
+        // Under a fifth of what changed: neither.
+        match self.added > self.removed {
+            _ if net * 5 <= all => Tone::Even,
+            true => Tone::Grew,
+            false => Tone::Shrank,
+        }
+    }
+}
+
+/// The ranges of `commits`, in any order. None for fewer than two times: no range to draw.
+pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
+    let from = commits.iter().map(|c| c.at).min()?;
+    let to = commits.iter().map(|c| c.at).max().filter(|to| *to > from)?;
+    let row = |bars: usize, size: &dyn Fn(&Bar) -> f32| {
+        let mut row = vec![Bar::default(); bars];
+        for commit in commits {
+            let share = (commit.at - from) as f64 / (to - from) as f64;
+            let bar = &mut row[((share * bars as f64) as usize).min(bars - 1)];
+            bar.commits += 1;
+            bar.added = bar.added.saturating_add(commit.added);
+            bar.removed = bar.removed.saturating_add(commit.removed);
+        }
+        stand(&mut row, commits.len(), size);
+        row
+    };
+    Some(Ranges {
+        lines: row(BARS, &|bar| bar.added.saturating_add(bar.removed) as f32),
+        commits: row(BARS / 2, &|bar| bar.commits as f32),
+        span: (from, to),
+    })
+}
+
+impl Ranges {
+    /// When front bar `i` begins and ends.
+    pub fn time(&self, i: usize) -> (u64, u64) {
+        let at = |i: usize| self.span.0 + ((self.span.1 - self.span.0) as u128 * i as u128 / BARS as u128) as u64;
+        (at(i), at(i + 1))
+    }
+}
+
+/// Where the ranges stand: behind the city, its foot on the ground, square to the camera wherever it
+/// goes: its bars are upright in the picture. `up` is its tallest bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wall {
+    pub left: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    /// How much it shows: none once the camera is near the city.
+    pub shown: f32,
+    /// The repository's mark stands over it: not where an agent at no file floats.
+    pub mark: bool,
+}
+
+/// Its foot and height in the whole city's picture, as shares of the picture's height.
+const FOOT: f32 = 0.28;
+const HIGH: f32 = 0.125;
+/// How far behind the city's middle it may stand: past its corners, not lost in the distance.
+const BEHIND: (f32, f32) = (1., 2.);
+/// The share of the picture's width it leaves on each side.
+const SIDE: f32 = 0.04;
+/// The zooms it starts to show at and shows whole.
+const NEAR: (f32, f32) = (0.3, 0.75);
+
+impl Wall {
+    /// The wall of `view` of a city fitted as `fit`. Its size and place are the whole city's from this
+    /// side, so a zoom or a pan goes past it as past the city. None too near to show it.
+    pub fn of(fit: &Fit, view: &View, aspect: f32) -> Option<Wall> {
+        let t = ((view.zoom - NEAR.0) / (NEAR.1 - NEAR.0)).clamp(0., 1.);
+        let shown = t * t * (3. - 2. * t);
+        if shown == 0. {
+            return None;
+        }
+        let whole = fit.camera(&View { yaw: view.yaw, pitch: view.pitch, ..View::default() }, aspect);
+        let (sin, cos) = view.yaw.to_radians().sin_cos();
+        let (away, across) = ([sin, 0., cos], [-cos, 0., sin]);
+        let middle = [whole.target[0], 0., whole.target[2]];
+        let far = whole.ground(0.5, FOOT).map_or(BEHIND.1, |[x, z]| dot(sub([x, 0., z], middle), away));
+        let by =
+            |from: [f32; 3], axis: [f32; 3], n: f32| -> [f32; 3] { std::array::from_fn(|i| from[i] + axis[i] * n) };
+        let foot = by(middle, away, far.clamp(BEHIND.0, BEHIND.1));
+        // Its size where it stands: the height of the whole city's picture there, from the lens.
+        let tall = 2. * (whole.fov / 2.).tan() * dot(sub(foot, whole.eye), unit(sub(whole.target, whole.eye)));
+        let half = (0.5 - SIDE) * tall * aspect;
+        let up = cross(across, unit(sub(whole.target, whole.eye)));
+        let up = by([0.; 3], up, HIGH * tall);
+        Some(Wall { left: by(foot, across, -half), right: by(foot, across, half), up, shown, mark: true })
+    }
+
+    /// Where a point of the picture is on it: along its foot and up its bars, as shares.
+    pub fn at(&self, camera: &Camera, x: f32, y: f32) -> Option<[f32; 2]> {
+        let along = sub(self.right, self.left);
+        let ray = camera.ray(x, y);
+        let normal = cross(along, self.up);
+        let t = dot(sub(self.left, camera.eye), normal) / dot(ray, normal);
+        let p: [f32; 3] = (t.is_finite() && t > 0.).then(|| std::array::from_fn(|i| camera.eye[i] + ray[i] * t))?;
+        let share = |axis: [f32; 3]| dot(sub(p, self.left), axis) / dot(axis, axis);
+        Some([share(along), share(self.up)])
+    }
+
+    /// How much of its foot is as long as its bars are high, in the whole city's picture.
+    pub fn square(&self, aspect: f32) -> f32 {
+        HIGH / ((1. - 2. * SIDE) * aspect)
+    }
+
+    /// The point `along` its foot and `up` its bars.
+    pub fn point(&self, along: f32, up: f32) -> [f32; 3] {
+        std::array::from_fn(|i| self.left[i] + (self.right[i] - self.left[i]) * along + self.up[i] * up)
+    }
+}
+
+impl Ranges {
+    /// The front bar at `[along, up]` its wall, if the point is on it (or on the sky just over a low one).
+    pub fn bar_at(&self, [along, up]: [f32; 2]) -> Option<usize> {
+        let i = (along * BARS as f32).floor();
+        let on = (0. ..BARS as f32).contains(&i) && up >= 0.;
+        let i = i as usize;
+        (on && up <= self.lines[i].height.max(0.25)).then_some(i)
+    }
+}
+
+/// Each bar's height by its `size`, on a log scale (one huge commit does not flatten the rest), half its
+/// own and half its neighbourhood's: spikes stand in ranges, quiet hours in valleys. The fewer the
+/// commits, the wider the neighbourhood: a young repository has hills, not lone spikes.
+fn stand(row: &mut [Bar], commits: usize, size: &dyn Fn(&Bar) -> f32) {
+    let wide = (row.len() as f32 / commits as f32).max(2.5);
+    let reach = (wide * 2.5) as isize;
+    let own: Vec<f32> = row.iter().map(|bar| (1. + size(bar)).ln()).collect();
+    let weight = |by: isize| (-((by * by) as f32) / (2. * wide * wide)).exp();
+    let around = |i: usize| {
+        let near = (-reach..=reach).filter_map(|by| Some((own.get(i.checked_add_signed(by)?)?, weight(by))));
+        let (sum, all) = near.fold((0., 0.), |(sum, all), (h, w)| (sum + h * w, all + w));
+        sum / all
+    };
+    let mixed: Vec<f32> = own.iter().enumerate().map(|(i, h)| (h + around(i)) / 2.).collect();
+    let most = mixed.iter().copied().fold(0., f32::max);
+    for (bar, h) in row.iter_mut().zip(mixed) {
+        bar.height = if most > 0. { h / most } else { 0. };
+    }
+}
+
+/// From `git log --numstat --format=%x01%H`: each commit's hash and the lines it added and removed. A
+/// binary file (`-`) has none.
+pub fn numstat(log: &str) -> Vec<(String, u64, u64)> {
+    let mut all: Vec<(String, u64, u64)> = Vec::new();
+    for line in log.lines() {
+        if let Some(hash) = line.strip_prefix('\x01') {
+            all.push((hash.to_string(), 0, 0));
+        } else if let Some((_, added, removed)) = all.last_mut() {
+            let mut counts = line.split('\t').map(|n| n.parse::<u64>().unwrap_or(0));
+            *added = added.saturating_add(counts.next().unwrap_or(0));
+            *removed = removed.saturating_add(counts.next().unwrap_or(0));
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn commit(at: u64, added: u64, removed: u64) -> Commit {
+        Commit { at, added, removed }
+    }
+
+    #[test]
+    fn commits_share_out_over_equal_steps_of_time() {
+        assert_eq!(ranges(&[]), None);
+        assert_eq!(ranges(&[commit(5, 1, 0), commit(5, 2, 0)]), None, "one moment is no range");
+        let r = ranges(&[commit(1680, 9, 1), commit(0, 3, 0), commit(1, 0, 4), commit(840, 5, 5)]).unwrap();
+        assert_eq!((r.lines.len(), r.commits.len(), r.span), (BARS, BARS / 2, (0, 1680)));
+        let first = r.lines[0];
+        assert_eq!((first.commits, first.added, first.removed), (2, 3, 4));
+        assert_eq!((r.lines[84].added, r.lines[BARS - 1].added), (5, 9), "the last commit is in the last bar");
+        assert_eq!(r.commits.iter().map(|b| b.commits).sum::<u32>(), 4);
+        assert_eq!((r.time(0), r.time(BARS - 1).1), ((0, 10), 1680));
+    }
+
+    #[test]
+    fn bars_stand_from_nothing_to_one_in_ranges() {
+        let mut all = vec![commit(0, 1, 0), commit(840, 1_000_000, 0), commit(1680, 20, 0)];
+        // Many at one time: enough of them for narrow ranges.
+        all.extend([commit(840, 0, 0); 100]);
+        let r = ranges(&all).unwrap();
+        let h = |i: usize| r.lines[i].height;
+        assert!(r.lines.iter().all(|b| (0. ..=1.).contains(&b.height)));
+        assert!(h(84) == 1. && h(80) > 0. && h(80) < h(82) && h(60) == 0., "a peak with slopes, a valley past them");
+        assert!(h(BARS - 1) > 0.1, "a small commit is seen beside a huge one");
+        let few = ranges(&all[..3]).unwrap();
+        assert!(few.lines.iter().all(|b| b.height > 0.), "three commits: hills with no gap");
+        // Commits of no lines (empty ones): no height, none not a number.
+        let r = ranges(&[commit(0, 0, 0), commit(9, 0, 0)]).unwrap();
+        assert!(r.lines.iter().all(|b| b.height == 0.) && r.commits[0].height == 1.);
+    }
+
+    #[test]
+    fn a_bars_tone_is_what_it_mostly_did() {
+        let tone = |added, removed| Bar { added, removed, ..Bar::default() }.tone();
+        assert_eq!(
+            [tone(10, 2), tone(2, 10), tone(10, 9), tone(0, 0)],
+            [Tone::Grew, Tone::Shrank, Tone::Even, Tone::Even]
+        );
+    }
+
+    /// A made-up city's fit, as its scene has it.
+    fn fit() -> Fit {
+        let files: Vec<(String, u64)> = (0..60).map(|i| (format!("d{}/f{i}.rs", i % 7), 900)).collect();
+        let plan = crate::atlas::atlas(&crate::atlas::repo(&files));
+        crate::scene::scene(&plan, &[], 1.5, &View::default()).fit.unwrap()
+    }
+
+    #[test]
+    fn the_wall_stands_behind_the_city_facing_the_camera_from_any_side() {
+        let fit = fit();
+        for yaw in [34., 120., 275.] {
+            let view = View { yaw, ..View::default() };
+            let (camera, wall) = (fit.camera(&view, 1.5), Wall::of(&fit, &view, 1.5).unwrap());
+            let (left, right) = (camera.project(wall.left).unwrap(), camera.project(wall.right).unwrap());
+            assert!((left.0 - SIDE).abs() < 1e-3 && (right.0 - 1. + SIDE).abs() < 1e-3, "{left:?} {right:?}");
+            assert!((left.1 - right.1).abs() < 1e-3 && left.1 < 0.4, "level, over the city");
+            let top = camera.project(wall.point(0.5, 1.)).unwrap();
+            assert!((left.1 - top.1 - HIGH).abs() < 1e-3 && wall.shown == 1.);
+            // A point of the picture is found on it again.
+            let [along, up] = wall.at(&camera, top.0, top.1).unwrap();
+            assert!((along - 0.5).abs() < 1e-3 && (up - 1.).abs() < 1e-3);
+        }
+        let near = |zoom| Wall::of(&fit, &View { zoom, ..View::default() }, 1.5);
+        assert!(near(0.2).is_none() && near(0.5).unwrap().shown < 1.);
+    }
+
+    #[test]
+    fn a_point_on_a_bar_finds_it() {
+        let mut all = vec![commit(0, 1, 0), commit(840, 900, 0), commit(1680, 20, 0)];
+        all.extend([commit(840, 0, 0); 100]);
+        let r = ranges(&all).unwrap();
+        assert_eq!(r.bar_at([84.5 / 168., 0.9]), Some(84));
+        assert_eq!((r.bar_at([60.5 / 168., 0.9]), r.bar_at([60.5 / 168., 0.1])), (None, Some(60)), "over a low bar");
+        assert_eq!((r.bar_at([-0.01, 0.1]), r.bar_at([1., 0.1]), r.bar_at([0.5, -0.1])), (None, None, None));
+    }
+
+    #[test]
+    fn numstat_adds_up_a_commits_files() {
+        let log = "\x01aa\n\n3\t1\tsrc/a.rs\n-\t-\tlogo.png\n2\t0\t\"odd\\tname\"\n\x01bb\n\x01cc\n\n0\t7\tb\n";
+        assert_eq!(numstat(log), [("aa".into(), 5, 1), ("bb".into(), 0, 0), ("cc".into(), 0, 7)]);
+    }
+}

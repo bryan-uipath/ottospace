@@ -2,6 +2,7 @@
 //! offer, then its stops, in another.
 use super::*;
 use gpui::{ClickEvent, svg};
+use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::Caller;
 
 /// A task's title is cut past this many bytes in an offer: it is any length.
@@ -30,7 +31,7 @@ fn card(room: Pixels) -> gpui::Div {
 }
 
 impl Workspace {
-    /// Follow (a dedicated city's) and Reset (a moved camera's): icons, their words in tooltips.
+    /// Layers, Follow (a dedicated city's) and Reset (a moved camera's): icons, their words in tooltips.
     /// Follow is last, so it stays put as Reset comes and goes.
     pub(super) fn city_tools(&self, at: At, id: &str, own: bool, moved: bool, cx: &mut Context<Self>) -> AnyElement {
         let following = self.model.following_city() == Some(at);
@@ -59,6 +60,15 @@ impl Workspace {
             let button = self.icon_button(format!("city:follow:{id}"), tip, icon, click, cx);
             button.size(px(24.)).when(following, |d| d.bg(rgb(theme::SELECTED)))
         });
+        let layers = {
+            let menu = MenuOf::CityLayers(at);
+            let open = self.model.row_menu().is_some_and(|(of, _)| of.row == menu);
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                this.open_row_menu(menu.clone(), false, window, cx);
+            };
+            let icon = icon("icons/stack.svg", open);
+            self.icon_button(format!("city:layers:{id}"), "Layers", icon, click, cx).size(px(24.))
+        };
         div()
             .absolute()
             .bottom(px(8.))
@@ -73,6 +83,7 @@ impl Workspace {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(reset)
+            .child(layers)
             .children(follow)
             .into_any_element()
     }

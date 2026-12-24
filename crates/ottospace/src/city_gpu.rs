@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use ottospace_core::ranges::{Bar, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
 use ottospace_core::theme;
 
@@ -274,6 +275,123 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// The commits behind the city (`ottospace_core::ranges`): quads on a wall, blended back to front and depth
+/// tested, so the city stands before them. `look`: what it is (0 the sky that ends the grid, 1 a bar, 2 the
+/// repository's mark) and its top, as a share of the wall's height; `colour.a` its strength.
+const RANGES_SHADER: &str = r#"
+struct Frame { matrix: mat4x4<f32>, eye: vec4<f32>, fog: vec4<f32>, background: vec4<f32>, light: vec4<f32> };
+@group(0) @binding(0) var<uniform> frame: Frame;
+
+struct Out {
+    @builtin(position) at: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) @interpolate(flat) look: vec3<f32>,
+};
+
+const QUAD = array<vec2<f32>, 6>(vec2(0., 0.), vec2(1., 0.), vec2(1., 1.), vec2(0., 0.), vec2(1., 1.), vec2(0., 1.));
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32, @location(0) corner: vec3<f32>, @location(1) across: vec3<f32>, @location(2) up: vec3<f32>, @location(3) colour: vec4<f32>, @location(4) look: vec3<f32>) -> Out {
+    let c = QUAD[i];
+    // The bars rise with the city.
+    let rest = 1. - frame.light.w;
+    let grown = select(1., 1. - rest * rest * rest, look.x == 1.);
+    var out: Out;
+    out.at = frame.matrix * vec4(corner + across * c.x + up * grown * c.y, 1.);
+    out.uv = c;
+    out.colour = colour;
+    out.look = look;
+    return out;
+}
+
+fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let t = clamp(dot(p - a, b - a) / dot(b - a, b - a), 0., 1.);
+    return distance(p, a + (b - a) * t);
+}
+
+@fragment
+fn fs(in: Out) -> @location(0) vec4<f32> {
+    let ground = frame.background.rgb;
+    // How far up the wall: everything on it goes into the haze at its foot. `look.z`: how much it shows.
+    let high = in.uv.y * in.look.y;
+    let clear = smoothstep(0., 0.45, high);
+    if in.look.x == 0. {
+        let sides = smoothstep(0., 0.12, min(in.uv.x, 1. - in.uv.x));
+        return vec4(ground, smoothstep(0., 0.14, high) * sides * in.look.z);
+    }
+    if in.look.x == 1. {
+        // Bright at its top, gone at its foot, over what is behind it.
+        let body = mix(0.16, 0.5, smoothstep(0.45, 1., in.uv.y)) * min(in.uv.y / 0.45, 1.);
+        let cap = 1. - smoothstep(1.6, 2.8, (1. - in.uv.y) / max(fwidth(in.uv.y), 1e-6));
+        let lit = mix(in.colour.rgb * body, mix(in.colour.rgb, vec3(1.), 0.2) * 0.85, cap) * in.colour.a;
+        let haze = vec3(0.055, 0.03, 0.115) * frame.fog.w * (1. - smoothstep(0., 0.7, high));
+        return vec4(ground + lit * mix(0.35, 1., clear) + haze * 0.6, smoothstep(0., 0.12, high) * in.look.z);
+    }
+    // A box in lines, as code hosts draw a repository: its outline, and its top's folds.
+    let p = (in.uv - 0.5) * 2.6;
+    const C = array<vec2<f32>, 6>(vec2(0., 1.), vec2(0.866, 0.5), vec2(0.866, -0.5), vec2(0., -1.), vec2(-0.866, -0.5), vec2(-0.866, 0.5));
+    var d = min(segment(p, vec2(0.), C[1]), min(segment(p, vec2(0.), C[3]), segment(p, vec2(0.), C[5])));
+    for (var k = 0u; k < 6u; k++) {
+        d = min(d, segment(p, C[k], C[(k + 1u) % 6u]));
+    }
+    let px = max(length(vec2(dpdx(p.x), dpdy(p.x))), 1e-6);
+    let line = 1. - smoothstep(1.6, 3., d / px);
+    let glow = exp(-d * 7.) * 0.35 * smoothstep(1.3, 1., max(abs(p.x), abs(p.y)));
+    let ink = mix(vec3(0.94, 0.64, 0.86), vec3(0.65, 0.86, 0.97), in.uv.x);
+    let light = max(line, glow) * in.colour.a * in.look.z * mix(0.45, 1., in.uv.y);
+    return vec4(mix(in.colour.rgb, ink, line), light);
+}
+"#;
+
+/// A bar's colour by what its lines say: the app's own green and red, a slate between.
+pub(crate) fn tone(tone: Tone) -> u32 {
+    match tone {
+        Tone::Grew => 0x3ecf96,
+        Tone::Shrank => 0xf45c80,
+        Tone::Even => 0x686e96,
+    }
+}
+
+/// A quad on the wall: corner, across, up, colour, look.
+type Standing = [f32; 16];
+
+/// The commits' quads, farthest back first: the sky that ends the grid, the commits' row, the
+/// lines' row, the repository's mark. Slate cities have them quieter.
+fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
+    let Some((ranges, wall)) = &scene.ranges else { return Vec::new() };
+    let quad = |along: [f32; 2], up: [f32; 2], colour: [f32; 3], strength: f32, kind: f32| -> Standing {
+        let (a, b, top) = (wall.point(along[0], up[0]), wall.point(along[1], up[0]), wall.point(along[0], up[1]));
+        let ([r, g, bl], across, high) = (colour, [0, 1, 2].map(|i| b[i] - a[i]), [0, 1, 2].map(|i| top[i] - a[i]));
+        let [[x, y, z], [ax, ay, az], [ux, uy, uz]] = [a, across, high];
+        [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
+    };
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
+    let (pink, cyan, violet) = (rgb(0xcd5caa), rgb(0x54aade), rgb(0x3c326e));
+    let quiet = if synthwave { 1. } else { 0.6 };
+    let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
+        let step = 1. / bars.len() as f32;
+        (bars.iter().enumerate().filter(|(_, bar)| bar.height > 0.))
+            .map(|(i, bar)| {
+                let (colour, strength) = look(i as f32 * step, bar);
+                let along = [(i as f32 + gap) * step, (i as f32 + 1. - gap) * step];
+                quad(along, [0., bar.height], colour, strength * quiet, 1.)
+            })
+            .collect()
+    };
+    let mut quads = vec![quad([-0.6, 1.6], [0., 8.], [0.; 3], 1., 0.)];
+    let own = |t: f32| mix(pink, cyan, t);
+    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
+    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(rgb(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
+    // Last: the mark is what to see, faint.
+    if !wall.mark {
+        return quads;
+    }
+    let half = wall.square(aspect) * 0.5;
+    quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], rgb(0xa77bea), 0.32 * quiet, 2.));
+    quads
+}
+
 pub(crate) fn rgb(hex: u32) -> [f32; 3] {
     let c = crate::look::rgb(hex);
     [c.r, c.g, c.b]
@@ -308,6 +426,8 @@ pub struct Gpu {
     glass: wgpu::RenderPipeline,
     /// The ground's grid (`vs_grid`): drawn after the solid boxes, under the glass.
     grid: wgpu::RenderPipeline,
+    /// The commits behind the city (`standing`): after the grid, under the text and the glass.
+    ranges: wgpu::RenderPipeline,
     /// The frame's uniform (camera, eye, fog, background, light: 32 floats), bound once.
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
@@ -336,6 +456,8 @@ struct TextGpu {
 struct Kept {
     targets: Option<Targets>,
     instances: Option<wgpu::Buffer>,
+    /// The commits' quads.
+    standing: Option<wgpu::Buffer>,
 }
 
 struct Targets {
@@ -640,6 +762,45 @@ impl Gpu {
             multiview_mask: None,
             cache: None,
         });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("ranges"),
+            source: wgpu::ShaderSource::Wgsl(RANGES_SHADER.into()),
+        });
+        let ranges = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("ranges"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: size_of::<Standing>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4, 4 => Float32x3],
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         let uniform = buffer(&device, &[0.; 32], wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -647,7 +808,7 @@ impl Gpu {
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
         let (kept, text) = Default::default();
-        Ok(Self { instance, device, queue, pipeline, glass, grid, uniform, group, layout, kept, text })
+        Ok(Self { instance, device, queue, pipeline, glass, grid, ranges, uniform, group, layout, kept, text })
     }
 
     /// `text`'s width in ems as drawn (`city_text::Text::width`); none if it cannot be drawn.
@@ -1027,6 +1188,16 @@ impl Gpu {
             kept.instances = Some(buffer(device, &data, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
         }
         alloc_us += allocating.elapsed().as_micros() as u64;
+        let standing = standing(scene, synthwave, width as f32 / height as f32).concat();
+        if !standing.is_empty() {
+            if kept.standing.as_ref().is_none_or(|b| b.size() < size_of_val(&standing[..]) as u64) {
+                kept.standing =
+                    Some(buffer(device, &standing, wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST));
+            }
+            if let Some(quads) = &kept.standing {
+                self.queue.write_buffer(quads, 0, bytes(&standing));
+            }
+        }
         let (Some(t), Some(instances)) = (&kept.targets, &kept.instances) else { return Err("no targets".into()) };
         let resolve = into.or(t.back.as_ref().map(|b| &b.into)).ok_or("no target to resolve into")?;
         self.queue.write_buffer(instances, 0, bytes_of);
@@ -1066,6 +1237,11 @@ impl Gpu {
             }
             pass.set_pipeline(&self.grid);
             pass.draw(0..6, 0..1);
+            if let Some(quads) = kept.standing.as_ref().filter(|_| !standing.is_empty()) {
+                pass.set_pipeline(&self.ranges);
+                pass.set_vertex_buffer(0, quads.slice(..));
+                pass.draw(0..6, 0..(standing.len() / size_of::<Standing>().div_ceil(4)) as u32);
+            }
             let glass = solid_count..solid_count + clear.len() as u32;
             // Text over the solid boxes, under the glass.
             if let Some(TextGpu { pipeline, group, instances: Some(instances), .. }) = text.filter(|_| under > 0) {
