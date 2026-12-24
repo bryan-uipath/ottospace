@@ -631,10 +631,7 @@ impl Workspace {
             }),
             // A Projects row, by its place: its note opens.
             ("projects-row", _) => {
-                let path = name
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|at| self.model.projects.ordered().get(at).map(|p| p.path.clone()));
+                let path = name.parse::<usize>().ok().and_then(|at| self.project_at(at).map(|p| p.path.clone()));
                 if let Some(path) = path {
                     self.open_project(path, false, window, cx);
                 }
@@ -652,6 +649,10 @@ impl Workspace {
                 Some(Action::RoutineGroupFold { repo: Some(name.to_string()).filter(|n| !n.is_empty()) })
             }
             // A Skills scope's heading: `workspace` or `global`.
+            ("project-group", _) => {
+                let group = ottospace_core::projects::Group::ALL.into_iter().find(|group| group.name() == name);
+                group.map(|group| Action::ProjectGroupFold { group })
+            }
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {

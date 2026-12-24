@@ -1,0 +1,246 @@
+# Beyond repositories
+
+Status: PR 1 is the first of it; the rest is a proposal. Distilled from five models' independent answers.
+Code claims below were checked.
+
+**A project is a place to start work, not a label to put on it.** A notes folder is the source; ottospace
+keeps only the links beside it. The dispatcher files tasks under projects, not you. A conversation needs
+neither a project nor a repository.
+
+## What the five agreed on
+
+- Content lives in a notes folder. Links live in `~/.ottospace/projects.json`.
+- No new rail section: Projects grows into the view.
+- Projects and areas get behaviour. Archive is only "not listed unless you search it".
+- Status is derived from tasks and routines, never typed.
+- Scratch ships first. The owner chose otherwise (2026-12-24): the sidebar view matters most, so it leads.
+- The strongest objection: notes plus agents already do much of this (see "When to stop").
+
+## The nouns
+
+| | What it does |
+|---|---|
+| **Scratch** | A conversation or note with no project or repository, in a folder of its own |
+| **Project** | Starts tasks with its repositories and note. Gathers its tasks, work and check-ins |
+| **Area** | Gathers routines: the worst latest verdict, and when it was last checked. Never done |
+| **Resource** | Linked to a project or area, or picked for one task; its path is given to the agent. Not managed |
+| **Archive** | Left out of lists. Searched when asked |
+
+The week's focus already has a type named `Area` (`ottospace-core/src/focus.rs:24`): rename it first.
+
+## Storage
+
+Decided (owner, 2026-12-24): notes are in `~/.ottospace/notes` by default; `notes_dir` names another folder
+or repository instead (`"notes_dir": "~/notes"`). Either **must** have these at its top level:
+
+```
+projects/   areas/   resources/      required
+archives/   raw/                     optional: archive search, saved notes
+```
+
+- **Set up out of the box** (owner): whichever is missing is made, with no question. The default folder is
+  made at the first start, so the section always shows (today it is hidden until a setting exists,
+  `model.rs:13317`). An override gets its missing folders, empty; nothing in it is moved or changed.
+- **An override that does not exist** (a typo, a disk not mounted) is not made: the section says so. Never
+  a silent fall back to the default: that would split your notes in two.
+- `notes_dir` replaces `projects_dir`, which is retired.
+- Inside the three, nothing is asked for: no front matter, README or `status:`.
+
+Assumed, not decided: the default is a local git repository (`git init`, no remote), for history; ottospace
+never commits to it. Switching to an override moves nothing.
+
+```json
+{ "version": 2,
+  "placed": ["/Users/me/notes/projects/offline-sync"],
+  "links": {
+    "/Users/me/notes/projects/offline-sync": {
+      "repos": ["/Users/me/code/app", "/Users/me/code/api"],
+      "resources": ["/Users/me/notes/resources/sync-protocols.md"],
+      "routines": ["sync-weekly-status"] },
+    "/Users/me/notes/areas/ci-health": { "routines": ["ci-watch"] } } }
+```
+
+- A renamed folder keeps its links and shows Relink….
+- Routine links live here, not in the routine's file: arming records the whole file's hash, so a new key
+  there would disarm it.
+- Past those folders, ottospace writes to the notes only new files holding words you typed, when you ask
+  (decided earlier).
+  An agent you ask to edit notes does so under its own permissions, as now.
+
+## The view
+
+```
+PROJECTS                                    +
+  Scratch               2 conversations · 1 note
+  Offline sync          ● 1 needs you
+    app · api           2 running · next: test the retry
+  Search speed          1 open · 3d
+  ▸ 52 quiet
+AREAS
+  CI health             ▲ critical · 2h
+  Deploys               ✓ normal · 40m
+  Hiring                no routine
+─────────────────────────────────────────────
+Resources 46 · Archive 31                  ⌘P
+```
+
+- Listed: placed, in the week's focus, changed in 30 days, or with an open task. The rest fold into "quiet".
+- A click or ↵ unfolds the project (below); its Note row opens the note. ⌘↵ or + opens
+  the new-task box with that project. ⋯ edits links.
+- `next:` is the first unchecked item under a "Next" heading, if there is one.
+- Nothing here pings. A needs-you task or a routine's alert already reaches ⌘J.
+
+### A project, unfolded
+
+The owner: "a pivot to see my project, current open tasks and work as well, and be able to have routines or
+check-ins associated with the project".
+
+```
+▾ Offline sync            ● 1 needs you
+    Note                  next: test the retry
+    TASKS                                  +
+      ● Retry drops edits      needs you · 5m
+      ◌ Sync on wake           running
+      3 done this week
+    WORK
+      app #412  Retry queue    checks failing
+      api  sync-wake           4 commits, no PR
+    CHECK-INS                              +
+      ✓ Weekly status          normal · 2d · next Mon
+```
+
+- **Tasks**: its open ones, the Tasks section's rows and order. A click goes to the task. + starts one here.
+- **Work**: its tasks' worktrees and pull requests, as Repos reads them; nothing new is fetched.
+- **Check-ins**: routines linked to it, with their last verdict and next run. A click unfolds the runs, as in
+  Routines. + opens the new-routine line with the project filled in, or links one that exists. ○ arms it, as
+  there: a new check-in never runs until you arm it.
+- **A check-in's run** is given the note's path, the open tasks and their states, and its own memory, as data. It
+  reports by verdict: `normal` is quiet, else it needs you. Its runs count as the project's, not as open tasks.
+- An area unfolds the same way. The two differ in one thing: a project ends.
+
+### The overview
+
+The owner: "a view that shows my projects / areas so that any action can be taken". The sidebar is for a
+glance; this is the same rows with room, in a workspace of one pane, as Decisions is. The section's header
+opens it, and Projects Overview in the palette.
+
+```
+Projects                                         ↑↓ move · ↵ go · / filter
+┌ PROJECTS ────────────────────┬ Offline sync ─────────────────────────────┐
+│▸Offline sync    ● 1 needs you│ next: test the retry                      │
+│ Search speed    1 open · 3d  │ TASKS    ● Retry drops edits  needs you 5m│
+│ Canvas perf     ◌ 2 running  │          ◌ Sync on wake       running     │
+│ ▸ 52 quiet                   │ WORK     app #412   checks failing        │
+├ AREAS ───────────────────────┤ CHECK-INS  ✓ Weekly status  next Mon      │
+│ CI health       ▲ critical 2h│                                           │
+│ Hiring          no check-in  │ T task · C check-in · O note · L link     │
+└──────────────────────────────┴───────────────────────────────────────────┘
+```
+
+| On | You can |
+|---|---|
+| A project or area | Start a task, add or link a check-in, open its note, link a repository or resource, place it, archive it |
+| A task | Go to it, answer it, put it off, mark it done, move it to another project |
+| Work | Open its pull request, its changes, its worktree |
+| A check-in | Run it now, arm or disarm it, open its last report |
+| The list | New project, New area, File Tasks into Projects |
+
+- Each is an action ottospace has already, sent as you. New ones: New project (or area), and Archive.
+- **New project** makes its folder and a `README.md` with the title you typed. **Archive** moves the folder to
+  `archives/`, with Undo; its links follow. Both write to the notes, on your act alone (to confirm: an
+  earlier decision allowed only your typed words there).
+
+## Scratch
+
+**⌘⇧N, type, ⌘↵** starts a conversation; **↵** files a note. Those keys work today, with two faults:
+
+- the agent starts in `~` (`tasks.rs:663`, `conversation.rs:634`);
+- once it has ended, it cannot be resumed: a session goes on only in a listed checkout, or in the routines
+  or agents folder (`ottospace/src/talk.rs:264`).
+
+Instead each gets `~/.ottospace/scratch/<id>-<word>/`. Scratch sessions are read, resumable, in History, and
+searched by `session_search`. "No repository" in ⌘N does the same.
+
+**Moving it.** Claude finds a session by the folder it started in, so the folder stays put.
+
+| Move | What happens |
+|---|---|
+| Set project… | The label changes. Session and folder stay |
+| Continue in repository… | A new session there, given a handoff. The old one is kept and linked |
+| Save to notes… | Your typed words become a new file in the project, or `raw/` |
+
+## Several repositories
+
+- A project links any number. A task keeps one `repo`, where it works and gets its worktree, plus
+  `also: [paths]`: pills in the box, from the project, each removable.
+- Claude gets `--add-dir` for each. Codex's `turn/start` takes a `sandboxPolicy` with `writableRoots` (in its
+  schema; not yet tried). The difference is a `RunnerSpec` field.
+- The extra ones are your live checkouts, not worktrees; the box says so. A change that needs a pull
+  request in two repositories is two tasks under one project.
+- A project with no repository runs in its notes folder (decided, owner). A lone `.md`: in the notes' top folder.
+  Resume accepts the notes folder, as it does the routines folder.
+
+## Why few tasks have a project
+
+The picker shows only once some task already has a project, and offers only those names
+(`pickers.rs:62`, `model.rs:12993`). It never lists your folders. Picking one gives the agent nothing.
+
+So the picker lists your real projects from day one, picking one fills in its repositories and note, and
+filing is done for you.
+
+## The dispatcher files tasks
+
+Decided (owner): the dispatcher associates tasks with projects when needed. The first of these that applies:
+
+1. You picked or typed one, or started from the project's row.
+2. The task was started from another task that has one, or its repository is linked to exactly one project.
+3. Else the dispatcher is asked: the task's title and first message, its repository, and each listed
+   project's name and first lines. It answers with one project, or none.
+
+- **What you ask of it** (Ask, a remote device) already may carry a project, but only one a task already
+  names (`model/remote_say.rs:311`). It is given the notes' projects instead.
+- **A task from ⌘N** is asked about in the background, after it starts, so starting is never slower. Nobody is
+  there to approve a tool call, so this call has no tools, as task naming (`Effect::NameTask`) has none. It
+  uses the dispatcher's model.
+- **It shows its guess**: a dimmed project on the task's row, no notice. Set project… changes or clears it; your
+  choice is never written over. Unsure means none.
+- **It only sets the task's project.** It creates no project and writes nothing to the notes. The core refuses a
+  name that is not listed.
+- **File Tasks into Projects** (the palette, once): the same for open tasks and those of the last 30 days, so
+  the view is not empty on its first day. It lists its picks; ↵ takes them all, × drops one.
+- Routine runs are never asked about: they belong to their routine's project or area.
+
+## Pull requests
+
+The owner's priority: 1, 2 and 4.
+
+1. **The section**: the default notes folder, `notes_dir`, Projects and Areas headings, active and quiet.
+   Read-only.
+2. **Tasks in it**: real projects in the picker, start from a row, Set project…, a project unfolded: its note,
+   tasks and work.
+3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
+4. **The dispatcher files them**, and File Tasks into Projects.
+5. **Check-ins**: routines linked to a project or area, their verdicts, + for a new one.
+6. **Scratch folders**: own folder, read, resumable, in History. Independent: may go at any point.
+7. **Linked repositories**: links, `also` for Claude; Codex after a probe.
+8. **Moves and resources**: Continue in repository…, Save to notes…, linked resources, archive search.
+
+Not built: a notes editor, status fields, progress percentages, projects the dispatcher makes up, syncing or
+merging two notes folders, worktrees across repositories, an MCP server for projects.
+
+## When to stop
+
+A notes repository and its agents already answer "what are my active projects?". A weekly routine could write that
+page with no code. Two weeks after 4: if you correct more than one guess in five, drop the background filing and
+keep the picker; if you do not open the section, stop there and keep Scratch.
+
+## Where the five differed
+
+| Question | Chosen | Others |
+|---|---|---|
+| Resources | Linkable, not managed | Dropped (Fable, Sonnet); listed with Attach (Astra, Sol) |
+| Scratch folder | One each | One shared, for memory (Fable). Searching all of them gives the same |
+| Scratch key | ⌘⇧N, ⌘↵ | ⌃⌘N (Astra); New Scratch in the palette (Sol) |
+| Link key | Path | Own IDs, which survive renames (Astra, Sol) |
+| Several repositories in one task | Yes, after the links | Later; one task per checkout first (Astra, Sol) |
+| Name | Projects | Work (Sol) |

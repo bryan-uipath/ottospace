@@ -315,7 +315,7 @@ echo '[]'
             json.dump(task, f)
     made = [("home/routines/made-up-{n}.md", '---\nname: made-up-{n}\ntrigger:\n  cron: "7 9 * * 1"\n---\n\nMade up.\n'),
             ("user/.claude/skills/made-up-{n}/SKILL.md", "---\nname: made-up-{n}\ndescription: Made up.\n---\n\nMade up.\n"),
-            ("home/projects/made-up-{n}.md", "# Made-up project {n}\n")]
+            ("home/notes/projects/made-up-{n}.md", "# Made-up project {n}\n")]
     for n in range(40):
         for path, text in made:
             write(os.path.join(root, path.replace("{n}", str(n))), text.replace("{n}", str(n)))
@@ -328,7 +328,7 @@ echo '[]'
     path = os.path.join(home, "settings.json")
     with open(path) as f:
         settings = json.load(f)
-    settings.update({"projects_dir": os.path.join(home, "projects"), "calendar_ics": os.path.join(home, "today.ics"),
+    settings.update({"notes_dir": os.path.join(home, "notes"), "calendar_ics": os.path.join(home, "today.ics"),
                      "restore_layout": False})
     with open(path, "w") as f:
         json.dump(settings, f)

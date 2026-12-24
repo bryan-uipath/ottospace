@@ -4,6 +4,7 @@
 
 use gpui::{Context, Div, Pixels, Point, Window, div, prelude::*, px};
 use ottospace_core::model::reorder::ReorderItem;
+use ottospace_core::projects::Group;
 use ottospace_core::{Action, theme};
 
 use crate::look::rgb;
@@ -87,14 +88,21 @@ impl Workspace {
     pub(crate) fn project_place(&self, path: &str, y: f32) -> usize {
         let marks = self.marks.borrow();
         let bounds = |at: usize| marks.get(&crate::Mark::Project(at)).copied();
-        let ordered = self.model.projects.ordered();
-        let from = ordered.iter().position(|p| p.path == path).unwrap_or(ordered.len());
-        let shift = closes_up(bounds(from), (from + 1..ordered.len()).find_map(bounds), |b| b.origin.y);
+        // Among its own kind: the projects (active, then quiet), or the areas.
+        let area = |group: &Group| *group == Group::Areas;
+        let headings = self.model.project_headings();
+        let rows = headings.iter().flat_map(|(group, rows)| rows.iter().map(move |p| (area(group), p.path.as_str())));
+        let rows: Vec<(bool, &str)> = rows.collect();
+        let from = rows.iter().position(|(_, at)| *at == path).unwrap_or(rows.len());
+        let kind = rows.get(from).is_some_and(|(area, _)| *area);
+        let kin: Vec<usize> = (0..rows.len()).filter(|at| rows[*at].0 == kind).collect();
+        let after = kin.iter().filter(|at| **at > from).find_map(|at| bounds(*at));
+        let shift = closes_up(bounds(from), after, |b| b.origin.y);
         let middle = |at: usize| bounds(at).map(|b| f32::from(b.center().y) - if at > from { shift } else { 0. });
-        let others: Vec<Option<f32>> = (0..ordered.len()).filter(|at| *at != from).map(middle).collect();
+        let others: Vec<Option<f32>> = kin.iter().filter(|at| **at != from).map(|at| middle(*at)).collect();
         // None of the others drawn (scrolled out): where it is, not the top.
         match others.iter().all(Option::is_none) {
-            true => from,
+            true => kin.iter().position(|at| *at == from).unwrap_or(kin.len()),
             false => place_among(&others, y),
         }
     }

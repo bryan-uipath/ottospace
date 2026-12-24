@@ -80,7 +80,7 @@ ottospace            # opens on the Repos list
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |
 | Fill the whole display, over the menu bar and Dock | ⌃⌘F, the green button, or the expand button at the top right (again to restore) |
 
-## The bar on the left (Repos, Tasks, Calendar, Marks, Routines, Skills, Changes; Projects with `projects_dir` set; History while sessions are read)
+## The bar on the left (Repos, Tasks, Calendar, Marks, Routines, Skills, Changes, Projects; History while sessions are read)
 
 | I want to | Do |
 |---|---|
@@ -99,7 +99,7 @@ ottospace            # opens on the Repos list
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | Delete every done worktree | Repos' header `N done` (or Delete Done Worktrees…), then ⌘↵: each goes, its branch stays; git keeps one with changes, and the toast says which |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
-| See your projects | Set `projects_dir` to your projects folder: Projects on the rail lists each folder or `.md` in it, by title, placed ones first, then the most recently used. Click opens its note read-only (⇧ below); drag a row up to place it (kept in `projects.json`). The folder is never written |
+| See your projects and areas | Projects on the rail lists `projects` and `areas` of your notes (`~/.ottospace/notes`, or `notes_dir`): active, quiet (folded), areas. Click opens a note read-only (⇧ below); drag a row up to place it |
 | See what changed | ⌘⇧G, or Changes at the rail's foot: staged, unstaged and untracked files, then what the branch adds to its base (its pull request's, else the default branch). A click opens its diff beside; Space or its box marks it done, again clears it. `b`, or the heading's `vs … ▾`: read the branch from a parent, the whole stack or the last commit. The heading's `#985 ▾` (a stack: `#685 3/4 ▾`): review another of the task's pull requests or its stack's |
 | See your agents | Agents on the rail lists the worker, the dispatcher (a device's say, dictation), the briefer (names, briefs) and each saved agent (`~/.ottospace/agents/<name>.md`), Built-in then Yours, each agent a row in its own colour with what it runs and its tasks under it (the dispatcher's: its jobs that ran a tool, also Tasks' Dispatcher group); a click on the row folds them, its ⋯ on hover picks its colour (`agent_colors`). A task's click opens its conversation |
 | See your skills | Skills on the rail lists every skill your agents can load: the workspace's repository's under its name, then Global, each heading folding (click or ↵), and within each by runner (Agents, Claude, Codex, Claude plugins). A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |

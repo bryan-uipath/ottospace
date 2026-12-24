@@ -1,126 +1,214 @@
-//! The Projects section in the shell: `projects_dir` read on a thread of its own
-//! while the section is open, and its rows drawn. Read-only: nothing here writes, follows a link,
-//! or reads more than the core's limits. What is listed, and in which order, is the core's.
+//! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
+//! its own while the section is open, and its rows drawn. The one thing written is the folders the
+//! notes must have (`set_up`); no link in them is followed, nor more read than the core's limits.
+//! What is listed, under which heading and in which order, is the core's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::UNIX_EPOCH;
 
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
-use ottospace_core::projects::{self, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
+use gpui::{AnyElement, AnyView, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use ottospace_core::projects::{self, FOLDERS, Group, MAX_ENTRIES, MAX_NOTE_BYTES, MAX_PROJECTS, Project};
 use ottospace_core::{Action, Origin, Section, theme};
 
 use ottospace_core::model::reorder::ReorderItem;
 
 use crate::look::rgb;
 use crate::reorder::DraggedItem;
-use crate::{Mark, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, ui, well};
 
-/// What one read of the folder found.
+/// What the reader is asked: make what `dir` lacks, then read it if `read`.
+struct Ask {
+    dir: PathBuf,
+    /// ottospace's own folder (no `notes_dir`): made if it is not there.
+    own: bool,
+    read: bool,
+}
+
+/// What one read of the folder found: its projects and areas, or why it could not be used.
 pub struct Read {
     dir: PathBuf,
-    listed: Vec<Project>,
+    found: Result<(Vec<Project>, Vec<Project>), String>,
 }
 
 /// The reader thread, and when the folder was last asked for.
 pub struct Reader {
-    asks: Sender<PathBuf>,
+    asks: Sender<Ask>,
     reads: Receiver<Read>,
     last: Option<u64>,
     open: bool,
     /// The folder the list is of: another one empties it.
     dir: Option<PathBuf>,
+    /// Why the last read found no notes, for the section to say.
+    trouble: Option<String>,
 }
 
 impl Reader {
     pub fn new() -> Self {
-        let (asks, inbox) = channel::<PathBuf>();
+        let (asks, inbox) = channel::<Ask>();
         let (done, reads) = channel();
         std::thread::spawn(move || {
-            while let Ok(mut dir) = inbox.recv() {
+            while let Ok(mut ask) = inbox.recv() {
                 // Only the latest ask: a slow folder is not read once per tick behind.
                 while let Ok(newer) = inbox.try_recv() {
-                    dir = newer;
+                    ask = newer;
                 }
-                let listed = read(&dir);
-                if done.send(Read { dir, listed }).is_err() {
+                let ready = set_up(&ask.dir, ask.own);
+                if !ask.read {
+                    continue;
+                }
+                let found = ready.map(|()| (read(&ask.dir.join("projects")), read(&ask.dir.join("areas"))));
+                if done.send(Read { dir: ask.dir, found }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, dir: None }
+        Self { asks, reads, last: None, open: false, dir: None, trouble: None }
     }
 }
 
 impl Workspace {
-    /// The settings' folder to the core, and a read of it while the section is open
+    /// The notes folder to the core, set up once named, and a read of it while the section is open
     /// (`projects::due`).
     pub(crate) fn tick_projects(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let dir = config::projects_dir();
+        let notes = config::notes_dir();
+        let dir = notes.as_ref().map(|(dir, _)| dir.clone());
         if dir != self.projects.dir || dir.is_some() != self.model.projects.on {
-            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new() };
+            let set = Action::SetProjects { on: dir.is_some(), listed: Vec::new(), areas: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
-            (self.projects.last, self.projects.dir) = (None, dir.clone());
+            (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
+            if let Some((dir, own)) = notes.clone() {
+                let _ = self.projects.asks.send(Ask { dir, own, read: false });
+            }
         }
         // The week's focus editor lists the projects too: read while either shows.
         let open = self.model.sidebar() == Some(Section::Projects) || self.model.focus_edit.is_some();
         let opened = open && !self.projects.open;
         self.projects.open = open;
         let now = now_ms();
-        if let Some(dir) = dir.clone().filter(|_| projects::due(open, opened, self.projects.last, now)) {
+        if let Some((dir, own)) = notes.filter(|_| projects::due(open, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
-            let _ = self.projects.asks.send(dir);
+            let _ = self.projects.asks.send(Ask { dir, own, read: true });
         }
         let reads: Vec<Read> = self.projects.reads.try_iter().collect();
         // A read of a folder the settings no longer name is dropped.
         for read in reads.into_iter().filter(|read| Some(&read.dir) == dir.as_ref()) {
-            self.dispatch(Action::SetProjects { on: true, listed: read.listed }, Origin::System, window, cx);
+            let ((listed, areas), trouble) = match read.found {
+                Ok(found) => (found, None),
+                Err(why) => (Default::default(), Some(why)),
+            };
+            self.projects.trouble = trouble;
+            self.dispatch(Action::SetProjects { on: true, listed, areas }, Origin::System, window, cx);
             cx.notify();
         }
     }
 
-    /// The Projects section: each project's title and how long ago it was last used; a line
-    /// under the placed ones. A click opens its note; a drag places it.
+    /// The project or area drawn as `Mark::Project(at)`: its place under the headings, folded or not.
+    pub(crate) fn project_at(&self, at: usize) -> Option<&Project> {
+        self.model.project_headings().into_iter().flat_map(|(_, rows)| rows).nth(at)
+    }
+
+    /// The Projects section: a heading each for the active projects, the quiet ones and the areas;
+    /// under it each one's title and how long ago it was last used, a line under the placed ones. A
+    /// click opens its note; a drag places it.
     pub(crate) fn render_projects_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let now = now_ms();
-        let ordered = self.model.projects.ordered();
-        let placed = self.model.projects.placed_count();
-        let empty = ordered.is_empty().then(|| {
-            let hint = "No projects yet: each folder or .md file in projects_dir is one.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
-        // The row carried is not drawn while the drag lasts; a bar shows where it lands.
+        let headings = self.model.project_headings();
+        let hint = match (&self.projects.trouble, headings.is_empty()) {
+            (Some(why), _) => Some((why.clone(), theme::ERROR)),
+            (None, true) => Some(("No projects yet".into(), theme::MUTED)),
+            _ => None,
+        };
+        let hint = hint.map(|(text, color)| div().px_2().text_xs().text_color(rgb(color)).child(text));
         let carried = self.model.reorder().filter(|_| cx.has_active_drag()).and_then(|reorder| match &reorder.item {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
             _ => None,
         });
-        let others: Vec<&str> = ordered
-            .iter()
-            .map(|p| p.path.as_str())
-            .filter(|path| carried.as_ref().is_none_or(|(c, _)| c != path))
-            .collect();
-        let before = carried.as_ref().map(|(_, to)| others.get(*to).map(|path| path.to_string()));
-        let mut children = Vec::new();
-        for (at, project) in ordered.iter().enumerate() {
-            if at == placed && placed > 0 {
-                children.push(div().mx_2().h(px(1.)).flex_none().bg(rgb(theme::BORDER)).into_any_element());
-            }
-            if carried.as_ref().is_some_and(|(c, _)| *c == project.path) {
+        let mut children: Vec<AnyElement> = Vec::new();
+        // `at`: a row's place in every heading's (its mark); `listed`: among list mode's rows.
+        let (mut at, mut listed) = (0, 0);
+        for (group, projects) in &headings {
+            children.push(self.project_heading(*group, projects.len(), listed, cx));
+            listed += 1;
+            if self.model.projects.is_folded(*group) {
+                at += projects.len();
                 continue;
             }
+            // The row carried is not drawn while the drag lasts; a bar shows where it lands. It lands
+            // among the placed, which are at the top of its kind's first heading.
+            let here = carried.as_ref().filter(|(path, _)| {
+                let area = self.model.projects.areas.iter().any(|p| &p.path == path);
+                *group == if area { Group::Areas } else { Group::Active }
+            });
+            let drawn = |path: &str| carried.as_ref().is_none_or(|(c, _)| c != path);
+            let others: Vec<&str> = projects.iter().map(|p| p.path.as_str()).filter(|path| drawn(path)).collect();
+            let before = here.map(|(_, to)| others.get(*to).map(|path| path.to_string()));
+            let placed = projects.iter().filter(|p| self.model.projects.placed.contains(&p.path)).count();
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for (place, project) in projects.iter().enumerate() {
+                if place == placed && placed > 0 {
+                    rows.push(div().mx_2().h(px(1.)).flex_none().bg(rgb(theme::BORDER)).into_any_element());
+                }
+                if drawn(&project.path) {
+                    let bar = before.as_ref() == Some(&Some(project.path.clone()));
+                    rows.push(self.project_row(project, at, listed, bar, cx));
+                }
+                (at, listed) = (at + 1, listed + 1);
+            }
+            // After the last: the bar below it.
+            if before == Some(None) {
+                let bar = crate::reorder::bar(&self.controls, false, false);
+                rows.push(div().relative().flex_none().h(px(4.)).child(bar).into_any_element());
+            }
+            children.extend(well(rows, 0.));
+        }
+        let list = div().id("projects").flex_1().flex().flex_col().p_2().overflow_y_scroll();
+        // Released over the list: the row carried lands; anything else is put back.
+        let list = list.on_drop(cx.listener(|this, dragged: &DraggedItem, window, cx| match dragged.item {
+            ReorderItem::Project { .. } => this.reorder_released(dragged, window, cx),
+            _ => this.reorder_cancel(window, cx),
+        }));
+        let list = list.track_scroll(&self.list_scroll).children(hint).children(children);
+        self.bars.tracked("projects", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// A heading, as Routines' and Skills': a click folds it.
+    fn project_heading(&self, group: Group, count: usize, listed: usize, cx: &mut Context<Self>) -> AnyElement {
+        let control = format!("project-group:{}", group.name());
+        let state = ui::State::focus(self.model.list == Some(listed));
+        let open = !self.model.projects.is_folded(group);
+        ui::section_heading(SharedString::from(control.clone()), open, group.label(), count, None, state)
+            .when(listed > 0, |d| d.mt_1())
+            .mb_1()
+            .child(self.controls.mark(control))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::ProjectGroupFold { group }, this.input, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// One project or area. `bar`: the row carried lands over it.
+    fn project_row(
+        &self,
+        project: &Project,
+        at: usize,
+        listed: usize,
+        bar: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let project = project.clone();
+        self.virtual_row(Some(listed), Some(Mark::Project(at)), crate::ROW, cx, move |this, cx| {
             let path = project.path.clone();
-            let line = (before.as_ref() == Some(&Some(path.clone())))
-                .then(|| crate::reorder::bar(&self.controls, false, false));
             let dragged = DraggedItem { item: ReorderItem::Project { path: path.clone() }, place: 0 };
             let meta = match project.note {
-                Some(_) => ottospace_core::tasks::age(self.model.projects.recent(project), now),
+                Some(_) => ottospace_core::tasks::age(this.model.projects.recent(&project), now_ms()),
                 None => "no note".into(),
             };
-            let row = sidebar_row(("project", at), self.model.list == Some(at))
+            let tip = SharedString::from(project.title.clone());
+            sidebar_row(("project", at), this.model.list == Some(listed))
                 .relative()
-                .children(line)
+                .children(bar.then(|| crate::reorder::bar(&this.controls, false, false)))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, e: &gpui::MouseDownEvent, _, _| this.reorder_from = Some(e.position)),
@@ -128,26 +216,12 @@ impl Workspace {
                 .on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView))
                 .child(cut_text(project.title.clone()).flex_1())
                 .child(row_meta(meta))
-                .child(self.controls.mark(format!("projects-row:{at}")))
-                .child(mark(&self.marks, Mark::Project(at)))
+                .child(this.controls.mark(format!("projects-row:{at}")))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                     this.open_project(path.clone(), e.modifiers().shift, window, cx)
-                }));
-            children.push(row.into_any_element());
-        }
-        // After the last: the bar below it.
-        if before == Some(None) {
-            let end = div().relative().flex_none().h(px(4.)).child(crate::reorder::bar(&self.controls, false, false));
-            children.push(end.into_any_element());
-        }
-        let list = div().id("projects").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
-        // Released over the list: the row carried lands; anything else is put back.
-        let list = list.on_drop(cx.listener(|this, dragged: &DraggedItem, window, cx| match dragged.item {
-            ReorderItem::Project { .. } => this.reorder_released(dragged, window, cx),
-            _ => this.reorder_cancel(window, cx),
-        }));
-        let list = list.track_scroll(&self.list_scroll).children(empty).children(children);
-        self.bars.tracked("projects", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+                }))
+        })
     }
 
     /// A click on a row (or ↵): its note opens beside the focused pane; ⇧ below.
@@ -156,20 +230,46 @@ impl Workspace {
         self.dispatch(Action::ProjectOpen { path, axis }, self.input, window, cx);
     }
 
-    /// The section as the state gives it: no title or path, only what each row is and where it
-    /// was drawn (`row`).
+    /// The section as the state gives it: no title or path, only what each row is, the heading it is
+    /// under and where it was drawn (`row`; null under a folded one). `trouble`: the notes folder
+    /// could not be used.
     pub(crate) fn projects_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, row): (usize, projects::Row)| {
+            let folded = self.model.projects.is_folded(row.group);
             let mut row = serde_json::json!(row);
-            row["row"] = serde_json::json!(marks.get(&Mark::Project(at)).copied().map(rect));
+            let drawn = marks.get(&Mark::Project(at)).copied().filter(|_| !folded);
+            row["row"] = serde_json::json!(drawn.map(rect));
             row
         };
         let on = self.model.projects.on;
         let rows: Vec<serde_json::Value> =
-            self.model.projects.rows().into_iter().enumerate().filter(|_| on).map(row).collect();
-        serde_json::json!({ "on": on, "rows": rows })
+            self.model.project_rows().into_iter().enumerate().filter(|_| on).map(row).collect();
+        let folded = Group::ALL.into_iter().filter(|group| self.model.projects.is_folded(*group));
+        let folded: Vec<Group> = folded.collect();
+        serde_json::json!({ "on": on, "folded": folded, "trouble": self.projects.trouble.is_some(), "rows": rows })
     }
+}
+
+/// Makes what the notes folder lacks: its `FOLDERS`, and itself when it is ottospace's `own`, a git
+/// repository of its own then (no remote; ottospace commits nothing). A named one that is not there
+/// is not made: a typo or a disk not mounted. `Err`: what is wrong, said in the section.
+fn set_up(dir: &Path, own: bool) -> Result<(), String> {
+    if !dir.is_dir() {
+        if !own {
+            return Err("notes_dir is no folder".into());
+        }
+        fs::create_dir_all(dir).map_err(|why| format!("notes: {why}"))?;
+        // Without git the notes work the same, with no history.
+        let _ = std::process::Command::new("git").args(["init", "--quiet"]).current_dir(dir).output();
+    }
+    for name in FOLDERS {
+        let folder = dir.join(name);
+        if !folder.is_dir() {
+            fs::create_dir(&folder).map_err(|why| format!("notes, {name}: {why}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The projects in `dir`: each folder (its note `projects::note_of`) and each `.md` file, by
@@ -259,5 +359,26 @@ mod tests {
         assert!(listed[2].note.as_deref().is_some_and(|note| note.ends_with("offline-sync/README.md")));
         assert!(listed.iter().all(|p| p.modified > 0));
         assert_eq!(read(&dir.join("none")), []);
+    }
+
+    #[test]
+    fn the_notes_folder_gets_what_it_lacks_and_a_named_one_not_there_is_not_made() {
+        let scratch = Scratch::dir(&format!("ottospace-notes-set-up-{}", std::process::id()));
+        let dir: &Path = scratch.as_ref();
+        // Ours: made whole, a repository.
+        let own = dir.join("own/notes");
+        set_up(&own, true).unwrap();
+        assert!(FOLDERS.iter().all(|name| own.join(name).is_dir()) && own.join(".git").exists());
+        // Named: only the folders it lacks, what it holds left alone; no repository made of it.
+        let named = dir.join("named");
+        fs::create_dir_all(named.join("projects/atlas")).unwrap();
+        set_up(&named, false).unwrap();
+        assert!(FOLDERS.iter().all(|name| named.join(name).is_dir()) && named.join("projects/atlas").is_dir());
+        assert!(!named.join(".git").exists());
+        // Not there, or a file where a folder must be: said, nothing made.
+        assert!(set_up(&dir.join("typo"), false).is_err() && !dir.join("typo").exists());
+        fs::create_dir(dir.join("odd")).unwrap();
+        fs::write(dir.join("odd/areas"), "").unwrap();
+        assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
     }
 }

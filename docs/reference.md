@@ -1829,7 +1829,7 @@ first. Again while that tab is open brings it forward; quitting the editor close
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
 the editor running again ([Restoring the layout](#restoring-the-layout)).
 
-A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
+A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `notes_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
 
 ```json
@@ -1873,7 +1873,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
-| `projects_dir` | The folder the Projects section lists: each folder in it is a project, its note `README.md`, else `index.md`, else its only or newest `.md`; a lone `.md` file is a project too. Its title is the note's first heading, else its name. Hidden names and links are skipped; at most 500 projects and 200 entries a folder; a note over 256 KB is titled by its name. Only read, while the section is open (on opening, then every 10 s); never written. `~` is expanded; a relative path is inside `~/.ottospace` | none: no section, nothing read |
+| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; nothing else in it is written. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
@@ -2042,20 +2042,27 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 
 ### Projects
 
-With `projects_dir` set, the left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). Its list
-is the folder's projects: each folder in it (its note is `README.md`, else `index.md`, else its
-only or newest `.md`) and each lone `.md` file. A row shows the title (the note's first heading,
-else the name) and how long ago it was last used (changed, or opened here). A click (or ↵) opens
-its note read-only in a file viewer beside the focused pane, ⇧ below; a project with no note says
-"no note" and opens nothing. Only you open one: a client's click, ↵ or label opens nothing. Drag a row up to place it: placed projects come first, in your order,
-above a thin line; the rest follow, most recently used first. Esc puts a drag back. The order and
-the open times are kept in `~/.ottospace/projects.json`, never in your notes. ottospace only reads
-the folder, and only while the
-section is open (on opening, then every 10 s): no link is followed, hidden names are skipped, at
-most 500 projects, 200 entries a folder, and 256 KB of a note. Nothing in it is written. The
-state's `projects_bar` gives each row's kind and times, never a title or path; an opened note's
-viewer pane has its path, as any viewer's (design:
-[projects.md](ai/projects.md)).
+The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
+folder (`notes_dir`, by default `~/.ottospace/notes`) under three headings:
+
+- **Active**: the entries of `projects` you placed, in the week's focus, or used in the last 30 days.
+- **Quiet**: its other entries. Folded until you open it.
+- **Areas**: the entries of `areas`, what you answer for with no end.
+
+A click (or ↵) on a heading folds it. An entry is a folder (its note is `README.md`, else `index.md`,
+else its only or newest `.md`) or a lone `.md` file. A row shows the title (the note's first heading,
+else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
+A click (or ↵) opens its note read-only in a file viewer beside the focused pane, ⇧ below; an entry with
+no note says "no note" and opens nothing. Only you open one: a client's click, ↵ or label opens nothing.
+Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
+the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
+order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
+
+ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
+there. It reads only while the section is open (on opening, then every 10 s): no link is followed, hidden names
+are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
+`projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
+pane has its path, as any viewer's.
 
 ### Routines
 

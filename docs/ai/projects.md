@@ -7,6 +7,10 @@ note") and its "Decided" note.
 
 ## Decided (owner)
 
+- **Since (2026-12-24)**: `notes_dir` replaces `projects_dir`: a notes folder with `projects`, `areas` and
+  `resources`, by default `~/.ottospace/notes`, made at the first start. The section always shows, under the
+  headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md); below,
+  `projects_dir` is that folder's `projects`.
 - A Projects section on the left rail, like Repos. Nothing is read until `projects_dir` is set.
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
