@@ -1607,9 +1607,19 @@ fn make(
             signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
     }
-    let rgba = |token, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(crate::look::hex(token));
+    let ink = |hex, a: f32| {
+        let [r, g, b] = crate::city_gpu::rgb(hex);
         [r, g, b, a]
+    };
+    let rgba = |token, a| ink(crate::look::hex(token), a);
+    let day = crate::look::theme().is_light();
+    // By day a wall in the shade is a mid grey: its name as dark as reads there.
+    let on_wall = |tier, a| match day {
+        true => ink(
+            ottospace_core::palette::readable(crate::look::hex(theme::TEXT), crate::city_gpu::shaded(tier), false),
+            1.,
+        ),
+        false => rgba(theme::TEXT, a),
     };
     let labels: Vec<Label> = (signs.iter())
         .filter_map(|s| {
@@ -1617,10 +1627,10 @@ fn make(
             // Brightest the top tier, then the second; labels as GPUI drew names, on a pill, on top,
             // dimmed where a box stands in front of what they name.
             // By day a grey name fades into its pale pill.
-            let quiet = if crate::look::theme().is_light() { theme::TEXT } else { theme::MUTED };
+            let quiet = if day { theme::TEXT } else { theme::MUTED };
             let (colour, on_top) = match scene.blocks[s.block].kind {
-                Kind::Plate(1) => (rgba(theme::TEXT, 0.95), false),
-                Kind::Plate(t) if t <= WALL_TIERS => (rgba(theme::TEXT, 0.8), false),
+                Kind::Plate(1) => (on_wall(1, 0.95), false),
+                Kind::Plate(t) if t <= WALL_TIERS => (on_wall(t, 0.8), false),
                 Kind::Plate(_) => (rgba(quiet, 1.), true),
                 _ => (rgba(quiet, 0.9), true),
             };
@@ -3512,8 +3522,7 @@ fn background_around(drawn: Shared) -> AnyElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             let holes: Vec<Bounds<Pixels>> = drawn.borrow().live_shown.values().copied().collect();
-            // The window's, not the city's: light under a light theme.
-            paint_around(bounds, &holes, Hsla::from(crate::look::rgb(theme::BACKGROUND)), window);
+            paint_around(bounds, &holes, Hsla::from(rgb(theme::BACKGROUND)), window);
         },
     )
     .absolute()
@@ -3994,7 +4003,7 @@ fn paint(
         let Some((foot, end)) = beam_of(i) else { continue };
         // Under the hints as its agent's icon is: its dot stays where the icon stands.
         if let Some((end, _)) = fit_beam(foot, end, None, bounds, Bounds::default()) {
-            paint_beam(window, foot, end, Hsla::from(rgb(colour)).opacity(0.85), 1., 2., false);
+            paint_beam(window, foot, end, Hsla::from(rgb(crate::look::by_day(colour))).opacity(0.85), 1., 2., false);
             lit_beams.push([foot.x, foot.y, end.x, end.y].map(f32::from));
         }
     }
@@ -4865,8 +4874,8 @@ fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
             .border_widths(px(line * 1.5)),
     );
     let stop = |colour, at| gpui::linear_color_stop(rgb(colour), at);
-    let day = crate::look::theme().is_light();
-    let [top, foot] = if day { [theme::BACKGROUND, theme::SELECTED].map(crate::look::hex) } else { GLASS };
+    let light = crate::look::theme().is_light();
+    let [top, foot] = if light { [theme::BACKGROUND, theme::SELECTED].map(crate::look::hex) } else { GLASS };
     window.paint_quad(
         fill(rect, gpui::linear_gradient(180., stop(top, 0.), stop(foot, 1.)))
             .corner_radii(rect.size.width / 2.)
@@ -5059,7 +5068,9 @@ fn beacon(
             origin: label.origin + point(px(6.), px((18. - SWATCH) / 2.)),
             size: gpui::size(px(SWATCH), px(SWATCH)),
         };
-        window.paint_quad(fill(swatch, Hsla::from(rgb(kind.colour())).opacity(alpha)).corner_radii(px(2.)));
+        window.paint_quad(
+            fill(swatch, Hsla::from(rgb(crate::look::by_day(kind.colour()))).opacity(alpha)).corner_radii(px(2.)),
+        );
         let _ = tag.paint(label.origin + point(px(6. + SWATCH + 4.), px(2.)), px(14.), window, cx);
     }
     let _ = line.paint(label.origin + point(px(6.) + lead, px(2.)), px(14.), window, cx);
