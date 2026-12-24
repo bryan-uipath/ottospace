@@ -1557,13 +1557,13 @@
     return a;
   }
 
-  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
-  // (the header is their only place), ⌄ opens it.
   // The task's number before its title, as its ghost cursor says it.
   function number(h, title) {
     if (h.number) title.prepend(el("span", "num", h.number));
   }
 
+  // Collapsed (⌘⇧A): one row, the LED, the title, the running station, its time, Snooze and Done
+  // (the header is their only place), ⌄ opens it.
   function compact(h) {
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));

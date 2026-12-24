@@ -549,8 +549,8 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
-- `act_fixture` (`"pane"`, `"target"`: `[x, y, w, h]` in the pane, `"set"`, `"text"`: what it set, `"status"`; a task's pass): the
-  ghost cursor of an `app_press` (`set`: `app_set`) on an `app_fixture` pane, which has no window to act on.
+- `act_fixture` (`"pane"`, `"target"`: `[x, y, w, h]` in the pane, `"text"`: what it set, `"status"`; a task's pass): the
+  ghost cursor of an `app_press` (with `text`: `app_set`) on an `app_fixture` pane, which has no window to act on.
   Outside a test run only ottospace shows an agent's act.
 - `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
   of a made-up process, for the extended accessibility mode: its mode on already or

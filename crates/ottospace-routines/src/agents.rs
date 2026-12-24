@@ -16,7 +16,8 @@ struct Front {
     runner: Option<String>,
     model: Option<crate::Model>,
     effort: Option<String>,
-    icon: Option<String>,
+    /// Any value: one that is no text is no icon, and costs the file nothing else.
+    icon: Option<serde_norway::Value>,
 }
 
 /// Each `<name>.md` in `dir`, by name, past hidden names; a link read as the file it points to. A
@@ -75,7 +76,11 @@ fn saved(name: String, text: &str) -> Saved {
     // `effort:` over the model's `@effort`; a word no level is, none.
     let effort = front.effort.map(|level| level.trim().to_string());
     let effort = effort.filter(|level| ottospace_core::agents::is_effort(level)).or(saved.effort);
-    Saved { effort, icon: front.icon.as_deref().and_then(ottospace_core::agents::icon), ..saved }
+    Saved {
+        effort,
+        icon: front.icon.as_ref().and_then(|icon| icon.as_str()).and_then(ottospace_core::agents::icon),
+        ..saved
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +113,10 @@ mod tests {
         assert_eq!(icon("🦊").as_deref(), Some("🦊"));
         assert_eq!(icon("👩‍💻").as_deref(), Some("👩‍💻"));
         assert_eq!((icon("fox"), icon("''"), icon("[1]")), (None, None, None));
+        for text in ["[fox]", "{emoji: 🦊}", "7"] {
+            let ana = saved("ana".into(), &format!("---\nrunner: claude\nicon: {text}\n---\n"));
+            assert_eq!((ana.icon, ana.runner), (None, Some(RunnerId::Claude)), "{text}: it still starts");
+        }
     }
 
     #[test]

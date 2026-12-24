@@ -12,20 +12,26 @@ impl Model {
             return;
         }
         match action {
-            Action::ActStarted { pane, act: id, task, what: kind, target, typed, at }
+            Action::ActStarted { pane, act: id, task, what: kind, target, typed, status, at }
                 if kind.acts() && self.acts_on(pane) =>
             {
+                let last = self.acts.get(&pane);
                 // An older act told late (its box asked after a newer one's) replaces nothing.
-                if self.acts.get(&pane).is_some_and(|last| last.id > id) {
+                if last.is_some_and(|last| last.id > id) {
                     return;
                 }
-                // From where the cursor is: a quick run of acts is one path, never back to the robot.
-                let first = || (vec![(act::Place::Robot, 1.)], false);
-                let (from, unseen) = self.acts.get(&pane).map_or_else(first, |last| last.onward(task, at));
+                // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
+                let last = last.filter(|last| last.task == task);
+                let (from, shows) = last.map_or_else(|| (vec![(act::Place::Robot, 1.)], 1.), |last| last.onward(at));
+                // A reaction still floating floats on, and a status not said again holds.
+                let floats = last.map(|last| last.floats.clone()).unwrap_or_default();
+                let said = match status {
+                    Some(status) => act::status_line(&status).map(|status| (status, at)),
+                    None => last.and_then(|last| last.said.clone()),
+                };
                 let (target, typed) = (act::aimable(target), typed.as_deref().and_then(act::typed_line));
-                // A reaction still floating floats on over the task's next act.
-                let float = self.acts.get(&pane).filter(|last| last.task == task).and_then(|last| last.float);
-                let mut act = Act { id, task, kind, target, at, from, unseen, used: at, ended: None, typed, float };
+                let (used, ended) = (at, None);
+                let mut act = Act { id, task, kind, target, at, from, shows, used, ended, typed, said, floats };
                 if self.acts_met.insert((pane, task)) {
                     act.react(act::Float::Hello, at);
                 }
@@ -33,14 +39,12 @@ impl Model {
             }
             Action::ActEnded { pane, act: id, ok, at } => {
                 if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.id == id && act.ended.is_none()) {
-                    act.ended = Some((ok, at));
+                    act.end(ok, at);
                 }
             }
-            // Kept before its act too: the act is told only once it was sent.
-            Action::ActSaid { pane, task, status, at } if self.acts_on(pane) => {
-                match act::Said::new(task, &status, at) {
-                    Some(said) => drop(self.acts_said.insert(pane, said)),
-                    None => drop(self.acts_said.remove(&pane)),
+            Action::ActKept { pane, task, at } => {
+                if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.task == task) {
+                    act.touch(at);
                 }
             }
             _ => {}
@@ -54,21 +58,13 @@ impl Model {
         }
     }
 
-    /// What `task`'s cursor on `pane` says at `now`: its agent's status, else its act's words.
-    pub fn act_words(&self, pane: super::PaneId, act: &Act, now: u64) -> String {
-        let said = self.acts_said.get(&pane).filter(|said| said.holds(act.task, now));
-        said.map_or_else(|| act::words(act.kind).to_string(), |said| said.text.clone())
-    }
-
     /// `task`'s agent as its cursor shows it: its saved agent's own `icon:`, if any, and its runner.
     pub fn act_face(&self, task: crate::tasks::TaskId) -> (Option<&str>, Option<crate::runner::RunnerId>) {
-        let task = self.tasks.get(task);
-        let name = |name: Option<&str>| name.unwrap_or(self.default_agent()).to_string();
-        let who = name(task.and_then(|task| task.who()));
-        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(&who));
-        // A model picked since runs on that model's runner: `agent`, not the saved agent's file.
-        let runner = self.agent(&name(task.and_then(|task| task.agent.as_deref()))).runner;
-        (saved.and_then(|saved| saved.icon.as_deref()), runner)
+        let who = self.tasks.get(task).and_then(|task| task.who()).unwrap_or(self.default_agent());
+        // A file named as a runner or a model is no saved agent's (`is_saved`).
+        let saved = self.saved_agents.iter().find(|saved| saved.name.eq_ignore_ascii_case(who));
+        let saved = saved.filter(|_| self.is_saved(who));
+        (saved.and_then(|saved| saved.icon.as_deref()), self.runner_of(&crate::talk::Subject::Task(task)))
     }
 
     /// Whether a task may act on `pane` now, so its cursor shows there.
@@ -81,13 +77,9 @@ impl Model {
         let on = self.features.on(Feature::GhostCursor);
         let acts = std::mem::take(&mut self.acts);
         self.acts = acts.into_iter().filter(|(pane, _)| on && self.acts_on(*pane)).collect();
-        let said = std::mem::take(&mut self.acts_said);
-        self.acts_said = said.into_iter().filter(|(pane, _)| on && self.acts_on(*pane)).collect();
-        if !self.acts_met.is_empty() {
-            let mut met = std::mem::take(&mut self.acts_met);
-            met.retain(|(pane, _)| self.pane(*pane).is_some());
-            self.acts_met = met;
-        }
+        let mut met = std::mem::take(&mut self.acts_met);
+        met.retain(|(pane, _)| self.pane(*pane).is_some());
+        self.acts_met = met;
     }
 }
 
@@ -112,31 +104,47 @@ mod tests {
 
     /// Act number `at` (its time too).
     fn started(pane: u32, at: u64) -> Action {
-        Action::ActStarted { pane, act: at, task: 1, what: AppUse::Click, target: Some(BOX), typed: None, at }
+        Action::ActStarted {
+            pane,
+            act: at,
+            task: 1,
+            what: AppUse::Click,
+            target: Some(BOX),
+            typed: None,
+            status: None,
+            at,
+        }
     }
 
     #[test]
     fn it_says_hello_once_a_task_and_pane_and_shows_what_was_typed() {
         let (mut m, pane) = page();
         m.update(started(pane, 100).sent_by(Origin::System));
-        let hello = m.acts[&pane].float;
-        assert_eq!(hello.map(|(float, _)| float), Some(Float::Hello));
+        let hello = m.acts[&pane].floats.clone();
+        assert_eq!(hello.first().map(|(float, _)| *float), Some(Float::Hello));
         let typed = Some("Lisbon".to_string());
         let (what, target) = (AppUse::Type, Some(BOX));
-        m.update(Action::ActStarted { pane, act: 200, task: 1, what, target, typed, at: 200 }.sent_by(Origin::System));
-        assert_eq!((m.acts[&pane].float, m.acts[&pane].typed.as_deref()), (hello, Some("Lisbon")), "it floats on");
+        m.update(
+            Action::ActStarted { pane, act: 200, task: 1, what, target, typed, status: None, at: 200 }
+                .sent_by(Origin::System),
+        );
+        assert_eq!((&m.acts[&pane].floats, m.acts[&pane].typed.as_deref()), (&hello, Some("Lisbon")), "it floats on");
         // Off and on again: met already.
         for level in [Level::See, Level::Act] {
             m.update(Action::AgentLevel { pane: Some(pane), level });
         }
-        m.update(started(pane, 300).sent_by(Origin::System));
-        assert_eq!(m.acts[&pane].float, None);
+        m.update(
+            Action::ActStarted { pane, act: 300, task: 2, what, target, typed: None, status: None, at: 300 }
+                .sent_by(Origin::System),
+        );
+        m.update(started(pane, 5_000).sent_by(Origin::System));
+        assert_eq!(m.acts[&pane].floats, []);
         // Its turn ended well: cheers; another task's end is nothing to it.
-        m.update(Action::ActEnded { pane, act: 300, ok: true, at: 310 }.sent_by(Origin::System));
-        m.acts_cheer(2, 400);
-        assert_eq!(m.acts[&pane].float, None);
-        m.acts_cheer(1, 400);
-        assert_eq!(m.acts[&pane].float.map(|(float, _)| float), Some(Float::Cheers));
+        m.update(Action::ActEnded { pane, act: 5_000, ok: true, at: 5_010 }.sent_by(Origin::System));
+        m.acts_cheer(2, 5_400);
+        assert_eq!(m.acts[&pane].floats, []);
+        m.acts_cheer(1, 5_400);
+        assert_eq!(m.acts[&pane].floats, [(Float::Cheers, 5_400)]);
         m.update(Action::Close { pane: Some(pane) });
         assert!(m.acts_met.is_empty());
     }
@@ -161,24 +169,58 @@ mod tests {
     }
 
     #[test]
-    fn its_agents_status_is_said_over_the_acts_words_and_a_read_keeps_the_cursor() {
+    fn its_agents_status_holds_over_its_next_acts_and_a_use_keeps_the_cursor() {
         let (mut m, pane) = page();
-        let said = |status: &str, at| Action::ActSaid { pane, task: 1, status: status.into(), at };
-        assert_eq!(m.refusal(&said("x", 1), Origin::Socket), Some(crate::act::SHELLS_ALONE));
-        m.update(said("Filling the form", 90).sent_by(Origin::System));
-        m.update(started(pane, 100).sent_by(Origin::System));
-        assert_eq!(m.act_words(pane, &m.acts[&pane], 100), "Filling the form");
-        m.update(said("", 110).sent_by(Origin::System));
-        assert_eq!(m.act_words(pane, &m.acts[&pane], 110), "clicked");
-        m.update(Action::ActEnded { pane, act: 100, ok: true, at: 110 }.sent_by(Origin::System));
-        for (task, used) in [(2, 100), (1, 3_000)] {
-            let read = Action::AppUsed { task, pane, what: AppUse::Read, refused: None, at: 3_000 };
-            m.update(read.sent_by(Origin::System));
-            assert_eq!(m.acts[&pane].used, used, "task {task}'s read; it waits {LINGER_MS} from then");
+        let act = |task, at, status: Option<&str>| {
+            let (what, status) = (AppUse::Click, status.map(str::to_string));
+            Action::ActStarted { pane, act: at, task, what, target: Some(BOX), typed: None, status, at }
+                .sent_by(Origin::System)
+        };
+        // Said once, it holds; empty, no more. Another task's cursor says its own.
+        for (task, at, status, words) in [
+            (1, 100, Some("Filling the form"), "Filling the form"),
+            (1, 110, None, "Filling the form"),
+            (1, 120, Some(""), "clicked"),
+            (1, 130, Some("Sending it"), "Sending it"),
+            (2, 140, None, "clicked"),
+        ] {
+            m.update(act(task, at, status));
+            assert_eq!(m.acts[&pane].words(at), words, "task {task} at {at}");
         }
-        m.update(said("Filling the form", 3_000).sent_by(Origin::System));
-        m.update(Action::AgentLevel { pane: Some(pane), level: Level::See });
-        assert!(m.acts_said.is_empty());
+        m.update(Action::ActEnded { pane, act: 140, ok: true, at: 150 }.sent_by(Origin::System));
+        let kept = |task, at| Action::ActKept { pane, task, at };
+        assert_eq!(m.refusal(&kept(2, 200), Origin::Socket), Some(crate::act::SHELLS_ALONE));
+        for (task, at, used) in [(1, 3_000, 140), (2, 3_000, 3_000), (2, 3_000 + LINGER_MS, 3_000)] {
+            m.update(kept(task, at).sent_by(Origin::System));
+            assert_eq!(m.acts[&pane].used, used, "task {task} at {at}");
+        }
+        let read = Action::AppUsed { task: 2, pane, what: AppUse::Read, refused: None, at: 4_000 };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(m.acts[&pane].used, 4_000, "a read too");
+    }
+
+    /// Its runner is its session's, though the default changed since; a file named as a runner gives no icon.
+    #[test]
+    fn its_face_is_the_agent_that_runs() {
+        let mut m = Model::default();
+        let saved = |name: &str| crate::agents::Saved {
+            icon: Some("🦊".into()),
+            ..crate::agents::Saved::new(name.into(), Some("codex"), None, "")
+        };
+        m.saved_agents = vec![saved("claude"), saved("ana")];
+        for agent in ["claude", "ana"] {
+            let assign = crate::tasks::Assign { agent: Some(agent.into()), ..Default::default() };
+            m.update(Action::TaskAdd {
+                title: agent.into(),
+                priority: 3,
+                state: crate::tasks::State::Running,
+                tab: None,
+                assign,
+            });
+        }
+        use crate::runner::RunnerId;
+        assert_eq!(m.act_face(1), (None, Some(RunnerId::Claude)));
+        assert_eq!(m.act_face(2), (Some("🦊"), Some(RunnerId::Codex)));
     }
 
     #[test]
@@ -188,8 +230,17 @@ mod tests {
         m.update(started(pane, 1));
         assert!(m.acts.is_empty(), "the user's hand shows none");
         m.update(
-            Action::ActStarted { pane, act: 9, task: 1, what: AppUse::Read, target: None, typed: None, at: 1 }
-                .sent_by(Origin::System),
+            Action::ActStarted {
+                pane,
+                act: 9,
+                task: 1,
+                what: AppUse::Read,
+                target: None,
+                typed: None,
+                status: None,
+                at: 1,
+            }
+            .sent_by(Origin::System),
         );
         assert!(m.acts.is_empty(), "a read is no act");
         m.update(started(pane, 1).sent_by(Origin::System));

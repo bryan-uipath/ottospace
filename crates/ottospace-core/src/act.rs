@@ -30,18 +30,6 @@ const MAX_TYPED: usize = 40;
 pub(crate) const MAX_STATUS: usize = 60;
 pub(crate) const STATUS_MS: u64 = 30_000;
 
-/// How much of the glide a late act still shows: its events reach the model only after the act
-/// and the target's lookup, which may take seconds.
-pub(crate) const LATE_MS: u64 = 100;
-
-/// The times an act's events carry, given when it was sent, when it ended and when they are
-/// dispatched (`now`): a dispatch later than `LATE_MS` after the send glides from `now - LATE_MS`
-/// and ends no earlier, so a slow act or lookup still glides and holds, never drawn already gone.
-pub fn late(sent: u64, ended: u64, now: u64) -> (u64, u64) {
-    let at = sent.max(now.saturating_sub(LATE_MS));
-    (at, ended.max(at))
-}
-
 /// A point in the pane, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -71,16 +59,18 @@ pub struct Act {
     pub target: Option<Rect>,
     pub at: u64,
     pub from: Vec<(Place, f32)>,
-    /// It was not on screen: it fades in at `from` as it glides.
-    pub unseen: bool,
+    /// How much of it showed as it set out, 0 to 1: the rest fades in as it glides.
+    pub shows: f32,
     /// The task's last use of the pane since (a read too): the cursor waits from then.
     pub used: u64,
     /// Done (`true`) or failed, at.
     pub ended: Option<(bool, u64)>,
-    /// What it typed or set, as its tag shows it (`typed_line`). On the user's screen alone.
+    /// What it typed or set, as its tag shows it (`typed_line`), unless it failed. On the user's screen alone.
     pub typed: Option<String>,
-    /// The reaction floating off the cursor, from when.
-    pub float: Option<(Float, u64)>,
+    /// What its agent says it is doing (`status_line`), and when it said so. On the user's screen alone.
+    pub said: Option<(String, u64)>,
+    /// The reactions floating off the cursor one after another, each from when.
+    pub floats: Vec<(Float, u64)>,
 }
 
 /// A reaction, a small delight: hello as a task's cursor first comes to a pane, cheers as its
@@ -135,33 +125,17 @@ impl Mark {
     }
 }
 
-/// What a task's agent says it is doing on a pane (`status` of an act), and when.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Said {
-    pub task: TaskId,
-    pub text: String,
-    pub at: u64,
+/// `text` as an agent's status is kept: one line of at most `MAX_STATUS` characters that show; none if empty.
+pub(crate) fn status_line(text: &str) -> Option<String> {
+    let line = crate::capture::plain(text, MAX_STATUS);
+    (!line.is_empty()).then_some(line)
 }
 
-impl Said {
-    /// `text` as kept: one line of at most `MAX_STATUS` characters that show; none if empty.
-    pub(crate) fn new(task: TaskId, text: &str, at: u64) -> Option<Self> {
-        let text = crate::capture::plain(text, MAX_STATUS);
-        (!text.is_empty()).then_some(Self { task, text, at })
-    }
-
-    pub(crate) fn holds(&self, task: TaskId, now: u64) -> bool {
-        self.task == task && now < self.at.saturating_add(STATUS_MS)
-    }
-}
-
-/// The cursor at a moment: its tip, its mark (none while it moves or waits), where it is bound,
-/// and whether it moves or fades (the shell asks for frames only then).
+/// The cursor at a moment: its tip, its mark (none while it moves or waits), and whether it moves or fades (the shell asks for frames only then).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ghost {
     pub at: Point,
     pub mark: Option<Mark>,
-    pub to: Place,
     pub moving: bool,
     /// How much of it shows, 0 to 1.
     pub alpha: f32,
@@ -230,13 +204,28 @@ impl Act {
         }
     }
 
-    /// Where `task`'s next act on the pane starts from at `now`, and whether the cursor is off
-    /// screen then: where this one's is, mid-glide too, or was as it went. Another task's: the robot.
-    pub(crate) fn onward(&self, task: TaskId, now: u64) -> (Vec<(Place, f32)>, bool) {
-        if task != self.task {
-            return (vec![(Place::Robot, 1.)], false);
-        }
-        let gone = self.leaves().is_some_and(|leaves| now >= leaves);
+    /// The act failed or landed at `at`. Failed: what it was to type is not shown, it may be a password.
+    pub(crate) fn end(&mut self, ok: bool, at: u64) {
+        self.ended = Some((ok, at));
+        self.typed = self.typed.take().filter(|_| ok);
+    }
+
+    /// What its tag says at `now`: its agent's status, else the act's words.
+    pub fn words(&self, now: u64) -> &str {
+        let said = self.said.as_ref().filter(|(_, at)| now < at.saturating_add(STATUS_MS));
+        said.map_or(words(self.kind), |(text, _)| text)
+    }
+
+    /// How much of it shows at `now`, 0 to 1: it fades in as it glides, and out as it leaves.
+    fn alpha(&self, now: u64) -> f32 {
+        let left = self.leaves().map_or(0, |leaves| now.saturating_sub(leaves));
+        let out = 1. - (left as f32 / FADE_MS as f32).min(1.);
+        out * (self.shows + (1. - self.shows) * glided(self.at, now))
+    }
+
+    /// Where its task's next act on the pane starts from at `now`, and how much of the cursor shows
+    /// then: where this one's is, mid-glide too, or was as it went.
+    pub(crate) fn onward(&self, now: u64) -> (Vec<(Place, f32)>, f32) {
         let t = glided(self.at, now);
         let mut from: Vec<(Place, f32)> = self.from.iter().map(|(place, share)| (*place, share * (1. - t))).collect();
         from.push((self.to(), t));
@@ -244,12 +233,14 @@ impl Act {
         from.retain(|(_, share)| *share > 0.01);
         let whole: f32 = from.iter().map(|(_, share)| share).sum();
         from.iter_mut().for_each(|(_, share)| *share /= whole);
-        (from, gone)
+        (from, self.alpha(now))
     }
 
-    /// A reaction starts at `at`, or once the cursor is there.
+    /// A reaction starts at `at`, or once the cursor is there and the one before it is over.
     pub(crate) fn react(&mut self, float: Float, at: u64) {
-        self.float = Some((float, at.max(self.at.saturating_add(GLIDE_MS))));
+        self.floats.retain(|(_, from)| at < from.saturating_add(FLOAT_MS));
+        let free = self.floats.last().map_or(0, |(_, from)| from.saturating_add(FLOAT_MS));
+        self.floats.push((float, at.max(self.at.saturating_add(GLIDE_MS)).max(free)));
     }
 
     /// The task's turn ended well at `at`: cheers, if the cursor is still there and the act did not fail.
@@ -311,7 +302,7 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     if ghost.mark == Some(Mark::Wash) {
         ghost.wash = share(act.at.saturating_add(GLIDE_MS), WASH_MS);
     }
-    ghost.float = act.float.and_then(|(float, from)| Some((float, share(from, FLOAT_MS)?)));
+    ghost.float = act.floats.iter().find_map(|(float, from)| Some((*float, share(*from, FLOAT_MS)?)));
     ghost.moving |= ghost.wash.is_some() || ghost.float.is_some();
     Some(ghost)
 }
@@ -321,13 +312,12 @@ fn placed(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     let to = act.to();
     let there = act.at.saturating_add(GLIDE_MS);
     if !calm && now < there {
-        let t = glided(act.at, now);
-        let at = mix(start(&act.from, spots), point(to, spots), t);
-        let alpha = if act.unseen { t } else { 1. };
-        return Some(Ghost { at, mark: None, to, moving: true, alpha, wash: None, float: None, wake: None });
+        let at = mix(start(&act.from, spots), point(to, spots), glided(act.at, now));
+        let alpha = act.alpha(now);
+        return Some(Ghost { at, mark: None, moving: true, alpha, wash: None, float: None, wake: None });
     }
     let at = point(to, spots);
-    let rest = |mark, wake| Ghost { at, mark, to, moving: false, alpha: 1., wash: None, float: None, wake };
+    let rest = |mark, wake| Ghost { at, mark, moving: false, alpha: 1., wash: None, float: None, wake };
     let (Some(marked), Some(leaves)) = (act.marked_until(), act.leaves()) else {
         return Some(rest(Some(act.mark()), None));
     };
@@ -337,25 +327,13 @@ fn placed(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     if now < leaves {
         return Some(rest(None, Some(leaves)));
     }
-    let gone = now.saturating_sub(leaves) as f32 / FADE_MS as f32;
-    (!calm && gone < 1.).then(|| Ghost { moving: true, alpha: 1. - gone, ..rest(None, None) })
+    let alpha = act.alpha(now);
+    (!calm && alpha > 0.).then(|| Ghost { moving: true, alpha, ..rest(None, None) })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An act told 2 s late (a slow page, a slow lookup) still glides and holds.
-    #[test]
-    fn a_late_act_still_glides_and_holds() {
-        assert_eq!(late(1_000, 1_050, 1_080), (1_000, 1_050), "in time: as it was");
-        let (at, ended) = late(1_000, 1_900, 3_000);
-        assert_eq!((at, ended), (2_900, 2_900));
-        let act = Act { at, ended: Some((true, ended)), ..act(AppUse::Click, Some(BOX)) };
-        let now = 3_000;
-        assert!(ghost(&act, now, false, SPOTS).is_some_and(|g| g.moving), "mid-glide");
-        assert!(ghost(&act, at + GLIDE_MS + HOLD_MS - 1, false, SPOTS).is_some());
-    }
 
     const SPOTS: Spots = Spots { robot: Point { x: 300., y: -12. }, header: Point { x: 60., y: -12. } };
     const BOX: Rect = Rect { x: 10., y: 20., w: 100., h: 40. };
@@ -368,11 +346,12 @@ mod tests {
             target,
             at: 1_000,
             from: vec![(Place::Robot, 1.)],
-            unseen: false,
+            shows: 1.,
             used: 0,
             ended: None,
             typed: None,
-            float: None,
+            said: None,
+            floats: Vec::new(),
         }
     }
 
@@ -405,6 +384,27 @@ mod tests {
             let mut last = Act { ended: Some(ended), ..act(AppUse::Click, Some(BOX)) };
             last.cheer(at);
             assert_eq!(float(&last, at, false).is_some(), cheers, "{ended:?} at {at}");
+        }
+    }
+
+    /// A turn over before its hello has played: both show, one after the other.
+    #[test]
+    fn cheers_wait_for_a_hello_still_to_come() {
+        let mut click = Act { ended: Some((true, 1_050)), ..act(AppUse::Click, Some(BOX)) };
+        click.react(Float::Hello, 1_000);
+        click.cheer(1_100);
+        let float = |now| ghost(&click, now, false, SPOTS).and_then(|g| g.float).map(|(float, _)| float);
+        let there = 1_000 + GLIDE_MS;
+        assert_eq!((float(there), float(there + FLOAT_MS)), (Some(Float::Hello), Some(Float::Cheers)));
+        assert_eq!(float(there + 2 * FLOAT_MS), None);
+    }
+
+    #[test]
+    fn a_failed_act_shows_nothing_typed() {
+        for (ok, shown) in [(true, Some("Lisbon")), (false, None)] {
+            let mut set = Act { typed: Some("Lisbon".into()), ..act(AppUse::Set, Some(BOX)) };
+            set.end(ok, 1_010);
+            assert_eq!((set.typed.as_deref(), set.ended), (shown, Some((ok, 1_010))));
         }
     }
 
@@ -492,28 +492,31 @@ mod tests {
         // Cut mid-glide, twice: no jump either time.
         for cut in [1_100, 1_250] {
             let was = ghost(&click, cut, false, SPOTS).unwrap().at;
-            let (from, unseen) = click.onward(1, cut);
-            click = Act { at: cut, from, unseen, ..act(AppUse::Go, None) };
+            let (from, shows) = click.onward(cut);
+            click = Act { at: cut, from, shows, ..act(AppUse::Go, None) };
             let is = ghost(&click, cut, false, SPOTS).unwrap().at;
-            assert!((is.x - was.x).abs() < 3. && (is.y - was.y).abs() < 3. && !unseen, "{was:?} then {is:?}");
+            assert!((is.x - was.x).abs() < 3. && (is.y - was.y).abs() < 3. && shows == 1., "{was:?} then {is:?}");
         }
-        // Gone: from its last place, faded in. Another task's: from the robot.
+        // Gone: from its last place, faded in; half gone: from half, no blink.
         let mut click = act(AppUse::Click, Some(BOX));
         click.ended = Some((true, 1_010));
-        assert_eq!(click.onward(1, 60_000), (vec![(Place::Target(BOX), 1.)], true));
-        assert_eq!(click.onward(2, 1_500), (vec![(Place::Robot, 1.)], false));
-        let (from, unseen) = click.onward(1, 60_000);
-        let next = Act { at: 60_000, from, unseen, ..act(AppUse::Go, None) };
-        assert_eq!(ghost(&next, 60_000, false, SPOTS).unwrap().alpha, 0.);
+        assert_eq!(click.onward(60_000), (vec![(Place::Target(BOX), 1.)], 0.));
+        for (now, alpha) in [(60_000, 0.), (1_300 + HOLD_MS + LINGER_MS + FADE_MS / 2, 0.5)] {
+            let (from, shows) = click.onward(now);
+            let next = Act { at: now, from, shows, ..act(AppUse::Go, None) };
+            assert_eq!(ghost(&next, now, false, SPOTS).unwrap().alpha, alpha);
+        }
     }
 
     #[test]
     fn a_status_is_one_short_line_and_said_for_a_while() {
-        let said = Said::new(1, " Filling\nthe form\u{7} ", 1_000).unwrap();
-        assert_eq!(said.text, "Filling the form");
-        assert!(said.holds(1, 1_000 + STATUS_MS - 1) && !said.holds(1, 1_000 + STATUS_MS) && !said.holds(2, 1_000));
-        assert_eq!(Said::new(1, " \n", 1_000), None);
-        assert!(Said::new(1, &"é".repeat(500), 0).unwrap().text.chars().count() <= MAX_STATUS + 1);
+        let said = status_line(" Filling\nthe form\u{7} ");
+        assert_eq!(said.as_deref(), Some("Filling the form"));
+        let click = Act { said: said.map(|said| (said, 1_000)), ..act(AppUse::Click, Some(BOX)) };
+        let end = 1_000 + STATUS_MS;
+        assert_eq!((click.words(end - 1), click.words(end)), ("Filling the form", "clicked"));
+        assert_eq!(status_line(" \n"), None);
+        assert!(status_line(&"é".repeat(500)).unwrap().chars().count() <= MAX_STATUS + 1);
     }
 
     #[test]

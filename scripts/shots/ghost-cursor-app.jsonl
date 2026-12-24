@@ -11,7 +11,7 @@
 {"cmd":"act_fixture","pane":2,"target":[60,90,120,32],"status":"Adding the kickoff","pass":"{PASS}"}
 {"until":"act_rects.2.mark","is":"ring"}
 {"shot":"press"}
-{"cmd":"act_fixture","pane":2,"target":[60,170,240,32],"set":true,"text":"Hi Ana, the kickoff moved to Tuesday at ten","pass":"{PASS}"}
+{"cmd":"act_fixture","pane":2,"target":[60,170,240,32],"text":"Hi Ana, the kickoff moved to Tuesday at ten","pass":"{PASS}"}
 {"until":"act_rects.2.mark","exists":true}
 {"shot":"set"}
 # Its turn ends well with the cursor still there (the stand-in ends it at the user's next message): 🥂.

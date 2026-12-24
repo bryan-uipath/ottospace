@@ -959,12 +959,10 @@ pub enum Request {
     },
     /// For tests (`test_refusal`): an act the caller's task did on `pane` (an `app_fixture` pane,
     /// which has no window to act on), aimed at `target` (`[x, y, w, h]`), as `app_press` or
-    /// (`set`) `app_set` tells its ghost cursor. Nothing is pressed.
+    /// (with `text`) `app_set` tells its ghost cursor. Nothing is pressed.
     ActFixture {
         pane: PaneId,
         target: [f32; 4],
-        #[serde(default)]
-        set: bool,
         /// What `app_set` set.
         #[serde(default)]
         text: Option<String>,
@@ -1445,18 +1443,18 @@ pub enum PaneKind {
 }
 
 impl Request {
-    /// The pane an act is on and what its agent says it is doing there, if it says.
-    pub(crate) fn act_status(&self) -> Option<(PaneId, &str)> {
+    /// What an act's agent says it is doing, if it says.
+    pub(crate) fn act_status(&self) -> Option<&str> {
         match self {
-            Request::AppPress { pane, status, .. }
-            | Request::AppSet { pane, status, .. }
-            | Request::WebClick { pane, status, .. }
-            | Request::WebType { pane, status, .. }
-            | Request::WebSteps { pane, status, .. }
-            | Request::WebKey { pane, status, .. }
-            | Request::WebScroll { pane, status, .. }
-            | Request::WebGo { pane, status, .. }
-            | Request::ActFixture { pane, status, .. } => Some((*pane, status.as_deref()?)),
+            Request::AppPress { status, .. }
+            | Request::AppSet { status, .. }
+            | Request::WebClick { status, .. }
+            | Request::WebType { status, .. }
+            | Request::WebSteps { status, .. }
+            | Request::WebKey { status, .. }
+            | Request::WebScroll { status, .. }
+            | Request::WebGo { status, .. }
+            | Request::ActFixture { status, .. } => status.as_deref(),
             _ => None,
         }
     }

@@ -25089,9 +25089,7 @@ fn agent_mode_ghost_cursor_shows_acts_on_an_app() {
     otto.wait_for("its hello", |o| Some(ghost(o)).filter(|g| g["float"] == "👋"));
     // Past its mark, waiting: the next act's glide stays between the two.
     otto.wait_for("the wait", |o| Some(ghost(o)).filter(|g| g["mark"].is_null()));
-    act(
-        json!({"cmd": "act_fixture", "pane": pane, "target": [20, 140, 80, 30], "set": true, "text": "Lisbon", "pass": pass}),
-    );
+    act(json!({"cmd": "act_fixture", "pane": pane, "target": [20, 140, 80, 30], "text": "Lisbon", "pass": pass}));
     let there = otto.wait_for("the second", |o| {
         let g = ghost(o);
         assert!((54. ..=156.).contains(&y(&g)), "off its path: {g}");

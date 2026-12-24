@@ -925,6 +925,9 @@ ottospace ctl '{"cmd":"app_press","pane":4,"ref":3}'
 ottospace ctl '{"cmd":"app_set","pane":4,"ref":5,"value":"made-up words"}'
 ```
 
+`status` (optional, also on `web_click`, `web_type`, `web_steps`, `web_key`, `web_scroll` and `web_go`): what
+the agent is doing, at most 60 characters, on its ghost cursor (`ghost_cursor`); empty: no more.
+
 `app_press` presses control `ref` (`AXPress`); `app_set` sets text field `ref`'s value (at most
 4000 characters), with no focus and no key: the app never takes the user's keyboard. Each finds
 the control again first: moved more than 2 points, changed role, or disabled, it is refused ("the

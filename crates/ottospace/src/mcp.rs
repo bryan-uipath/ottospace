@@ -34,7 +34,7 @@ const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' inde
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 /// Said on the task's ghost cursor.
 const STATUS: (&str, &str, &str, bool) =
-    ("status", "string", "what you're doing, shown to the user, max 60 chars", false);
+    ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
 const TOOLS: [Tool; 50] = [
     Tool {

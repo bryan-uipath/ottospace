@@ -17,12 +17,12 @@ under it). `ottospace_core::act` decides where it is; `ghost.rs` draws it.
 | | |
 |---|---|
 | Path | From the robot once. Then from where it is to the next target, mid-glide too |
-| Between acts | It waits where it acted: 4 s from its mark's end or the task's last use of the pane (a read, a wait), then fades there in 0.3 s |
+| Between acts | It waits where it acted: 4 s from its mark's end or the task's last use of the pane (a read, a wait as long as it lasts), then fades there in 0.3 s |
 | After it faded | The next act fades it in at its last place, not at the robot |
 | Another task's act | Its own cursor, from the robot |
 | The clicked thing gone | A point where it clicked. Typed text's field gone: the header, as before |
 | `web_go` | The header's address, as before |
-| App panes | The same cursor: the control's box as last read, over the mirrored window |
+| App panes | The same cursor: the control's box as last read, over the mirrored window, less its cropped title bar. Past what shows: the header |
 | Reduce Motion | There at once, gone at once |
 
 Its pointer is a plain triangle, with no tail: not the user's own pointer.
@@ -37,7 +37,9 @@ Its tag: the agent's icon, the task's number, what it is doing, on the task's co
 
 - **Typed text:** a second line under the number, its first 40 characters: `T1 Replying` over `Hi Ana, the kickoff moved…`.
   A wash in the task's colour crosses the field once (0.5 s): it all lands at once, so it is not replayed letter by
-  letter. A credential field (a password, a one-time code) takes no typing. The text is never in the state.
+  letter. A credential field (a page's password or one-time code, an app's password) takes no typing, and an act that failed
+  shows none. An app does not say which field is a one-time code: one set there is shown, as the field shows it. The
+  text is never in the state.
 
 Its reactions, moments of delight (`small-wins/plan.md`): 👋 floats up as a task's cursor first comes to a pane, 🥂 as
 its turn ends well while the cursor is still there. Once each, never per act; no sound, none under Reduce Motion.

@@ -3801,6 +3801,7 @@ const MAKERS: &[Make] = &[
             what: kind,
             target,
             typed: g.rng.coin().then(|| g.name(&["", "Lisbon"])),
+            status: g.rng.coin().then(|| g.name(&["", "Filling the form"])),
             at: g.time(),
         }
     },
@@ -3811,7 +3812,7 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
-    |g| Action::ActSaid { pane: g.app_pane(), task: g.task(), status: g.name(&["", "Filling the form"]), at: g.time() },
+    |g| Action::ActKept { pane: g.app_pane(), task: g.task(), at: g.time() },
     |g| Action::AppPictured {
         task: g.task(),
         pane: g.app_pane(),
@@ -4561,6 +4562,7 @@ fn check_acts(m: &Model) -> Result<(), String> {
         for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
             let Some(ghost) = crate::act::ghost(act, now, calm, spots) else { continue };
             ensure!(ghost.at.x.is_finite() && ghost.at.y.is_finite(), "pane {pane}'s cursor at {:?}", ghost.at);
+            ensure!((0. ..=1.).contains(&ghost.alpha), "pane {pane}'s cursor shows {}", ghost.alpha);
             // Over its mark only a wash or a reaction plays.
             let plays = ghost.wash.is_some() || ghost.float.is_some();
             ensure!(

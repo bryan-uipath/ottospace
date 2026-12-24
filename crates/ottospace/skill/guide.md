@@ -214,7 +214,7 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
   have changed. `app_press` and `app_set` are for apps, `web_*` for pages. Never a password field:
   ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that
-  pane; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
+  pane if the user shows it (`ghost_cursor`): never your only word of it; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
   conversation.
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`

@@ -2845,23 +2845,31 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let field = find(window, &|n| n["role"] == "AXTextField").unwrap_or_else(|| panic!("a ref on the field: {tree}"));
     assert_eq!(find(window, &|n| n["title"] == "Canary disabled"), None, "a disabled control has none");
     // Its ghost cursor: in the control's box, over the window's picture in its pane.
-    let ghost = |typed: bool| {
+    // Exactly on the control: the window's cropped title bar is not in the picture.
+    let ghost = |typed: bool, on: u64| {
+        fn top(node: &Value, on: u64) -> Option<f64> {
+            let children = || node["children"].as_array()?.iter().find_map(|child| top(child, on));
+            if node["ref"] == on { node["frame"]["y"].as_f64() } else { children() }
+        }
         let g =
             wait_for("its ghost cursor", || Some(state()["act_rects"][&id].clone()).filter(|g| g["typed"] == typed));
         let (target, shown) = (rect(&g["target"]).expect("its target"), rect(&state()["shown"][&id]).expect("shown"));
         let tip = [0, 1].map(|i| g["cursor"][i].as_f64().expect("a tip"));
         let inside = |[x, y]: [f64; 2], r: [f64; 4]| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
         assert!(inside(tip, target) && inside(tip, shown) && target[2] > 0., "{g} in {shown:?}");
+        let (at, from) = (top(window, on).expect("its frame"), window["frame"]["y"].as_f64().expect("the window's"));
+        let crop = state()["crop"][&id].as_f64().expect("its crop");
+        assert!((target[1] - shown[1] - (at - from - crop)).abs() < 1.5, "{g}, cropped by {crop}, in {shown:?}");
         assert_eq!(g["number"], "T1", "{g}");
         tip
     };
     let pressed = act(json!({"cmd": "app_press", "pane": pane, "ref": check, "pass": pass}));
     assert_eq!(pressed["done"], "press", "{pressed}");
-    let on_check = ghost(false);
+    let on_check = ghost(false, check);
     wait_for("the checkbox on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
     let set = act(json!({"cmd": "app_set", "pane": pane, "ref": field, "value": "made-up words", "pass": pass}));
     assert_eq!(set["done"], "set", "{set}");
-    assert_ne!(ghost(true), on_check, "on the field now");
+    assert_ne!(ghost(true, field), on_check, "on the field now");
     wait_for("the field set", || (canary.call(json!({"cmd": "state"}))["field"] == "made-up words").then_some(()));
     // Past the 0.3 s between two sets of one pane.
     std::thread::sleep(Duration::from_millis(400));

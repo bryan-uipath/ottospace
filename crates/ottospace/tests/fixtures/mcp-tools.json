@@ -250,7 +250,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -281,7 +281,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -430,7 +430,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -465,7 +465,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -570,7 +570,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -598,7 +598,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [
@@ -626,7 +626,7 @@
           },
           "status": {
             "type": "string",
-            "description": "what you're doing, shown to the user, max 60 chars"
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
           }
         },
         "required": [

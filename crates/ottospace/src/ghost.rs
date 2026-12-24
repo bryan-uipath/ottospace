@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, svg};
-use ottospace_core::act::{self, Ghost, Mark, Place, Point, Spots};
+use ottospace_core::act::{self, Ghost, Mark, Point, Spots};
 use ottospace_core::{PaneId, theme};
 
 use crate::Workspace;
@@ -47,14 +47,6 @@ fn at(origin: gpui::Point<Pixels>, p: Point) -> gpui::Point<Pixels> {
     origin + point(px(p.x), px(p.y))
 }
 
-fn place_name(place: Place) -> &'static str {
-    match place {
-        Place::Robot => "robot",
-        Place::Target(_) => "target",
-        Place::Header => "header",
-    }
-}
-
 impl Workspace {
     /// Each shown pane's cursor now, a layer its pane draws over itself (under the overlays); none
     /// at rest.
@@ -91,13 +83,13 @@ impl Workspace {
             let target =
                 act.target.map(|r| Bounds::new(at(origin, Point { x: r.x, y: r.y }), gpui::size(px(r.w), px(r.h))));
             let tip = at(origin, ghost.at);
-            let tag = self.ghost_tag(*pane, act, now);
+            let tag = self.ghost_tag(act, now);
             if std::env::var_os("OTTOSPACE_E2E").is_some() {
                 let rect = |b: Bounds<Pixels>| crate::rect(b);
                 let drawn = serde_json::json!({
                     "cursor": [f32::from(tip.x), f32::from(tip.y)],
                     "target": target.map(rect),
-                    "to": place_name(ghost.to),
+                    "to": if act.target.is_some() { "target" } else { "header" },
                     "mark": ghost.mark.map(Mark::name),
                     "number": tag.number,
                     "alpha": ghost.alpha,
@@ -142,14 +134,14 @@ struct Tag {
 }
 
 impl Workspace {
-    fn ghost_tag(&self, pane: PaneId, act: &act::Act, now: u64) -> Tag {
+    fn ghost_tag(&self, act: &act::Act, now: u64) -> Tag {
         let (own, runner) = self.model.act_face(act.task);
         let task = self.model.tasks.get(act.task);
         Tag {
             own: own.map(str::to_string),
             picture: runner.map(|runner| runner.spec().icon),
             number: ottospace_core::tasks::number(act.task),
-            words: self.model.act_words(pane, act, now),
+            words: act.words(now).to_string(),
             typed: act.typed.clone(),
             colour: colour(theme::identity(task.and_then(|task| task.colour))),
         }
