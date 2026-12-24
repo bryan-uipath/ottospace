@@ -47,7 +47,7 @@ use ottospace_core::{status_bar, strata, theme};
 use crate::city_gpu::{Boxes, Gpu, Picture};
 use crate::city_text::Label;
 use crate::home::Floor;
-use crate::look::rgb;
+use crate::look::on_dark::rgb;
 use crate::motion::Clock;
 use crate::{Workspace, rect};
 
@@ -1647,7 +1647,7 @@ fn make(
         }
     }
     let rgba = |token, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(crate::look::hex(token));
+        let [r, g, b] = crate::city_gpu::rgb(crate::look::on_dark::hex(token));
         [r, g, b, a]
     };
     let labels: Vec<Label> = (signs.iter())
@@ -2187,7 +2187,7 @@ impl Workspace {
             Path::new(city.dir).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
         let lit: Vec<(String, u32)> = (city.lit.iter())
             .flat_map(|lit| {
-                let colour = crate::look::hex(theme::identity(lit.colour));
+                let colour = crate::look::on_dark::hex(theme::identity(lit.colour));
                 let places = plan.labelled(lit.label, &folder);
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
@@ -2363,13 +2363,14 @@ impl Workspace {
         let waiting = floating.iter().filter(|a| a.needs).chain(floating.iter().filter(|a| !a.needs && !a.rests));
         for (at, colour) in waiting.filter_map(|a| Some((a.at.clone()?, a.light()))) {
             if !perched.iter().any(|(p, _)| *p == at) {
-                perched.push((at, crate::look::hex(colour)));
+                perched.push((at, crate::look::on_dark::hex(colour)));
             }
         }
         let own = floating.iter().filter_map(|a| Some((a.at.clone()?, a.colour, a.work?)));
         let subs = (floating.iter())
             .flat_map(|a| a.subs.iter().filter_map(|sub| Some((sub.at.clone()?, a.colour, sub.work?))));
-        let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
+        let worked =
+            own.chain(subs).map(|(at, colour, work)| (at, crate::look::on_dark::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         // None behind panes, as no names are.
         let ranges = self.city.commits.of(city.dir, &changes).filter(|_| self.city_ranged(at));
@@ -3600,7 +3601,8 @@ fn background_around(drawn: Shared) -> AnyElement {
         |_, _, _| (),
         move |bounds, _, window, _| {
             let holes: Vec<Bounds<Pixels>> = drawn.borrow().live_shown.values().copied().collect();
-            paint_around(bounds, &holes, Hsla::from(rgb(theme::BACKGROUND)), window);
+            // The window's, not the city's: light under a light theme.
+            paint_around(bounds, &holes, Hsla::from(crate::look::rgb(theme::BACKGROUND)), window);
         },
     )
     .absolute()
@@ -3884,11 +3886,13 @@ fn paint(
                 fill(hints.dilate(px(d)), Hsla::from(rgb(theme::BACKGROUND)).opacity(0.04)).corner_radii(pill),
             );
         }
-        // And a black panel round the caps, so they read against any building.
-        window.paint_quad(
-            fill(hints.dilate(px(HINTS_PAD)), Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25))
-                .corner_radii(px(theme::RADIUS_MD)),
-        );
+        // And a black panel round the caps, so they read against any building. In light a light one: the
+        // hints' words are dark.
+        let panel = match crate::look::theme().is_light() {
+            true => Hsla::from(crate::look::rgb(theme::BACKGROUND)).opacity(0.94),
+            false => Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25),
+        };
+        window.paint_quad(fill(hints.dilate(px(HINTS_PAD)), panel).corner_radii(px(theme::RADIUS_MD)));
     }
     // The grid alone: nothing over it (no names, beams or agents). Its city waited for its read,
     // and rises from it.
@@ -4135,7 +4139,7 @@ fn paint(
         Some((foot, end, made.scene.changes.get(i).copied().flatten()))
     };
     if let Some((foot, end, status)) = based.or_else(roofed) {
-        let colour = status.map_or(crate::look::hex(theme::TEXT), |s| s.colour());
+        let colour = status.map_or(crate::look::on_dark::hex(theme::TEXT), |s| s.colour());
         paint_beam(window, foot, end, Hsla::from(rgb(colour)), 1.5, 3., true);
         cursor_beam = Some([foot.x, foot.y, end.x, end.y].map(f32::from));
     }
@@ -4827,7 +4831,11 @@ fn agents(
         discs.push(Box::new(move |window, cx| {
             let seen = if agent.over { OVER } else { 1. };
             glass(window, rect, 2., lit, seen);
-            let ink = ottospace_core::strata::mix(crate::look::hex(agent.colour), crate::look::hex(theme::TEXT), 0.55);
+            let ink = ottospace_core::strata::mix(
+                crate::look::on_dark::hex(agent.colour),
+                crate::look::on_dark::hex(theme::TEXT),
+                0.55,
+            );
             let mono = shape(&agent.mono, Hsla::from(rgb(ink)).opacity(seen), ICON * 0.4, window);
             let _ = mono.paint(point(shown.x - mono.width / 2., shown.y - px(8.)), px(16.), window, cx);
         }));
@@ -5910,7 +5918,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(crate::look::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
+        let bg = crate::city_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }

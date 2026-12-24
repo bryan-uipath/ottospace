@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, BoxShadow, CursorStyle, Div, ElementId, FontWeight, HighlightStyle, Hsla, Refineable, Rgba,
-    SharedString, Stateful, StyleRefinement, StyledText, Svg, black, canvas, div, point, prelude::*, px, svg,
+    SharedString, Stateful, StyleRefinement, StyledText, Svg, canvas, div, point, prelude::*, px, svg,
     transparent_black,
 };
 use ottospace_core::features::Stage;
@@ -188,7 +188,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
 /// close shadow under its edge and a deep wide one under the whole.
 pub(crate) fn lifted(d: Div) -> Div {
     let layer = |opacity: f32, y: f32, blur: f32| BoxShadow {
-        color: black().opacity(opacity),
+        color: crate::look::veil().opacity(opacity),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
@@ -197,7 +197,7 @@ pub(crate) fn lifted(d: Div) -> Div {
         .rounded(px(crate::dialog::RADIUS))
         .bg(rgb(theme::RAISED))
         .border_1()
-        .border_color(Hsla::white().opacity(0.07))
+        .border_color(crate::look::sheen().opacity(0.07))
         .shadow(vec![layer(0.5, 1., 2.), layer(0.3, 8., 16.), layer(0.45, 28., 72.)])
 }
 
@@ -207,8 +207,8 @@ pub(crate) fn well(d: Div) -> Div {
     let shade = div().absolute().top_0().left_0().right_0().h(px(3.)).rounded_t(px(crate::dialog::INNER_RADIUS)).bg(
         gpui::linear_gradient(
             180.,
-            gpui::linear_color_stop(black().opacity(0.35), 0.),
-            gpui::linear_color_stop(black().opacity(0.), 1.),
+            gpui::linear_color_stop(crate::look::veil().opacity(0.35), 0.),
+            gpui::linear_color_stop(crate::look::veil().opacity(0.), 1.),
         ),
     );
     d.relative()
@@ -423,7 +423,7 @@ pub(crate) fn rail_cell(
 /// at the window's edge. No line or shadow above: every cell reads as the first one does.
 fn raised(cell: Stateful<Div>, accent: theme::Token, side: Side) -> Stateful<Div> {
     let shadow = BoxShadow {
-        color: black().opacity(0.85),
+        color: crate::look::veil().opacity(0.85),
         offset: point(px(0.), px(7.)),
         blur_radius: px(9.),
         spread_radius: px(-6.),

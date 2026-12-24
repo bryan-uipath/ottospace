@@ -146,7 +146,10 @@ fn files<'a>(
 pub(crate) fn carry_out(model: &mut Model, effects: &[Effect]) {
     for effect in effects {
         match effect {
-            Effect::ApplyTheme { theme } => look::set(theme.as_ref().clone()),
+            Effect::ApplyTheme { theme } => {
+                look::set(theme.as_ref().clone());
+                ottospace_mac::window::appearance(theme.is_light());
+            }
             Effect::ReadTheme { theme: of } => {
                 let theme = match of {
                     Choice::Installed(id) => read_installed(id),

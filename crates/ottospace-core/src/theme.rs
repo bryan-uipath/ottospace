@@ -135,6 +135,11 @@ impl Theme {
         self.ink[token as usize]
     }
 
+    /// Dark words on a light ground.
+    pub fn is_light(&self) -> bool {
+        crate::theme_vscode::contrast(self.hex(BACKGROUND), 0) > crate::theme_vscode::contrast(self.hex(TEXT), 0)
+    }
+
     pub(crate) fn set(&mut self, token: Token, hex: u32) {
         self.ink[token as usize] = hex;
     }

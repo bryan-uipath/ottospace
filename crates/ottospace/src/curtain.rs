@@ -26,7 +26,7 @@ use ottospace_core::curtain::face::{self, Face};
 use ottospace_core::curtain::{self as rules, Cover, Curtain};
 use ottospace_core::{Action, Origin, theme};
 
-use crate::look::rgb;
+use crate::look::on_dark::rgb;
 use crate::{Workspace, float_panel, now_ms};
 
 /// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
