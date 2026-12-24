@@ -7,10 +7,10 @@
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
 {"until":"drawer.page.rows.groups","is":2}
-{"cmd":"split"}
-{"cmd":"wait","pattern":"^\\$"}
-{"cmd":"type","text":"clear; for i in 0 1 2 3 4 5 6 7; do printf '\\033[3%sm red %s \\033[9%sm bright \\033[0m\\n' $i $i $i; done; echo done\r"}
-{"cmd":"wait","pattern":"^done$"}
+{"cmd":"split","axis":"down","kind":"terminal"}
+{"cmd":"wait","pane":3,"pattern":"^\\$"}
+{"cmd":"type","pane":3,"text":"clear; for i in 0 1 2 3 4 5 6 7; do printf '\\033[3%sm text %s \\033[9%sm bright \\033[0m\\n' $i $i $i; done; echo done\r"}
+{"cmd":"wait","pane":3,"pattern":"^done$"}
 {"cmd":"open_file","path":"{REPO}/crates/ottospace/tests/fixtures/code/seeds.rs"}
 {"settle":2500}
 {"shot":"ours"}
