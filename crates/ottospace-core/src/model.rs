@@ -172,6 +172,8 @@ pub enum Mode {
     Annotate,
     /// The conversation in the right drawer: keys go to the task's agent.
     Talk,
+    /// A waiting agent's card in a code city: keys answer it (`city_card`).
+    Card,
 }
 
 /// A terminal that runs something quitting would end.
@@ -2261,6 +2263,10 @@ pub enum Action {
     CityCamera {
         at: city::At,
         step: city::CameraStep,
+    },
+    /// The card of a waiting agent beside it in a code city (`model::city_card`).
+    CityCard {
+        step: city_card::CardStep,
     },
     /// The user's double-click in the code city of an empty place: the file `id` (a path from
     /// the checkout's root) in a viewer, or the folder (`folder`) in a terminal (`model::city`).
@@ -4912,6 +4918,7 @@ impl Action {
             | Action::SessionSendDraft { .. }
             | Action::SessionSendDecide { .. }
             | Action::CityCamera { .. }
+            | Action::CityCard { .. }
             | Action::CityOpen { .. }
             | Action::CityDiff { .. }
             | Action::ZoomMove { .. }
@@ -5139,6 +5146,7 @@ impl Action {
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
             | Action::CityCamera { .. }
+            | Action::CityCard { .. }
             | Action::CityOpen { .. }
             | Action::SessionEvents { .. }
             | Action::OpenDiff { .. }
@@ -5811,6 +5819,11 @@ pub enum Effect {
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
     /// glides in from where the city stood across the workspace. Draw-only; none under Reduce Motion.
     CityGlide(PaneId),
+    /// The user answered `task`'s card while the city at `at` showed it: its building glows once.
+    CityGlow {
+        at: city::At,
+        task: TaskId,
+    },
     /// A task started now has its conversation in pane `0`: the new-task box grows into it
     /// (`docs/ai/pane-tabs.md`, "The new task's animation").
     TaskFill(PaneId),
@@ -6773,6 +6786,7 @@ mod caret;
 mod changes;
 pub mod chat;
 pub mod city;
+pub mod city_card;
 mod clone;
 pub mod comment;
 mod cookie_import;
@@ -7226,6 +7240,9 @@ pub struct Model {
     /// The palette was opened over the conversation with the keyboard: closing it gives it back.
     #[serde(skip)]
     palette_over_talk: bool,
+    /// The palette or the key reference took the keyboard from a city's card (`city_card`).
+    #[serde(skip)]
+    over_card: bool,
     /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
     #[serde(skip)]
     keys_over_talk: Option<Subject>,
@@ -7570,6 +7587,11 @@ pub struct Model {
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
     #[serde(skip)]
     pub(crate) cameras: city::Cameras,
+    /// The card open in a city, and the task whose ⌘J shows there once this step is settled.
+    #[serde(skip)]
+    pub(crate) city_card: Option<city_card::CityCard>,
+    #[serde(skip)]
+    city_card_due: Option<TaskId>,
     /// The pane Open Settings opened (or a restore opened again), while it may still be there.
     #[serde(skip)]
     pub(crate) settings_pane: Option<PaneId>,
@@ -7845,6 +7867,7 @@ impl Default for Model {
             opened_behind: Vec::new(),
             inspector: None,
             palette_over_talk: false,
+            over_card: false,
             keys_over_talk: None,
             rename_over_talk: None,
             installed: (Vec::new(), Vec::new()),
@@ -7982,6 +8005,8 @@ impl Default for Model {
             settings_pane: None,
             settings_sent: None,
             cameras: city::Cameras::default(),
+            city_card: None,
+            city_card_due: None,
             viewers: Default::default(),
             buffers: Default::default(),
             vim: false,
@@ -8098,6 +8123,8 @@ impl Model {
             Mode::Clone
         } else if self.compose_keys() {
             Mode::Compose
+        } else if self.city_card_keys() {
+            Mode::Card
         } else if self.talk.as_ref().is_some_and(|talk| talk.keys) {
             Mode::Talk
         } else if self.inspector.as_ref().is_some_and(|i| i.filtering) {
@@ -8909,7 +8936,7 @@ impl Model {
             // A client changes no space under the user's keys in the chat, nor takes them.
             action if self.space_refusal(action, origin).is_some() => self.space_refusal(action, origin),
             action
-                if self.talk.as_ref().is_some_and(|talk| talk.keys)
+                if self.chat_keys()
                     && (action.takes_keyboard()
                         || matches!(action, Action::TalkToggle | Action::FocusList)
                         // The chat is a pane: moving one focuses it.
@@ -8952,6 +8979,7 @@ impl Model {
             | Action::TalkExpand { .. }
             | Action::TalkAsk { .. }
             | Action::TalkDenyNote
+            | Action::CityCard { .. }
             | Action::TalkEscape
             | Action::TalkInterrupt
             | Action::TalkModel { .. }
@@ -8993,7 +9021,9 @@ impl Model {
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
-            Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
+            Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| matches!(of, "talk" | "card")) => {
+                Some(chat::USERS_ALONE)
+            }
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "btw") => Some(btw::USERS_ALONE),
             // A slot's rule is the user's.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "slot") => {
@@ -9366,7 +9396,7 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing()),
+            typing: origin != Origin::User && (self.chat_keys() || self.composing()),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -9520,6 +9550,7 @@ impl Model {
         self.settle_needs(ticked, &mut effects);
         // Each step: an agent that just started holds at once, not at the next tick.
         self.judge_awake(&mut effects);
+        self.settle_city_card(&mut effects);
         self.settle_wins();
         // However the list was left (Esc, a click on a pane), ⌘⌥← comes back to its row.
         if self.list.is_none() && listed.is_some() {
@@ -9834,8 +9865,8 @@ impl Model {
         }
         self.by_user = user;
         // While the user types in the drawer, no one else moves what their keys go to.
-        let typing = !user && (self.talk.as_ref().is_some_and(|talk| talk.keys) || self.composing());
-        let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone()));
+        let typing = !user && (self.chat_keys() || self.composing());
+        let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone(), self.city_card));
         // A task's first start that failed with nothing written shows Not running, no composer (#1016):
         // the keyboard leaves the conversation, whatever kept it through this step.
         let failed = match &action {
@@ -9890,7 +9921,7 @@ impl Model {
         self.settle_placed(&held, placed);
         // A workspace the user took off the row closes; one whose Undo ran out goes.
         self.settle_closing(user, tick, (&on_row, on_show), &mut effects);
-        if let Some((id, talk)) = shown {
+        if let Some((id, talk, card)) = shown {
             self.keep_shown(id, &mut effects);
             // A pane opened, focused or closed beside the user, a row selected, takes no keys from
             // the chat.
@@ -9898,6 +9929,10 @@ impl Model {
                 && now.task == was.task
             {
                 now.keys = true;
+                (self.list, self.rail_focus) = (None, None);
+            }
+            if card.is_some_and(|card| card.keys) && self.city_card.is_some() {
+                self.city_card = card;
                 (self.list, self.rail_focus) = (None, None);
             }
         }
@@ -10347,6 +10382,8 @@ impl Model {
                         (chat.drilled, chat.switcher) = (None, false);
                     }
                     self.talk_to(Subject::Task(id), false, effects);
+                    // Its card shows beside it too, if a city on show there has it.
+                    self.city_card_due = Some(id);
                 } else {
                     // No task needs you: the first terminal session that does, in its pane, else its conversation.
                     let cards = self.session_cards().into_iter();
@@ -10703,6 +10740,7 @@ impl Model {
                 Some("bug") => drop(self.bug.as_mut().and_then(crate::bug::Report::comment_mut).map(|f| f.apply(edit))),
                 Some("slot") => drop(self.slot_dialog.as_mut().map(|dialog| dialog.words.apply(edit))),
                 Some("talk") => self.talk_edit(edit),
+                Some("card") => self.city_card_edit(edit),
                 Some("btw") => self.btw_edit(edit),
                 Some(_) => {
                     // Typing goes on in the line: a picker's list closes.
@@ -11469,6 +11507,7 @@ impl Model {
             Action::ClosePicker => self.picker = None,
             Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
+                self.over_card = self.city_card_keys();
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
                 let tasks = matches!(action, Action::PaletteTasks).then(|| {
@@ -11580,7 +11619,7 @@ impl Model {
                 if self.pane(pane).is_some_and(|p| !matches!(p.kind, Kind::Inspector { .. })) {
                     self.inspector = Some(Inspector::new(pane, &app));
                     // The drawer it covers keeps its state, but not the keyboard.
-                    if self.talk.as_ref().is_some_and(|talk| talk.keys) {
+                    if self.chat_keys() {
                         self.talk_keys(false, effects);
                     }
                     if let Some(draft) = &mut self.capture {
@@ -11631,6 +11670,7 @@ impl Model {
                     // One overlay at a time, and the overlay needs the keyboard to be dismissed.
                     (self.picker, self.palette, self.quick_look) = (None, None, None);
                     self.keys_over_talk = self.talk.as_ref().filter(|talk| talk.keys).map(|talk| talk.task.clone());
+                    self.over_card = self.city_card_keys();
                     self.leave(effects);
                 } else {
                     self.keys_closed(effects);
@@ -11679,7 +11719,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
                     && !self.keys
                     && self.quick_look.is_none()
                 {
@@ -12079,6 +12119,7 @@ impl Model {
                 self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
+            Action::CityCard { step } => self.city_card_act(step, effects),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
             Action::CityDiff { at, id, hunk } => self.city_diff(at, &id, hunk, effects),
             Action::BugPress { at } => drop(self.bug.as_mut().map(|report| report.press(at))),
@@ -13441,6 +13482,10 @@ impl Model {
     /// `start`: and starts its agent (or goes on with its session) if it does not run; selecting
     /// a conversation never does. A session's opens while it is listed, its agent runs or its space is open.
     fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
+        // The user goes on to a conversation: its card in a city closes, the request waiting there.
+        if self.by_user {
+            self.city_card = None;
+        }
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let start = match &subject {
@@ -13701,6 +13746,14 @@ impl Model {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
+        self.card_back(effects);
+    }
+
+    /// What was over a city's card closed: the card has the keyboard again.
+    fn card_back(&mut self, effects: &mut Vec<Effect>) {
+        if std::mem::take(&mut self.over_card) && self.palette.is_none() && self.city_card.is_some() {
+            self.city_card_take(effects);
+        }
     }
 
     /// The palette closed: the keyboard goes back into the conversation it was taken from.
@@ -13708,6 +13761,7 @@ impl Model {
         if std::mem::take(&mut self.palette_over_talk) && self.palette.is_none() {
             self.talk_keys(true, effects);
         }
+        self.card_back(effects);
     }
 
     /// Closes the new-task box, its line kept for the box's next opening (`OpenCompose` empty).
@@ -13733,8 +13787,17 @@ impl Model {
         self.compose_reset();
     }
 
+    /// The user types to an agent: in the conversation, or in its card in a city.
+    pub(crate) fn chat_keys(&self) -> bool {
+        self.talk.as_ref().is_some_and(|talk| talk.keys) || self.city_card_keys()
+    }
+
     /// The keyboard goes into the open conversation, if its agent runs, or leaves it.
     pub(crate) fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
+        // Given up for something else: by a city's card too.
+        if let Some(card) = self.city_card.as_mut().filter(|_| !on) {
+            card.keys = false;
+        }
         let Some(talk) = &self.talk else { return };
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
@@ -16661,6 +16724,7 @@ impl Model {
             "note" => self.note(),
             "bug" => self.bug.as_ref().and_then(crate::bug::Report::comment),
             "talk" => self.talk_draft(),
+            "card" => self.city_card_field(),
             "btw" => self.btw_field(),
             "slot" => self.slot_words(),
             "mark" => match &self.mark_input {
@@ -16725,6 +16789,7 @@ impl Model {
             Mode::Compose => "compose",
             Mode::Annotate if self.bug.is_some() => "bug",
             Mode::Annotate => "note",
+            Mode::Card => "card",
             Mode::Talk if self.btw_typing() => "btw",
             Mode::Talk if self.talk_typing() => "talk",
             _ => return None,
@@ -17863,6 +17928,10 @@ impl Model {
         }
         self.focused = Some(id);
         self.talk_pane_focused(id, effects);
+        // The user's focus on a city: its card takes the keys.
+        if self.by_user && self.city_card.is_some_and(|card| card.at == city::At::Pane(id)) {
+            self.city_card_take(effects);
+        }
         // The user's focus on the inspector's pane: its rows take the keys; on another, they go.
         let inspecting = matches!(self.pane(id).map(|p| &p.kind), Some(Kind::Inspector { .. }));
         if let Some(inspector) = self.inspector.as_mut() {
@@ -17884,9 +17953,12 @@ impl Model {
         if let Some(id) = self.live.take() {
             effects.push(Effect::Parked(id));
         }
-        // Whatever takes the keyboard from an app takes it from the conversation too.
+        // Whatever takes the keyboard from an app takes it from the conversation too, and a city's card.
         if let Some(talk) = &mut self.talk {
             talk.keys = false;
+        }
+        if let Some(card) = &mut self.city_card {
+            card.keys = false;
         }
     }
 }
@@ -18499,6 +18571,7 @@ mod tests {
         Action::CaptureStart { .. },
         Action::BugStart { .. },
         Action::CityCamera { .. },
+        Action::CityCard { .. },
         Action::CityOpen { .. },
         Action::CityDiff { .. },
         Action::BugPress { .. },
@@ -19211,6 +19284,7 @@ mod tests {
                 at: 0,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
+            Action::CityCard { step: city_card::CardStep::Keys },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
             Action::CityDiff { hunk: None, at: city::At::Tab(1), id: "src/a.rs".into() },
             Action::BugPress { at: [0.5, 0.5] },
@@ -19710,6 +19784,7 @@ mod tests {
                 | Action::TalkExpand { .. }
                 | Action::TalkAsk { .. }
                 | Action::TalkDenyNote
+                | Action::CityCard { .. }
                 | Action::TalkEscape
                 | Action::TalkInterrupt
                 | Action::TalkModel { .. }

@@ -66,6 +66,8 @@ pub(crate) enum ChatHost {
     Compose,
     /// Ask's card (`chat_page::ask_slip`).
     Ask,
+    /// A waiting agent's card in a code city (`chat_page::city_card`).
+    City,
 }
 
 impl ChatHost {
@@ -76,6 +78,7 @@ impl ChatHost {
             ChatHost::Pane(_) => "pane",
             ChatHost::Compose => "box",
             ChatHost::Ask => "ask",
+            ChatHost::City => "city",
         }
     }
 }
