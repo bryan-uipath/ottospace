@@ -1772,6 +1772,7 @@ const MAKERS: &[Make] = &[
         Action::SetPrs { repo: g.repo_path(), branches: branches.collect(), prs: g.prs() }
     },
     |g| Action::PrOpen { path: g.repo_path(), browser: g.rng.coin() },
+    |g| Action::CityPrOpen { repo: g.repo_path(), number: PRNUM, browser: g.rng.coin() },
     |g| {
         let names = [None, Some("work".to_string()), Some("default".to_string()), Some("Not a name!".to_string())];
         Action::WebProfile { pane: g.pane(), profile: g.rng.pick(&names) }
@@ -7983,7 +7984,7 @@ impl Run {
         let opens = |action: Option<&Action>| {
             matches!(
                 action,
-                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. })
+                Some(Action::LinkOpen { .. } | Action::CallGo { .. } | Action::PrOpen { browser: false, .. } | Action::CityPrOpen { browser: false, .. })
             )
         };
         let picked = matches!(action, Action::WebNew { .. } | Action::PickerChoose { .. }) || to_mark;
@@ -9766,7 +9767,7 @@ impl Run {
                 }
                 // A pull request opens by the user's click alone, and only a plain GitHub link.
                 Effect::OpenPr { url } => {
-                    ensure!(user && matches!(action, Action::PrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
+                    ensure!(user && matches!(action, Action::PrOpen { .. } | Action::CityPrOpen { .. }), "{origin:?}'s {action:?} opened {url}");
                     ensure!(crate::prs::openable(url), "{url} is opened");
                 }
                 // A web pane goes where the user typed, a web page or a file; steps by the user's ‹ › ↻ alone.

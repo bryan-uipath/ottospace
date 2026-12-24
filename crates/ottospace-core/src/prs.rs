@@ -47,6 +47,18 @@ pub struct Pr {
     pub head_ref_oid: Option<String>,
     /// `OPEN`, `MERGED` or `CLOSED`, from a branch's own read (`Branch::prs`); none from the open list.
     pub state: Option<String>,
+    /// Who opened it, and the files it changes (gh's first 100): read for the code city alone (`with_files`).
+    pub author: Option<Login>,
+    pub files: Option<Vec<Touched>>,
+}
+
+/// A file a pull request changes, by its path from the repository's top, and its lines.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Touched {
+    pub path: String,
+    pub additions: usize,
+    pub deletions: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -288,6 +300,16 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     let mut prs: Vec<Pr> = serde_json::from_str(text).map_err(|_| "gh's answer does not read".to_string())?;
     prs.truncate(MAX_PRS);
     Ok(prs)
+}
+
+/// `open` with who opened each and its files, from a read of those alone (`files`), by number.
+pub fn with_files(open: &mut [Pr], files: Vec<Pr>) {
+    let mut files: std::collections::HashMap<u32, Pr> = files.into_iter().map(|pr| (pr.number, pr)).collect();
+    for pr in open {
+        if let Some(read) = files.remove(&pr.number) {
+            (pr.author, pr.files) = (read.author, read.files);
+        }
+    }
 }
 
 /// Whether a repository's pull requests are read again now: while the Repos section is open,
