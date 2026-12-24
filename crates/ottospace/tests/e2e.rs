@@ -6140,7 +6140,7 @@ fn a_slow_disk_holds_no_task_up() {
     assert_eq!(state(&otto)["counts"]["task_saves"], 1, "still held");
     assert!(took < Duration::from_secs(3), "{took:?}");
     assert!(!home.join("tasks/1.json").exists());
-    // Read, the held write goes on: a pipe cannot be synced, so it fails, and the newest follows.
+    // Read, the held write ends, and the newest follows.
     assert!(std::fs::read_to_string(&draft).unwrap().contains("first"));
     otto.tasks_on_disk();
     let kept = std::fs::read_to_string(home.join("tasks/1.json")).unwrap();
