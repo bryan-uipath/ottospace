@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 and 2 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 4 (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -24,7 +24,7 @@ supported later. This note is colour themes alone: no extension code runs, no ic
 |---|---|---|
 | Native UI | `theme::X`: 1,337 colour uses in 75 files, 978 of them exactly `rgb(theme::X)` | yes |
 | Its exceptions | hex in `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
-| Terminal | `palette.rs`: text and ground from `theme`, its own 16 ANSI colours; the 256 cube is xterm's | half |
+| Terminal | text, ground and 16 ANSI colours from the `Theme` (slice 4); the 256 cube is xterm's | yes |
 | Code | `highlight::colour`: 11 `Token`s onto UI tokens, e.g. a keyword is `VISUAL` | yes, by look |
 | Conversation page | variables from the `Theme` (`chat_page::theme_vars`, slice 3) and mixes of them; was 122 literals, its brand `#22d3ee`, the app's `#00b8db` | yes |
 | Code city | `city_gpu.rs`'s tones, `city_colours.rs`'s hues at a fixed lightness, `city_kinds.rs`, `strata.rs`, `review.rs` | ground and lit only |
@@ -289,15 +289,14 @@ and glass and glows add light. Until then the whole city, names, their backings 
 included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
 Synthwave stays itself.
 
-**Terminals.** `palette` becomes part of `Theme`: text, ground, 16 colours, cursor, selection. The
-cube and the grey ramp stay xterm's. Three things to fix on the way:
-- A cell on the default ground is found by comparing colours (`bg != palette::BACKGROUND`,
-  `terminal.rs:1118`). Kept for a 24-bit colour equal to the ground (a
-  program that asked OSC 11 and fills with it stays see-through); a named or indexed one is default by its
-  name, looked at after inverse has swapped them.
-- A phone's terminal gets a word for each colour from its hue and lightness (`remote::tone`). In a light
-  theme, dark text would be called `dim`. A named colour or index 0 to 15 gives its
-  word by name; the cube, the ramp and 24-bit ones stay as they are.
+**Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.
+The cube and the grey ramp stay xterm's. Done in slice 4:
+- A cell paints no ground when its ground is the default by name, looked at after inverse has swapped the two, or
+  a 24-bit colour equal to it (a program that asked OSC 11 and fills with it stays see-through).
+- A phone's terminal gets a word for each colour. A named colour or index 0 to 15 gives its word by name
+  (`remote::ansi_tone`); the cube, the ramp and 24-bit ones by hue and lightness (`remote::tone`), as before.
+- An OSC 10, 11, 12 or 4 is answered from the theme in use when it is asked (`look::theme`).
+Left:
 - **Programs pinned to dark.** Bryan's own Claude Code is set to `"theme": "dark"`: near-white 24-bit
   text on white is 1.04:1. OSC 11 already answers with our ground, so programs that ask are right at
   their next start. For the rest, do as VS Code does: move text to a least contrast of 4.5:1
@@ -360,9 +359,9 @@ Each is one PR and works alone.
 | 1 | `Token` and `Theme::DARK`; the shell's `look::rgb`; constants change type; the core's number users read `DARK`; value tests move to `Theme` | nothing | `ui-gallery`, `ui-dialogs`, home and city pictures unchanged; `scripts/bench` |
 | 2 | Split `SNEAK`, `PICK`, `PRIMARY`, notices and `SYNTAX_*` by role; a test that counts colours written by value per file and only goes down, as `OWN_CLOCKS`; each literal becomes a token in the slice that themes it | nothing | the same |
 | 3 | The conversation page's literals to variables, made by the core | the page's cyan may become the app's | `chat-page` pictures |
-| 4 | The palette in `Theme`, shared with the reader's thread; a cell's default ground by name; `tone` by index | nothing | unit tests (an inverse cell, index 196 on a phone); OSC 10, 11, 12, 4 asked of an open terminal after a switch |
+| 4 | The palette in `Theme`; the terminal's reader answers from `look::theme`; a cell's default ground by name; `tone` by index | a phone's ANSI green says green, not cyan | unit tests (an inverse cell, a made-up palette asked by OSC 4) |
 | 5 | `theme_vscode::read`, pure, with fixtures of made-up themes; contrast rules; the property test. Not wired | nothing | `cargo test` |
-| 6 | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
+| 6 | `look::theme` from the shared cell (section 1), OSC asked of an open terminal after a switch; the `theme` setting, dark only, behind a `themes` flag: a file or a bundled one; switched live, with what keeps a colour; the city's ground; reports; `finish::DONE`. A light file is refused until 9 | dark themes | before and after for two themes; e2e: change the setting, read a token in the state |
 | 7 | Color Theme…, with preview; installed VS Code themes, light ones left out | the list | e2e with made-up folders |
 | 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
 | 9 | Light VS Code themes; follow the system | | |

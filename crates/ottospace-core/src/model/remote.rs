@@ -328,6 +328,11 @@ pub fn tone(rgb: u32) -> &'static str {
     }
 }
 
+/// One of a terminal's 16 colours by its place, whatever a theme makes it: a light theme's text is no `dim`.
+pub fn ansi_tone(index: u8) -> &'static str {
+    ["dim", "red", "green", "yellow", "blue", "magenta", "cyan", "default"][index as usize % 8]
+}
+
 pub(super) fn hash(value: &impl Serialize) -> u64 {
     let mut hasher = DefaultHasher::new();
     serde_json::to_string(value).unwrap_or_default().hash(&mut hasher);
@@ -1410,6 +1415,15 @@ mod tests {
         let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
         let effects = turn(&mut m, vec![mode, done]);
         assert!(effects.contains(&Effect::AgentSend { task: subject.clone(), text: "push it".into() }), "{effects:?}");
+    }
+
+    /// By its place, not its value: a theme may make white dark.
+    #[test]
+    fn an_ansi_colours_tone_is_its_name() {
+        assert_eq!(
+            [0, 1, 2, 7, 8, 10, 14, 15].map(super::ansi_tone),
+            ["dim", "red", "green", "default", "dim", "green", "cyan", "default"]
+        );
     }
 
     #[test]
