@@ -13,7 +13,7 @@ use ottospace_core::review::commit_id;
 use ottospace_link::msg::{MAX_PACK, Work};
 
 use crate::disk::{disk, real};
-use crate::git::{WITHIN, ask, ask_past, filters, git, run};
+use crate::git::{WITHIN, ask, ask_past, git, programs, run};
 
 /// Where moved tasks work, inside their shared folder: its policy's file check holds as it is.
 const PLACE: &str = ".ottospace/worktrees";
@@ -64,7 +64,7 @@ impl Incoming {
 
 /// Whether `folder` (canonical) is a repository's own checkout, all of it in there. A folder inside one, or a
 /// linked worktree, keeps its history outside what is shared; a sparse one would hide moved files.
-fn whole(folder: &Path) -> Result<(), String> {
+pub(crate) fn whole(folder: &Path) -> Result<(), String> {
     let at = |what: &str| {
         let said = ask(folder, &["rev-parse", "--path-format=absolute", what]);
         said.map(|path| real(Path::new(&path))).map_err(|_| "that folder there is not a git repository")
@@ -91,14 +91,19 @@ fn whole(folder: &Path) -> Result<(), String> {
 /// Which of `commits` the repository at `folder` has: one at least.
 pub fn has(folder: &Path, commits: &[String]) -> Result<Vec<String>, String> {
     whole(folder)?;
-    let mut command = git(folder, &[]);
-    command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
-    let out = run(command, Some(commits.join("\n") + "\n"), WITHIN)?;
-    let found: Vec<String> = out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect();
+    let found = known(folder, commits)?;
     match found.is_empty() {
         true => Err("the repository there has none of this one's recent commits: update it there first".into()),
         false => Ok(found),
     }
+}
+
+/// Which of `commits` are in the repository at `folder`.
+pub(crate) fn known(folder: &Path, commits: &[String]) -> Result<Vec<String>, String> {
+    let mut command = git(folder, &[]);
+    command.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"]);
+    let out = run(command, Some(commits.join("\n") + "\n"), WITHIN)?;
+    Ok(out.lines().filter_map(|l| l.strip_suffix(" commit")).map(str::to_string).collect())
 }
 
 /// Whether `commit`'s files fit, with half the free disk left.
@@ -121,8 +126,8 @@ pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
         return Err("not a commit".into());
     }
     whole(folder)?;
-    let filters = filters(folder, WITHIN)?;
-    let mut index = git(folder, &[]);
+    let off = programs(folder, WITHIN)?;
+    let mut index = git(folder, &off);
     index.args(["index-pack", "--stdin", "--fix-thin", "--strict"]).arg(format!("--max-input-size={MAX_PACK}"));
     index.stdin(pack);
     run(index, None, WITHIN).map_err(|why| format!("its work did not arrive whole: {why}"))?;
@@ -137,13 +142,13 @@ pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
         |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
     let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
     // Fails if one of that name came meanwhile: what is undone below is only ever made here.
-    ask(folder, &["branch", "--no-track", &branch(&name), &work.commit])?;
+    ask_past(folder, &off, &["branch", "--no-track", &branch(&name), &work.commit])?;
     let rel = format!("{PLACE}/{name}");
-    let made = ask_past(folder, &filters, &["worktree", "add", "--quiet", &rel, &branch(&name)]).and_then(|_| {
+    let made = ask_past(folder, &off, &["worktree", "add", "--quiet", &rel, &branch(&name)]).and_then(|_| {
         match work.head == work.commit {
             true => Ok(String::new()),
             // As in the checkout it left: its changes not committed, its new files not added.
-            false => ask_past(&parent.join(&name), &filters, &["reset", "--quiet", &work.head]),
+            false => ask_past(&parent.join(&name), &off, &["reset", "--quiet", &work.head]),
         }
     });
     made.inspect_err(|_| discard(folder, &rel)).map(|_| rel)
@@ -187,8 +192,9 @@ fn parent(folder: &Path) -> Result<PathBuf, String> {
 pub fn discard(folder: &Path, rel: &str) {
     let Some(name) = rel.strip_prefix(PLACE).and_then(|rest| rest.strip_prefix('/')) else { return };
     // Twice forced: a cut-off `worktree add` leaves it locked.
-    let _ = ask(folder, &["worktree", "remove", "--force", "--force", rel]);
-    let _ = ask(folder, &["branch", "-D", &branch(name)]);
+    let Ok(off) = programs(folder, WITHIN) else { return };
+    let _ = ask_past(folder, &off, &["worktree", "remove", "--force", "--force", rel]);
+    let _ = ask_past(folder, &off, &["branch", "-D", &branch(name)]);
 }
 
 #[cfg(test)]
@@ -280,7 +286,8 @@ mod tests {
         assert!(!app.join(PLACE).join("etc-passwd-3").exists());
     }
 
-    /// The moved files pick a filter the repository's config names, a program of theirs: it never runs.
+    /// The moved files pick a filter the repository's config names, a program of theirs: it never runs, nor does
+    /// a hook the config names (git 2.54).
     #[cfg(unix)]
     #[test]
     fn moved_files_run_no_filter() {
@@ -297,9 +304,24 @@ mod tests {
             ask(&app, &["config", &format!("filter.a=b.c.{key}"), "sh ./tool.sh"]).unwrap();
         }
         ask(&app, &["config", "filter.a=b.c.required", "true"]).unwrap();
+        for event in ["post-checkout", "post-index-change", "reference-transaction"] {
+            ask(&app, &["config", "--add", "hook.x.event", event]).unwrap();
+        }
+        ask(&app, &["config", "hook.x.command", "sh ./tool.sh"]).unwrap();
         let head = ask(&app, &["rev-parse", "HEAD^"]).unwrap();
         land(&app, &Work { name: "x".into(), commit, head }, empty(&dir.0, &app)).unwrap();
-        assert!(!ran.exists(), "a filter ran");
+        assert!(!ran.exists(), "a filter or a hook ran");
+    }
+
+    /// A condition of its config's could name a filter in the new worktree alone.
+    #[test]
+    fn a_config_with_a_condition_takes_no_work() {
+        let (dir, app) = scratch("include");
+        let commit = repo(&app);
+        ask(&app, &["config", "includeIf.gitdir:**/worktrees/**.path", "../more"]).unwrap();
+        let why = land(&app, &work("fix", &commit), empty(&dir.0, &app)).unwrap_err();
+        assert!(why.contains("includeIf"), "{why}");
+        assert!(!app.join(PLACE).exists());
     }
 
     /// Work that is not whole, or a folder of the repository's that leads out: nothing is left behind.
