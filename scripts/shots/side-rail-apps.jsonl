@@ -1,0 +1,21 @@
+# Pinned apps on the side rail (`side_rail` flag, `rail_apps`): their own icons, the one not installed
+# its first letter; the words of one under the pointer; and the grid of every app.
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_APPS_DIRS":"/System/Applications","OTTOSPACE_RECENT_APPS":"/System/Applications/Mail.app:/System/Applications/Calendar.app:/System/Applications/Music.app"}}
+{"write":"home/settings.json","text":"{\"rail_apps\": [\"Calendar\", \"Mail\", \"Notes\", \"Example\"]}"}
+{"cmd":"split"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"shot":"out"}
+{"hover":"side-rail:app-1"}
+{"settle":300}
+{"shot":"tooltip"}
+{"click":"side-rail:grid"}
+{"until":"side_rail.grid","is":true}
+{"settle":1500}
+{"hover":"side-rail:grid-6"}
+{"settle":300}
+{"shot":"grid"}

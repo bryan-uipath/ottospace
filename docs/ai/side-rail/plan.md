@@ -134,7 +134,7 @@ Each a pull request of its own.
 4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
-   (below).
+   (below). Built: the Code button, a panel of 36% of the display's width, city over changed files; no Hold, no file list, no larger sizes.
 6. **Files and changes** in the panel, and its half and full sizes.
 7. **App panes and slots retired** (below).
 

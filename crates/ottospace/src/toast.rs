@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, BoxShadow, DispatchPhase, Div, ElementId, MouseButton, MouseExitEvent, MouseMoveEvent};
-use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px};
+use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px, relative};
 
 use ottospace_core::{notice, theme};
 
@@ -32,6 +32,9 @@ const MORE_WIDTH: f32 = 72.;
 /// At most this many lines of a card's text while it is pointed at, and the room over and under them.
 const LINES: usize = 8;
 const OPEN_PAD: f32 = 6.;
+/// A card's bar: how thick, and how far in from the card's round corners.
+const BAR: f32 = 2.;
+const BAR_IN: f32 = 6.;
 /// The stack's pieces at most: the cards and "+N more". Over an app each has its own panel.
 pub(crate) const PIECES: usize = notice::CARDS + 1;
 /// At most this many actions on a card.
@@ -49,6 +52,8 @@ pub(crate) struct Card {
     pub(crate) open: bool,
     /// Whether the pointer is over it, told at each move and when it leaves the window.
     pub(crate) on_hover: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
+    /// How much of its time is left, 1 to 0: a bar along its foot. None: it does not go by itself.
+    pub(crate) bar: Option<f32>,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
     /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
@@ -94,12 +99,21 @@ fn card(card: Card) -> Div {
             .child(card.close)
     };
     // Occluded: a click on its body does not reach the pane under it.
-    let drawn = drawn.occlude().w_full().child(pointed(card.on_hover)).shadow(vec![BoxShadow {
-        color: black().opacity(0.55),
-        offset: point(px(0.), px(6.)),
-        blur_radius: px(18.),
-        spread_radius: px(-4.),
-    }]);
+    let drawn = drawn
+        .occlude()
+        .w_full()
+        .child(pointed(card.on_hover))
+        .shadow(vec![BoxShadow {
+            color: black().opacity(0.55),
+            offset: point(px(0.), px(6.)),
+            blur_radius: px(18.),
+            spread_radius: px(-4.),
+        }])
+        .children(card.bar.map(|left| {
+            let bar =
+                div().h_full().w(relative(left)).bg(gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7));
+            div().absolute().bottom_0().left(px(BAR_IN)).right(px(BAR_IN)).h(px(BAR)).child(bar)
+        }));
     // Marked from outside its border: its panel is as tall as its mark, else the border is cut off.
     div().relative().w_full().child(drawn).children(card.marks)
 }

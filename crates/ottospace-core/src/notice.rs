@@ -96,6 +96,17 @@ impl Kind {
         }
     }
 
+    /// How long its card shows before it goes by itself (`Clocks`), in ms. None: until dismissed,
+    /// mended or over; an Undo's time is its offer's (`Model::undo_left`).
+    pub fn lasts(self) -> Option<u64> {
+        match (self, self.level()) {
+            (Kind::Undo, _) => None,
+            (_, Level::Info) => Some(INFO_MS),
+            (_, Level::Warning) => Some(WARNING_MS),
+            (_, Level::Meeting | Level::Error) => None,
+        }
+    }
+
     /// It is held in a slot, emptied on a dismissal: said again, it shows again. The others (the
     /// settings' line, what was found at start) stay as they are until fixed, so the core
     /// remembers them as dismissed (`Model::notice_hidden`). A meeting is held by the calendar:
@@ -165,6 +176,57 @@ impl Notice {
     }
 }
 
+/// How long information and a warning show (`Kind::lasts`).
+pub const INFO_MS: u64 = 15_000;
+pub const WARNING_MS: u64 = 30_000;
+/// How often a card's bar is drawn again while its time runs: steps, not every frame.
+pub const BAR_MS: u64 = 250;
+/// The most time one look takes off a card: a loop that slept or stalled ends none unseen.
+const LOOK_MS: u64 = 1_000;
+
+/// A live notice, and which saying of it this is: the same words said again are a new one.
+pub type Said = (Notice, u64);
+
+/// The time each card has left. It runs only while the card can be read: on show, not pointed
+/// at, ottospace in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clocks {
+    /// Each with the time left, and whether it ran at the last look.
+    left: Vec<(Said, u64, bool)>,
+    at: u64,
+}
+
+impl Clocks {
+    /// A look at `now` (a clock that only goes on): `live` are the notices there are, `runs` whether
+    /// a card's time runs. Those whose time is up, to be taken off.
+    pub fn look(&mut self, live: &[Said], runs: impl Fn(&Notice) -> bool, now: u64) -> Vec<Notice> {
+        let passed = now.saturating_sub(self.at).min(LOOK_MS);
+        self.at = now;
+        self.left.retain(|(said, ..)| live.contains(said));
+        for (said, left, ran) in &mut self.left {
+            // Only between two looks that both found it running: the time away is not taken off at the return.
+            let run = runs(&said.0);
+            if std::mem::replace(ran, run) && run {
+                *left = left.saturating_sub(passed);
+            }
+        }
+        for said in live {
+            if let Some(lasts) = said.0.kind.lasts()
+                && !self.left.iter().any(|(held, ..)| held == said)
+            {
+                self.left.push((said.clone(), lasts, runs(&said.0)));
+            }
+        }
+        self.left.iter().filter(|(_, left, _)| *left == 0).map(|(said, ..)| said.0.clone()).collect()
+    }
+
+    /// How much of `notice`'s time is left, 1 to 0. None: it does not go by itself.
+    pub fn left(&self, notice: &Notice) -> Option<f32> {
+        let (_, left, _) = self.left.iter().find(|((held, _), ..)| held == notice)?;
+        Some(*left as f32 / notice.kind.lasts()? as f32)
+    }
+}
+
 /// The notice on top (the toast's first card, what Esc dismisses) of `live` (newest and most pressing first, as the shell lists
 /// them): the first of the highest level, so an error is not replaced by information. One the
 /// user dismissed (`hidden`) is not shown again while it says the same.
@@ -221,6 +283,8 @@ pub fn said(refused: bool, broke: bool, by: Origin) -> Kind {
 pub struct Held {
     pub said: Option<Notice>,
     pub by: Option<Origin>,
+    /// How many lines it has taken: the same words said again are another.
+    pub count: u64,
 }
 
 impl Held {
@@ -233,7 +297,8 @@ impl Held {
             Some(notice) => on_bar(notice.kind, by) && replaces(by, held_by),
             None => by != Origin::Socket || held_by.is_none_or(|held_by| held_by == by),
         };
-        if takes { Held { said: now, by: Some(by) } } else { self.clone() }
+        let count = self.count + u64::from(now.is_some());
+        if takes { Held { said: now, by: Some(by), count } } else { self.clone() }
     }
 }
 
@@ -344,35 +409,101 @@ mod tests {
     fn a_refusal_of_another_sender_leaves_the_bar_as_it_was() {
         use Origin::*;
         let line = |kind, text: &str| Some(Notice { kind, text: text.into() });
-        let held = |said: &Option<Notice>, by| Held { said: said.clone(), by: Some(by) };
+        // Its count is `the_same_words_said_again_are_another_line`'s.
+        let held = |said: &Option<Notice>, by| Held { said: said.clone(), by: Some(by), count: 0 };
+        let line_of = |held: Held| Held { count: 0, ..held };
         let (refused, failed) =
             (line(Kind::Refused, "only the user renames a workspace"), line(Kind::Failed, "no shell"));
         let users = line(Kind::Refused, "No repository in /tmp");
         // An empty bar stays empty, and so closed: nothing under the top row moves.
         for by in [Socket, System] {
-            assert_eq!(Held::default().after(refused.clone(), by), Held::default(), "{by:?}");
+            assert_eq!(line_of(Held::default().after(refused.clone(), by)), Held::default(), "{by:?}");
         }
         // What stands, whoever said it, is neither covered nor cleared by the refusal.
         for stands in [held(&users, User), held(&failed, System), held(&failed, Socket)] {
-            assert_eq!(stands.after(refused.clone(), Socket), stands);
-            assert_eq!(stands.after(refused.clone(), System), stands);
+            assert_eq!(line_of(stands.after(refused.clone(), Socket)), stands);
+            assert_eq!(line_of(stands.after(refused.clone(), System)), stands);
         }
         // The user's own refusal shows, also over a client's failure.
-        assert_eq!(Held::default().after(users.clone(), User), held(&users, User));
-        assert_eq!(held(&failed, Socket).after(users.clone(), User), held(&users, User));
+        assert_eq!(line_of(Held::default().after(users.clone(), User)), held(&users, User));
+        assert_eq!(line_of(held(&failed, Socket).after(users.clone(), User)), held(&users, User));
         // The app's failure shows whoever's step found it, but a client's never over the user's.
-        assert_eq!(Held::default().after(failed.clone(), Socket), held(&failed, Socket));
-        assert_eq!(held(&failed, System).after(failed.clone(), Socket), held(&failed, Socket));
-        assert_eq!(held(&users, User).after(failed.clone(), Socket), held(&users, User));
-        assert_eq!(held(&users, User).after(failed.clone(), System), held(&failed, System));
+        assert_eq!(line_of(Held::default().after(failed.clone(), Socket)), held(&failed, Socket));
+        assert_eq!(line_of(held(&failed, System).after(failed.clone(), Socket)), held(&failed, Socket));
+        assert_eq!(line_of(held(&users, User).after(failed.clone(), Socket)), held(&users, User));
+        assert_eq!(line_of(held(&users, User).after(failed.clone(), System)), held(&failed, System));
         // Nor does a client's step clear the user's or the system's: only a client's.
-        assert_eq!(held(&users, User).after(None, Socket), held(&users, User));
-        assert_eq!(held(&failed, System).after(None, Socket), held(&failed, System));
-        assert_eq!(held(&failed, Socket).after(None, Socket), held(&None, Socket));
-        assert_eq!(held(&failed, Socket).after(None, System), held(&None, System));
-        assert_eq!(held(&users, User).after(None, User), held(&None, User));
+        assert_eq!(line_of(held(&users, User).after(None, Socket)), held(&users, User));
+        assert_eq!(line_of(held(&failed, System).after(None, Socket)), held(&failed, System));
+        assert_eq!(line_of(held(&failed, Socket).after(None, Socket)), held(&None, Socket));
+        assert_eq!(line_of(held(&failed, Socket).after(None, System)), held(&None, System));
+        assert_eq!(line_of(held(&users, User).after(None, User)), held(&None, User));
         // The user's line once cleared, a client's failure shows.
-        assert_eq!(held(&None, User).after(failed.clone(), Socket), held(&failed, Socket));
+        assert_eq!(line_of(held(&None, User).after(failed.clone(), Socket)), held(&failed, Socket));
+    }
+
+    #[test]
+    fn the_same_words_said_again_are_another_line() {
+        let line = Some(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() });
+        let once = Held::default().after(line.clone(), Origin::User);
+        let again = once.after(line.clone(), Origin::User);
+        assert_eq!((once.count, again.count), (1, 2));
+        // A client's refusal is not taken, so the user's card keeps its time.
+        assert_eq!(again.after(line, Origin::Socket), again);
+    }
+
+    #[test]
+    fn information_and_warnings_run_out_and_errors_meetings_and_undos_do_not() {
+        use Kind::*;
+        for kind in [Told, SettingsRestart, Editor] {
+            assert_eq!(kind.lasts(), Some(INFO_MS), "{kind:?}");
+        }
+        for kind in [Refused, Keys] {
+            assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
+        }
+        for kind in [Failed, Unsaved, SettingsProblem, Start, Meeting, Undo] {
+            assert_eq!(kind.lasts(), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_cards_time_runs_only_while_it_can_be_read() {
+        let said = |kind, text: &str, n| (Notice { kind, text: text.into() }, n);
+        let (told, failed) = (said(Kind::Told, "Made app-fix", 1), said(Kind::Failed, "no shell", 1));
+        let live = [told.clone(), failed.clone()];
+        let mut clocks = Clocks::default();
+        assert!(clocks.look(&live, |_| true, 50_000).is_empty());
+        assert_eq!((clocks.left(&told.0), clocks.left(&failed.0)), (Some(1.), None));
+        // Paused (pointed at, or another app in front): nothing goes, however long.
+        for s in 1..=60 {
+            assert!(clocks.look(&live, |_| false, 50_000 + s * 1_000).is_empty());
+        }
+        assert_eq!(clocks.left(&told.0), Some(1.));
+        // Back just before a look: the time away is not taken off.
+        assert!(clocks.look(&live, |_| true, 110_000).is_empty());
+        assert_eq!(clocks.left(&told.0), Some(1.));
+        // Running: down to nothing in its time, then it is up. The error stays.
+        for s in 1..15 {
+            assert!(clocks.look(&live, |_| true, 110_000 + s * 1_000).is_empty(), "{s}");
+        }
+        assert!((clocks.left(&told.0).unwrap() - 1. / 15.).abs() < 0.001);
+        assert_eq!(clocks.look(&live, |_| true, 125_000), [told.0.clone()]);
+        // Gone, then the same words again: a whole time anew.
+        assert!(clocks.look(std::slice::from_ref(&failed), |_| true, 125_100).is_empty());
+        let again = said(Kind::Told, "Made app-fix", 2);
+        assert!(clocks.look(std::slice::from_ref(&again), |_| true, 125_200).is_empty());
+        assert_eq!(clocks.left(&again.0), Some(1.));
+    }
+
+    #[test]
+    fn a_loop_that_slept_takes_one_look_off_a_card_and_said_again_it_starts_anew() {
+        let said = |n| [(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() }, n)];
+        let mut clocks = Clocks::default();
+        clocks.look(&said(1), |_| true, 0);
+        assert!(clocks.look(&said(1), |_| true, 3_600_000).is_empty(), "asleep for an hour");
+        assert_eq!(clocks.left(&said(1)[0].0), Some(29. / 30.));
+        clocks.look(&said(2), |_| true, 3_600_250);
+        assert_eq!(clocks.left(&said(2)[0].0), Some(1.));
     }
 
     #[test]

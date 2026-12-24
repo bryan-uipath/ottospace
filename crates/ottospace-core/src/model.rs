@@ -1176,7 +1176,7 @@ pub enum Action {
         uses: KeyUse,
     },
     /// × on the toast, or Esc when nothing else takes it: the notice of kind `notice` that says
-    /// `text` goes. The user's alone.
+    /// `text` goes. The user's alone; the system's once its time is up (`notice::Clocks`).
     NoticeDismiss {
         notice: crate::notice::Kind,
         text: String,
@@ -5756,6 +5756,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// Write the apps pinned to the side rail (`rail_apps`).
+    SaveRailApps {
+        apps: Vec<String>,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
@@ -6213,9 +6217,11 @@ pub enum Effect {
     MoveMain {
         to: crate::ax::Frame,
     },
-    /// Move and size each desktop window, never raising it.
+    /// Move and size each desktop window, never raising it. `by_user`: the user asked, so a window
+    /// leaves full screen for it, and a refusal is told.
     MoveWindows {
         moves: Vec<desktop::Move>,
+        by_user: bool,
     },
     /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
     /// asked, so it comes to the front; an agent's opens behind the window the user is in.
@@ -8063,7 +8069,8 @@ impl Model {
             | Action::SayToggle { .. }
             | Action::DictateCancel
             | Action::DictateCardKey { .. } => Some(crate::dictation::USERS_ALONE),
-            // A notice is said to the user: no client takes it off the bar.
+            // A notice is said to the user: no client takes it off the bar. Its time may be up.
+            Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => None,
             Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
             // So does a scroll in another app.
             Action::AppWheel { .. } => Some(crate::app_wheel::USERS_ALONE),
@@ -8734,7 +8741,7 @@ impl Model {
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
-            Action::SideRail(act) => self.side_rail_refusal(*act, origin),
+            Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
             Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -11050,6 +11057,7 @@ impl Model {
             }
             Action::SetInstalled { apps, running } => {
                 self.installed = (apps, running);
+                self.side_rail_list();
                 // The transcript's picker lists sound apps alone: no installed app joins it.
                 // Nor the second step: its rows are one app's windows.
                 if let Some(picker) = self.picker.as_mut().filter(|picker| !picker.transcribe && picker.app.is_none()) {
@@ -16718,7 +16726,9 @@ impl Model {
         let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
         let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
         let running = self.running_tasks();
-        let runs = fixes().find(|task| running.contains(&task.id)).map(|task| (task.id, task.body.clone()));
+        // One stopped only to start again (`TalkRestart`, a switch of view) is still it.
+        let runs = |id: TaskId| running.contains(&id) || self.switching.contains(&Subject::Task(id));
+        let runs = fixes().find(|task| runs(task.id)).map(|task| (task.id, task.body.clone()));
         let unstarted = fixes().find(|task| task.state == State::Captured).map(|task| task.id);
         let id = runs.as_ref().map(|(id, _)| *id).or(unstarted).unwrap_or_else(|| {
             let id = self.file(TITLE.into(), 3, State::Captured);
@@ -16775,6 +16785,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.side_rail.pin_apps(&started.rail_apps);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -16823,6 +16834,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.side_rail.pin_apps(&settings.rail_apps);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -19747,6 +19759,12 @@ mod tests {
             assert_eq!(m.refusal(&sent, origin), Some(crate::notice::USERS_ALONE));
             assert_eq!((m.update(sent.sent_by(origin)), m.notice_hidden.len()), (vec![], 0));
         }
+        // One whose time is up goes by itself; a client still takes none.
+        let restart = dismiss(Kind::SettingsRestart, "restart to apply terminal");
+        assert_eq!(m.update(restart.clone().sent_by(Origin::Socket)), []);
+        let up = m.update(restart.sent_by(Origin::System));
+        assert_eq!((up, m.notice_hidden.len()), (vec![Effect::NoticeDismissed { kind: Kind::SettingsRestart }], 1));
+        m.notice_hidden.clear();
         // The user's: one that stays until fixed is remembered, one of a kind; it ends no mode.
         m.update(Action::ToggleKeys);
         let gone = vec![Effect::NoticeDismissed { kind: Kind::SettingsProblem }];
@@ -19923,6 +19941,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
@@ -30976,6 +30997,9 @@ mod tests {
                         if origin == Origin::Socket =>
                     {
                         Some(crate::dictation::SHELLS_ALONE)
+                    }
+                    Action::NoticeDismiss { notice, .. } if origin == Origin::System && notice.lasts().is_some() => {
+                        None
                     }
                     Action::NoticeDismiss { .. } => Some(crate::notice::USERS_ALONE),
                     Action::RestoreLayout { .. } if origin == Origin::Socket => Some(crate::layout_file::USERS_ALONE),
