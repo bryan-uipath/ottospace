@@ -38038,6 +38038,31 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
 }
 
+/// In a light terminal a dark program's near-white text is darkened, and our text on its black fill
+/// lightened; a block it draws keeps its colour. Under ours, in dark, all are as printed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_light_terminal_makes_a_dark_programs_text_readable() {
+    let home = user_folder("theme-terminal", r#"{"features": {"themes": true}, "theme": "ottospace light"}"#);
+    let otto = Otto::launch_with("theme-terminal", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split"}));
+    let print = r"clear; printf '\033[38;2;245;245;245mpale\033[0m \033[48;2;0;0;0mfill\033[0m \033[38;2;245;245;245m█\033[0m\n'; echo done";
+    otto.call(json!({"cmd": "type", "text": format!("{print}\r")}));
+    otto.call(json!({"cmd": "wait", "pane": 1, "pattern": "^done$"}));
+    let ink = |text: &str| {
+        otto.wait_for("the text drawn", |o| {
+            let styled = o.call(json!({"cmd": "state"}))["terminals"]["1"]["styled"].clone();
+            styled.as_array()?.iter().find(|s| s["text"] == text)?["fg"].as_u64()
+        })
+    };
+    let (pale, fill) = (ink("pale"), ink("fill"));
+    assert!(pale < 0x808080, "dark on white: {pale:06x}");
+    assert!(fill > 0x6f6f6f, "light on black: {fill:06x}");
+    assert_eq!(ink("█"), 0xf5f5f5);
+    std::fs::write(home.join("settings.json"), r#"{"features": {"themes": true}}"#).unwrap();
+    otto.wait_for("as printed", |_| (ink("pale") == 0xf5f5f5).then_some(()));
+}
+
 /// Color Theme… lists the themes of the installed VS Code extensions (made-up ones): one is drawn as it is
 /// highlighted, one that cannot be read says so, and the chosen one is kept by its id.
 #[test]
