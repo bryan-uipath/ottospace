@@ -195,9 +195,7 @@ impl Model {
             _ if self.asks_now(host) => (HeadState::Need, "needs you".to_string()),
             _ if let Some(ms) = self.turn_time(host) => (HeadState::Run, format!("working {}", clock(ms))),
             Phase::Paused => (HeadState::Idle, "paused".into()),
-            Phase::Over if self.tasks.get(host).is_some_and(|task| task.session.is_some()) => {
-                (HeadState::Done, "answered".into())
-            }
+            Phase::Over if call.answered => (HeadState::Done, "answered".into()),
             Phase::Over => (HeadState::Idle, "no answer".into()),
             Phase::Answer => (HeadState::Run, "starting".into()),
             _ => (HeadState::Idle, "waiting".into()),
@@ -239,13 +237,13 @@ impl Model {
             what.extend((!gap.is_empty()).then(|| (gap.to_string(), None)));
             what.push((name.clone(), Some(colour.clone())));
         }
-        let answered = self.tasks.get(host).is_some_and(|task| task.session.is_some());
+        let begun = self.tasks.get(host).is_some_and(|task| task.session.is_some());
         let (apart, answer) = match call.phase {
             Phase::Answer => (StepState::Done, StepState::On),
-            Phase::Over if answered => (StepState::Done, StepState::Done),
+            Phase::Over if call.answered => (StepState::Done, StepState::Done),
             // Stopped, or cut by a quit as the mediator answered.
             Phase::Over => (StepState::Done, StepState::Todo),
-            Phase::Paused if answered => (StepState::Done, StepState::Todo),
+            Phase::Paused if begun => (StepState::Done, StepState::Todo),
             _ => (StepState::On, StepState::Todo),
         };
         let time = clock(call.ended.unwrap_or(self.now).saturating_sub(call.began));
@@ -264,7 +262,7 @@ impl Model {
             time,
             steps: vec![step("Apart".into(), apart), step(format!("{mediator} answers"), answer)],
             posts: self.call_posts(call, &mediator),
-            note: self.call_note(call, &mediator, answered),
+            note: self.call_note(call, &mediator),
         })
     }
 
@@ -326,7 +324,7 @@ impl Model {
         crate::chat_page::css(crate::theme::identity(None))
     }
 
-    fn call_note(&self, call: &Call, mediator: &str, answered: bool) -> Option<String> {
+    fn call_note(&self, call: &Call, mediator: &str) -> Option<String> {
         let both = if call.members.len() == 2 { "both are" } else { "all are" };
         let builds = if call.no_builds { " No builds: the disk is nearly full." } else { "" };
         match call.phase {
@@ -334,7 +332,7 @@ impl Model {
             Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
             Phase::Closing => Some(format!("{mediator} starts now.")),
             Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
-            Phase::Over if !answered => Some(format!("Stopped before {mediator} answered.")),
+            Phase::Over if !call.answered => Some(format!("Stopped before {mediator} answered.")),
             _ => None,
         }
     }
