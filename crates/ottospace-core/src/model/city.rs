@@ -2,7 +2,7 @@
 //! show, which folder each is the map of, and which files are lit. The shell reads the folders'
 //! files and draws.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::PaneId;
 use crate::activity::{FileAct, Pulse, Station};
@@ -137,8 +137,20 @@ pub struct City<'a> {
     pub changes: &'a [crate::review::File],
     /// The file a review list of its checkout on its tab has its cursor on: its beam.
     pub cursor: Option<&'a str>,
+    /// Those of `changes` the user ticked as read, or that have open comments.
+    pub marks: Vec<Marked<'a>>,
     /// Go-to's matches in its checkout (`city_goto`), by path from its top: lit while ⌘P lists them.
     pub goto: GotoLit<'a>,
+}
+
+/// What the review of a changed file has come to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marked<'a> {
+    pub path: &'a str,
+    /// Ticked, its change the same since.
+    pub read: bool,
+    /// Its pull request's threads not resolved, and the user's own comments not sent.
+    pub comments: usize,
 }
 
 /// The files go-to lights, best first (`GOTO_LIT` at most), and its highlighted row's, brighter.
@@ -769,8 +781,8 @@ impl Model {
             })
             .collect();
         let (changes, cursor) = self.city_changes(at, dir);
-        let goto = self.goto_lit(dir);
-        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, goto })
+        let (goto, marks) = (self.goto_lit(dir), self.city_marks(dir, changes));
+        Some(City { dir, lit: lit.collect(), agents, view, glimpses, changes, cursor, marks, goto })
     }
 
     /// The checkout whose files go-to lists: its city is lit and not dimmed.
@@ -1279,6 +1291,29 @@ impl Model {
             _ => None,
         });
         (changes, cursor)
+    }
+
+    /// The review's marks on `changes`, those of the checkout at `dir`.
+    pub(super) fn city_marks<'a>(&self, dir: &str, changes: &'a [crate::review::File]) -> Vec<Marked<'a>> {
+        use crate::changes::Area;
+        if changes.is_empty() {
+            return Vec::new();
+        }
+        let done = self.done.iter().filter(|(root, area, ..)| root == dir && *area == Area::Branch);
+        let done: HashSet<(&str, &str)> = done.map(|(_, _, path, seen)| (path.as_str(), seen.as_str())).collect();
+        let mut comments: HashMap<&str, usize> = HashMap::new();
+        let threads = self.review_brief(dir).into_iter().flat_map(|read| &read.threads);
+        let own = self.diff_comments.iter().filter(|c| c.github.is_none() && (c.waits() || c.for_pr()));
+        let own = own.filter_map(|c| c.path.strip_prefix(dir.trim_end_matches('/'))?.strip_prefix('/'));
+        for path in threads.filter(|t| !t.resolved).map(|t| t.path.as_str()).chain(own) {
+            *comments.entry(path).or_default() += 1;
+        }
+        let marked = changes.iter().map(|file| Marked {
+            path: &file.path,
+            read: done.contains(&(file.path.as_str(), file.seen.as_str())),
+            comments: comments.get(file.path.as_str()).copied().unwrap_or(0),
+        });
+        marked.filter(|m| m.read || m.comments > 0).collect()
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's

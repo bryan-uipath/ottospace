@@ -32435,6 +32435,18 @@ fn with_change_dots_a_removed_file_is_a_dot_and_its_click_opens_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].clone();
     assert_eq!(panes, json!([]), "a removed file's dot opens nothing");
+    assert_eq!((&changes["read"], &changes["comments"]), (&json!(0), &json!(0)), "{changes}");
+    // Ticked in a review list beside the city: its name there says so.
+    otto.call(json!({"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}));
+    otto.wait_for("the list", |o| {
+        let reviews = o.call(json!({"cmd": "state"}))["reviews"].clone();
+        reviews.as_object()?.values().any(|r| r["status"] == "read").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "space", "as": "user"}));
+    otto.call(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+    otto.wait_for("the file ticked in the city", |o| {
+        (o.call(json!({"cmd": "state"}))["city"]["changes"]["read"] == 1).then_some(())
+    });
 }
 
 /// The picture names the city: top folders on their plinths, files on labels
