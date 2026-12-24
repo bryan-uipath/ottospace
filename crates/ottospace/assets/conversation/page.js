@@ -955,8 +955,8 @@
 
   const KIND_ICON = { pr: "pr", issue: "ticket", ticket: "ticket", url: "link" };
 
-  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, a chip for
-  // each piece of older code. A click opens a piece beside, as the native drawer's.
+  // The brief's proof: its tiles (a pair's two pictures, a run's counts), its snippet, one line
+  // for those of older code, unfolded a chip each. A click opens a piece beside, as the native drawer's.
   // On a question card (`card`): a tile says its age, and one whose copy is gone opens nothing.
   function shelf(s, card) {
     const w = el("div", "shelf");
@@ -993,8 +993,12 @@
     w.appendChild(tiles);
     if (s.snippet) w.appendChild(el("pre", "snippet", s.snippet.text));
     if (s.stale.length) {
-      // As the core's `STALE_WORDS`; each chip opens the copy kept then.
-      w.appendChild(el("div", "stale", "Proof from before the latest code changes"));
+      // One line counts them; unfolded, each chip opens the copy kept then.
+      const fold = ctl(el("div", "stale", s.stale.length + (s.stale.length === 1 ? " proof" : " proofs") + " from older code " + (s.stale_open ? "▾" : "▸")), "talk:old-proof");
+      fold.dataset.brief = "old-proof";
+      w.appendChild(fold);
+    }
+    if (s.stale_open) {
       const chips = el("div", "olds");
       s.stale.forEach(p => {
         const c = ctl(el("span", "old"), "talk:proof:" + p.n);

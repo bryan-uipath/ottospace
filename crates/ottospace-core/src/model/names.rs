@@ -120,6 +120,7 @@ impl Model {
             // A brief asked and not answered: its reply may be asked for a line instead.
             let (asked, briefs) = (std::mem::take(&mut self.brief_urls), std::mem::take(&mut self.briefs));
             (self.briefs_folded, self.briefs_before) = (Vec::new(), Vec::new());
+            self.old_proof_open.clear();
             let open = |at: &(TaskId, u64)| {
                 let read = briefs.iter().any(|(t, i, brief)| (*t, *i) == *at && brief.is_some());
                 asked.iter().any(|(t, i, _)| (*t, *i) == *at) && !read
@@ -227,6 +228,7 @@ impl Model {
         self.briefs.push((id, item, Some(brief)));
         // A new brief comes open, even one the user folded before: it is what they come back to.
         self.briefs_folded.retain(|folded| *folded != id);
+        self.old_proof_open.retain(|open| *open != id);
         self.briefs_before.retain(|(task, _, _)| *task != id);
         self.brief_read.retain(|(task, _)| *task != id);
         self.brief_read.push((id, self.now));
@@ -312,6 +314,20 @@ impl Model {
             }
             return;
         }
+        if act == Act::OldProof {
+            match self.old_proof_open.iter().position(|open| *open == id) {
+                Some(at) => drop(self.old_proof_open.remove(at)),
+                None if self
+                    .evidence
+                    .statuses(id)
+                    .is_some_and(|pieces| !crate::evidence::stale(&pieces).is_empty()) =>
+                {
+                    self.old_proof_open.push(id)
+                }
+                None => {}
+            }
+            return;
+        }
         let Some(row) = self.brief_row(id) else { return };
         match act {
             Act::Toggle if self.briefs_folded.contains(&id) => self.briefs_folded.retain(|folded| *folded != id),
@@ -342,7 +358,7 @@ impl Model {
                 }
             }
             Act::Take(which) => self.suggestion_take(id, which),
-            Act::Proof(_) => {}
+            Act::Proof(_) | Act::OldProof => {}
         }
     }
 
