@@ -16189,3 +16189,37 @@ fn a_calls_end_takes_back_the_offer_to_undo() {
     run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
     assert_eq!(run.m.undo_offer, None);
 }
+
+#[test]
+fn seed_186_a_question_with_no_options_takes_no_keys_from_the_editor() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![Said::Permission {
+                ticket: 1,
+                tool: "Agent".into(),
+                label: "flicker".into(),
+                detail: Text::new(&"x".repeat(1)),
+                len: 9,
+                cut: true,
+                claim: Text::new(&"x".repeat(0)),
+                questions: vec![crate::ask::tests::question(0, false)],
+            }],
+            at: 5000,
+        }
+        .sent_by(Origin::System),
+    ])
+    .unwrap();
+}

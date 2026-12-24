@@ -376,7 +376,7 @@ impl Model {
 
     /// The composer takes keys: the shown native conversation has the keyboard, no card waits
     /// (or the user writes a Deny's message), and the user's editor does not have its draft.
-    /// Or a question card's "Other…" does: the editor has the draft, not it.
+    /// Or a question card's "Other…" does: the editor has the draft, not it. None while the editor has the keyboard.
     pub fn talk_typing(&self) -> bool {
         let keys = self.talk.as_ref().is_some_and(|talk| talk.keys);
         let free = |chat: &Chat| {
@@ -384,7 +384,7 @@ impl Model {
             !btw && (chat.answers_other()
                 || ((chat.transcript.cards.is_empty() || chat.deny) && !self.edits(&chat.subject)))
         };
-        keys && self.shown_draft_chat().is_some_and(free)
+        keys && !self.editor_keys() && self.shown_draft_chat().is_some_and(free)
     }
 
     /// The open field's words are never in the state: a side question, the user's words to a
