@@ -21409,7 +21409,8 @@ fn the_dial_counts_calls_by_station_and_keeps_the_users_collapse() {
 }
 
 /// While its agent works with no call running, the drawer's working line is a verb of the list,
-/// swept: frames while it shows, none at rest. Under Reduce Motion the same verb, still, no frame.
+/// to be swept by its page's CSS (not seen here): no frame of the app's at rest. Under Reduce Motion
+/// the same verb, still, no frame.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_working_line_sweeps_a_verb_while_the_agent_thinks() {
@@ -21430,16 +21431,17 @@ fn the_working_line_sweeps_a_verb_while_the_agent_thinks() {
         let verb = working["verb"].as_str().unwrap_or_default().to_string();
         assert!(ottospace_core::working::VERBS.contains(&verb.as_str()), "{working}");
         assert_eq!(working["shimmer"], !calm, "{working}");
+        let on_page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"]["working"].clone();
+        otto.wait_for("the line on the page", |o| (on_page(o) == true).then_some(()));
         if calm {
             std::thread::sleep(Duration::from_millis(500));
             assert_eq!((frames(&otto), chat(&otto)["working"]["verb"].clone()), (rest, json!(verb)), "still");
-        } else {
-            otto.wait_for("frames while it sweeps", |o| (frames(o) > rest + 5).then_some(()));
         }
-        // Stopped: the line goes, and so do the frames.
+        // Stopped: the line goes, from the page too, and no frame is asked for.
         otto.user_key("escape");
         otto.user_key("escape");
         otto.wait_for("the interrupt", |o| chat(o)["working"].is_null().then_some(()));
+        otto.wait_for("the line off the page", |o| (on_page(o) == false).then_some(()));
         std::thread::sleep(Duration::from_millis(200));
         let after = frames(&otto);
         std::thread::sleep(Duration::from_millis(300));
@@ -22058,12 +22060,13 @@ fn dones_seal_plays_its_frames_and_stops() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A done task's pane, its workspace still open, says so: its Undo works past the toast's six
-/// seconds, the conversation back in the pane; a client's click on it does nothing.
+/// With no Chromium, a done task's pane, its workspace still open, says so: its Undo works past the
+/// toast's six seconds, the conversation's place back in the pane; a client's click on it does nothing.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_done_tasks_pane_offers_undo_after_the_toasts_is_gone() {
-    let (root, _record, otto) = finish_launch("done-pane");
+    // With Chromium a done conversation's page stays in its pane; without it, the pane says Done.
+    let (root, _record, otto) = finish_launch_with("done-pane", &[("OTTOSPACE_E2E_WEB", "fails")]);
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
     let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
     let id = format!("done-undo:{pane}");
