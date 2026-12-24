@@ -6392,13 +6392,12 @@ pub enum Effect {
         focus: bool,
     },
     /// Read whether `pid`'s mode is on already: the attribute reads on, or (with `count`) a
-    /// window's tree has `full_nodes` or more. No `count` for an app ottospace wrote off this run:
+    /// window's tree has its page (`ax_mode::built`). No `count` for an app ottospace wrote off this run:
     /// its tree may stay full after. Answer with `Action::AxModeChecked` and `check`; nothing is written.
     AxModeCheck {
         pid: i32,
         check: u64,
         attribute: crate::ax_mode::Attribute,
-        full_nodes: usize,
         count: bool,
     },
     /// Write `pid`'s mode on or off. On: record it for the crash path (`ax_mode::Entry`), watch

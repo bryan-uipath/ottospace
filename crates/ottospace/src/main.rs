@@ -3471,8 +3471,8 @@ impl Workspace {
                     None => drop(ottospace_mac::meeting::open_in_browser(path)),
                 },
                 Effect::PressApp { pane, path, role, at, .. } => self.press_app(*pane, path, role, *at, window, cx),
-                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
-                    self.ax_mode_check(*pid, *check, *attribute, *full_nodes, *count)
+                Effect::AxModeCheck { pid, check, attribute, count } => {
+                    self.ax_mode_check(*pid, *check, *attribute, *count)
                 }
                 Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
                     self.ax_mode_write(*pid, *attribute, *on, *settle_ms, *animates_moves)

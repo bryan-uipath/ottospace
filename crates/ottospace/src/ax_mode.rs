@@ -5,11 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, AnyView, Context, Window, div, prelude::*, px, svg};
 use ottospace_core::ax_mode::{self, Attribute, By, Entry};
@@ -32,7 +32,7 @@ struct Fixture {
 }
 
 enum Job {
-    Check { pid: i32, check: u64, attribute: Attribute, full_nodes: usize, count: bool, fixture: Option<Fixture> },
+    Check { pid: i32, check: u64, attribute: Attribute, count: bool, fixture: Option<Fixture> },
     Write { pid: i32, attribute: Attribute, on: bool, settle_ms: u64, fixture: Option<Fixture> },
 }
 
@@ -54,16 +54,43 @@ enum Answer {
     },
 }
 
+/// A write on made, its tree watched until it fills or `ends`. Beside the queue, never holding it:
+/// the pointer going over another app is no end of this one's (its page would be read too soon).
+struct Watch {
+    pid: i32,
+    before: usize,
+    now: usize,
+    started: Instant,
+    ends: Instant,
+}
+
+/// Between two looks at the trees watched.
+const LOOK: Duration = Duration::from_millis(250);
+
+impl Watch {
+    /// One look at its tree: the answer once it filled, or its time is over.
+    fn look(&mut self) -> Option<Answer> {
+        self.now = mac::nodes(self.pid).unwrap_or(self.now);
+        let filled = ax_mode::filled(self.before, self.now);
+        let ms = self.started.elapsed().as_millis() as u64;
+        let nodes = [self.before, self.now];
+        (filled || Instant::now() >= self.ends).then_some(Answer::Filled {
+            pid: self.pid,
+            filled,
+            wrote: true,
+            nodes,
+            ms,
+        })
+    }
+}
+
 /// The worker, its queue and its answers; the test run's fixtures and the writes asked for.
 pub(crate) struct AxModes {
     jobs: Option<Sender<Job>>,
     answers: Receiver<Answer>,
     worker: Option<JoinHandle<()>>,
-    /// Set at a quit: a tree still watched stops waiting, so the quit is not held.
+    /// Set at a quit: trees still watched are not looked at again, so the quit is not held.
     quitting: Arc<AtomicBool>,
-    /// Jobs queued and not yet taken: a tree still watched stops waiting for the next one (a
-    /// write off as sneak mode ends is not held up by the watch of its write on).
-    queued: Arc<AtomicUsize>,
     /// Processes whose write on was not made (its record could not be kept): their write off is
     /// not made either.
     unwritten: Arc<Mutex<HashSet<i32>>>,
@@ -81,17 +108,36 @@ impl Default for AxModes {
         let (jobs, queue) = channel::<Job>();
         let (tell, answers) = channel();
         let quitting = Arc::new(AtomicBool::new(false));
-        let queued = Arc::new(AtomicUsize::new(0));
         let unwritten = Arc::new(Mutex::new(HashSet::new()));
-        let (stop, waiting, skipped) = (quitting.clone(), queued.clone(), unwritten.clone());
+        let (stop, skipped) = (quitting.clone(), unwritten.clone());
         let worker = std::thread::Builder::new()
             .name("ax-mode".into())
             .spawn(move || {
-                for job in queue {
-                    waiting.fetch_sub(1, SeqCst);
-                    let next = || stop.load(SeqCst) || waiting.load(SeqCst) > 0;
-                    if let Some(answer) = run(job, &next, &skipped) {
-                        let _ = tell.send(answer);
+                let mut watched: Vec<Watch> = Vec::new();
+                loop {
+                    let job = match watched.is_empty() {
+                        true => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                        false => queue.recv_timeout(LOOK),
+                    };
+                    match job {
+                        Ok(job) => {
+                            // Written again, on or off: its old watch says nothing.
+                            if let Job::Write { pid, .. } = &job {
+                                watched.retain(|watch| watch.pid != *pid);
+                            }
+                            if let Some(answer) = run(job, &mut watched, &skipped) {
+                                let _ = tell.send(answer);
+                            }
+                        }
+                        Err(RecvTimeoutError::Timeout) => watched.retain_mut(|watch| {
+                            // A quit is not held by a slow app.
+                            let answer = (!stop.load(SeqCst)).then(|| watch.look()).flatten();
+                            answer.is_none_or(|answer| {
+                                let _ = tell.send(answer);
+                                false
+                            })
+                        }),
+                        Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
             })
@@ -102,7 +148,6 @@ impl Default for AxModes {
             answers,
             worker,
             quitting,
-            queued,
             unwritten,
             moves_asked,
             moves,
@@ -115,54 +160,38 @@ impl Default for AxModes {
 impl AxModes {
     fn send(&self, job: Job) {
         if let Some(jobs) = &self.jobs {
-            self.queued.fetch_add(1, SeqCst);
-            if jobs.send(job).is_err() {
-                self.queued.fetch_sub(1, SeqCst);
-            }
+            let _ = jobs.send(job);
         }
     }
 }
 
 /// One job, off the UI thread. A write on is made only once its record is kept, and a write off
 /// forgets it after (unless Accessibility was refused: it is left for the next try), so a crash
-/// between them leaves it to the guardian. `next`: stop watching a tree (a quit, or another job waits).
-fn run(job: Job, next: &dyn Fn() -> bool, unwritten: &Mutex<HashSet<i32>>) -> Option<Answer> {
+/// between them leaves it to the guardian. A write on made is `watched`: its answer comes later.
+fn run(job: Job, watched: &mut Vec<Watch>, unwritten: &Mutex<HashSet<i32>>) -> Option<Answer> {
     match job {
         Job::Check { pid, check, fixture: Some(fixture), .. } => {
             Some(Answer::Checked { pid, check, already: fixture.already })
         }
-        Job::Check { pid, check, attribute, full_nodes, count, fixture: None } => {
-            Some(Answer::Checked { pid, check, already: mac::already(pid, attribute, full_nodes, count) })
+        Job::Check { pid, check, attribute, count, fixture: None } => {
+            Some(Answer::Checked { pid, check, already: mac::already(pid, attribute, count) })
         }
         Job::Write { pid, on: true, fixture: Some(fixture), .. } => {
             Some(Answer::Filled { pid, filled: fixture.filled, wrote: true, nodes: [0, 0], ms: 0 })
         }
         Job::Write { fixture: Some(_), .. } => None,
         Job::Write { pid, attribute, on: true, settle_ms, fixture: None } => {
-            let before = mac::nodes(pid).map_or(0, |(count, _)| count);
+            let before = mac::nodes(pid).unwrap_or(0);
             if !remember(pid, attribute) {
                 if let Ok(mut unwritten) = unwritten.lock() {
                     unwritten.insert(pid);
                 }
                 return Some(Answer::Filled { pid, filled: false, wrote: false, nodes: [before, before], ms: 0 });
             }
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             let _ = mac::write(pid, attribute, true);
-            // Watched in short steps: a quit or the next job ends the wait.
-            let (mut filled, mut now) = (false, before);
-            for _ in 0..settle_ms.div_ceil(250).max(1) {
-                if next() {
-                    break;
-                }
-                now = mac::nodes(pid).map_or(now, |(count, _)| count);
-                if ax_mode::filled(before, now) {
-                    filled = true;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            let ms = started.elapsed().as_millis() as u64;
-            Some(Answer::Filled { pid, filled, wrote: true, nodes: [before, now], ms })
+            watched.push(Watch { pid, before, now: before, started, ends: started + Duration::from_millis(settle_ms) });
+            None
         }
         Job::Write { pid, attribute, on: false, fixture: None, .. } => {
             write_off(pid, attribute, unwritten);
@@ -263,9 +292,9 @@ impl Workspace {
     }
 
     /// `Effect::AxModeCheck`: queued for the worker.
-    pub(crate) fn ax_mode_check(&mut self, pid: i32, check: u64, attribute: Attribute, full_nodes: usize, count: bool) {
+    pub(crate) fn ax_mode_check(&mut self, pid: i32, check: u64, attribute: Attribute, count: bool) {
         let fixture = self.ax_modes.fixtures.get(&pid).copied();
-        self.ax_modes.send(Job::Check { pid, check, attribute, full_nodes, count, fixture });
+        self.ax_modes.send(Job::Check { pid, check, attribute, count, fixture });
     }
 
     /// The accessibility checks and writes among `effects` (from outside `dispatch`: a flag turned
@@ -276,8 +305,8 @@ impl Workspace {
                 Effect::AxModeWrite { pid, attribute, on, settle_ms, animates_moves } => {
                     self.ax_mode_write(pid, attribute, on, settle_ms, animates_moves)
                 }
-                Effect::AxModeCheck { pid, check, attribute, full_nodes, count } => {
-                    self.ax_mode_check(pid, check, attribute, full_nodes, count)
+                Effect::AxModeCheck { pid, check, attribute, count } => {
+                    self.ax_mode_check(pid, check, attribute, count)
                 }
                 _ => {}
             }
