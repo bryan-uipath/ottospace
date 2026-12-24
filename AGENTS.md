@@ -195,6 +195,8 @@ Design note: `docs/ai/attention/plan.md`.
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+- `OTTOSPACE_SYSTEM_LOOK` (a file that says `light` or `dark`) is macOS's appearance, for a `theme` that
+  follows it, read only under `OTTOSPACE_E2E`; a test run that names none is dark, never the user's.
 - `OTTOSPACE_THEMES_DIRS` (made-up folders of VS Code extensions, `:` between them) are those Color Theme…
   lists and an installed theme is read from, read only under `OTTOSPACE_E2E`; a test run that names none
   finds none, never the user's.

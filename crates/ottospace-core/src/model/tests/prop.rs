@@ -2925,6 +2925,7 @@ const MAKERS: &[Make] = &[
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
+                r#"{"theme": {"dark": "Dracula", "light": {"file": "b.json"}}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -2939,6 +2940,7 @@ const MAKERS: &[Make] = &[
         },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
+    |g| Action::SystemLook { light: g.rng.coin() },
     |g| Action::ThemesListed {
         themes: ["Harbor", "Fog"]
             .into_iter()

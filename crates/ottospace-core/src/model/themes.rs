@@ -27,7 +27,7 @@ const BUNDLED: [(&str, &str); 3] = [
     ("GitHub Light", include_str!("../../assets/themes/github-light.json")),
 ];
 
-/// The `theme` setting: a name, `{ "file": … }`, a VS Code theme's file, or an installed one's id.
+/// A theme as the settings name it: a name, `{ "file": … }`, a VS Code theme's file, or an installed one's id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
     Named(&'static str),
@@ -51,6 +51,52 @@ impl Choice {
             Choice::File(file) => serde_json::json!({ "file": file }),
             _ => serde_json::json!(self.name()),
         }
+    }
+}
+
+/// The `theme` setting: one theme, or `{ "dark": …, "light": … }`, the one that is as macOS is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    One(Choice),
+    System { dark: Choice, light: Choice },
+}
+
+impl Setting {
+    /// The one to use while macOS is `light`.
+    fn now(&self, light: bool) -> &Choice {
+        match self {
+            Setting::System { light: theme, .. } if light => theme,
+            Setting::One(theme) | Setting::System { dark: theme, .. } => theme,
+        }
+    }
+
+    /// With `theme` in place of that one, as the settings write it.
+    fn with(&self, theme: &Choice, now_light: bool) -> serde_json::Value {
+        match self {
+            Setting::One(_) => theme.json(),
+            Setting::System { light, .. } if !now_light => {
+                serde_json::json!({ "dark": theme.json(), "light": light.json() })
+            }
+            Setting::System { dark, .. } => serde_json::json!({ "dark": dark.json(), "light": theme.json() }),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Setting {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Setting, D::Error> {
+        use serde::de::Error;
+        let value = serde_json::Value::deserialize(d)?;
+        let Some(both) = value.as_object().filter(|o| o.contains_key("dark") || o.contains_key("light")) else {
+            return serde_json::from_value(value).map(Setting::One).map_err(D::Error::custom);
+        };
+        if both.len() != 2 {
+            return Err(D::Error::custom("follows macOS with both \"dark\" and \"light\", and nothing else"));
+        }
+        let half = |key: &str| {
+            let theme = both.get(key).cloned().unwrap_or_default();
+            serde_json::from_value(theme).map_err(|why| D::Error::custom(format!("{key}: {why}")))
+        };
+        Ok(Setting::System { dark: half("dark")?, light: half("light")? })
     }
 }
 
@@ -93,8 +139,10 @@ impl<'de> serde::Deserialize<'de> for Choice {
 /// The theme the settings ask for, and the one in use.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Themes {
-    pub(super) set: Option<Choice>,
-    /// What was last followed: `set`, or none with the flag off.
+    pub(super) set: Option<Setting>,
+    /// macOS is light now (`Action::SystemLook`).
+    system_light: bool,
+    /// What was last followed: that of `set` for now, or none with the flag off.
     followed: Option<Choice>,
     /// In use, and its name: a file's as the settings write it.
     theme: Theme,
@@ -115,6 +163,7 @@ impl Default for Themes {
     fn default() -> Self {
         Self {
             set: None,
+            system_light: false,
             followed: None,
             theme: Theme::DARK,
             name: OURS.into(),
@@ -138,10 +187,22 @@ impl Model {
         &self.themes.name
     }
 
+    /// Whether macOS is light, as last told.
+    pub fn system_light(&self) -> bool {
+        self.themes.system_light
+    }
+
+    /// macOS turned light or dark: the theme set for that is used.
+    pub(super) fn system_look(&mut self, light: bool, effects: &mut Vec<Effect>) {
+        self.themes.system_light = light;
+        self.theme_follow(false, effects);
+    }
+
     /// Uses the theme the settings name, after a good read of them (`read`: its file is read again, it may
     /// be another now) or a flag's turn.
     pub(super) fn theme_follow(&mut self, read: bool, effects: &mut Vec<Effect>) {
-        let wanted = self.themes.set.clone().filter(|_| self.features.on(Feature::Themes));
+        let set = self.themes.set.as_ref().filter(|_| self.features.on(Feature::Themes));
+        let wanted = set.map(|set| set.now(self.themes.system_light).clone());
         let same = wanted == self.themes.followed;
         self.themes.followed.clone_from(&wanted);
         if !same {
@@ -256,14 +317,17 @@ impl Model {
     }
 
     /// The user's choice in Color Theme…, its list closed: written in the settings, and used as they are
-    /// read back. So a write that fails leaves the one in use, and choosing again tries again.
+    /// read back. So a write that fails leaves the one in use, and choosing again tries again. Of two that
+    /// follow macOS, the one in use now is changed.
     pub(super) fn theme_choose(&mut self, choice: ThemeChoice, effects: &mut Vec<Effect>) {
         if choice.on {
             return;
         }
         // The preview ends first: the shell reads the settings back within the write.
         self.settle_theme(effects);
-        effects.push(Effect::WriteSetting { key: "theme".into(), value: choice.theme.json().to_string() });
+        let set = self.themes.set.as_ref();
+        let value = set.map_or_else(|| choice.theme.json(), |set| set.with(&choice.theme, self.themes.system_light));
+        effects.push(Effect::WriteSetting { key: "theme".into(), value: value.to_string() });
     }
 
     /// `of` was read (`Effect::ReadTheme`): the settings' or the highlighted one. One not asked for now is
@@ -537,5 +601,47 @@ mod tests {
             ours(&mut m, Action::ThemeRead { of: harbor.clone(), theme: made("#101820") });
             user(&mut m, Action::ClosePalette);
         }
+    }
+
+    #[test]
+    fn two_themes_follow_macos_and_color_theme_changes_the_one_in_use() {
+        let both = r#"{"theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+        let look = |m: &mut Model, light| m.update(Action::SystemLook { light }.sent_by(Origin::System));
+        let mut m = Model::default();
+        assert_eq!(ground(&read(&mut m, both)), Some(0x282a36), "dark until told");
+        assert_eq!((ground(&look(&mut m, true)), m.theme_name()), (Some(0xffffff), "GitHub Light"));
+        assert_eq!(look(&mut m, true), []);
+        for (light, written) in [
+            (true, r#"{"dark":"Dracula","light":"ottospace light"}"#),
+            (false, r#"{"dark":"ottospace light","light":"GitHub Light"}"#),
+        ] {
+            look(&mut m, light);
+            let choice = m.theme_choices().into_iter().find(|c| c.name == LIGHT).unwrap();
+            let mut effects = Vec::new();
+            m.theme_choose(choice, &mut effects);
+            assert_eq!(effects, [Effect::WriteSetting { key: "theme".into(), value: written.into() }]);
+        }
+        turn(&mut m, false);
+        assert_eq!(look(&mut m, true), [], "the flag is off");
+        turn(&mut m, true);
+        assert_eq!(m.theme_name(), "GitHub Light");
+        // One theme stays as it is.
+        read(&mut m, r#"{"theme": "Dracula"}"#);
+        assert_eq!(look(&mut m, false), []);
+        // A file of the two is read as its turn comes.
+        read(&mut m, r#"{"theme": {"dark": "Dracula", "light": {"file": "~/mine.json"}}}"#);
+        let mine = Choice::File("~/mine.json".into());
+        assert_eq!(look(&mut m, true), [Effect::ReadTheme { theme: mine }]);
+    }
+
+    #[test]
+    fn a_setting_that_follows_macos_names_both() {
+        let why = |text: &str| serde_json::from_str::<Setting>(text).unwrap_err().to_string();
+        for text in [r#"{"dark": "Dracula"}"#, r#"{"dark": "Dracula", "light": "GitHub Light", "file": "a.json"}"#] {
+            assert_eq!(why(text), "follows macOS with both \"dark\" and \"light\", and nothing else");
+        }
+        assert!(why(r#"{"dark": "Drakula", "light": "GitHub Light"}"#).starts_with("dark: must be \"ottospace\""));
+        let nested = r#"{"dark": {"dark": "Dracula", "light": "Dracula"}, "light": "Dracula"}"#;
+        assert!(why(nested).starts_with("dark: must be"));
     }
 }

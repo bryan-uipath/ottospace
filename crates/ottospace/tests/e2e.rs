@@ -37332,6 +37332,23 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn two_themes_follow_macos_light_and_dark() {
+    let settings = r#"{"features": {"themes": true}, "theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+    let home = user_folder("theme-system", settings);
+    let look = home.join("look");
+    std::fs::write(&look, "light").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SYSTEM_LOOK", look.to_str().unwrap())];
+    let otto = Otto::launch_with("theme-system", &env);
+    let theme = |name: &str, ground: &str| json!({"name": name, "background": ground});
+    assert_eq!(otto.call(json!({"cmd": "state"}))["theme"], theme("GitHub Light", "ffffff"), "at start");
+    for (now, used) in [("dark", theme("Dracula", "282a36")), ("light", theme("GitHub Light", "ffffff"))] {
+        std::fs::write(&look, now).unwrap();
+        otto.wait_for(now, |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    }
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn a_settings_problems_toast_dispatches_a_task_told_what_is_wrong() {
     // Two wrong keys. The user's click on the toast's Dispatch to worker: the stand-in `claude` is told
     // both and the file; the toast goes. A client's click starts nothing.

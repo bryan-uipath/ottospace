@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 9a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 9b (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -308,7 +308,7 @@ All three are one reader. The setting names one, and a palette command, Color Th
 { "theme": "Dracula" }                                  // bundled, by name
 { "theme": "dracula-theme.theme-dracula/Dracula" }      // installed: extension/theme id
 { "theme": { "file": "~/themes/mine.json" } }
-{ "theme": { "dark": "Dracula", "light": "GitHub Light", "follow_system": true } }
+{ "theme": { "dark": "Dracula", "light": "GitHub Light" } }        // as macOS is
 ```
 
 The list (slice 7a) shows each theme as the highlight moves and puts the old one back on Esc. Preview is drawn,
@@ -359,7 +359,7 @@ Each is one PR and works alone.
 | 8b | It in Color Theme…; shadows and tints; `NSAppearance`; the city pinned to dark | light | the whole gallery in light |
 | 8c | Least contrast in light terminals | words of programs set to dark, on their own fills and a selection too | a program's near-white text, before and after |
 | 9a | Light VS Code themes, made on `Theme::LIGHT` by their ground, whatever their extension says; GitHub Light bundled | light ones in the list | property test on light grounds; a picture |
-| 9b | Follow the system: a theme for dark, one for light | | |
+| 9b | Follow the system: a theme for dark, one for light. Color Theme… changes the one in use | `theme` with both follows macOS | a run in both |
 | 10 | The city in light | | city pictures |
 | Later | `Variable`, `Operator`, `fontStyle`, selectors with a space | | |
 
