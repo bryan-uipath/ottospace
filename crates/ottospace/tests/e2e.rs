@@ -15900,17 +15900,34 @@ fn a_permission_mode_is_picked_in_the_box_and_switched_from_the_foot() {
     let mode = |reply: &Value| reply["compose_choices"]["permission"].clone();
     let open = otto.call(json!({"cmd": "compose", "text": "add a cache >app "}));
     assert_eq!(mode(&open), "mode");
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.wait_for("the box's page shown", |o| (state(o)["drawer"]["task_box_page"]["shown"] == true).then_some(()));
     let picker = otto.wait_for("the mode's picker", |o| {
-        let place = o.call(json!({"cmd": "state"}))["compose_rects"]["picker:?"].clone();
+        let place = state(o)["compose_rects"]["picker:?"].clone();
         place.is_array().then(|| rect(&place))
     });
-    // A client's click picks nothing.
-    otto.user_click(at(picker, 0.5, 0.5));
-    otto.call(json!({"cmd": "key", "keys": "down down down enter"}));
-    assert_eq!(mode(&otto.call(json!({"cmd": "state"}))), "mode");
-    otto.user_click(at(picker, 0.5, 0.5));
-    otto.user_key("down down down enter");
-    assert_eq!(mode(&otto.call(json!({"cmd": "state"}))), "plan");
+    // The page passes a click on a moment later: keys sent before its list is open go to the line.
+    let open_list = || {
+        otto.user_click(at(picker, 0.5, 0.5));
+        otto.wait_for("the modes' list", |o| (state(o)["compose_picker"]["mark"] == "?").then_some(()));
+    };
+    let on_plan = |o: &Otto| {
+        let list = state(o)["compose_picker"].clone();
+        (list["rows"][list["selected"].as_u64()? as usize]["name"] == "plan").then_some(())
+    };
+    let closed = |o: &Otto| Some(state(o)).filter(|s| s["compose_picker"].is_null());
+    // A client's keys pick nothing: its ↵ on "plan" closes the list, the mode as it was.
+    open_list();
+    otto.call(json!({"cmd": "key", "keys": "down down down"}));
+    otto.wait_for("plan under a client's keys", on_plan);
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert_eq!(mode(&otto.wait_for("the list closed", closed)), "mode");
+    // The user's do.
+    open_list();
+    otto.user_key("down down down");
+    otto.wait_for("plan under the user's keys", on_plan);
+    otto.user_key("enter");
+    assert_eq!(mode(&otto.wait_for("the list closed", closed)), "plan");
     otto.user_key("enter");
     let argv = || std::fs::read_to_string(record.join("argv")).unwrap_or_default();
     let in_mode = |mode: &str| argv().lines().collect::<Vec<_>>().windows(2).any(|w| w == ["--permission-mode", mode]);
