@@ -987,7 +987,7 @@ impl Workspace {
     fn side_rail_beside(&self, height: f32) -> Option<AnyElement> {
         let (rail, share) = (self.model.side_rail()?, self.side_rail.share);
         let left = rail.side == Side::Left;
-        let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha * share), at);
+        let stop = |alpha: f32, at: f32| gpui::linear_color_stop(crate::look::veil().opacity(alpha * share), at);
         let shade = gpui::linear_gradient(if left { 90. } else { 270. }, stop(0.4, 0.), stop(0., 1.));
         let shadow = div().absolute().top_0().h_full().w(px(SHADOW)).bg(shade);
         let tip =

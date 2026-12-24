@@ -50,6 +50,48 @@ pub(crate) fn rgb(ink: impl Ink) -> gpui::Rgba {
     gpui::rgb(ink.hex())
 }
 
+/// Black for a shadow or a dim, thinner on a light ground: `veil().opacity(0.5)`.
+pub(crate) fn veil() -> gpui::Hsla {
+    gpui::black().opacity(if theme().is_light() { 0.35 } else { 1. })
+}
+
+/// The edge light a raised panel catches; on a light ground it is a shade.
+pub(crate) fn sheen() -> gpui::Hsla {
+    if theme().is_light() { gpui::black() } else { gpui::white() }
+}
+
+/// The code city's colours: ours under a light theme, as its lights are made for a dark ground
+/// (`docs/ai/theming.md`, slice 10).
+pub(crate) mod city {
+    use super::{Ink, Theme, Token, theme};
+
+    pub(crate) fn hex(token: Token) -> u32 {
+        let theme = theme();
+        if theme.is_light() { Theme::DARK.hex(token) } else { theme.hex(token) }
+    }
+
+    /// As `look::rgb`.
+    pub(crate) fn rgb(ink: impl CityInk) -> gpui::Rgba {
+        gpui::rgb(ink.city())
+    }
+
+    pub(crate) trait CityInk {
+        fn city(self) -> u32;
+    }
+
+    impl CityInk for Token {
+        fn city(self) -> u32 {
+            hex(self)
+        }
+    }
+
+    impl CityInk for u32 {
+        fn city(self) -> u32 {
+            self.hex()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The files that write colours by value (`0x18181b`, `black()`), and how often: a theme cannot
@@ -64,24 +106,18 @@ mod tests {
         ("city/roof.rs", 2),
         ("city_gpu.rs", 22),
         ("curtain.rs", 6),
-        ("dialog.rs", 2),
         ("field.rs", 1),
         ("fly.rs", 2),
         ("home.rs", 1),
-        ("machines.rs", 1),
-        ("main.rs", 6),
+        ("main.rs", 1),
         ("seal.rs", 6),
-        ("side_rail.rs", 1),
         ("side_rail/panel.rs", 1),
-        ("sneak.rs", 1),
         ("surge.rs", 1),
         ("terminal.rs", 1),
         ("text_runs.rs", 1),
-        ("toast.rs", 1),
         ("ui/dialog.rs", 3),
-        ("ui/mod.rs", 6),
-        ("viewer.rs", 2),
-        ("zoom.rs", 1),
+        ("ui/mod.rs", 1),
+        ("viewer.rs", 1),
     ];
 
     /// How many colours `text` writes by value: `0xRRGGBB`, `0xRRGGBBAA`, `hsla(0.5, ..)`, `black()`.

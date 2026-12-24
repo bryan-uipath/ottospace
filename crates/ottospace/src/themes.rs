@@ -167,6 +167,7 @@ impl Workspace {
         let was = look::id();
         carry_out(&mut self.model, effects);
         if look::id() != was {
+            ottospace_mac::window::appearance(look::theme().is_light());
             self.web.chat_hosts().into_iter().for_each(|host| self.theme_page(host));
         }
     }

@@ -3654,7 +3654,7 @@ impl InsetsDrawn {
 /// The page's shadow on the floor under it, from an opening's top edge: dark at the edge alone, then
 /// faint, quick to fall off, as light does.
 fn shade_top() -> [gpui::Div; 2] {
-    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
+    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(crate::look::veil().opacity(alpha), at);
     let edge = gpui::linear_gradient(180., stop(0.6, 0.), stop(0.22, 1.));
     [div().absolute().left_0().right_0().top_0().h(px(3.)).bg(edge), crate::shade(true, 7., 0.22).top(px(3.))]
 }

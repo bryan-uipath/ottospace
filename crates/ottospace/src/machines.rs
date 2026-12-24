@@ -387,7 +387,7 @@ impl Workspace {
         // A click beside it does nothing: a stray one never ends a pairing.
         let dim = div().id("machines-pair-backdrop").absolute().top_0().left_0().size_full();
         Some(
-            dim.bg(gpui::black().opacity(ui::dialog::DIM))
+            dim.bg(crate::look::veil().opacity(ui::dialog::DIM))
                 .occlude()
                 .flex()
                 .items_center()

@@ -594,7 +594,7 @@ impl Page {
                 |(from, to, token)| {
                     // Plain words are most of it: quieter than what has a colour.
                     let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
-                    let own = ottospace_core::strata::mix(crate::look::hex(own), dark, quiet);
+                    let own = ottospace_core::strata::mix(crate::look::city::hex(own), dark, quiet);
                     // Beside an edit, code steps back.
                     let own = if edited { ottospace_core::strata::mix(own, dark, 0.25) } else { own };
                     let down = [top, top + tall * 0.76];

@@ -125,7 +125,7 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 /* Clear: its pane lets the city behind show (`city_behind`); the app dims it at the pane's opacity. */
 body.clear, body.clear .drawer, body.clear .hdr { background: transparent; }
 /* The transcript's cards too, a faint lift: the city shows under them as under the rest. The composer stays raised. */
-body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say code { background: rgba(255,255,255,.04); }
+body.clear .you, body.clear .stream .group, body.clear .say pre, body.clear .say code { background: color-mix(in srgb, var(--fg) 4%, transparent); }
 body.clear .say pre code, body.clear .diffcard { background: transparent; }
 /* Still: Reduce Motion, or the turn waits on the user. As the mockup's media query. */
 body.still .shimmer { animation: none; color: var(--fg-2); }

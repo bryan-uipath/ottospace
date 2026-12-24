@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, BoxShadow, DispatchPhase, Div, ElementId, MouseButton, MouseExitEvent, MouseMoveEvent};
-use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px, relative};
+use gpui::{SharedString, Stateful, Window, canvas, div, point, prelude::*, px, relative};
 
 use ottospace_core::{notice, theme};
 
@@ -104,7 +104,7 @@ fn card(card: Card) -> Div {
         .w_full()
         .child(pointed(card.on_hover))
         .shadow(vec![BoxShadow {
-            color: black().opacity(0.55),
+            color: crate::look::veil().opacity(0.55),
             offset: point(px(0.), px(6.)),
             blur_radius: px(18.),
             spread_radius: px(-4.),

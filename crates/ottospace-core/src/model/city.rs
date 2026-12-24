@@ -447,8 +447,9 @@ impl Model {
         let tree = self.layout.as_ref()?;
         let tab = self.tabs.get(self.active)?.id;
         self.empty_folder(At::Tab(tab))?;
-        // A city in a pane on show is the tab's city: none a second time behind.
-        if self.city_shown() {
+        // A city in a pane on show is the tab's city: none a second time behind. Under a light theme the city
+        // is still dark: words over it would not be read.
+        if self.city_shown() || self.theme_light() {
             return None;
         }
         tree.leaves().into_iter().any(|id| self.see_through(id) < 1.).then_some(tab)

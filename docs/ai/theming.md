@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 8a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 8b (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -110,13 +110,13 @@ each new token starting at today's value, so nothing changes on screen:
 | `ADDED`, `REMOVED`, `MODIFIED` | `PICK`, `ERROR`, `review.rs` | diffs; the city keeps its brighter ones |
 | `SYNTAX_*`, one per `highlight::Token` | as `highlight::colour` | code alone |
 | `ON_ACCENT` | `BACKGROUND` | words on a filled button: the ground: each such fill is read on it, so it is read on the fill. On a light theme (slice 9) the text, black or white where it is not |
-| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. Slice 8: only light needs them |
+| `SHADOW`, `VEIL`, `SHEEN` | `black()`, `white()` | a dialog's shadow, its dim, the light on its top edge. As built (8b): `look::veil()`, black at 0.35 of its strength under a light theme, and `look::sheen()`; no tokens |
 
 Mode names stay for the mode's own accent. `SHEEN` matters in light: white at 7 % shows nothing there.
 
-**Light.** `Theme::LIGHT` is made by hand, as `DARK` was. Beside values it needs: shadows softer,
+**Light.** `Theme::LIGHT` is made by hand, as `DARK` was. Beside values it needs: shadows softer (`look::veil`),
 hover darkening where it lightens now, alpha tints (162 `opacity` calls) looked at one by one in
-`ui_gallery`, and the window's `NSAppearance` set to match so AppKit's menus and sheets agree.
+`ui_gallery`, and the window's `NSAppearance` set to match (8b) so AppKit's menus and sheets agree.
 
 ## 3. Mapping a VS Code theme
 
@@ -266,15 +266,15 @@ assumed near-black, so with a lighter dark ground the floor is measured again.
 **Reports.** Done for dark themes (slice 6b). A marked report is drawn clear over the pane. The app already puts a
 sheet of its own before a marked report's (`web.rs`, `open_local`); that sheet gains the report's variables
 (`--fg`, `--line`, `--link`, `--ok-bg` and the rest, not the conversation's), each `!important`, or the report's own
-later `:root` wins; `color-scheme` joins them with light themes. Old reports are covered; an open
+later `:root` wins; `color-scheme` joins them under a light theme (8b). Old reports are covered; an open
 one is loaded again on a switch. An agent is still told the dark values. Unmarked pages are never touched.
 
 **The code city.** Done for dark themes (slice 6b): its greys were picked against our ground, so each stands
 as far from the theme's (`palette::on_ground`), fog and the grid's cyan with them; folder hues stay. A picture's key
 holds the theme (`look::id`), so a switch draws it again; an inspected roof's lines are read again. Synthwave keeps
 its lights, its black ground moves the same way, or it is a black hole in a lighter theme. Light needs its own: folder hues sit at lightness 0.34 with lighter edges, made for black,
-and glass and glows add light. Until then the whole city, names, their backings and the fill round it
-included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
+and glass and glows add light. Until then (as built, 8b: `look::city`) the whole city, names, their backings and the fill round it
+in its pane included, draws with `Theme::DARK` under a light theme, as a picture in a frame; behind a see-through pane it is off in light, or text loses its contrast.
 
 **Terminals.** The 16 colours are the `Theme`'s (`Theme::ansi`), text and ground its `TEXT` and `BACKGROUND`.
 The cube and the grey ramp stay xterm's. Done in slice 4:
