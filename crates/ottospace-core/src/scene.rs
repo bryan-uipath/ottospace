@@ -70,6 +70,10 @@ const BEAM: f32 = 0.2;
 /// And on screen at least this share of the picture's height, where the picture's top allows.
 const BEAM_SHARE: f32 = 0.22;
 const AGENT_SHARE: f32 = 0.06;
+/// One at no file stands this share of an agent's rise over the highest top in the picture, and with the camera
+/// near, never more than `HOVER_MOST` of the picture over what it looks at.
+const HOVER_CLEAR: f32 = 0.5;
+const HOVER_MOST: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -941,17 +945,32 @@ impl Scene {
     }
 
     /// Agents fan out over their roof or, without a file, over the city's middle while the whole
-    /// city is in view (`WHOLE`) and its middle in the picture, else over the camera target.
+    /// city is in view (`WHOLE`) and its middle in the picture, else over the camera target; there just over
+    /// the highest top in the picture.
     pub fn marks(&self, at: &[Option<usize>]) -> Vec<Mark> {
         let over: Vec<_> = at.iter().map(|i| i.and_then(|i| Some((i, self.agent_tip(i)?)))).collect();
         let hover = self.camera.filter(|_| over.contains(&None)).map(|camera| {
             let away = sub(camera.eye, camera.target);
             let middle = self.fit.filter(|fit| dot(away, away).sqrt() >= fit.distance * WHOLE);
             let seen = |p: &[f32; 3]| camera.project(*p).is_some_and(|(x, _)| (0. ..=1.).contains(&x));
-            let m = middle.map(|fit| fit.target).filter(seen).unwrap_or(camera.target);
+            let whole = middle.map(|fit| fit.target).filter(seen);
+            let m = whole.unwrap_or(camera.target);
             let up = |h: f32| [m[0], m[1] + h, m[2]];
-            let inside = |h: f32| camera.project(up(h)).is_some_and(|(_, y)| y >= MARGIN);
-            up(highest_inside(&inside, self.beam_height()))
+            let tallest = (self.blocks.iter().map(|b| b.max[1]).fold(0., f32::max) - m[1]).max(0.);
+            let foot = camera.project(m);
+            let near =
+                |(x, y): (f32, f32)| foot.is_some_and(|(u, v)| ((x - u) * camera.aspect).hypot(y - v) <= HOVER_MOST);
+            let clear = self.agent_room.max(AGENT_SHARE) * HOVER_CLEAR;
+            // On screen: the tallest building's height over the middle, nearer the eye, is far over its own top.
+            let matrix = camera.matrix();
+            let tops = self.blocks.iter().filter_map(|b| camera.project_by(&matrix, b.top())).map(|(_, y)| y);
+            let highest = tops.fold(1., f32::min);
+            let inside = |h: f32| {
+                camera
+                    .project(up(h))
+                    .is_some_and(|at| at.1 >= MARGIN.max(highest - clear) && (whole.is_some() || near(at)))
+            };
+            up(highest_inside(&inside, tallest + dot(away, away).sqrt() * 0.25))
         });
         (over.iter().enumerate())
             .map(|(n, here)| {
@@ -1654,6 +1673,25 @@ mod tests {
                 let (u, v) = camera.project(s.agent_tip(i).unwrap()).unwrap();
                 assert!(((u - x) * camera.aspect).hypot(v - y) <= reach + 0.001);
             }
+        }
+    }
+
+    /// Over a flat city and one with a tower at the back: over the highest top in the picture, by less than an
+    /// agent's rise.
+    #[test]
+    fn an_agent_at_no_file_hovers_just_over_the_highest_top() {
+        let flat = scene(&many(), &[], 1.6, &View::default());
+        let mut tall = flat.clone();
+        let far = |b: &Block| b.max[2] + b.max[0];
+        let back = (0..tall.blocks.len()).filter(|i| tall.blocks[*i].kind != Kind::Ground);
+        let back = back.min_by(|a, b| far(&tall.blocks[*a]).total_cmp(&far(&tall.blocks[*b]))).unwrap();
+        tall.blocks[back].max[1] = 0.2;
+        for s in [flat, tall] {
+            let camera = s.camera.unwrap();
+            let y = |p: [f32; 3]| camera.project(p).unwrap().1;
+            let highest = s.blocks.iter().map(|b| y(b.top())).fold(1., f32::min);
+            let clear = highest - y(s.marks(&[None])[0].at);
+            assert!((clear - AGENT_SHARE * HOVER_CLEAR).abs() < 1e-3, "{clear}");
         }
     }
 

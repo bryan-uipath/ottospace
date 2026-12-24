@@ -4132,7 +4132,7 @@ fn paint(
     let (goto_lit, goto_beams, goto_selected) = goto_lights(made, goto, bounds, window);
     let glimmering = glance(&mut glimmer, made, glimpses, bounds, window);
     let live_view = drawn.live_views.get(&floor).filter(|_| live_made).map(|(view, _)| view);
-    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, window, cx, &shape);
+    let (icons, gliding) = agents(made, floating, &sub_boxes, &was, live_view, bounds, clear, window, cx, &shape);
     // The last painted is on top; under the hints, the hints are (an icon there is behind them).
     let pointer = pointer.filter(|at| !clear.dilate(px(CLEAR)).contains(at));
     let over_icon = pointer.and_then(|at| icons.iter().rev().find(|icon| icon.rect.contains(&at)));
@@ -4575,6 +4575,7 @@ fn agents(
     was: &[Icon],
     live: Option<&ottospace_mac::live_layer::LiveLayer>,
     bounds: Bounds<Pixels>,
+    hints: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
@@ -4640,14 +4641,17 @@ fn agents(
             let rect = Bounds { size: gpui::size(rect.size.width, rect.size.height + below), ..rect };
             (bounds.contains(&rect.origin) && bounds.contains(&rect.bottom_right())).then_some(at)
         };
-        // At no file: along the picture's top edge, a place of its own whatever covers the city
-        // (the hints stand in its middle, then go when a pane opens over it).
+        // At no file: just over the highest roof (`Scene::marks`); at the picture's top edge where the
+        // hints would cover it.
         // Room above it for its station's dot and a network call's waves (`rise`).
         // The whole fan inside the picture's sides (a city panned aside), if it has the room.
         let half = px((mark.fan.1 as f32 * (ICON + FAN_GAP) - FAN_GAP) / 2. + 1.);
         let (left, right) = (bounds.left() + half, bounds.right() - half);
         let x = if left <= right { end.x.clamp(left, right) } else { end.x };
-        let hover = point(x, bounds.top() + px(ICON / 2. + WAVES + 2.));
+        let edge = bounds.top() + px(ICON / 2. + WAVES + 2.);
+        let row = Bounds::centered_at(point(x, end.y.max(edge)), gpui::size(half * 2., px(ICON)));
+        let covered = hints.size.width > px(CLEAR * 2.) && hints.intersects(&row);
+        let hover = point(x, if covered { edge } else { end.y.max(edge) });
         let to = match foot {
             // Down its beam while it is off the picture.
             Some(f) => (0..4).find_map(|n| Some((n, fits(f + (end - f) * (1. - 0.25 * n as f32) + offset)?))),

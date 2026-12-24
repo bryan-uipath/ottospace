@@ -33326,6 +33326,14 @@ fn an_agent_shows_a_message_sent_then_thinks_then_talks() {
         otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
         let mood = |o: &Otto| o.call(json!({"cmd": "state"}))["city"]["agents"][0]["mood"].clone();
         otto.wait_for(want, |o| (mood(o) == json!(want)).then_some(()));
+        // At no file: just over the highest roof (here the one building's), not at the picture's top.
+        let (icon, roof) = otto.wait_for("the icon and the building", |o| {
+            let c = o.call(json!({"cmd": "state"}))["city"].clone();
+            let (icon, roof) = (c["agents"][0]["rect"].clone(), c["spots"]["file"].clone());
+            (icon.is_array() && roof.is_array()).then(|| (rect(&icon), roof[1].as_f64().unwrap()))
+        });
+        let over = roof - (icon[1] + icon[3] / 2.);
+        assert!((10. ..=70.).contains(&over), "{over} points over the roof: {icon:?}, {roof}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
