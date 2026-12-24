@@ -2516,7 +2516,7 @@ impl Workspace {
 
     /// The foot of thread `thread` in viewer `id`: the field of what is typed and who will see it, else
     /// a box to answer in, and its keys where they are the thread's.
-    fn thread_foot(&self, id: PaneId, thread: u32, foot: Foot, cx: &mut Context<Self>) -> gpui::Div {
+    fn thread_foot(&self, id: PaneId, thread: u32, foot: Foot, room: f32, cx: &mut Context<Self>) -> gpui::Div {
         let workspace = cx.weak_entity();
         let act = |act: ThreadAct| {
             let does = does(&workspace, id, thread, act);
@@ -2536,6 +2536,9 @@ impl Workspace {
         let tall = |rows: usize| px(rows as f32 * LINE + 4.);
         let boxed =
             || div().w_full().px(px(BOX_SIDE - 1.)).py(px(1.)).rounded(px(4.)).border_1().bg(rgb(theme::BACKGROUND));
+        // Little room: a line for the box and one for the actions, as tall as both beside each other.
+        let narrow = room < BESIDE_ROOM;
+        let gap = px(if narrow { 8. } else { 14. });
         let Some(typed) = foot.typed else {
             let hint = |word: &'static str, of: &'static str| {
                 div()
@@ -2545,7 +2548,7 @@ impl Workspace {
                     .text_color(rgb(theme::MUTED))
                     .hover(|d| d.text_color(rgb(theme::TEXT)))
                     .child(word)
-                    .when(keys, |d| d.child(key(of)))
+                    .when(keys && room >= KEYS_ROOM, |d| d.child(key(of)))
             };
             let on = self.model.focused_thread(id);
             let more = on.and_then(|c| c.github.as_ref()).filter(|on| on.more > 0);
@@ -2564,7 +2567,7 @@ impl Workspace {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .min_h(tall(REPLY_ROWS))
+                .min_h(if narrow { px(LINE) } else { tall(REPLY_ROWS) })
                 .justify_between()
                 .border_color(rgb(theme::BORDER))
                 .text_color(rgb(theme::MUTED))
@@ -2579,17 +2582,18 @@ impl Workspace {
             let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
             let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             let write = on.is_some_and(|c| self.model.written_up(id, c).is_some());
-            return div()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .whitespace_nowrap()
-                .child(button(0, reply).on_click(act(ThreadAct::Reply)))
+            let row = || div().flex().items_center().gap(gap).whitespace_nowrap();
+            let reply = button(0, reply).on_click(act(ThreadAct::Reply));
+            let actions = row()
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
                 .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
                 .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
+            return match narrow {
+                true => div().flex().flex_col().gap(px(2.)).child(reply.flex_none()).child(actions.overflow_hidden()),
+                false => row().child(reply).child(actions.flex_none()),
+            };
         };
         let words = if typed.adds && self.model.viewer_comments(id).iter().any(|c| c.id == thread) {
             "Reply"
@@ -3428,6 +3432,10 @@ fn measured(model: &ottospace_core::Model, id: PaneId, body: &Body, width: f32, 
     threads.chain(new).collect()
 }
 
+/// With less room, a thread's actions go under its reply box; with less than `KEYS_ROOM`, without their keys.
+const BESIDE_ROOM: f32 = 320.;
+const KEYS_ROOM: f32 = 240.;
+
 /// The lines a thread's reply box is tall.
 const REPLY_ROWS: usize = 2;
 
@@ -3783,7 +3791,7 @@ impl gpui::UniformListDecoration for ThreadsOver {
                 }
                 let foot = said.foot.map(|foot| {
                     let [left, room] = said.at;
-                    this.thread_foot(pane, said.inset.id, foot, cx)
+                    this.thread_foot(pane, said.inset.id, foot, room, cx)
                         .absolute()
                         .left(px(left))
                         .w(px(room))
