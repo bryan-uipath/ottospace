@@ -966,6 +966,59 @@ mod tests {
         m.update(read.sent_by(Origin::System));
     }
 
+    /// What the city says of a changed file: ticked while its change is the same, and its open comments, the
+    /// pull request's not resolved and the user's own not sent.
+    #[test]
+    fn a_citys_changed_files_say_read_and_how_many_comments() {
+        use super::super::pr_comments::tests::thread;
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        let marks = |m: &Model| -> Vec<(String, (bool, usize))> {
+            let mut all: Vec<_> = m.city_reviewed(ROOT, m.review(id).unwrap().files()).into_iter().collect();
+            all.sort();
+            all
+        };
+        assert_eq!(marks(&m), []);
+        let row = |m: &Model, path: &str| m.review_pages(id).iter().find(|p| p.name() == path).unwrap().row;
+        m.update(Action::ReviewDone { pane: id, row: row(&m, "README.md") });
+        let of = m.review_pr(ROOT).unwrap();
+        let on =
+            |id, resolved| crate::pr_threads::Thread { path: "src/store.rs".into(), ..thread(id, resolved, &["?"]) };
+        let threads = vec![on("A", false), on("B", true), thread("C", false, &["elsewhere"])];
+        m.update(Action::SetPrThreads { of, threads, mine: true, brief: "# t".into() }.sent_by(Origin::System));
+        let said = |read, comments| [("README.md".to_string(), (read, 0)), ("src/store.rs".into(), (false, comments))];
+        assert_eq!(marks(&m), said(true, 1), "one resolved, one on a file not in the change");
+        m.update(Action::ReviewClick { pane: id, row: row(&m, "src/store.rs") });
+        let page = m.focused.unwrap();
+        let path = m.file_path(page).unwrap();
+        let read = Read::Diff {
+            rows: 9,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: page, path, read }.sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane: page, top: 0, most: 0, page: 9 }.sent_by(Origin::System));
+        for key in ["V", "c"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("why".into()) });
+        m.update(Action::MarkSubmit);
+        assert_eq!(marks(&m), said(true, 2), "the user's own too");
+        assert!(m.city_reviewed("/other", m.review(id).unwrap().files()).is_empty());
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.to = super::super::threads::Audience::Me;
+        assert_eq!(marks(&m), said(true, 2), "one kept to themselves");
+        let own = m.diff_comments.iter_mut().find(|c| c.github.is_none()).unwrap();
+        own.base = Some("main at 0123456, not checked out".into());
+        assert_eq!(marks(&m), said(true, 1), "on another pull request's diff of that file");
+    }
+
     /// The first page is the pull request's description: opened, read, and unread again once its words change.
     #[test]
     fn a_reviews_first_page_is_its_pull_requests_brief() {

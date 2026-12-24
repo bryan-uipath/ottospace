@@ -353,7 +353,7 @@ they are working on"): each agent working now in the city's checkout floats as i
 (`Activity::at`: its newest call's file, else its newest running call on one), at that
 building's beam's end, a translucent cone of its colour from the icon down onto the building's
 top, its top washed in it. Several on one file fan out side by side; one at no file (a shell
-line, between calls) hovers over the buildings, above the camera's middle as high as a beam, with no cone;
+line, between calls) hovers just over the highest roof on screen, above the camera's middle, with no cone;
 a running shell line that names a checkout path (`city_shell::paths`, words only) stands it over
 that file or folder's plinth; a busy agent's ring breathes. An agent's motions
 (`city/motions.rs`) are Core Animation layers over the picture (`ottospace_mac::motion_layer`), one at a

@@ -823,7 +823,9 @@ pub fn report_vars(theme: &Theme) -> String {
             .then(|| var(format!("{name}-bg"), crate::strata::mix(hex, ground, 0.85)));
         var(name.into(), hex) + &fill.unwrap_or_default()
     });
-    format!(":root{{{}}}", inks.concat())
+    // Ours are written for dark: a card's fill is white at 6 %.
+    let light = if theme.is_light() { "color-scheme:light!important;--raised:#0000000a!important;" } else { "" };
+    format!(":root{{{}{light}}}", inks.concat())
 }
 
 impl Routine {
@@ -1014,7 +1016,7 @@ mod tests {
     fn a_reports_colours_are_the_themes_and_its_own_in_ours() {
         assert_eq!(report_vars(&Theme::DARK), "", "it is written in them");
         let text = r##"{"colors": {"editor.background": "#101820", "foreground": "#eeeeee"}}"##;
-        let vars = report_vars(&crate::theme_vscode::read(|_| Ok(text.into())).unwrap());
+        let vars = report_vars(&crate::theme_vscode::read(None, |_| Ok(text.into())).unwrap());
         assert!(vars.contains("--bg:#101820!important;") && vars.contains("--fg:#eeeeee!important;"), "{vars}");
         // Every colour of the sheet is given, but its veil.
         let root = REPORT_CSS.split('}').next().unwrap();

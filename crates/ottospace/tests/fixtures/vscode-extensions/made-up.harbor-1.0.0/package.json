@@ -1,0 +1,25 @@
+{
+  "publisher": "made-up",
+  "name": "harbor",
+  "version": "1.0.0",
+  "contributes": {
+    "themes": [
+      {
+        "label": "%harbor%",
+        "id": "Harbor",
+        "uiTheme": "vs-dark",
+        "path": "./themes/harbor.json"
+      },
+      {
+        "label": "Broken Buoy",
+        "uiTheme": "vs-dark",
+        "path": "./themes/broken.json"
+      },
+      {
+        "label": "Sandbank",
+        "uiTheme": "vs",
+        "path": "./themes/sandbank.json"
+      }
+    ]
+  }
+}

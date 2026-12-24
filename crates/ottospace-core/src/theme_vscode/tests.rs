@@ -134,7 +134,7 @@ fn an_included_file_is_under_the_one_that_includes_it() {
 #[test]
 fn a_file_is_read_with_what_it_includes_four_deep() {
     let mut asked = vec![];
-    let made = super::read(|include| {
+    let made = super::read(None, |include| {
         asked.push(include.map(String::from));
         Ok(match include {
             None => r##"{"include": "./a.json", "colors": {"foreground": "#eeeeee"}}"##,
@@ -147,7 +147,7 @@ fn a_file_is_read_with_what_it_includes_four_deep() {
     assert_eq!((made.hex(theme::BACKGROUND), made.hex(theme::TEXT)), (0x101820, 0xeeeeee));
     assert_eq!(asked, [None, Some("./a.json".into()), Some("b.json".into())]);
     let mut reads = 0;
-    let itself = super::read(|_| {
+    let itself = super::read(None, |_| {
         reads += 1;
         Ok(r#"{"include": "a.json"}"#.into())
     });
@@ -234,4 +234,87 @@ fn any_dark_theme_holds_or_is_refused() {
         }
     }
     assert!(made > 200, "{made} of 400");
+}
+
+#[test]
+fn an_extensions_themes_are_those_its_manifest_names() {
+    let manifest = r#"{"publisher": "vscode", "name": "theme-defaults", "contributes": {"themes": [
+        {"id": "Dark+", "label": "%darkPlus%", "uiTheme": "vs-dark", "path": "./themes/dark_plus.json"},
+        {"label": "Snow", "uiTheme": "vs", "path": "snow.json"},
+        {"label": "%gone%", "uiTheme": "vs-dark", "path": "a.json"},
+        {"label": "two\nlines", "uiTheme": "vs-dark", "path": "a.json"},
+        {"label": "No file", "uiTheme": "vs-dark"},
+        {"label": "Turned \u202e round", "uiTheme": "vs-dark", "path": "a.json"},
+        {"id": " ", "label": "No id", "uiTheme": "vs-dark", "path": "a.json"},
+        {"label": "Odd", "uiTheme": "odd", "path": "a.json"}, 7]}}"#;
+    let made = |themes: Vec<Installed>| themes.into_iter().map(|t| (t.id, t.name, t.kind, t.path)).collect::<Vec<_>>();
+    let one = |id: &str, name: &str, kind, path: &str| (id.to_string(), name.to_string(), kind, path.to_string());
+    let snow = one("vscode.theme-defaults/Snow", "Snow", Kind::Light, "snow.json");
+    let plus = one("vscode.theme-defaults/Dark+", "Dark (Plus)", Kind::Dark, "./themes/dark_plus.json");
+    let nls = r#"{"darkPlus": {"message": "Dark (Plus)"}}"#;
+    assert_eq!(made(installed(manifest, Some(nls))), [plus, snow.clone()]);
+    assert_eq!(made(installed(manifest, None)), [snow]);
+    let slashed = manifest.replace(r#""publisher": "vscode""#, r#""publisher": "a/b""#);
+    for none in
+        ["", "[]", &slashed, r#"{"name": "a", "contributes": {"themes": []}}"#, r#"{"publisher": "a", "name": "b"}"#]
+    {
+        assert!(installed(none, None).is_empty(), "{none}");
+    }
+}
+
+#[test]
+fn our_light_theme_is_read_on_its_grounds_and_its_colours_are_told_apart() {
+    use crate::theme::{
+        BACKGROUND, BORDER_STRONG, DONE, ERROR, MUTED, NEEDS_YOU, ON_ACCENT, RAISED, SELECTED, TEXT, WELL,
+    };
+    let hex = |token| Theme::LIGHT.hex(token);
+    for token in theme::ALL {
+        let least = match token {
+            Token::Selection | Token::OnAccent => continue,
+            // Grounds and lines; the city's skyline, dark until slice 10.
+            _ if token as usize <= Token::ScrollThumbHeld as usize => continue,
+            _ if token as usize >= Token::SkylineGrew as usize => continue,
+            Token::Subtle | Token::Sleeping | Token::Captured | Token::OnHold => FAINT,
+            _ => WORDS,
+        };
+        for ground in [BACKGROUND, RAISED, WELL, SELECTED] {
+            let got = contrast(hex(token), hex(ground));
+            assert!(got >= least, "{token:?} on {ground:?}: {got}");
+        }
+    }
+    // A button's or a pill's words are the ground: read on each fill that is read on it.
+    assert_eq!(hex(ON_ACCENT), hex(BACKGROUND));
+    // A hovered button's fill, and a chosen picker's.
+    for word in [TEXT, Token::TextSoft, MUTED, theme::COMPOSE] {
+        assert!(contrast(hex(word), hex(BORDER_STRONG)) >= WORDS, "{word:?} on a button");
+    }
+    for ground in [BACKGROUND, RAISED] {
+        assert!(contrast(hex(BORDER_STRONG), hex(ground)) >= OUTLINE && contrast(hex(SELECTED), hex(ground)) >= SEEN);
+    }
+    assert!(contrast(hex(TEXT), hex(Token::Selection)) >= WORDS);
+    for (at, ansi) in Theme::LIGHT.ansi.into_iter().enumerate() {
+        assert!(contrast(ansi, hex(BACKGROUND)) >= WORDS, "terminal colour {at}");
+    }
+
+    let apart = |a: Token, b: Token, least: f32| {
+        let got = distance(hex(a), hex(b));
+        assert!(got >= least, "{a:?} and {b:?}: {got}");
+    };
+    // A session with no task is `MUTED` beside those with one.
+    let told: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).chain([MUTED]).collect();
+    for (at, a) in told.iter().enumerate() {
+        told[..at].iter().for_each(|b| apart(*a, *b, 0.095));
+    }
+    // Drawn side by side, by one more sign: an armed routine and a done run, an app's keys and an agent that may
+    // act there, away and a block, a dial idle, ended and asleep.
+    for (a, b) in [
+        (theme::ARMED, DONE),
+        (theme::APP, NEEDS_YOU),
+        (theme::APP, ERROR),
+        (theme::MEETING_AWAY, MUTED),
+        (Token::Captured, Token::OnHold),
+        (Token::Sleeping, Token::OnHold),
+    ] {
+        apart(a, b, 0.07);
+    }
 }

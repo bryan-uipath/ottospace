@@ -23,8 +23,8 @@ use gpui::{
     AnyElement, AnyView, App, Application, AssetSource, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask,
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
-    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
+    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, fill,
+    img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -137,6 +137,7 @@ mod home;
 mod inspector;
 mod key_use;
 mod keycaps;
+mod keychain;
 mod layout_file;
 mod listen;
 mod listen_file;
@@ -642,6 +643,7 @@ impl AssetSource for Assets {
             "icons/tool-file.svg" => Some(include_bytes!("../assets/icons/tool-file.svg")),
             "icons/tool-read.svg" => Some(include_bytes!("../assets/icons/tool-read.svg")),
             "icons/tool-edit.svg" => Some(include_bytes!("../assets/icons/tool-edit.svg")),
+            "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/tool-search.svg" => Some(include_bytes!("../assets/icons/tool-search.svg")),
             "icons/tool-shell.svg" => Some(include_bytes!("../assets/icons/tool-shell.svg")),
             "icons/tool-web.svg" => Some(include_bytes!("../assets/icons/tool-web.svg")),
@@ -1476,6 +1478,8 @@ struct Workspace {
     /// once it has held for one look, so a file an editor is still writing is not.
     settings_looked: Option<config::Stamp>,
     settings_read: Option<config::Stamp>,
+    /// The installed themes being listed (`list_themes`).
+    themes_list: Option<gpui::Task<()>>,
     /// False: the tasks folder could not be read, so nothing is written to it.
     keeping: bool,
     /// The last task that could not be written, until a write of it succeeds.
@@ -2562,6 +2566,7 @@ impl Workspace {
             notice,
             settings_looked: settings_read,
             settings_read,
+            themes_list: None,
             keeping,
             unsaved: None,
             stored: Vec::new(),
@@ -3551,7 +3556,8 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
-                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                Effect::ListThemes => self.list_themes(window, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } => {
                     self.theme_effects(std::slice::from_ref(effect))
                 }
                 Effect::ApplySettings { settings } => {
@@ -6256,6 +6262,10 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // What the user types in Go to may be an address with a token (`Model::field_hidden`).
+        if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
+            model["palette"]["query"] = "".into();
+        }
         let bar = self.model.bar_tabs();
         if let Some(tabs) = model.get_mut("tabs").and_then(serde_json::Value::as_array_mut) {
             tabs.truncate(bar);
@@ -9807,7 +9817,7 @@ impl Workspace {
         div().flex_1().min_h_0().flex().flex_col().child(list).children(footer)
     }
 
-    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (`P1` before it when urgent) and one fact
+    /// A task's row: its badge (where it works, `task_glyph`) with the state dot, title (its priority before it unless P3) and one fact
     /// at the right (its pull request's mark, else an age); while its agent works, a muted line of what it does. The rest is in its hover
     /// card. Hover (or list mode's selection) shows Snooze and Done; on a done task, Clear.
     fn task_row(&self, row: TaskRow, at: usize, cx: &Context<Self>) -> AnyElement {
@@ -12099,10 +12109,16 @@ fn terminal_title(cwd: Option<&str>, program: Option<&str>, home: Option<&str>) 
 
 /// A task's priority and title (its name: the user's, or with `named`, `task_names` on, the summarizer's), as cells of a row.
 fn task_title_cells(task: &Task, named: bool) -> impl Iterator<Item = Div> {
-    // Only P1 is said: the other priorities are on the card.
-    let priority = (task.priority == 1).then(|| div().flex_none().text_xs().text_color(rgb(theme::ERROR)).child("P1"));
-    let title = task.shown_name(named);
-    priority.into_iter().chain([cut_text(title.to_string()).flex_1()])
+    // P1 in red, P2 in plain text; P3, the default, unsaid; lower ones dimmed, title too.
+    let color = match task.priority {
+        1 => Some(theme::ERROR),
+        2 => Some(theme::TEXT),
+        3 => None,
+        _ => Some(theme::MUTED),
+    };
+    let label = color.map(|c| div().flex_none().text_xs().text_color(rgb(c)).child(format!("P{}", task.priority)));
+    let title = cut_text(task.shown_name(named).to_string()).flex_1();
+    label.into_iter().chain([title.when(task.priority > 3, |d| d.text_color(rgb(theme::MUTED)))])
 }
 
 /// A task's tags as a cell at the end of its row, no wider than `width`. No tags: no cell.
@@ -12134,7 +12150,7 @@ fn zone_shadow(width: f32, left: bool) -> Div {
 /// A side's shadow onto the workspace: to the right from the left side (`left`), else to the left.
 fn side_shadow(left: bool) -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: black().opacity(0.65),
+        color: crate::look::veil().opacity(0.65),
         offset: point(px(if left { 8. } else { -8. }), px(0.)),
         blur_radius: px(16.),
         spread_radius: px(-6.),
@@ -12144,7 +12160,7 @@ fn side_shadow(left: bool) -> Vec<BoxShadow> {
 /// The title strip's shadow, down onto everything under it.
 fn title_shadow() -> Div {
     div().absolute().left_0().top(px(TOP_BAR - 1.)).w_full().h(px(1.)).shadow(vec![BoxShadow {
-        color: black().opacity(0.7),
+        color: crate::look::veil().opacity(0.7),
         offset: point(px(0.), px(8.)),
         blur_radius: px(14.),
         spread_radius: px(-8.),
@@ -12159,7 +12175,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
 pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
-    let (dark, clear) = (black().opacity(strength), black().opacity(0.));
+    let (dark, clear) = (crate::look::veil().opacity(strength), crate::look::veil().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));
     let edge = div().absolute().left_0().right_0().h(px(depth)).bg(shade);
@@ -12463,7 +12479,7 @@ fn cut_drawn(text: &str, within: Option<Bounds<Pixels>>) -> serde_json::Value {
 /// `selected`: list mode's keys act on this row.
 fn list_button(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     let lifted = BoxShadow {
-        color: black().opacity(0.7),
+        color: crate::look::veil().opacity(0.7),
         offset: point(px(0.), px(3.)),
         blur_radius: px(10.),
         spread_radius: px(0.),

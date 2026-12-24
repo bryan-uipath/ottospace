@@ -37,9 +37,16 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
-/// Each token's value in the theme, by the variable `chat_page::css` names.
+/// Each token's value in the theme, by the variable `chat_page::css` names; its shadows' strength and its
+/// tints' ink, as `look::veil` and `look::sheen`; and which scroll bars and fields the browser draws.
 fn theme_values() -> impl Iterator<Item = (String, String)> {
-    theme::ALL.into_iter().map(|token| (format!("--t-{token:?}"), format!("#{:06x}", crate::look::hex(token))))
+    let tokens = theme::ALL.into_iter();
+    let tokens = tokens.map(|token| (format!("--t-{token:?}"), format!("#{:06x}", crate::look::hex(token))));
+    let (sheen, scheme) = if crate::look::theme().is_light() { ("black", "light") } else { ("white", "normal") };
+    let shade = crate::look::veil().a.to_string();
+    tokens.chain(
+        [("--shade", shade), ("--sheen", sheen.into()), ("color-scheme", scheme.into())].map(|(k, v)| (k.into(), v)),
+    )
 }
 
 /// The same for a page already open (`window.chatTheme`).
