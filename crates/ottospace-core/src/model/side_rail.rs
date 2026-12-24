@@ -9,6 +9,7 @@ use super::displays::Display;
 use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
+use crate::settings::Installed;
 
 /// Why anyone but the user may not pin or move the rail.
 pub const USERS_ALONE: &str = "only the user pins or moves the side rail";
@@ -22,6 +23,18 @@ pub const SLIVER: f64 = 5.;
 const EDGE: f64 = 2.;
 /// The most apps with an icon of their own on it.
 pub const APPS: usize = 4;
+/// The grid of every app: its columns, a cell, the room round them, how far from the rail it is and how
+/// far down, and the most of the display's height it takes.
+pub const GRID_COLUMNS: usize = 5;
+pub const GRID_CELL: (f64, f64) = (76., 72.);
+pub const GRID_PAD: f64 = 8.;
+/// A heading of it: `Recent`, `All apps`.
+pub const GRID_HEAD: f64 = 24.;
+const GRID_OFF: f64 = 8.;
+const GRID_DOWN: f64 = 24.;
+const GRID_MOST: f64 = 0.7;
+/// Why a fifth app is not pinned.
+pub const FULL: &str = "four apps at most on the side rail: unpin one first";
 /// At the edge this long, the rail comes out: a pointer passing by does not call it.
 pub const DWELL_MS: u64 = 150;
 /// Off the rail this long, it goes back in.
@@ -50,6 +63,13 @@ pub enum Act {
     /// front window filling the rail's display. `bundle`: its id, as installed (`Visual Studio Code` runs as
     /// `Code`). The user's.
     App { app: String, bundle: Option<String> },
+    /// The grid of every app opens beside the rail, or closes. The user's.
+    Grid {
+        /// The apps last used, by path, the last one first.
+        recent: Vec<String>,
+    },
+    /// `app` pinned to the rail, or unpinned. The user's.
+    PinApp { app: String },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -70,6 +90,11 @@ pub struct SideRail {
     areas: Vec<Display>,
     /// The pinned apps, by name or bundle id (`rail_apps`).
     apps: Vec<String>,
+    /// The grid is open, and its apps.
+    grid: bool,
+    listed: Vec<(Installed, bool)>,
+    /// The apps last used as the grid opened, by path; and how many of `listed` they are, its first.
+    recent: (Vec<String>, usize),
 }
 
 /// The rail as the shell draws it.
@@ -82,6 +107,8 @@ pub struct Shown {
     pub pinned: bool,
     /// The new-task box is drawn on its display: it stays out.
     pub boxed: bool,
+    /// The grid of every app is open beside it: pinned too, it follows the pointer until that closes.
+    pub grid: bool,
     /// Where it is while out.
     pub frame: Frame,
 }
@@ -89,7 +116,7 @@ pub struct Shown {
 impl Shown {
     /// It comes and goes with the pointer.
     fn follows(&self) -> bool {
-        !self.pinned && !self.boxed
+        !self.boxed && (!self.pinned || self.grid)
     }
 }
 
@@ -161,6 +188,11 @@ impl Model {
         }
     }
 
+    /// No window of `app` is on the desktop: with none installed either, its icon opens nothing.
+    pub fn side_rail_app_unseen(&self, app: &str) -> bool {
+        self.desktop_window(app, None).is_none()
+    }
+
     /// Where an app fills the rail's display: beside the rail while that is pinned.
     pub(super) fn side_rail_fill(&self) -> Option<Frame> {
         let rail = self.side_rail()?;
@@ -184,7 +216,7 @@ impl Model {
 
     /// The Curtain comes down over it: a wait under way ends.
     pub(crate) fn side_rail_covered(&mut self) {
-        self.side_rail.since = None;
+        (self.side_rail.since, self.side_rail.grid) = (None, false);
     }
 
     /// The rail, while its flag is on and a display is free for it. None under the Curtain.
@@ -193,7 +225,7 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, .. } = self.side_rail;
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
         let out = self.side_rail.out || boxed;
         let area = self.side_rail_area(display);
@@ -201,7 +233,52 @@ impl Model {
             Side::Left => area.x,
             Side::Right => area.x + area.w - WIDTH,
         };
-        Some(Shown { display, side, out, pinned, boxed, frame: Frame { x, w: WIDTH, ..area } })
+        let grid = grid && out && !boxed;
+        Some(Shown { display, side, out, pinned, boxed, grid, frame: Frame { x, w: WIDTH, ..area } })
+    }
+
+    /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
+    pub(super) fn side_rail_list(&mut self) {
+        let (apps, running) = &self.installed;
+        let mut seen = std::collections::HashSet::new();
+        let once = apps.iter().filter(|app| seen.insert(app.name.to_lowercase()));
+        let mut listed: Vec<_> = once.map(|app| (app.clone(), running.contains(&app.path))).collect();
+        let recent = &self.side_rail.recent.0;
+        let used = |app: &Installed| recent.iter().position(|path| *path == app.path).unwrap_or(usize::MAX);
+        listed.sort_by_cached_key(|(app, runs)| (used(app), !runs, app.name.to_lowercase()));
+        // A row of them.
+        let row = listed.iter().take(GRID_COLUMNS).filter(|(app, _)| used(app) < usize::MAX).count();
+        listed[row..].sort_by_cached_key(|(app, runs)| (!runs, app.name.to_lowercase()));
+        self.side_rail.recent.1 = row;
+        self.side_rail.listed = listed;
+    }
+
+    /// The grid's apps and whether each runs: a row of those last used, then those that run, then by name.
+    pub fn side_rail_grid(&self) -> &[(Installed, bool)] {
+        &self.side_rail.listed
+    }
+
+    /// How many of the grid's first apps are its `Recent`.
+    pub fn side_rail_recent(&self) -> usize {
+        self.side_rail.recent.1
+    }
+
+    /// Where the grid is, while it is open: beside the rail, near its top.
+    pub fn side_rail_grid_frame(&self) -> Option<Frame> {
+        let rail = self.side_rail().filter(|rail| rail.grid)?;
+        let recent = self.side_rail_recent();
+        let rows = (recent.div_ceil(GRID_COLUMNS)
+            + (self.side_rail_grid().len() - recent).div_ceil(GRID_COLUMNS).max(usize::from(recent == 0)))
+            as f64;
+        let heads = if recent > 0 { 2. } else { 1. } * GRID_HEAD;
+        let at = rail.frame;
+        let w = GRID_COLUMNS as f64 * GRID_CELL.0 + 2. * GRID_PAD;
+        let h = (rows * GRID_CELL.1 + heads + 2. * GRID_PAD).min((at.h * GRID_MOST).floor());
+        let x = match rail.side {
+            Side::Left => at.x + at.w + GRID_OFF,
+            Side::Right => at.x - GRID_OFF - w,
+        };
+        Some(Frame::new(x, at.y + GRID_DOWN, w, h))
     }
 
     /// The new-task box is drawn on the rail's display, not in ottospace's window. The rail gone (one display,
@@ -242,7 +319,12 @@ impl Model {
 
     /// Whether the pointer is on the rail (out), or at its edge (in).
     fn side_rail_at(&self, rail: Shown, x: f64, y: f64) -> bool {
-        self.side_rail_zone(rail).contains(x, y)
+        // The grid, and the way to it.
+        let grid = self.side_rail_grid_frame().is_some_and(|grid| {
+            let from = grid.x.min(rail.frame.x);
+            Frame { x: from, w: (grid.x + grid.w).max(rail.frame.x) - from, ..grid }.contains(x, y)
+        });
+        grid || self.side_rail_zone(rail).contains(x, y)
     }
 
     /// Where the rail goes if dropped at a point; none on its own display, or off them all.
@@ -255,7 +337,7 @@ impl Model {
     pub(super) fn side_rail_refusal(&self, act: &Act, origin: Origin) -> Option<&'static str> {
         match act {
             Act::Pointer { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
-            Act::Pin | Act::Box { .. } | Act::App { .. } | Act::Drop { .. } => {
+            Act::Pin | Act::Box { .. } | Act::App { .. } | Act::Grid { .. } | Act::PinApp { .. } | Act::Drop { .. } => {
                 (origin != Origin::User).then_some(USERS_ALONE)
             }
         }
@@ -272,7 +354,9 @@ impl Model {
                 }
                 let since = *self.side_rail.since.get_or_insert(now);
                 if now.saturating_sub(since) >= if rail.out { LEAVE_MS } else { DWELL_MS } {
-                    (self.side_rail.out, self.side_rail.since) = (!rail.out, None);
+                    // The grid closes with it; under one, a pinned rail stays.
+                    (self.side_rail.out, self.side_rail.since) = (!rail.out || rail.pinned, None);
+                    self.side_rail.grid = false;
                 }
             }
             Act::Pin => {
@@ -283,15 +367,40 @@ impl Model {
                 }
             }
             Act::App { app, bundle } => {
-                // Unpinned since it was drawn: nothing.
-                if self.side_rail().is_some() && self.side_rail.apps.contains(&app) {
+                if self.side_rail().is_some() && super::desktop::app_named(&app) {
+                    self.side_rail.grid = false;
                     self.app_to_rail(app, bundle, effects);
+                }
+            }
+            Act::Grid { recent } => {
+                if let Some(rail) = self.side_rail().filter(|rail| !rail.boxed) {
+                    if !rail.grid {
+                        self.side_rail.recent.0 = recent;
+                        self.side_rail_list();
+                    }
+                    (self.side_rail.grid, self.side_rail.out, self.side_rail.since) = (!rail.grid, true, None);
+                }
+            }
+            Act::PinApp { app } => {
+                let mut apps = self.side_rail.apps.clone();
+                let pinned = apps.len();
+                apps.retain(|pin| !pin.eq_ignore_ascii_case(&app));
+                if apps.len() == pinned {
+                    if pinned >= APPS {
+                        return effects.push(Effect::Failed { text: FULL.into() });
+                    }
+                    apps.push(app);
+                }
+                self.side_rail.pin_apps(&apps);
+                if self.side_rail.apps.len() != pinned {
+                    effects.push(Effect::SaveRailApps { apps: self.side_rail.apps.clone() });
                 }
             }
             Act::Box { beside: false } => self.side_rail.boxed = false,
             Act::Box { beside: true } => {
                 if self.side_rail().is_some() && self.compose_modal() {
                     (self.side_rail.boxed, self.side_rail.out, self.side_rail.since) = (true, true, None);
+                    self.side_rail.grid = false;
                 }
             }
             Act::Drop { x, y, window } => {
@@ -328,9 +437,9 @@ impl Model {
         // Its window is on none (minimized): nothing to be far from.
         let Some(main) = self.main_display.clone().filter(|_| self.main_display().is_some()) else {
             if self.side_rail_display().is_none() {
-                let SideRail { pinned, ref mut areas, ref mut apps, .. } = self.side_rail;
-                let (areas, apps) = (std::mem::take(areas), std::mem::take(apps));
-                self.side_rail = SideRail { pinned, areas, apps, ..SideRail::default() };
+                let was = std::mem::take(&mut self.side_rail);
+                let (display, side, since) = (None, Side::default(), None);
+                self.side_rail = SideRail { display, side, since, out: false, boxed: false, grid: false, ..was };
             }
             return;
         };
@@ -341,7 +450,7 @@ impl Model {
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
             self.side_rail.out = self.side_rail.pinned && to.is_some();
-            (self.side_rail.display, self.side_rail.since) = (to, None);
+            (self.side_rail.display, self.side_rail.since, self.side_rail.grid) = (to, None, false);
         }
         self.side_rail_side();
     }
@@ -565,7 +674,7 @@ mod tests {
         // A pinned rail (at the left here) keeps its room.
         user(&mut m, Act::Pin);
         assert_eq!(moved(&user(&mut m, app("Slack"))), [(2, Frame::new(-1868., 30., 1868., 1050.))]);
-        assert_eq!(user(&mut m, app("Mail")), []);
+        assert_eq!(user(&mut m, app("/bin/sh")), []);
     }
 
     #[test]
@@ -597,6 +706,76 @@ mod tests {
         let effects = m.update(act.sent_by(Origin::User));
         assert_eq!(moved(&effects), [(6, Frame::new(-1920., 30., 1920., 1050.))]);
         assert!(effects.contains(&Effect::OpenApp { app: "com.example.Code".into(), front: true }));
+    }
+
+    #[test]
+    fn the_grid_lists_every_app_and_closes_with_the_pointer_gone_or_an_app_chosen() {
+        let (mut m, _) = two();
+        let app_at = |name: &str| Installed { name: name.into(), path: format!("/Applications/{name}.app") };
+        let apps = ["Zoom", "Mail", "notes", "mail"].map(app_at).to_vec();
+        m.update(Action::SetInstalled { apps, running: vec!["/Applications/notes.app".into()] });
+        let names: Vec<_> = m.side_rail_grid().iter().map(|(app, runs)| (app.name.clone(), *runs)).collect();
+        assert_eq!(names, [("notes".into(), true), ("Mail".into(), false), ("Zoom".into(), false)]);
+        assert_eq!(m.side_rail_grid_frame(), None);
+        // Pinned, the rail stays as the grid goes; on the grid it stays open.
+        user(&mut m, Act::Pin);
+        user(&mut m, Act::Grid { recent: Vec::new() });
+        let grid = m.side_rail_grid_frame().unwrap();
+        assert_eq!((grid.x, grid.h), (-1920. + WIDTH + 8., GRID_HEAD + 72. + 16.));
+        assert!(at(&mut m, -1900., 0) && m.side_rail().unwrap().grid);
+        assert!(at(&mut m, -500., 1000) && at(&mut m, -500., 1000 + LEAVE_MS));
+        assert!(!m.side_rail().unwrap().grid);
+        user(&mut m, Act::Pin);
+        // An app of it goes where a pinned one does.
+        user(&mut m, Act::Grid { recent: Vec::new() });
+        windows(&mut m, vec![window(3, "Mail")]);
+        assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, Frame::new(-1920., 30., 1920., 1050.))]);
+        assert_eq!(m.side_rail_grid_frame(), None);
+    }
+
+    #[test]
+    fn the_grid_starts_with_a_row_of_the_apps_last_used() {
+        let (mut m, _) = two();
+        let path = |name: &str| format!("/Applications/{name}.app");
+        let apps = ["A", "B", "C", "D", "E", "F", "G"].map(|name| Installed { name: name.into(), path: path(name) });
+        m.update(Action::SetInstalled { apps: apps.to_vec(), running: vec![path("F"), path("G")] });
+        let names = |m: &Model| m.side_rail_grid().iter().map(|(app, _)| app.name.clone()).collect::<String>();
+        // One not in the grid (Finder) takes no place.
+        user(&mut m, Act::Grid { recent: ["G", "Finder", "C"].map(path).to_vec() });
+        assert_eq!((names(&m), m.side_rail_recent()), ("GCFABDE".into(), 2));
+        assert_eq!(m.side_rail_grid_frame().unwrap().h, 2. * GRID_HEAD + 2. * 72. + 16.);
+        user(&mut m, Act::Grid { recent: Vec::new() });
+        user(&mut m, Act::Grid { recent: ["F", "E", "D", "C", "B", "A"].map(path).to_vec() });
+        assert_eq!((names(&m), m.side_rail_recent()), ("FEDCBGA".into(), 5));
+    }
+
+    #[test]
+    fn the_pointer_under_the_grid_is_off_it() {
+        let (mut m, _) = two();
+        user(&mut m, Act::Grid { recent: Vec::new() });
+        let grid = m.side_rail_grid_frame().unwrap();
+        let mut to = |x, y, now| {
+            m.update(Action::SideRail(Act::Pointer { x, y, now }).sent_by(Origin::System));
+            m.side_rail().unwrap().grid
+        };
+        let x = grid.x + 20.;
+        // Between the two, on it, then just under it.
+        assert!(to(grid.x - 2., grid.y + 5., 0) && to(x, grid.y + 5., 2000));
+        assert!(to(x, grid.y + grid.h + 5., 3000) && !to(x, grid.y + grid.h + 5., 3000 + LEAVE_MS));
+    }
+
+    #[test]
+    fn an_app_is_pinned_and_unpinned_four_at_most() {
+        let (mut m, _) = two();
+        let mut pin = |app: &str| user(&mut m, Act::PinApp { app: app.into() });
+        let saved = |apps: &[&str]| [Effect::SaveRailApps { apps: apps.iter().map(|a| a.to_string()).collect() }];
+        assert_eq!(pin("A"), saved(&["A"]));
+        for app in ["B", "C", "D"] {
+            pin(app);
+        }
+        assert_eq!(pin("E"), [Effect::Failed { text: FULL.into() }]);
+        assert_eq!(pin("b"), saved(&["A", "C", "D"]));
+        assert_eq!(pin("/bin/sh"), []);
     }
 
     #[test]

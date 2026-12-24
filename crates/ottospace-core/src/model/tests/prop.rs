@@ -3222,10 +3222,12 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(7) {
+        Action::SideRail(match g.rng.below(9) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
+            4 => Act::Grid { recent: vec!["/Applications/Slack.app".into()] },
+            5 => Act::PinApp { app: g.rng.pick(&["Slack", "Notes", "Zoom", "/bin/sh"]).into() },
             3 => {
                 let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
                 Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
@@ -9428,6 +9430,10 @@ impl Run {
                     "{origin:?}'s {action:?} wrote desktop_grants"
                 ),
                 // Said once, as the Curtain is drawn with its note.
+                Effect::SaveRailApps { apps } => ensure!(
+                    origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
+                    "{origin:?}'s {action:?} wrote rail_apps"
+                ),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"

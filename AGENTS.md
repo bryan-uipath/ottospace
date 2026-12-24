@@ -175,6 +175,8 @@ Design note: `docs/ai/attention/plan.md`.
   adopts or restores a real window.
 - `OTTOSPACE_APPS_DIRS` (folders, `:` between them) replaces the folders scanned for installed apps.
   An E2E run that names none lists none, and never starts an app.
+- `OTTOSPACE_RECENT_APPS` (paths of made-up apps, `:` between them, the last used first) is the side rail
+  grid's Recent, read only under `OTTOSPACE_E2E`; a test run that names none has none, never the user's.
 - `OTTOSPACE_SYSTEM_USAGE` (made-up JSON: `cpu`, `gpu`, `memory` in percent, `cores` each core's, `ram` `[used, total]`
   and `disk` `[free, total]` in bytes) is the Mac's load the status bar says, read only under `OTTOSPACE_E2E`; a
   test run that names none says none, and never samples the real Mac. The state's `status_bar.usage`
@@ -285,7 +287,7 @@ Design note: `docs/ai/attention/plan.md`.
     rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
     panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
     `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `frame`) is null outside a
+    window. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `frame`) is null outside a
     test run and with no rail. Outside a test run only the user's own hand calls or moves it.
   - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
     ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the

@@ -3175,6 +3175,9 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::SaveRailApps { apps } => {
+                    self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
+                }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
