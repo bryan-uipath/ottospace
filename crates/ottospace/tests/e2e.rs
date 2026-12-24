@@ -33938,7 +33938,9 @@ fn a_waiting_agent_is_answered_from_its_city() {
         let agent = icon(o);
         assert_eq!(card(o), None, "nothing opens by itself");
         o.user_click(at(agent, 0.5, 0.5));
-        shown(o)
+        let card = shown(o);
+        assert!(!["git push", "Which database"].iter().any(|words| card.to_string().contains(words)), "{card}");
+        card
     };
     let press = |o: &Otto, control: &str| {
         let on = o.wait_for(control, |o| card(o).map(|c| c["controls"][control].clone()).filter(Value::is_array));
@@ -33952,6 +33954,12 @@ fn a_waiting_agent_is_answered_from_its_city() {
     otto.user_key("cmd-j");
     let both = shown(&otto);
     assert_eq!((&both["keys"], &state(&otto)["mode"]), (&json!(false), &json!("talk")), "{both}");
+    // A press on it takes the keys; ⌘J gives them back to the conversation.
+    let [x, y, ..] = rect(&both["rect"]);
+    otto.user_click([x + 20., y + 14.]);
+    otto.wait_for("the card has the keys", |o| card(o).filter(|c| c["keys"] == true));
+    otto.user_key("cmd-j");
+    otto.wait_for("the conversation has the keys", |o| (state(o)["mode"] == "talk").then_some(()));
     otto.card_drawn();
     otto.user_key("a");
     closed(&otto);
@@ -33972,9 +33980,10 @@ fn a_waiting_agent_is_answered_from_its_city() {
     assert!(beside[1] >= city[1] && beside[1] + beside[3] <= city[1] + city[3], "{beside:?} in {city:?}");
     assert_eq!(state(&otto)["mode"], "card");
 
-    // A client's key and click answer nothing, ↵ neither; Esc closes it, the agent waiting still.
+    // A client's key and click answer nothing, a held key and ↵ neither; Esc closes it, the agent waiting still.
     otto.call(json!({"cmd": "key", "keys": "a"}));
     otto.click(at(rect(&shown(&otto)["controls"]["chat-allow"]), 0.5, 0.5), 1);
+    otto.call(json!({"cmd": "key", "keys": "a", "repeat": true, "as": "user"}));
     otto.user_key("enter");
     otto.user_key("escape");
     closed(&otto);
@@ -34008,9 +34017,7 @@ fn a_waiting_agent_is_answered_from_its_city() {
     closed(&otto);
     otto.wait_for("denied", |_| (count(deny) == 1 && stdin().contains("zed")).then_some(()));
 
-    let last = state(&otto);
-    assert_eq!(last["counts"]["city_glows"], 4);
-    assert!(!last.to_string().contains("git push") && !last.to_string().contains("Which database"), "no words");
+    assert_eq!(state(&otto)["counts"]["city_glows"], 4);
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
