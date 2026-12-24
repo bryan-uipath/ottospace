@@ -162,7 +162,7 @@ impl Model {
 
     /// Row `row` of viewer `pane` gone to: the caret there, or a diff's keys start there; in view, `CONTEXT`
     /// rows under the top if it was not.
-    fn row_go(&mut self, pane: PaneId, row: u32, effects: &mut Vec<Effect>) {
+    pub(super) fn row_go(&mut self, pane: PaneId, row: u32, effects: &mut Vec<Effect>) {
         let head = self.viewer_buffer(pane).map(|buffer| vim_edit::first_non_blank(buffer, row as usize));
         if let Some((_, doc)) = self.view_doc(pane) {
             doc.after = None;
@@ -207,7 +207,16 @@ mod tests {
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let id = m.focused.unwrap_or_default();
         let folds = vec![[0, 9], [17, 41], [49, 59]];
-        let read = Read::Diff { rows: 60, hunks: vec![13, 45], added: 2, removed: 0, cut: false, gone: false, folds };
+        let read = Read::Diff {
+            rows: 60,
+            hunks: vec![13, 45],
+            added: 2,
+            removed: 0,
+            cut: false,
+            gone: false,
+            folds,
+            moved: vec![],
+        };
         m.update(Action::ViewerRead { pane: id, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane: id, top: 10, most: 40, page: 20 }.sent_by(Origin::System));
         let mut outline = Outline::default();

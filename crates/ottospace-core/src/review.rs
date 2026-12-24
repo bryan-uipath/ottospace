@@ -46,6 +46,8 @@ pub struct Patch {
     pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
     /// The commit it ends at, where its read asked for one.
     pub head: Option<String>,
+    /// The code in it that only moved, by its rows (`moves::mark`).
+    pub moved: Vec<crate::moves::Moved>,
 }
 
 /// The fewest unchanged rows worth folding into one.
@@ -153,6 +155,25 @@ pub fn parse(text: &str) -> Patch {
         (patch.added, patch.removed) = (patch.added + counts.0, patch.removed + counts.1);
     }
     patch
+}
+
+/// `git diff`'s output for many files: each one's path (a removed file's, as it was) and its patch. One
+/// with no line changed, or whose path git had to quote, is left out.
+pub fn parse_all(text: &str) -> Vec<(String, Patch)> {
+    const START: &str = "diff --git ";
+    let starts = text.match_indices(START).map(|(at, _)| at).filter(|at| *at == 0 || text.as_bytes()[at - 1] == b'\n');
+    let mut starts: Vec<usize> = starts.collect();
+    starts.push(text.len());
+    let file = |ends: &[usize]| {
+        let of = &text[ends[0]..ends[1]];
+        let named = |start: &str| {
+            let line = of.lines().take_while(|line| !line.starts_with("@@ ")).find_map(|line| line.strip_prefix(start));
+            // A path with a space ends with a tab.
+            line.map(|path| path.trim_end_matches('\t').to_string())
+        };
+        Some((named("+++ b/").or_else(|| named("--- a/"))?, parse(of)))
+    };
+    starts.windows(2).filter_map(file).collect()
 }
 
 /// Kept if there is room; else the patch is cut.
@@ -355,7 +376,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
-fn generated(path: &str) -> bool {
+pub(crate) fn generated(path: &str) -> bool {
     const NAMES: &[&str] = &[
         "Cargo.lock",
         "package-lock.json",
@@ -375,7 +396,9 @@ fn generated(path: &str) -> bool {
     ];
     let name = path.rsplit('/').next().unwrap_or(path);
     NAMES.contains(&name)
-        || [".snap", ".lock", ".min.js", ".min.css", ".pb.go", "_pb2.py"].iter().any(|end| name.ends_with(end))
+        || [".snap", ".lock", ".lock.json", ".min.js", ".min.css", ".pb.go", "_pb2.py"]
+            .iter()
+            .any(|end| name.ends_with(end))
         || name.contains(".generated.")
         || path.split('/').any(|part| part == "__snapshots__")
 }

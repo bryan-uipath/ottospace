@@ -755,6 +755,10 @@ impl Workspace {
                 }
                 None
             }
+            // A moved block's label in a diff (`diff-moved:3:12`).
+            ("diff-moved", _) => name
+                .split_once(':')
+                .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

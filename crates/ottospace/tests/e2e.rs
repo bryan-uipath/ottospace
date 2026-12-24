@@ -27631,6 +27631,69 @@ fn a_diffs_unchanged_lines_fold_by_keys_the_button_and_a_click() {
     assert_eq!(before(&otto.user_click(at(after, 0.5, 0.5))), (Value::Null, json!(0)));
 }
 
+/// Moved code in a diff: one row where it left, open where it came to; `go` and its label's click go to the
+/// other half, in the other file and back. No name of it is in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_diff_folds_moved_code_and_go_goes_to_its_other_half() {
+    let dir = support::temp(&format!("ottospace-e2e-diff-moved-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let moved = "fn secret_name(label: &str, most: usize) -> String {
+    let mut words: Vec<&str> = label.split(' ').collect();
+    while words.join(\" \").len() > most && words.pop().is_some() {}
+    words.join(\" \")
+}
+";
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("a.rs", &format!("fn one() {{}}\n\n{moved}\nfn two() {{}}\n"));
+    write("b.rs", "fn three() {}\n");
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    write("a.rs", "fn one() {}\n\nfn two() {}\n");
+    write("b.rs", &format!("fn three() {{}}\n\npub {moved}"));
+    let dir = dir.canonicalize().unwrap();
+    let home = user_folder("diff-moved", &json!({"repos": [&dir], "restore_layout": false}).to_string());
+    let env = [("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("diff-moved", &[&[("OTTOSPACE_HOME", home.to_str().unwrap())], &env[..]].concat());
+    let checkout = dir.to_str().unwrap();
+    otto.wait_for("the checkout listed", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["repos"][0]["path"] == checkout).then_some(())
+    });
+    otto.call(json!({"cmd": "open_repo", "path": checkout}));
+    otto.call(json!({"cmd": "close"}));
+    otto.user_key("cmd-o");
+    otto.wait_for("git's marks", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 2).then_some(()));
+    otto.user_key("shift-d");
+    // The half on show: did it leave there, is it folded, and is the view at it?
+    let half = |away: bool| {
+        otto.wait_for(&format!("the half that {}", if away { "left" } else { "came" }), |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let id = s["state"]["viewers"].as_object()?.keys().next()?.clone();
+            let (view, shape) = (&s["state"]["viewers"][&id], &s["viewers"][&id]);
+            let half = shape["moved"].as_array().filter(|all| all.len() == 1)?[0].clone();
+            assert!(!s.to_string().contains("secret_name"), "its name is in the state");
+            let at = half["away"] == away && view["change"] == half["rows"][0];
+            let folded = view["moved_folded"] == json!([0]);
+            at.then_some((id, half, folded))
+        })
+    };
+    let (id, left, folded) = half(true);
+    assert_eq!(
+        (&left["lines"], &left["edited"], &left["elsewhere"], folded),
+        (&json!(5), &json!(1), &json!(true), true)
+    );
+    otto.user_key("z a");
+    assert!(!half(true).2);
+    otto.user_key("g o");
+    let (_, came, folded) = half(false);
+    assert_eq!((&came["line"], &came["to"], folded), (&left["to"], &left["line"], false));
+    // Its label's click: back.
+    let label = otto.control(&format!("diff-moved:{id}:{}", came["rows"][0]));
+    otto.user_click(at(label, 0.5, 0.5));
+    assert!(half(true).2, "folded as at first");
+}
+
 /// A file's breadcrumbs: `gs` lists the functions beside the caret's, `h` the types beside its type; ↵ and a
 /// click go to one. Its names are never in the state.
 #[test]

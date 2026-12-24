@@ -118,6 +118,8 @@ pub(crate) fn of_patch(path: &str, patch: &Patch) -> [Outline; 2] {
         for (at, row) in patch.rows.iter().enumerate() {
             if let Row::Line { sign, text: line, .. } = row
                 && *sign != other
+                // What an edited line of a move was: a line of neither side.
+                && !ottospace_core::moves::stood(row)
             {
                 text.push_str(line);
                 text.push('\n');
