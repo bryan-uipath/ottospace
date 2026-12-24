@@ -17,6 +17,9 @@ use ottospace_core::{Action, Origin, Section, routines, theme};
 use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
+/// The least room a routine's name keeps in its row, in points: `pr-tidy`, with `bypass` beside it.
+const NAME: f32 = 56.;
+
 /// What one read of the folders found.
 pub struct Read {
     dir: PathBuf,
@@ -246,6 +249,8 @@ impl Workspace {
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
+                    // Cut with `…` when its name needs the room.
+                    let when = |text: String, color| cut_text(text).text_xs().text_color(rgb(color));
                     // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
@@ -257,9 +262,9 @@ impl Workspace {
                         // ◐ said in words: its next time would not fire.
                         _ if armed == Armed::Changed && cron => row_meta("changed").text_color(rgb(theme::WARNING)),
                         _ if self.model.routines.missed(routine) => {
-                            row_meta(format!("missed · {}", routine.when(now))).text_color(rgb(theme::WARNING))
+                            when(format!("missed · {}", routine.when(now)), theme::WARNING)
                         }
-                        _ => row_meta(routine.when(now)),
+                        _ => when(routine.when(now), theme::MUTED),
                     };
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
@@ -293,7 +298,8 @@ impl Workspace {
                     let shown = !runs.is_empty() && self.model.routines.runs_open(&routine.name);
                     let fold = (!runs.is_empty()).then(|| ui::fold_mark(shown).text_color(rgb(theme::MUTED)));
                     let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
-                    let label = cut_text(routine.label().to_string()).flex_1();
+                    // In a narrow bar the time is cut before the name.
+                    let label = cut_text(routine.label().to_string()).flex_1().min_w(px(NAME));
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
