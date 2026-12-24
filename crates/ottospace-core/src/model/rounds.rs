@@ -9,7 +9,7 @@ use crate::capture::plain;
 use crate::summary::fence;
 use crate::talk::Subject;
 use crate::tasks::{Assign, State, TaskId};
-use crate::transcript::{Entry, Notice, View};
+use crate::transcript::{Entry, Notice, Transcript, View};
 
 /// The most untracked files a member is told by name.
 const MOST_LEFT: usize = 20;
@@ -282,10 +282,16 @@ impl Model {
             match phase {
                 Phase::Apart => self.settle_apart(id, effects),
                 Phase::Closing => self.settle_close(id, effects),
-                // Over with no answer (stopped, or it died): one may still come in its session.
-                Phase::Answer | Phase::Over if !answered && self.run_over(id) => {
-                    let answered = self.call_answered(id);
+                // Paused as ottospace quit, its session gone on with: the mediator answers again.
+                Phase::Paused if self.turn_runs(id) => {
                     if let Some(call) = self.board(id) {
+                        call.phase = Phase::Answer;
+                    }
+                }
+                // Over with no answer (stopped, or it died): one may still come in its session.
+                Phase::Answer | Phase::Over | Phase::Paused if self.run_over(id) => {
+                    let answered = answered || self.chat(&Subject::Task(id)).is_some_and(|c| answer_in(&c.transcript));
+                    if let Some(call) = self.board(id).filter(|_| answered || phase != Phase::Paused) {
                         (call.phase, call.answered) = (Phase::Over, answered);
                     }
                 }
@@ -370,36 +376,23 @@ impl Model {
 
     /// Why task `id`'s last turn did not come to its end, if so.
     fn turn_cut(&self, id: TaskId) -> Option<&'static str> {
-        let items = self.chat(&Subject::Task(id))?.transcript.items().rev();
-        let mut since = items.take_while(|item| {
-            !matches!(item.entry, Entry::User { .. } | Entry::Peer { .. } | Entry::Assistant { .. })
-        });
-        since.find_map(|item| match item.entry {
-            Entry::Notice(Notice::Failed { .. }) => Some("its turn failed"),
-            Entry::Notice(Notice::Interrupted) => Some(STOPPED),
-            _ => None,
-        })
+        cut_in(&self.chat(&Subject::Task(id))?.transcript)
     }
 
     /// The last thing task `id`'s agent said since it was last asked.
     fn said_last(&self, id: TaskId) -> Option<String> {
-        let items = self.chat(&Subject::Task(id))?.transcript.items().rev();
-        let since = items.take_while(|item| !matches!(item.entry, Entry::User { .. } | Entry::Peer { .. }));
-        let said = since.filter_map(|item| match &item.entry {
-            Entry::Assistant { text, .. } if !text.text().trim().is_empty() => Some(text.text().to_string()),
-            _ => None,
-        });
-        said.into_iter().next()
+        said_in(&self.chat(&Subject::Task(id))?.transcript).map(String::from)
     }
 
-    /// Task `id`'s own agent just came to the end of a turn with an answer.
-    fn call_answered(&self, id: TaskId) -> bool {
-        let subject = Subject::Task(id);
-        self.chat(&subject).is_some_and(|chat| chat.transcript.live)
-            && self.run_over(id)
-            && self.said_last(id).is_some()
-            && self.turn_cut(id).is_none()
-            && !self.limit_stopped(&subject)
+    /// A turn of task `id`'s agent ended with an answer: its call has it, whatever its next turn comes to.
+    pub(super) fn call_answered(&mut self, id: TaskId) {
+        let through = |call: &&mut Call| matches!(call.phase, Phase::Answer | Phase::Paused | Phase::Over);
+        if let Some(call) = self.board(id).filter(through) {
+            call.answered = true;
+            if call.phase == Phase::Paused {
+                call.phase = Phase::Answer;
+            }
+        }
     }
 
     /// The members stopped, then their clean worktrees gone: the mediator starts in the task's checkout.
@@ -543,6 +536,33 @@ fn tail(name: &str) -> String {
         name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
     let plain = plain.trim_matches('-');
     format!("-{}", if plain.is_empty() { "agent" } else { plain })
+}
+
+/// Why the last turn in `t` did not come to its end, if so.
+fn cut_in(t: &Transcript) -> Option<&'static str> {
+    let mut since = t
+        .items()
+        .rev()
+        .take_while(|item| !matches!(item.entry, Entry::User { .. } | Entry::Peer { .. } | Entry::Assistant { .. }));
+    since.find_map(|item| match item.entry {
+        Entry::Notice(Notice::Failed { .. }) => Some("its turn failed"),
+        Entry::Notice(Notice::Interrupted) => Some(STOPPED),
+        _ => None,
+    })
+}
+
+/// The last thing the agent of `t` said since it was last asked.
+fn said_in(t: &Transcript) -> Option<&str> {
+    let mut since = t.items().rev().take_while(|item| !matches!(item.entry, Entry::User { .. } | Entry::Peer { .. }));
+    since.find_map(|item| match &item.entry {
+        Entry::Assistant { text, .. } if !text.text().trim().is_empty() => Some(text.text()),
+        _ => None,
+    })
+}
+
+/// The agent of `t` came to the end of a turn with an answer, nothing of its own still to come.
+pub(super) fn answer_in(t: &Transcript) -> bool {
+    t.live && t.turn.is_none() && !t.goes_on() && said_in(t).is_some() && cut_in(t).is_none()
 }
 
 #[cfg(test)]
