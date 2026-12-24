@@ -570,6 +570,8 @@ mod cef_pages {
     }
 
     pub(crate) struct Page {
+        /// The theme a report in our colours was loaded in (`look::id`).
+        theme: Option<usize>,
         browser: Live<Browser>,
         frame: Rc<RefCell<Frame>>,
         /// Told Chromium it is not on show: it paints nothing meanwhile.
@@ -734,9 +736,25 @@ mod cef_pages {
         NETWORK_SHUT.store(set, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// A page of ours as its file was, and where a sheet of ours goes: before a marked report's own.
+    struct Bytes {
+        own: std::sync::Arc<[u8]>,
+        sheet: Option<usize>,
+    }
+
+    impl Bytes {
+        /// A marked report clear and in the theme's colours; any other page as it is.
+        fn in_theme(&self) -> std::sync::Arc<[u8]> {
+            let Some(at) = self.sheet else { return self.own.clone() };
+            let vars = ottospace_core::routines::report_vars(crate::look::theme());
+            let clear = format!("<style>html,body{{background:transparent!important}}{vars}</style>");
+            [&self.own[..at], clear.as_bytes(), &self.own[at..]].concat().into()
+        }
+    }
+
     /// The bytes of each page of ours open, by its URL (`super::local_url`), read once as it opens:
-    /// a file changed or swapped after is not seen.
-    static SERVED: std::sync::Mutex<Option<HashMap<String, std::sync::Arc<[u8]>>>> = std::sync::Mutex::new(None);
+    /// a file changed or swapped after is not seen, nor is one gone missed.
+    static SERVED: std::sync::Mutex<Option<HashMap<String, Bytes>>> = std::sync::Mutex::new(None);
 
     wrap_scheme_handler_factory! {
         struct Served;
@@ -755,8 +773,8 @@ mod cef_pages {
                 let own = url.split('#').next().unwrap_or_default();
                 let served = SERVED.lock().ok()?;
                 let pages = served.as_ref()?;
-                if let Some(bytes) = pages.get(own) {
-                    return Some(Report::new(bytes.clone(), Default::default(), "text/html", None));
+                if let Some(page) = pages.get(own) {
+                    return Some(Report::new(page.in_theme(), Default::default(), "text/html", None));
                 }
                 // An image or video beside an open page: sent to its own host first, then read (plain;
                 // an image capped, a video streamed from its file).
@@ -2175,6 +2193,11 @@ mod cef_pages {
                     pages.insert(*pane, page);
                 }
             }
+            // A report in our colours, loaded again in another theme's, from the bytes it was opened with.
+            for page in pages.values_mut().filter(|page| page.theme.is_some_and(|theme| theme != crate::look::id())) {
+                page.theme = Some(crate::look::id());
+                page.browser.reload();
+            }
             for (pane, url, shown, _, images) in &local {
                 if !pages.contains_key(pane)
                     && *shown
@@ -2363,6 +2386,11 @@ mod cef_pages {
                     frame.execute_java_script(Some(&script.into()), None, 0);
                 }
             });
+        }
+
+        /// Where a conversation page is open.
+        pub(crate) fn chat_hosts(&self) -> Vec<ChatHost> {
+            CHAT.with_borrow(|chat| chat.keys().copied().collect())
         }
 
         /// The messages of the conversation page at `host` since the last take.
@@ -3730,7 +3758,7 @@ mod cef_pages {
     /// (not through a symlink), and served from memory (`Served`).
     fn open_local(path: &std::path::Path, images: bool) -> Option<Page> {
         let context = local_context()?;
-        let mut bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
+        let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
         let url = super::local_url(path);
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
@@ -3740,12 +3768,8 @@ mod cef_pages {
             .windows(mark.len())
             .position(|w| w == mark)
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
-        if let Some(at) = sheet {
-            let clear = b"<style>html,body{background:transparent!important}</style>";
-            bytes.splice(at..at, clear.iter().copied());
-        }
         let clear = sheet.is_some();
-        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
+        SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), Bytes { own: bytes.into(), sheet });
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
 
@@ -3893,6 +3917,7 @@ mod cef_pages {
         Some(Page {
             browser: Live::new(browser),
             frame,
+            theme: (clear && !chat).then(crate::look::id),
             hidden: false,
             focused: false,
             profile,

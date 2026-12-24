@@ -176,6 +176,11 @@ impl Model {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
                 }
+                if self.tour_stop(id).is_some()
+                    && let Some((list, _)) = self.diff_tour(pane)
+                {
+                    self.tour_end(list);
+                }
             }
         }
         true

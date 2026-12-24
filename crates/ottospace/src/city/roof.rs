@@ -1,7 +1,7 @@
 //! A near file's roof is a page of its code, small: its lines as bars in their syntax's colours, an
 //! edit's green and red, drawn in the picture (`Scene::open`); here, its sections' names over them.
 use super::*;
-use crate::city_gpu::PAGE;
+use crate::city_gpu::{PAGE, on_ground};
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
     diff::Sign,
@@ -26,6 +26,8 @@ pub(super) struct Roof {
     /// Its file's as last read.
     stamp: Option<Stamp>,
     base: Option<review::Base>,
+    /// The theme its lines were coloured in (`look::id`).
+    theme: usize,
     parts: Vec<Part>,
     /// None: not read yet, or its file is gone.
     page: Option<Page>,
@@ -384,6 +386,8 @@ impl Workspace {
             let Some(roof) = place.roof.as_mut() else { continue };
             let base = self.model.city_base(self.at_of(*floor), &roof.path);
             roof.stale |= roof.base != base || place.of.as_ref().is_some_and(|dir| read.contains(dir));
+            let theme = crate::look::id();
+            roof.stale |= std::mem::replace(&mut roof.theme, theme) != theme;
             roof.base = base;
             let stale = roof.stale;
             let due = near && !roof.reading && (stale || roof.requested.elapsed() >= LOOKS);
@@ -455,6 +459,7 @@ impl Roof {
             stale: false,
             stamp: None,
             base: None,
+            theme: crate::look::id(),
             parts: Vec::new(),
             page: None,
             selected: None,
@@ -574,6 +579,7 @@ impl Page {
         let across = |column: usize| CODE[0] + (CODE[1] - CODE[0]) * (column as f32 / columns).min(1.);
         let step = all.len().div_ceil(ROWS).max(1);
         let mut bars = Vec::new();
+        let dark = on_ground(PAGE);
         for (n, group) in all.chunks(step).enumerate() {
             // Of the rows one stands for: an edit first, else one with code.
             let of = group.iter().position(|(.., edit)| edit.is_some());
@@ -588,9 +594,9 @@ impl Page {
                 |(from, to, token)| {
                     // Plain words are most of it: quieter than what has a colour.
                     let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
-                    let own = ottospace_core::strata::mix(crate::look::hex(own), PAGE, quiet);
+                    let own = ottospace_core::strata::mix(crate::look::hex(own), dark, quiet);
                     // Beside an edit, code steps back.
-                    let own = if edited { ottospace_core::strata::mix(own, PAGE, 0.25) } else { own };
+                    let own = if edited { ottospace_core::strata::mix(own, dark, 0.25) } else { own };
                     let down = [top, top + tall * 0.76];
                     scene::Bar { across: [across(from), across(to)], down, colour: edit.unwrap_or(own) }
                 },

@@ -47,9 +47,10 @@ ottospace            # opens on the Repos list
 | See a changed file's diff | D on it in the File Explorer (or Open diff in its right click): the whole file beside, its changes since the last commit marked; `]c` / `[c` next and previous change (in a Review, on to the next file), `za` or a click folds unchanged lines, `zM` / `zR` (or Only changes / Whole file in the header) all of them, `gb` the file before or after, `go` from moved code to where it came from or went (`za` folds it), `gw` hides or shows changes of white space |
 | Go by a file's breadcrumbs | Click a folder, module, type or function in its header, or `gs` (a diff, or vim's keys): `j` `k` in the list, `h` `l` along the path, ↵ goes |
 | Comment on a diff's lines | In a diff: c comments on the change `]c` went to, or V selects lines, moves extend it, then c (↵ keeps: it shows under its lines, `r` answers it; ⇧↵ a new line, ⌃G a bigger box); `]n` / `[n` next and previous comment: `r` answers, ⇥ Agent, Note or `PR #n`, `gp` writes an answer or a note up for the pull request, `x` closes (Undo), `za` folds, `R` resolves a pull request's on GitHub (`pr_post`); ⌘↵ sends them to the agent, which answers in each; the tray's × discards (Undo) |
-| Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order, the PR's description first (`pr_threads`); ↵ a file's diff, Space or its box marks it done (again clears it); in the diff, Space marks it done and turns to the next not done, the header's marks light as you see each change, and the bar over the list says how far you are; `]f` / `[f` next and previous file. Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
-| Find a file in the workspace | ⌘P: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
-| Go to a workspace, checkout, task or file | ⌘P then ⌫ (at once from Home): type part of its name, ↵ goes there. Tab or `/` lists its files; ↵ opens one. `>` for commands |
+| Review a checkout's change | Review changes in a Repos row's right click (or the palette): its change from the PR's base (else the default branch), in reading order, the PR's description first (`pr_threads`); ↵ a file's diff, Space or its box marks it done (again clears it); in the diff, Space marks it done and turns to the next not done, the header's marks light as you see each change, and the bar over the list says how far you are; `]f` / `[f` next and previous file; `gt` asks the agent for a tour of what matters most, then takes it (`]t` / `[t` stops, `r` asks, Esc ends). Its city lights the change (added green, modified blue, the rest glass); a click on a lit building opens its diff |
+| Find a file in the workspace | ⌘P ⌘P, or ⌘P `/`: the checkout on show's files; type part of the name, ↵ opens it, ⌘↵ below |
+| Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
+| Go back to the task before | ⌘P ↵ |
 | Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
@@ -142,7 +143,7 @@ workspace; tabs of nothing (a dismissed task's, a client's) go to the workspace 
 | Make a new, empty one | ⌘T on Welcome: "Workspace 2", one empty tab, selected. It never takes the tab on show |
 | Reorder | Drag its space on the top row: the order is kept. A task's tab of no workspace drags anywhere and keeps its place. Esc puts it back |
 | Close it | Its ×, ⌘⌃W, or close its last tab: off the list; Undo on a toast for six seconds. A terminal in it runs a program: asked first |
-| Go to it | Go-to (⌘P, then ⌫ in a checkout), its name, ↵ |
+| Go to it | Go-to (⌘P), its name, ↵ |
 | Rename it | Right click its item on the top row (or its …) ▸ Rename |
 
 ## Marks
@@ -222,7 +223,7 @@ Key Counts forgets it.
 | See a task's time and tokens | Hover its row: started, agent time, workspace, tokens by model |
 | See agent sessions that are no task (a Claude Code or Codex started by hand) | Tasks on the rail, under Elsewhere (folded at first: click its heading; the last 7 days, `sessions_range` for another): one line a row, its title (else repository) and runner; hover for what it does now, the model, when last active. A click shows its conversation in the drawer: Resume session goes on with it, unless it is at work in another terminal (then watched: its calls and edits, a message at a time). Hover a row: Track makes it a task (its conversation too), Hide removes it until the next start. [More](reference.md#sessions) |
 | Rename a task | Right click its row ▸ Rename: type, ↵. Empty gives its title back |
-| Set its priority | Right click its row ▸ P1 to P5: the inbox sorts by it |
+| Set its priority | Right click its row ▸ P1 to P5: the inbox sorts by it; the row says it unless P3, the default |
 | Snooze 1 hour / hold / dismiss / undo | ⌘⌃E on Tasks, then `s` / `h` / `x` / `u`. By mouse: Snooze (1 hour, 3 hours or tomorrow 09:00) and Done on a row you hover, Clear on a done one (hold is `h` only); "Undo" then shows at the top for 6 seconds |
 
 The status bar shows how many tasks work and need you. Tasks are kept in `~/.ottospace/tasks`, or the `tasks` setting.

@@ -5,9 +5,9 @@ use crate::activity::{Level, Pulse, Station};
 use crate::model::Mode;
 use crate::tasks::Group;
 
-/// Lists every token once, with its value in the dark theme.
+/// Lists every token once, with its value in the dark theme and in the light one.
 macro_rules! tokens {
-    ($($name:ident = $dark:literal,)*) => {
+    ($($name:ident = $dark:literal / $light:literal,)*) => {
         /// A colour by what it is for: the core names it, a `Theme` gives it its value.
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
         pub enum Token { #[default] $($name,)* }
@@ -19,93 +19,96 @@ macro_rules! tokens {
         impl Theme {
             /// ottospace's own colours.
             pub const DARK: Theme = Theme { ink: [$($dark),*], ansi: DARK_ANSI };
+            /// The same on white. States and tasks' colours keep their hues, darker: each is read on every
+            /// ground, and told from the others.
+            pub const LIGHT: Theme = Theme { ink: [$($light),*], ansi: LIGHT_ANSI };
         }
     };
 }
 
 tokens! {
-    Background = 0x09090b,
-    Raised = 0x18181b,
-    Well = 0x101013,
-    Selected = 0x27272a,
-    Border = 0x27272a,
-    BorderStrong = 0x3f3f46,
-    ScrollThumbHover = 0x52525b,
-    ScrollThumbHeld = 0x71717a,
-    Text = 0xfafafa,
-    TextSoft = 0xd4d4d8,
-    Muted = 0x9f9fa9,
-    Subtle = 0x52525b,
-    Primary = 0x00b8db,
-    Sleeping = 0x155e75,
-    App = 0xff8904,
-    Pick = 0x00d492,
-    Armed = 0x7bf1a8,
-    Visual = 0xa684ff,
-    Compose = 0x9ae600,
-    List = 0xfb64b6,
-    Confirm = 0xff6467,
-    Mark = 0x51a2ff,
-    Command = 0xed6aff,
-    Inspect = 0x8ec5ff,
-    Error = 0xff8484,
-    Recording = 0xff6467,
-    Selection = 0x155e75,
-    Sneak = 0xffb900,
-    Captured = 0x71717a,
-    OnHold = 0x52525c,
-    Seal = 0x34c38f,
-    OnlyMe = 0xe0b040,
-    Info = 0x00d3f2,
-    MeetingAway = 0x7c86a2,
-    IdentityRed = 0xf87171,
-    IdentityIndigo = 0x818cf8,
-    IdentityOrange = 0xfb923c,
-    IdentityPink = 0xf472b6,
-    IdentityLime = 0xbef264,
-    IdentityPurple = 0xc084fc,
-    IdentityTan = 0xd6a77a,
-    IdentityTeal = 0x5eead4,
-    OnAccent = 0x09090b,
-    AgentSee = 0x00b8db,
-    SpeakerThem = 0x00b8db,
-    SpeakerMe = 0x00d492,
-    NeedsYou = 0xffb900,
-    Warning = 0xffb900,
-    Running = 0x00b8db,
-    Done = 0x00d492,
-    ModeNormal = 0x00b8db,
-    Added = 0x00d492,
-    Removed = 0xff8484,
-    Modified = 0xffb900,
-    Meeting = 0xffb900,
-    MeetingFocus = 0x00d492,
-    StationModel = 0xa684ff,
-    StationFiles = 0x00d492,
-    StationShell = 0xff8904,
-    StationNetwork = 0x00b8db,
-    StationMcp = 0x8ec5ff,
-    StationApps = 0x00b8db,
-    StationAgents = 0xed6aff,
-    StationSkills = 0x9ae600,
-    StationMemory = 0xfb64b6,
-    SyntaxKeyword = 0xa684ff,
-    SyntaxType = 0x8ec5ff,
-    SyntaxString = 0x00d492,
-    SyntaxNumber = 0xff8904,
-    SyntaxComment = 0x9f9fa9,
-    SyntaxKey = 0x00b8db,
-    SyntaxFunction = 0xffb900,
-    SyntaxPunctuation = 0xd4d4d8,
-    SyntaxHunk = 0x51a2ff,
-    SkylineGrew = 0x3ecf96,
-    SkylineShrank = 0xf45c80,
-    SkylineEven = 0x686e96,
-    SkylineOld = 0xcd5caa,
-    SkylineNew = 0x54aade,
-    SkylineCommits = 0x3c326e,
-    SkylineMark = 0xa77bea,
-    CityTenanted = 0x1a1830,
+    Background = 0x09090b / 0xffffff,
+    Raised = 0x18181b / 0xf4f4f5,
+    Well = 0x101013 / 0xfafafa,
+    Selected = 0x27272a / 0xe9e9ec,
+    Border = 0x27272a / 0xe4e4e7,
+    BorderStrong = 0x3f3f46 / 0xd4d4d8,
+    ScrollThumbHover = 0x52525b / 0xa1a1aa,
+    ScrollThumbHeld = 0x71717a / 0x71717a,
+    Text = 0xfafafa / 0x18181b,
+    TextSoft = 0xd4d4d8 / 0x3f3f46,
+    Muted = 0x9f9fa9 / 0x585862,
+    Subtle = 0x52525b / 0xa1a1aa,
+    Primary = 0x00b8db / 0x0d718f,
+    Sleeping = 0x155e75 / 0x64adc2,
+    App = 0xff8904 / 0x8f3300,
+    Pick = 0x00d492 / 0x007747,
+    Armed = 0x7bf1a8 / 0x606400,
+    Visual = 0xa684ff / 0x6d3bd6,
+    Compose = 0x9ae600 / 0x446400,
+    List = 0xfb64b6 / 0xb8206f,
+    Confirm = 0xff6467 / 0xce0b29,
+    Mark = 0x51a2ff / 0x1f5fc4,
+    Command = 0xed6aff / 0xa81cc0,
+    Inspect = 0x8ec5ff / 0x2a5f9e,
+    Error = 0xff8484 / 0xce0b29,
+    Recording = 0xff6467 / 0xce0b29,
+    Selection = 0x155e75 / 0xa5dff0,
+    Sneak = 0xffb900 / 0xa25400,
+    Captured = 0x71717a / 0x71717a,
+    OnHold = 0x52525c / 0xa1a1aa,
+    Seal = 0x34c38f / 0x0a7349,
+    OnlyMe = 0xe0b040 / 0x8a5a00,
+    Info = 0x00d3f2 / 0x0d718f,
+    MeetingAway = 0x7c86a2 / 0x4a62a8,
+    IdentityRed = 0xf87171 / 0x9a0729,
+    IdentityIndigo = 0x818cf8 / 0x3935d1,
+    IdentityOrange = 0xfb923c / 0x682701,
+    IdentityPink = 0xf472b6 / 0xbb2593,
+    IdentityLime = 0xbef264 / 0x3c4203,
+    IdentityPurple = 0xc084fc / 0x632c84,
+    IdentityTan = 0xd6a77a / 0x6e4f06,
+    IdentityTeal = 0x5eead4 / 0x0c4b51,
+    OnAccent = 0x09090b / 0xffffff,
+    AgentSee = 0x00b8db / 0x0d718f,
+    SpeakerThem = 0x00b8db / 0x0d718f,
+    SpeakerMe = 0x00d492 / 0x007747,
+    NeedsYou = 0xffb900 / 0xa25400,
+    Warning = 0xffb900 / 0xa25400,
+    Running = 0x00b8db / 0x0d718f,
+    Done = 0x00d492 / 0x007747,
+    ModeNormal = 0x00b8db / 0x0d718f,
+    Added = 0x00d492 / 0x007747,
+    Removed = 0xff8484 / 0xce0b29,
+    Modified = 0xffb900 / 0xa25400,
+    Meeting = 0xffb900 / 0xa25400,
+    MeetingFocus = 0x00d492 / 0x007747,
+    StationModel = 0xa684ff / 0x6d3bd6,
+    StationFiles = 0x00d492 / 0x007747,
+    StationShell = 0xff8904 / 0x8f3300,
+    StationNetwork = 0x00b8db / 0x0d718f,
+    StationMcp = 0x8ec5ff / 0x2a5f9e,
+    StationApps = 0x00b8db / 0x0d718f,
+    StationAgents = 0xed6aff / 0xa81cc0,
+    StationSkills = 0x9ae600 / 0x4a6b00,
+    StationMemory = 0xfb64b6 / 0xb8206f,
+    SyntaxKeyword = 0xa684ff / 0x6d3bd6,
+    SyntaxType = 0x8ec5ff / 0x2a5f9e,
+    SyntaxString = 0x00d492 / 0x007747,
+    SyntaxNumber = 0xff8904 / 0xb03a0a,
+    SyntaxComment = 0x9f9fa9 / 0x585862,
+    SyntaxKey = 0x00b8db / 0x0d718f,
+    SyntaxFunction = 0xffb900 / 0x8a5a00,
+    SyntaxPunctuation = 0xd4d4d8 / 0x3f3f46,
+    SyntaxHunk = 0x51a2ff / 0x1f5fc4,
+    SkylineGrew = 0x3ecf96 / 0x1d8a5f,
+    SkylineShrank = 0xf45c80 / 0xc73a60,
+    SkylineEven = 0x686e96 / 0x686e96,
+    SkylineOld = 0xcd5caa / 0xa83a88,
+    SkylineNew = 0x54aade / 0x2a7fb0,
+    SkylineCommits = 0x3c326e / 0xc9c3ea,
+    SkylineMark = 0xa77bea / 0x7a4bc4,
+    CityTenanted = 0x1a1830 / 0xe2e1f4,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.
@@ -119,6 +122,12 @@ pub struct Theme {
 const DARK_ANSI: [u32; 16] = [
     0x3f3f46, 0xff6467, 0x00d492, 0xffb900, 0x51a2ff, 0xc27aff, 0x00d3f2, 0xd4d4d8, //
     0x71717b, 0xff8484, 0x5ee9b5, 0xffd230, 0x8ec5ff, 0xdab2ff, 0x53eafd, 0xfafafa,
+];
+
+/// Their white is grey, and read on white: a program writes words in it.
+const LIGHT_ANSI: [u32; 16] = [
+    0x18181b, 0xce0b29, 0x007747, 0x8a5a00, 0x1f5fc4, 0xa81cc0, 0x0d718f, 0x5c5c66, //
+    0x52525b, 0xb4232f, 0x1d6b45, 0x7a5200, 0x2a5f9e, 0x8b2f9e, 0x1b6780, 0x3f3f46,
 ];
 
 impl Theme {
@@ -223,7 +232,7 @@ pub const ICON: f32 = 20.;
 
 /// A notice's level: its toast card's left edge and glyph; the card and its words are neutral. A
 /// meeting's is a warning's amber, told apart by its glyph.
-pub fn notice(level: crate::notice::Level) -> Token {
+pub const fn notice(level: crate::notice::Level) -> Token {
     match level {
         crate::notice::Level::Error => ERROR,
         crate::notice::Level::Meeting => MEETING,

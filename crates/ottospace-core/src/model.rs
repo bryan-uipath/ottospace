@@ -1065,7 +1065,10 @@ pub enum Action {
     PaletteTasks,
     /// Features…: the palette, listing the flags to turn on or off. Only the user's.
     PaletteFeatures,
-    /// Go to (⌘P): the palette, listing places, then a place's files. Only the user's.
+    /// Color Theme…: the palette, listing the themes; the highlighted one is drawn. Only the user's.
+    PaletteThemes,
+    /// Go to (⌘P): the palette, listing tasks and other places; again: the files of the checkout
+    /// on show. Only the user's.
     PaletteGoTo,
     /// Tab in go-to: into the highlighted place's files.
     GoToDrill,
@@ -1161,6 +1164,11 @@ pub enum Action {
     NoticeDismiss {
         notice: crate::notice::Kind,
         text: String,
+    },
+    /// The toast got a notice at `at` (ms since 1970): kept for the bell's menu. The shell's alone.
+    NoticeSaid {
+        notice: crate::notice::Notice,
+        at: u64,
     },
     /// Enter visual mode on the focused terminal, or leave it.
     ToggleVisual,
@@ -1509,6 +1517,14 @@ pub enum Action {
         task: TaskId,
         comment: u32,
         text: String,
+    },
+    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
+    TourOffered {
+        task: TaskId,
+        /// The checkout reviewed.
+        checkout: String,
+        stops: Vec<tour::Stop>,
     },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
@@ -2220,6 +2236,8 @@ pub enum Action {
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
         motion: Vec<crate::motion::Moment>,
+        /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
+        at: u64,
     },
     /// The empty panes on show too small for a city (they draw its lattice), as the shell measured
     /// them: none hides the city behind its tab's panes (`model::city`).
@@ -2579,6 +2597,10 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
+    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    ReviewTour {
+        pane: PaneId,
+    },
     /// Row `row` of the Changes section marked done, or not: its box, or Space.
     ChangesDone {
         row: usize,
@@ -2672,6 +2694,15 @@ pub enum Action {
     /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
+    },
+    /// The theme `of`'s file makes (`theme_vscode::read`), as asked (`Effect::ReadTheme`), or why none.
+    ThemeRead {
+        of: themes::Choice,
+        theme: Result<Box<crate::theme::Theme>, String>,
+    },
+    /// The themes of the installed VS Code extensions, as asked (`Effect::ListThemes`).
+    ThemesListed {
+        themes: Vec<crate::theme_vscode::Installed>,
     },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
@@ -3897,6 +3928,12 @@ pub enum Action {
     /// ↑ and ↓: the block round the one outlined, or the one inside it.
     CommentWiden,
     CommentNarrow,
+    /// The user drags from `from` to `to` (global points): a box drawn on the window it began on.
+    /// Another `from` is another drag.
+    CommentDraw {
+        from: [f64; 2],
+        to: [f64; 2],
+    },
     /// The user's click: the block outlined goes into the new-task box.
     CommentTake,
     /// Esc: the mode ends, nothing taken.
@@ -4227,6 +4264,7 @@ impl Action {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::InspectorFilter { on: true }
             | Action::OpenCompose { .. }
             | Action::RoutineNew
@@ -4350,6 +4388,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::LeaveVisual
             | Action::SetRepos { .. }
@@ -4417,6 +4456,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -4536,6 +4576,8 @@ impl Action {
             | Action::StartFresh
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -4740,6 +4782,7 @@ impl Action {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
             | Action::SlotMake { .. }
@@ -4809,6 +4852,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
@@ -4902,6 +4946,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
+            Action::PaletteThemes => Some(Feature::Themes),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CityLayers { .. } => None,
             Action::LimitsAsk { .. } => Some(Feature::UsageLimits),
@@ -4984,6 +5029,7 @@ impl Action {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
             | Action::DiffCommentQuote { .. }
@@ -5081,6 +5127,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
@@ -5256,6 +5303,7 @@ impl Action {
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
             | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. }
             | Action::KeysKnown
             | Action::ToggleVisual
             | Action::LeaveVisual
@@ -5295,6 +5343,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -5486,6 +5535,8 @@ impl Action {
             | Action::CopyPath { .. }
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -6091,6 +6142,16 @@ pub enum Effect {
         pane: PaneId,
         top: u32,
     },
+    /// Draw with `theme` from now on.
+    ApplyTheme {
+        theme: Box<crate::theme::Theme>,
+    },
+    /// Read a VS Code theme's file, with what it includes: `ThemeRead`. `theme`: a file or an installed one.
+    ReadTheme {
+        theme: themes::Choice,
+    },
+    /// List the themes of the installed VS Code extensions: `ThemesListed`.
+    ListThemes,
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
     ApplySettings {
@@ -6716,7 +6777,9 @@ mod review;
 mod rounds;
 mod sending;
 pub mod slots;
+pub mod themes;
 pub mod threads;
+pub mod tour;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -7152,6 +7215,9 @@ pub struct Model {
     /// leaves them out of the bar (`notice::shown`).
     #[serde(skip)]
     pub notice_hidden: Vec<crate::notice::Notice>,
+    /// The notices the toast had: other people's text among them, never in the state.
+    #[serde(skip)]
+    pub notice_log: crate::notice::Log,
     /// The key reference's `Known` group is open.
     #[serde(skip)]
     pub keys_known_open: bool,
@@ -7461,6 +7527,9 @@ pub struct Model {
     /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
+    /// The theme in use (`themes` flag, the `theme` setting).
+    #[serde(skip)]
+    themes: themes::Themes,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7721,6 +7790,7 @@ impl Default for Model {
             strays: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
+            themes: Default::default(),
             city_beside_task: true,
             city_due: Vec::new(),
             city_small: Vec::new(),
@@ -7750,6 +7820,7 @@ impl Default for Model {
             key_use: KeyUse::default(),
             wins: wins::Wins::default(),
             notice_hidden: Vec::new(),
+            notice_log: Default::default(),
             keys_known_open: false,
             visual: None,
             ax_overlay: false,
@@ -8080,6 +8151,9 @@ impl Model {
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+            // It may send the agent a message under the user's name.
+            Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
             Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
@@ -8124,6 +8198,7 @@ impl Model {
             | Action::CommentPoint { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd => Some(comment::USERS_ALONE),
             // A tick is what the user has read.
@@ -8188,6 +8263,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
@@ -8358,6 +8434,7 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                 Some(crate::curtain::USERS_ALONE)
@@ -8398,7 +8475,12 @@ impl Model {
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
             Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
-            Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+            Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
+            | Action::ThemesListed { .. }
+            | Action::SetFeatures { .. }
+                if origin == Origin::Socket =>
+            {
                 Some("only ottospace reads settings.json")
             }
             // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
@@ -8473,6 +8555,13 @@ impl Model {
                 }) =>
             {
                 Some(desktop::USERS_ALONE)
+            }
+            // The bell's menu says paths and meetings' titles.
+            Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. } => Some(crate::notice::LOG_USERS),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices) =>
+            {
+                Some(crate::notice::LOG_USERS)
             }
             // The ☕ menu keeps the Mac awake and unlocked, as `Awake`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Awake, .. } => Some(crate::awake::USERS_ALONE),
@@ -8922,6 +9011,7 @@ impl Model {
             | Action::PaletteTasks
             | Action::PaletteGoTo
             | Action::PaletteFeatures
+            | Action::PaletteThemes
             | Action::PaletteMove { .. }
             | Action::GoToDrill
             | Action::GoToSplit
@@ -9033,6 +9123,13 @@ impl Model {
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
         }
+        // The past notices open from the menu bar too: under what covers the window they would take its keys.
+        let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
+        let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
+        let covered = covered || self.cookie_import.is_some();
+        if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
+            return Some("something else has the keyboard");
+        }
         // The new-task box has the keyboard, as the picker does: what is behind it waits, and
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
@@ -9045,10 +9142,13 @@ impl Model {
                 | Action::PaletteTasks
                 | Action::PaletteGoTo
                 | Action::PaletteFeatures
+                | Action::PaletteThemes
                 | Action::InspectorFilter { on: true }
                 | Action::InspectorOpen { .. }
         );
-        if opens && (self.holds_keyboard() || self.mark_input.is_some()) {
+        // ⌘P again, over go-to: its files.
+        let again = matches!(action, Action::PaletteGoTo) && self.palette.as_ref().is_some_and(|p| p.goto.is_some());
+        if opens && !again && (self.holds_keyboard() || self.mark_input.is_some()) {
             return Some("something else has the keyboard");
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
@@ -9228,6 +9328,14 @@ impl Model {
             }
             return Vec::new();
         }
+        // Nor is a notice the toast got.
+        if let Action::NoticeSaid { notice, at } = &sent.action {
+            // The user's own made-up one too is not taken.
+            if origin == Origin::System {
+                self.notice_log.add(notice.clone(), *at);
+            }
+            return Vec::new();
+        }
         // Nor is a notice's dismissal: the bar is outside every mode.
         if let Action::NoticeDismiss { notice: kind, text } = &sent.action {
             if self.refusal(&sent.action, origin).is_some() {
@@ -9327,10 +9435,12 @@ impl Model {
         self.settle_pr_threads();
         self.settle_pr_replies();
         self.settle_diff_comments();
+        self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
         self.settle_goto();
+        self.settle_theme(&mut effects);
         self.settle_overlays(overlays, &mut effects);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
@@ -9540,6 +9650,7 @@ impl Model {
                     | Action::PaletteTasks
                     | Action::PaletteGoTo
                     | Action::PaletteFeatures
+                    | Action::PaletteThemes
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
                     | Action::AgentDraft { .. }
@@ -10111,6 +10222,7 @@ impl Model {
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
+            Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -10502,10 +10614,9 @@ impl Model {
                 }
                 Some("palette") => {
                     let Some(palette) = &mut self.palette else { return };
-                    let (before, selected) = (palette.query.text().to_string(), palette.selected);
                     if palette.query.apply(edit) {
                         palette.selected = 0;
-                        self.goto_typed(&before, selected, effects);
+                        self.goto_typed(effects);
                     }
                 }
                 Some("clone") => {
@@ -11282,7 +11393,7 @@ impl Model {
                 }
             }
             Action::ClosePicker => self.picker = None,
-            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures => {
+            Action::PaletteOpen | Action::PaletteTasks | Action::PaletteFeatures | Action::PaletteThemes => {
                 self.palette_over_talk = self.talk.as_ref().is_some_and(|talk| talk.keys);
                 self.leave(effects);
                 // The live tasks in their order, then the workbooks. Not Home: it holds no tab.
@@ -11300,7 +11411,13 @@ impl Model {
                     crate::features::ALL.into_iter().map(choice).collect()
                 });
                 let query = Field::new("", MAX_FILTER);
-                self.palette = Some(Palette { query, selected: 0, tasks, features, goto: None });
+                let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                // The theme in use: opening the list changes nothing.
+                let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
+            }
+            Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
+                self.goto_again(effects);
             }
             Action::PaletteGoTo => {
                 self.act(Action::PaletteOpen, effects);
@@ -11308,7 +11425,6 @@ impl Model {
                 if let Some(palette) = &mut self.palette {
                     palette.goto = Some(goto);
                 }
-                self.goto_here(effects);
             }
             Action::GoToDrill => self.goto_drill(effects),
             Action::GoToSplit => {
@@ -11357,6 +11473,17 @@ impl Model {
                             effects.push(Effect::SaveFeature { feature, on });
                         }
                         None => self.palette = Some(palette),
+                    }
+                    return;
+                }
+                // Listing themes: the chosen one is written in the settings.
+                if palette.themes.is_some() {
+                    match palette.theme_matches().get(at).map(|choice| (*choice).clone()) {
+                        Some(choice) if !choice.broken => {
+                            self.palette_closed(effects);
+                            self.theme_choose(choice, effects);
+                        }
+                        _ => self.palette = Some(palette),
                     }
                     return;
                 }
@@ -11453,7 +11580,8 @@ impl Model {
             Action::KeyUsed { .. }
             | Action::ResetKeyUse
             | Action::RestoreKeyUse { .. }
-            | Action::NoticeDismiss { .. } => {}
+            | Action::NoticeDismiss { .. }
+            | Action::NoticeSaid { .. } => {}
             Action::ToggleVisual => {
                 if self.visual.is_some() {
                     self.leave_visual(effects);
@@ -11821,6 +11949,7 @@ impl Model {
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
@@ -11845,6 +11974,8 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
+            Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
+            Action::ThemesListed { themes } => self.themes_listed(themes),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -11867,8 +11998,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion } => {
-                self.bug_start(word, size, (controls, panes), picture, motion, effects)
+            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
+                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step),
             Action::CityOpen { at, id, folder, lines } => self.city_open(at, &id, folder, lines, effects),
@@ -12619,6 +12750,7 @@ impl Model {
             | Action::CommentPictured { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd) => self.comment_act(action, effects),
             action @ (Action::SlotMake { .. }
@@ -12650,6 +12782,10 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
+            self.palette_closed(effects);
+        }
+        self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16870,7 +17006,11 @@ impl Model {
     /// The toast's line is put aside, as dismissed, once an agent has it. Nothing wrong: no task.
     fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
         const TITLE: &str = "Fix settings.json";
-        let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
+        let (Some(body), Some(line)) =
+            (self.settings_file.dispatched(file, self.themes.problem.as_ref()), self.settings_line())
+        else {
+            return;
+        };
         let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
         let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
         let running = self.running_tasks();
@@ -16942,6 +17082,11 @@ impl Model {
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
+        let theme = settings.as_ref().or(self.settings_file.started().filter(|_| first)).map(|s| s.theme.clone());
+        if let Some(theme) = theme {
+            self.themes.set = theme;
+            self.theme_follow(true, effects);
+        }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
             // A file that is no JSON object but has the key may name rules: unknown, every profile Off.
@@ -16955,7 +17100,7 @@ impl Model {
             self.agent.public_only = started.web_go_loopback == Some(false);
         }
         // A dismissed line that is fixed, or says something else now, is dismissed no more.
-        let line = self.settings_file.line();
+        let line = self.settings_line();
         use crate::notice::Kind::{SettingsProblem, SettingsRestart};
         let stale = |n: &crate::notice::Notice| matches!(n.kind, SettingsProblem | SettingsRestart);
         self.notice_hidden.retain(|n| !stale(n) || Some(&n.text) == line.as_ref());
@@ -17001,7 +17146,13 @@ impl Model {
 
     /// What the toast says of `settings.json`: its first problem, or the keys that need a restart.
     pub fn settings_line(&self) -> Option<String> {
-        self.settings_file.line()
+        let theme = self.themes.problem.clone().filter(|_| self.settings_file.errors() == 0);
+        theme.or_else(|| self.settings_file.line())
+    }
+
+    /// What is wrong that the file's text alone does not say: its theme's file.
+    pub fn settings_wrong(&self) -> Vec<String> {
+        self.themes.problem.iter().map(|line| line.replacen("settings.json: ", "", 1)).collect()
     }
 
     /// A retired key or flag in `settings.json`, on the Settings pane's header alone: nothing is
@@ -17017,7 +17168,10 @@ impl Model {
 
     /// What kind of notice `settings_line` is.
     pub fn settings_kind(&self) -> crate::notice::Kind {
-        self.settings_file.kind()
+        match self.themes.problem {
+            Some(_) => crate::notice::Kind::SettingsProblem,
+            None => self.settings_file.kind(),
+        }
     }
 
     /// How many problems the last read of `settings.json` found.
@@ -17997,6 +18151,7 @@ mod tests {
         Action::PaletteTasks,
         Action::PaletteGoTo,
         Action::PaletteFeatures,
+        Action::PaletteThemes,
         Action::PaletteMove { .. },
         Action::GoToDrill,
         Action::GoToSplit,
@@ -18022,6 +18177,7 @@ mod tests {
         Action::ResetKeyUse,
         Action::RestoreKeyUse { .. },
         Action::NoticeDismiss { .. },
+        Action::NoticeSaid { .. },
         Action::KeysKnown,
         Action::ToggleVisual,
         Action::LeaveVisual,
@@ -18108,6 +18264,7 @@ mod tests {
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
+        Action::TourOffered { .. },
         Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
@@ -18281,6 +18438,7 @@ mod tests {
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
+        Action::ReviewTour { .. },
         Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
@@ -18300,6 +18458,8 @@ mod tests {
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
+        Action::ThemeRead { .. },
+        Action::ThemesListed { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -18574,6 +18734,7 @@ mod tests {
         Action::CommentPictured { .. },
         Action::CommentWiden,
         Action::CommentNarrow,
+        Action::CommentDraw { .. },
         Action::CommentTake,
         Action::CommentEnd,
         Action::SlotMake { .. },
@@ -18676,6 +18837,7 @@ mod tests {
             Action::PaletteTasks,
             Action::PaletteGoTo,
             Action::PaletteFeatures,
+            Action::PaletteThemes,
             Action::GoToDrill,
             Action::GoToSplit,
             Action::GoToBack,
@@ -18807,6 +18969,7 @@ mod tests {
             },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
@@ -18914,6 +19077,7 @@ mod tests {
                 panes: Vec::new(),
                 picture: true,
                 motion: Vec::new(),
+                at: 0,
             },
             Action::CityCamera { at: city::At::Tab(1), step: city::CameraStep::Reset },
             Action::CityOpen { lines: None, at: city::At::Tab(1), id: "src/a.rs".into(), folder: false },
@@ -19006,6 +19170,7 @@ mod tests {
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
+            Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
@@ -19035,6 +19200,8 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
+            Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
+            Action::ThemesListed { themes: Vec::new() },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -19150,6 +19317,10 @@ mod tests {
             Action::CurtainAnswer { since: 0, ok: true },
             Action::CurtainFrontLost,
             Action::SetPower { power: crate::awake::Power::Battery, battery: Some(15) },
+            Action::NoticeSaid {
+                notice: crate::notice::Notice { kind: crate::notice::Kind::Told, text: text() },
+                at: 0,
+            },
             Action::LimitsAsk { now: 0 },
             Action::WorkerPaired { worker: sample_worker() },
             Action::WorkerSaid {
@@ -19348,6 +19519,7 @@ mod tests {
             },
             Action::CommentWiden,
             Action::CommentNarrow,
+            Action::CommentDraw { from: [0.0, 0.0], to: [9.0, 9.0] },
             Action::CommentTake,
             Action::CommentEnd,
             Action::SlotMake { pane: 1, pid: 1, slot: crate::slot::Slot::default() },
@@ -19483,6 +19655,7 @@ mod tests {
             | Action::CommentPoint { .. }
             | Action::CommentWiden
             | Action::CommentNarrow
+            | Action::CommentDraw { .. }
             | Action::CommentTake
             | Action::CommentEnd
                 if origin != Origin::User =>
@@ -19614,7 +19787,7 @@ mod tests {
         let Some(goto) = &palette.goto else { return Vec::new() };
         match &goto.drill {
             Some(_) => goto.rows.iter().map(|row| row.path.clone()).collect(),
-            None => goto.place_matches(palette.query.text()).into_iter().map(|(_, row)| row.name.clone()).collect(),
+            None => goto.place_matches(palette.query.text()).into_iter().map(|row| row.name.clone()).collect(),
         }
     }
 
@@ -19635,16 +19808,18 @@ mod tests {
         m
     }
 
-    /// ⌘P, then ⌫ out of the checkout on show's files: the places.
     fn goto_open(m: &mut Model) {
         m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
     }
 
     #[test]
-    fn go_to_opens_on_the_files_of_the_checkout_on_show_and_back_lists_the_places() {
+    fn go_to_again_or_a_slash_lists_the_files_of_the_checkout_on_show_and_back_the_places() {
         let mut m = goto_places();
-        // `app` is on show: its files, read for the user.
+        let view = |m: &Model| m.palette.as_ref().map(Palette::view);
+        assert!(m.update(Action::PaletteGoTo).is_empty());
+        assert_eq!(view(&m), Some(commands::View::Places));
+        go_type(&mut m, "fix");
+        // `app` is on show: ⌘P again lists its files, read for the user.
         let asked = m.update(Action::PaletteGoTo);
         assert_eq!(asked, [Effect::ListFiles { folder: "/code/app".into() }]);
         let files = Action::GoToFiles {
@@ -19653,8 +19828,12 @@ mod tests {
             cut: false,
         };
         m.update(files.sent_by(Origin::System));
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Files));
+        assert_eq!(view(&m), Some(commands::View::Files));
         assert_eq!(goto_rows(&m), ["README.md", "src/main.rs", "docs/deep/notes.md"]);
+        // Back: what was typed again.
+        m.update(Action::GoToBack);
+        assert_eq!((view(&m), goto_rows(&m)), (Some(commands::View::Places), vec!["fix login".to_string()]));
+        m.update(Action::PaletteGoTo);
         // ↵ opens it here: no other place is gone to.
         let space = m.space().clone();
         go_type(&mut m, "notes");
@@ -19671,25 +19850,121 @@ mod tests {
         assert_eq!((m.space(), viewer(&m)), (&space, vec!["/code/app/docs/deep/notes.md".to_string()]));
         // Opened since: first with nothing typed. ⌘↵ splits it below.
         m.update(Action::PaletteGoTo);
+        assert_eq!(go_type(&mut m, "/"), [Effect::ListFiles { folder: "/code/app".into() }]);
         m.update(files_again().sent_by(Origin::System));
         assert_eq!(goto_rows(&m)[0], "docs/deep/notes.md");
         go_type(&mut m, "main");
         let panes = m.panes.len();
         m.update(Action::GoToSplit);
         assert_eq!((m.panes.len(), m.palette.is_none()), (panes + 1, true));
-        // `>` first: the commands. ⌫ with nothing typed: the places.
+        // `>` first: the commands, from the files too. On the files, ⌘P closes.
+        m.update(Action::PaletteGoTo);
         m.update(Action::PaletteGoTo);
         go_type(&mut m, ">");
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Commands));
-        m.update(Action::ClosePalette);
+        assert_eq!(view(&m), Some(commands::View::Commands));
         m.update(Action::PaletteGoTo);
-        m.update(Action::GoToBack);
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
-        // No checkout on show (Home): the places at once.
-        m.update(Action::ClosePalette);
+        assert_eq!(view(&m), Some(commands::View::Files));
+        m.update(Action::PaletteGoTo);
+        assert_eq!(view(&m), None);
+        // No checkout on show (Home): a slash is a letter, and ⌘P again closes.
         m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::PaletteGoTo);
+        assert!(go_type(&mut m, "/").is_empty());
+        assert_eq!(view(&m), Some(commands::View::Places));
         assert!(m.update(Action::PaletteGoTo).is_empty());
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
+        assert_eq!(view(&m), None);
+    }
+
+    /// A task's row says its repository and worktree, and is found by what its panes show.
+    #[test]
+    fn go_to_finds_a_task_by_its_worktree_and_by_a_page_its_space_has_open() {
+        let mut m = goto_places();
+        let id = m.tasks.list[0].id;
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.repo = Some("/code/app".into());
+            task.worktree = Some("/code/app-2".into());
+            task.name = Some("Login".into());
+        }
+        m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        let web = Kind::Web { url: "https://grafana.dev/d/gateway".into(), profile: None };
+        m.open(web, Right, None, &mut Vec::new());
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        let row = |m: &Model| m.palette.as_ref()?.goto.as_ref()?.places.first().cloned();
+        assert_eq!(row(&m).map(|row| row.detail), Some("app · app-2".into()));
+        go_type(&mut m, "app-2 grafana");
+        assert_eq!(goto_rows(&m).len(), 1);
+        // Its title too, while a name is drawn.
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
+        go_type(&mut m, "fix log");
+        assert_eq!(goto_rows(&m).len(), 1);
+    }
+
+    /// Tasks that share a space: the one in front alone is on show, the others right behind the space before.
+    #[test]
+    fn go_to_lists_the_other_tasks_of_the_space_on_show_behind_the_space_before_it() {
+        let mut m = Model::default();
+        let add = |m: &mut Model, title: &str, tab| {
+            let assign = Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state: State::NeedsYou, tab, assign });
+            m.tasks.list.iter().map(|task| task.id).max().unwrap_or_default()
+        };
+        let ids = ["own", "joined", "before", "never"].map(|title| add(&mut m, title, None));
+        m.update(Action::SpaceOpen { space: Owner::Task { id: ids[2] } });
+        m.update(Action::SpaceOpen { space: Owner::Task { id: ids[0] } });
+        let at = m.spaces.iter().position(|space| space.of == Owner::Task { id: ids[0] }).expect("its space");
+        m.spaces[at].joined.push(ids[1]);
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "joined", "never"]);
+        // What is typed may be an address with a token: never in the state.
+        assert!(m.field_hidden());
+        // The joined one in front: the space's own is listed instead.
+        m.update(Action::ClosePalette);
+        m.spaces[at].front = Some(ids[1]);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "own", "never"]);
+    }
+
+    /// A folder no repository lists is a task's place too, and a branch but `main` finds it.
+    #[test]
+    fn go_to_finds_a_task_by_a_folder_of_its_own_and_by_its_branch() {
+        let mut m = goto_places();
+        let mut repos = listed();
+        (repos[0].branch, repos[0].worktrees[0].branch) = (Some("main".into()), Some("feat/tokens".into()));
+        repos[0].worktrees[0].name = "tokens".into();
+        m.update(Action::SetRepos { repos });
+        let id = m.tasks.list[0].id;
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.folder = Some("/tmp/scratch".into());
+        }
+        goto_open(&mut m);
+        go_type(&mut m, "fix scratch");
+        assert_eq!(goto_rows(&m), ["fix login"]);
+        m.update(Action::ClosePalette);
+        if let Some(task) = m.tasks.get_mut(id) {
+            (task.folder, task.repo, task.worktree) = (None, Some("/code/app".into()), Some("/code/app-2".into()));
+        }
+        for words in ["fix feat/tok", "fix app-2"] {
+            goto_open(&mut m);
+            go_type(&mut m, words);
+            assert_eq!(goto_rows(&m), ["fix login"], "{words}");
+            m.update(Action::ClosePalette);
+        }
+    }
+
+    #[test]
+    fn back_from_go_tos_files_highlights_the_row_it_left() {
+        let mut m = goto_places();
+        goto_open(&mut m);
+        m.update(Action::PaletteMove { delta: 1 });
+        let at = |m: &Model| m.palette.as_ref().map(|palette| palette.selected);
+        assert_eq!(at(&m), Some(1));
+        m.update(Action::PaletteGoTo);
+        assert_eq!(at(&m), Some(0));
+        m.update(Action::GoToBack);
+        assert_eq!(at(&m), Some(1));
     }
 
     fn files_again() -> Action {
@@ -19713,6 +19988,7 @@ mod tests {
         m.update(Action::OpenPicker { axis: Right, new_tab: false, items: vec![PickItem::File] });
         m.update(Action::PickerChoose { index: Some(0) });
         m.update(Action::PaletteGoTo);
+        m.update(Action::PaletteGoTo);
         m.update(files_again().sent_by(Origin::System));
         go_type(&mut m, "notes");
         m.update(Action::PaletteChoose { index: None });
@@ -19720,15 +19996,17 @@ mod tests {
     }
 
     #[test]
-    fn go_to_lists_places_the_last_used_first_the_current_last_for_the_user_alone() {
+    fn go_to_lists_the_last_used_first_without_the_one_on_show_for_the_user_alone() {
         let mut m = goto_places();
         assert!(m.update(Action::PaletteGoTo.sent_by(Origin::Socket)).is_empty());
         assert!(m.palette.is_none());
         goto_open(&mut m);
         assert_eq!(m.mode(), Mode::Palette);
-        // app-2's workspace was selected before; then the rest in their sections' order; the
-        // workspace on show and its checkout last.
-        assert_eq!(goto_rows(&m), ["app-2", "app-2", "fix login", "app", "app"]);
+        // app-2's workspace was selected before; the checkouts once typed, `app`'s on show last.
+        assert_eq!(goto_rows(&m), ["app-2", "fix login"]);
+        go_type(&mut m, "app");
+        assert_eq!(goto_rows(&m), ["app", "app", "app-2", "app-2"]);
+        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         go_type(&mut m, "fix");
         assert_eq!(goto_rows(&m), ["fix login"]);
         // A client types nothing, moves nothing, chooses nothing.
@@ -19755,7 +20033,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_or_a_slash_goes_into_a_places_files_and_back_returns_to_the_places() {
+    fn tab_goes_into_a_places_files_and_back_returns_to_the_places() {
         let mut m = goto_places();
         goto_open(&mut m);
         // A task with no folder: Tab goes nowhere.
@@ -19785,8 +20063,7 @@ mod tests {
             m.palette.as_ref().map(|p| (p.view(), p.query.text().to_string())),
             Some((commands::View::Places, "app-2".into()))
         );
-        // `/` typed goes into the highlighted place, and the file query follows.
-        assert!(go_type(&mut m, "/").is_empty());
+        assert!(m.update(Action::GoToDrill).is_empty());
         go_type(&mut m, "main");
         assert_eq!(goto_rows(&m), ["src/main.rs"]);
         // ↵ opens the file in a viewer, there.
@@ -19796,19 +20073,6 @@ mod tests {
             _ => None,
         });
         assert_eq!((m.palette.is_none(), viewer), (true, Some("/code/app-2/src/main.rs".into())));
-    }
-
-    #[test]
-    fn a_place_and_a_file_typed_in_one_go_go_in_when_the_place_is_clearly_best() {
-        let mut m = goto_places();
-        goto_open(&mut m);
-        // "app" names two places equally: the slash stays a letter.
-        go_type(&mut m, "app/x");
-        assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
-        m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
-        let asked = go_type(&mut m, "app-2/ma");
-        assert_eq!(asked, [Effect::ListFiles { folder: "/code/app-2".into() }]);
-        assert_eq!(m.palette.as_ref().map(|p| p.query.text().to_string()), Some("ma".into()));
     }
 
     #[test]
@@ -19921,6 +20185,48 @@ mod tests {
                 | Action::GoToSplit
                 | Action::GoToBack
         )
+    }
+
+    #[test]
+    fn the_bells_menu_lists_what_the_toast_said_to_the_user_alone_and_a_row_copies_it() {
+        use crate::notice::{Kind, Notice};
+        use crate::row_menu::MenuOf;
+        let mut m = Model::default();
+        let open =
+            |m: &mut Model, by| m.update(Action::RowMenu { row: MenuOf::Notices, dots: None, keys: true }.sent_by(by));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none(), "nothing said yet");
+        let long = format!("Not a repository: /made-up/{}", "a".repeat(200));
+        for (at, text) in [(0, "Made app-fix"), (60_000, long.as_str())] {
+            let notice = Notice { kind: Kind::Refused, text: text.into() };
+            // Only the shell's word is taken; it ends no mode and has no effect.
+            for by in [Origin::Socket, Origin::User] {
+                m.update(Action::NoticeSaid { notice: notice.clone(), at }.sent_by(by));
+            }
+            assert_eq!(m.update(Action::NoticeSaid { notice, at }.sent_by(Origin::System)), []);
+        }
+        open(&mut m, Origin::Socket);
+        assert!(m.row_menu().is_none(), "a client's");
+        // From the menu bar with the palette open: not under it, taking its ↵.
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none() && m.palette.is_some(), "under the palette");
+        m.update(Action::ClosePalette.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        let (_, items) = m.row_menu().expect("the menu");
+        let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!((lines.len(), lines[1].as_str()), (2, "00:00  Made app-fix"));
+        assert!(lines[0].starts_with("00:01  Not a repository") && lines[0].ends_with('…'));
+        // One that comes meanwhile moves no row. The newest was picked: copied whole.
+        let late = Notice { kind: Kind::Told, text: "late".into() };
+        m.update(Action::NoticeSaid { notice: late, at: 120_000 }.sent_by(Origin::System));
+        // Nor do so many that the log drops the rows listed.
+        for n in 0..crate::notice::LOG_MOST {
+            let notice = Notice { kind: Kind::Told, text: format!("step {n}") };
+            m.update(Action::NoticeSaid { notice, at: 180_000 }.sent_by(Origin::System));
+        }
+        assert_eq!(m.row_menu().map(|(_, now)| now), Some(items));
+        assert_eq!(m.update(Action::RowMenuChoose { index: None }), [Effect::Clip { text: long }]);
     }
 
     /// Every action from every origin. The origin decides, not the action: only the user's own
@@ -20136,7 +20442,12 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
@@ -20157,6 +20468,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
@@ -20261,6 +20573,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -20337,7 +20651,7 @@ mod tests {
                     | Action::AxModeOff { .. } => false,
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
-                    Action::NoticeDismiss { .. } => false,
+                    Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -31242,7 +31556,12 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. }
+                    | Action::ThemeRead { .. }
+                    | Action::ThemesListed { .. }
+                    | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
@@ -31263,6 +31582,7 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
                         Some(crate::curtain::USERS_ALONE)
@@ -31367,6 +31687,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)

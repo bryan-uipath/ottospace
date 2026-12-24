@@ -1,0 +1,29 @@
+{
+  "colors": {
+    "button.background": "#0078D4",
+    "descriptionForeground": "#9D9D9D",
+    "dropdown.border": "#3C3C3C",
+    "editor.background": "#1F1F1F",
+    "editor.foreground": "#CCCCCC",
+    "editorGroup.border": "#FFFFFF17",
+    "editorWidget.background": "#202020",
+    "focusBorder": "#0078D4",
+    "foreground": "#CCCCCC",
+    "input.border": "#3C3C3C",
+    "panel.border": "#2B2B2B",
+    "sideBar.background": "#181818",
+    "sideBar.border": "#2B2B2B",
+    "sideBar.foreground": "#CCCCCC",
+    "tab.inactiveForeground": "#9D9D9D",
+    "textLink.foreground": "#4daafc"
+  },
+  "tokenColors": [
+    {"scope": "keyword", "settings": {"foreground": "#569cd6"}},
+    {"scope": "entity.name.type", "settings": {"foreground": "#4EC9B0"}},
+    {"scope": "string.quoted", "settings": {"foreground": "#ce9178"}},
+    {"scope": "constant.numeric", "settings": {"foreground": "#b5cea8"}},
+    {"scope": "comment", "settings": {"foreground": "#6A9955"}},
+    {"scope": "support.type.property-name", "settings": {"foreground": "#9cdcfe"}},
+    {"scope": "entity.name.function", "settings": {"foreground": "#DCDCAA"}}
+  ]
+}

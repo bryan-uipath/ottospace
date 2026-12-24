@@ -330,6 +330,7 @@ impl Workspace {
             if chat_page::ask(&message, &View::default(), "") == Ok(Ask::Ready) {
                 self.drawer.task_box.borrow_mut().loaded();
                 self.web.chat_run(ChatHost::Compose, "window.__shown = true");
+                self.theme_page(ChatHost::Compose);
                 continue;
             }
             self.box_page_push();

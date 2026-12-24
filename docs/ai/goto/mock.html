@@ -1,0 +1,60 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>⌘P mock</title>
+<style>
+:root{--bg:#09090b;--raised:#18181b;--sel:#27272a;--line:#27272a;--line2:#3f3f46;--text:#fafafa;--muted:#9f9fa9;--needs:#ffb900;--run:#00b8db;--done:#00d492;--hold:#71717a;--accent:#00b8db}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,system-ui,sans-serif;padding:28px 16px 60px}
+main{max-width:720px;margin:auto}h1{font-size:16px;margin:0 0 4px}p{color:var(--muted);margin:0 0 14px;font-size:13px}
+.try{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px}.try button{background:none;border:1px solid var(--line2);color:var(--text);border-radius:6px;padding:4px 9px;font-family:inherit;font-size:12px;cursor:pointer}.try button:hover{background:var(--sel)}
+.panel{background:var(--raised);border:1px solid var(--line2);border-radius:13px;box-shadow:0 2px 6px #0008,0 18px 48px #0007;overflow:hidden}
+.field{height:48px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line)}
+.field svg{flex:none;color:var(--muted)}.scope{flex:none;background:var(--sel);border-radius:5px;padding:2px 8px;font-size:12px}
+input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--text);font-family:inherit;font-size:16px;caret-color:var(--accent)}input::placeholder{color:#71717a}
+#rows{height:416px;overflow:auto;padding:6px}
+.head{font-size:12px;color:var(--muted);padding:10px 10px 4px}.head:first-child{padding-top:4px}
+.row{border-radius:6px;padding:0 10px;cursor:pointer}.row.on{background:var(--sel)}
+.top{height:34px;display:grid;grid-template-columns:14px minmax(0,1fr) auto 34px 34px;gap:10px;align-items:center}
+.file .top{grid-template-columns:14px auto minmax(0,1fr)}
+.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.meta,.num{font-size:12px;color:var(--muted)}.meta{max-width:250px}.num{text-align:right;font-variant-numeric:tabular-nums}
+.done .name{color:#c4c4cc}b{font-weight:700;color:var(--text)}.why{font-size:12px;color:var(--muted);padding:0 0 9px 24px;margin-top:-5px;line-height:17px}.why i{font-style:normal;color:#71717a;margin-right:8px}
+.mark{width:8px;height:8px;border-radius:50%;margin:auto}.mark.needs{background:var(--needs)}.mark.run{background:var(--run)}.mark.later{border:1.5px solid var(--hold)}
+.foot{height:34px;border-top:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 16px;font-size:12px;color:var(--muted)}.foot kbd{font:inherit;color:var(--text);margin-right:5px}.foot span:last-child{margin-left:auto}
+.none{padding:22px 12px;color:var(--muted);font-size:13px}#said{min-height:20px;margin-top:14px}
+</style>
+<main><h1>⌘P, proposed</h1><p>Type, ↑↓, ↵, Tab, Esc. Made-up tasks. Or try one of your cases:</p><div class="try" id="try"></div>
+<div class="panel"><div class="field"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="9" cy="9" r="5.5"/><path d="M13.2 13.2 17 17"/></svg><span class="scope" id="scope" hidden></span><input id="q" autocomplete="off" spellcheck="false" aria-label="Find a task"></div><div id="rows"></div><div class="foot" id="foot"></div></div><p id="said" role="status"></p></main>
+<script>
+const T=[ // id,name,state,repo,worktree,age,prompt,pages,words
+[633,'City beam under its label','run','ottospace','amber-fox','4m','the beam on a hovered building is drawn over the label, put it underneath',[],'the label is drawn in a later pass, so the beam needs its own depth'],
+[629,'Fix the login loop','needs','flow-workbench','quiet-harbor','12m','users who sign in land on the login page again after a token refresh, find out why',['github.com/acme/flow/issues/2210 Redirect loop'],'the cookie is dropped on the second redirect'],
+[631,'Color theme preview','run','ottospace','snowy-lark','38m','show each theme as it is highlighted in the list',[],'the preview restores the old theme on Esc'],
+[618,'Release notes for 0.9','later','ottospace','','2h','draft release notes from the merged pull requests',[],''],
+[602,'Cookie import dialog','done','ottospace','wild-spruce','1d','import my chrome sign-in for one site into a web pane',['developer.chrome.com/docs/cookies Cookies'],'the safe storage key comes from the keychain'],
+[588,'Retry auth calls','done','flow-workbench','calm-otter','6d','retry the auth call once when the gateway says 401',['acme.atlassian.net/browse/FLOW-812 Token refresh fails at midnight'],'one retry with a fresh token, then the error is shown'],
+[571,'Gateway timeouts','done','flow-workbench','bold-heron','3w','requests time out at 30s under load',['grafana.acme.dev/d/gateway Gateway latency'],'the token refresh runs twice because both workers hold the lock'],
+[540,'Typing latency','done','ottospace','swift-pine','4w','typing in the new task box feels slow, measure it',[],'layout runs for every row, also those out of view']
+].map(a=>({id:a[0],name:a[1],state:a[2],repo:a[3],wt:a[4],age:a[5],prompt:a[6],pages:a[7],words:a[8]}));
+const S={run:'running',needs:'needs you',later:'later',done:'done'},F=['README.md','src/login.rs','src/main.rs','src/session.rs','docs/setup.md','tests/login.rs'],C=['New Task','Terminal Right','Color Theme…','File Explorer','Go to Welcome'];
+const TRY=[['Recent',''],['Prompt','lands? no'],['Name','cookie'],['Id','588'],['State','done flow'],['Worktree','heron'],['Repo','ottospace'],['Web page','grafana'],['Conversation','token refresh'],['Files here','/'],['Commands','>']];TRY[1][1]='sign in land';
+const $=i=>document.getElementById(i),q=$('q');let sel=0,scope=null,list=[];
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),re=ws=>new RegExp('(?<![\\p{L}\\p{N}])('+ws.map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')','giu');
+const lit=(s,ws)=>ws.length?s.split(re(ws)).map((p,i)=>i%2?'<b>'+esc(p)+'</b>':esc(p)).join(''):esc(s),has=(s,w)=>re([w]).test(s);
+function find(ws){const tasks=[],talk=[];for(const t of T){const f=[['id',''+t.id],['name',t.name],['where',[t.repo,t.wt,S[t.state]].join(' ')],['page',t.pages.join(' ')],['prompt',t.prompt]];
+ let tier=0,why=null,ok=true;for(const w of ws){const i=f.findIndex(([k,s])=>k=='id'?s==w:has(s,w));if(i<0){ok=false;break}if(i>=tier){tier=i;why=i>2?f[i]:null}}
+ if(ok)tasks.push({t,tier,why});else if(ws.every(w=>has(t.words,w)))talk.push({t,why:['agent',t.words]})}
+ return[tasks.sort((a,b)=>a.tier-b.tier||(a.t.state=='done')-(b.t.state=='done')),talk]}
+const mark=s=>s=='done'?'<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="#00d492" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.5l3.5 3.5L15 7"/></svg>':`<div class="mark ${s}"></div>`;
+function draw(){let v=q.value,h='';list=[];const add=(o,html,c='')=>{h+=`<div class="row ${c} ${list.length==sel?'on':''}" data-i="${list.length}">${html}</div>`;list.push(o)};
+ $('scope').hidden=!scope;$('scope').textContent=scope?scope.label:'';q.placeholder=scope?'Find a file':'Find a task, prompt, repo, page…';
+ if(scope){const ws=v.toLowerCase().split(/\s+/).filter(Boolean);F.filter(f=>ws.every(w=>f.toLowerCase().includes(w))).forEach(f=>{const[n,d]=[f.split('/').pop(),f.includes('/')?f.split('/')[0]:''];add({file:f},`<div class="top"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="#a1a1aa" stroke-width="1.5"><path d="M5 3h7l3 3v11H5z"/></svg><span>${lit(n,ws)}</span><span class="meta cut">${esc(d)}</span></div>`,'file')})}
+ else if(v[0]=='>'){const w=v.slice(1).trim().toLowerCase();C.filter(c=>c.toLowerCase().includes(w)).forEach(c=>add({cmd:c},`<div class="top"><span></span><span>${esc(c)}</span></div>`,'file'))}
+ else{const ws=v.toLowerCase().split(/\s+/).filter(Boolean),[a,b]=ws.length?find(ws):[T.slice(1).map(t=>({t})),[]];
+ const row=({t,why})=>add({t},`<div class="top">${mark(t.state)}<span class="name cut">${lit(t.name,ws)}</span><span class="meta cut">${lit(t.repo+(t.wt?' · '+t.wt:''),ws)}</span><span class="num">${lit(''+t.id,ws)}</span><span class="num">${t.age}</span></div>`+(why?`<div class="why cut"><i>${why[0]}</i>${lit(why[1],ws)}</div>`:''),t.state);
+ if(!ws.length)h+='<div class="head">Recent</div>';a.forEach(row);if(b.length){h+='<div class="head">In conversations</div>';b.forEach(row)}}
+ $('rows').innerHTML=h||'<div class="none">Nothing matches.</div>';foot();const on=document.querySelector('.on');if(on)on.scrollIntoView({block:'nearest'})}
+function foot(){const o=list[sel]||{},k=(a,b)=>`<span><kbd>${a}</kbd>${b}</span>`;$('foot').innerHTML=scope?k('↵','open')+k('⌘↵','open below')+k('⌫','tasks'):o.cmd?k('↵','run')+k('⌫','tasks'):o.t?(o.t.state=='done'?k('↵','look')+k('⌘↵','take up again'):k('↵','open'))+k('⇥','its files')+k('⌘P','files here')+k('>','commands'):k('esc','close')}
+function go(cmd){const o=list[sel];if(!o)return;$('said').textContent=o.t?(o.t.state=='done'?(cmd?'Takes up again: ':'Shows, read-only: '):'Goes to: ')+o.t.name:o.file?'Opens '+o.file+(cmd?' below':''):'Runs '+o.cmd}
+function files(l){scope={label:l,back:q.value=='/'?'':q.value};q.value='';sel=0;draw()}function back(){q.value=scope.back;scope=null;sel=0;draw()}
+q.oninput=()=>{sel=0;if(!scope&&q.value=='/')return files('amber-fox');draw()};
+q.onkeydown=e=>{const m=e.metaKey||e.ctrlKey;if(e.key=='ArrowDown'||e.key=='ArrowUp'){sel=Math.max(0,Math.min(list.length-1,sel+(e.key=='ArrowDown'?1:-1)));draw()}else if(e.key=='Enter')go(m);else if(e.key=='Tab'){const t=list[sel]&&list[sel].t;if(t)files(t.wt||t.repo)}else if(m&&e.key=='p'){if(!scope)files('amber-fox')}else if(e.key=='Backspace'&&scope&&!q.value)back();else if(e.key=='Escape'){if(scope)back();else{q.value='';sel=0;draw()}}else return;e.preventDefault()};
+$('rows').onclick=e=>{const r=e.target.closest('.row');if(r){sel=+r.dataset.i;draw();go(e.metaKey);q.focus()}};
+TRY.forEach(([l,v])=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>{scope=null;q.value=v;q.oninput();q.focus()};$('try').append(b)});draw();q.focus();
+</script></html>
