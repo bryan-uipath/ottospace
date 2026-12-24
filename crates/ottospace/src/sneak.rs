@@ -741,8 +741,8 @@ impl Workspace {
             ("explorer-ignored", _) => name.parse().ok().map(|pane| Action::ExplorerIgnored { pane }),
             // A stopped page's Reload (`page-reload:talk`, `page-reload:3`).
             ("page-reload", _) => {
-                if name == "box" && self.input == Origin::User {
-                    self.box_page_reload();
+                if name == "box" {
+                    self.box_page_reload(cx);
                 }
                 let pane = if name == "talk" { Some(None) } else { name.parse().ok().map(Some) };
                 if let Some(pane) = pane {

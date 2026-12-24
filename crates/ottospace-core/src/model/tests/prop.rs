@@ -2024,6 +2024,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ComposeSubmit { open: g.rng.coin() },
     |_| Action::CloseCompose,
     |_| Action::ComposeEscape,
+    |_| Action::ComposeAside,
     |g| Action::ComposeMove { delta: g.delta() },
     |g| Action::ComposeAccept { index: g.index(4) },
     |_| Action::ComposeFolderClear,
@@ -6651,7 +6652,7 @@ impl Run {
         };
         let taken = taken.filter(|(.., at)| m.taking(*at).is_some());
         // Esc or × on a draft with captures asks first: it never drops them at once.
-        let cancels = matches!(action, Action::ComposeEscape | Action::CloseCompose);
+        let cancels = matches!(action, Action::ComposeEscape | Action::ComposeAside | Action::CloseCompose);
         let unasked =
             m.capture.as_ref().filter(|draft| cancels && !draft.asked).map(|draft| draft.materials.len()).unwrap_or(0);
         let drafted: Option<(Option<String>, Vec<Vec<crate::capture::Shape>>)> =

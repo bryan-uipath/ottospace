@@ -6,7 +6,6 @@
 use gpui::ExternalPaths;
 use ottospace_core::chat_page::{BoxChip, BoxPick, Draft, Foot, TaskBox};
 use ottospace_core::commands::Command;
-use ottospace_core::model::TAG_KEYS;
 use ottospace_core::model::pickers::{ADD_MENU, ATTACHED_MENU, Attached, MORE_MENU};
 
 use super::*;
@@ -76,6 +75,21 @@ impl Workspace {
                 | Action::ComposePen
         );
         acts && self.model.compose.is_some() && !self.model.edits_compose() && self.box_page_off()
+    }
+
+    /// What the user's `action` does to a box nothing draws: closing it keeps its line, and ↵ on the
+    /// question about its captures keeps them, as its notice says.
+    pub(crate) fn box_unseen_as(&self, action: Action) -> Action {
+        let m = &self.model;
+        if m.compose.is_none() || m.edits_compose() || !self.box_page_off() {
+            return action;
+        }
+        let asked = m.capture.as_ref().is_some_and(|draft| draft.asked);
+        match action {
+            Action::ComposeEscape | Action::CloseCompose => Action::ComposeAside,
+            Action::ComposeEnter | Action::ComposeSubmit { .. } if asked => Action::CaptureDiscard { yes: false },
+            action => action,
+        }
     }
 
     /// The page painted the box as last pushed, at its size: it shows.
@@ -185,7 +199,7 @@ impl Workspace {
                 lines: self.box_says().into_iter().collect(),
                 picks: picks.collect(),
                 chips: chips.collect(),
-                caps: if m.compose_hint().is_some() { TAG_KEYS.to_vec() } else { Vec::new() },
+                caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,
                 note: asks.or_else(|| m.compose_note().map(str::to_string)),
                 tags: if native {
@@ -539,19 +553,19 @@ impl Workspace {
             }
             (_, Some(stop)) => {
                 let says = if stop.webrtc() { stop.summary() } else { "Reload opens the new-task box again." };
-                let reload = stop.reloads().then(|| {
-                    self.reload_button("page-reload:box".into(), cx, |this, _, _| {
-                        if this.input == Origin::User {
-                            this.box_page_reload();
-                        }
-                    })
-                });
+                let reload = stop
+                    .reloads()
+                    .then(|| self.reload_button("page-reload:box".into(), cx, |this, _, cx| this.box_page_reload(cx)));
                 (stop.title(), says, stop.detail(), reload)
             }
             _ => return None,
         };
         let kept = self.model.compose_line().is_some_and(|line| !line.trim().is_empty());
-        let kept = kept.then(|| "What you wrote is kept.".to_string());
+        // A Relaunch quits: the line is in memory alone.
+        let kept = kept.then(|| match self.web.off() {
+            Some(_) => "What you wrote is kept until ottospace quits.".to_string(),
+            None => "What you wrote is kept.".to_string(),
+        });
         let summary = [Some(says.to_string()), kept, self.model.compose_asks()];
         let notice = page_notice(title.into(), summary.into_iter().flatten(), why, button);
         let notice = notice.h_auto().rounded(px(crate::dialog::RADIUS)).bg(rgb(theme::RAISED));
@@ -560,10 +574,12 @@ impl Workspace {
         Some(frame.child(crate::mark(&self.marks, crate::Mark::CentredBox)).into_any_element())
     }
 
-    /// The stopped box's page closes, and opens again at the next sync.
-    pub(crate) fn box_page_reload(&mut self) {
-        if self.box_page_stop().is_some() {
+    /// The user's Reload: the stopped box's page closes, and opens again.
+    pub(crate) fn box_page_reload(&mut self, cx: &mut Context<Self>) {
+        if self.input == Origin::User && self.box_page_stop().is_some() {
             self.page_open_again(ChatHost::Compose);
+            self.box_page_sync(cx);
+            cx.notify();
         }
     }
 }

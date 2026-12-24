@@ -721,7 +721,8 @@ mod tests {
         let mut m = terminal_and_app();
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
-        m.update(Action::CloseCompose);
+        // Closed while nothing draws it, it asks too.
+        m.update(Action::ComposeAside);
         assert!(bar(&m).asked);
         assert_eq!(m.update(Action::CloseCompose), [dropped(None)]);
         start(&mut m, None);
@@ -958,6 +959,7 @@ mod tests {
             Action::OpenCompose { text: "theirs".into() },
             Action::CloseCompose,
             Action::ComposeEscape,
+            Action::ComposeAside,
             Action::ComposeSubmit { open: false },
         ];
         let edit = Action::FieldEdit { edit: Edit::Insert("theirs".into()) };

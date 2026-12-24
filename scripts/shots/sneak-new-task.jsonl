@@ -1,4 +1,4 @@
-# Sneak mode (⌘;) over the new-task box: labels on its own controls alone (+, ✎, pickers,
+# Sneak mode (⌘;) over the new-task box: labels on its own controls alone (+, mic, comment, pickers,
 # this checkout or a new worktree, Start, ?), none on the panes behind it; then with the tags'
 # sheet open, on its caps. Made-up repository.
 {"until":"state.repos.0.name","is":"app"}

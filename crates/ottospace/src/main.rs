@@ -666,7 +666,6 @@ impl AssetSource for Assets {
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/accessibility.svg" => Some(include_bytes!("../assets/icons/accessibility.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
-            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -693,7 +692,6 @@ impl AssetSource for Assets {
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
-            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -2799,6 +2797,7 @@ impl Workspace {
             return Vec::new();
         }
         // Nothing writes or sends a draft the user cannot see.
+        let action = if origin == Origin::User { self.box_unseen_as(action) } else { action };
         if origin == Origin::User && self.draft_unseen(&action) {
             return Vec::new();
         }

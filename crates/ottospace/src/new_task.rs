@@ -395,8 +395,7 @@ impl Workspace {
                 let draft = self.model.capture.as_ref();
                 let material = draft.and_then(|draft| draft.materials.iter().find(|m| m.n == *n));
                 // What it is of; a chip has no room for more words.
-                let text = material.map(snapshot_text).unwrap_or_default();
-                text.strip_prefix("Snapshot · ").unwrap_or(&text).to_string()
+                material.map(snapshot_text).unwrap_or_default()
             }
             Attached::Image(n) => {
                 let comment = self.model.compose_images().get(*n).is_some_and(|image| image.is_comment());
@@ -459,7 +458,7 @@ impl Workspace {
 
 fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
     let marks = material.marks.shapes.len();
-    format!("Snapshot · {} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
+    format!("{} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).

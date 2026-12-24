@@ -19823,6 +19823,15 @@ fn the_new_task_box_says_chromium_did_not_start_and_takes_no_words() {
     otto.user_key("escape");
     let closed = state(&otto);
     assert!(closed["state"]["compose"].is_null() && otto.control_opt("place-box").is_none(), "{}", closed["state"]);
+    // A capture's box: Esc asks about it, and ↵ keeps it, as the notice says.
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "capture_start"}));
+    pictured(&otto);
+    otto.user_key("enter");
+    otto.wait_for("Relaunch in the capture's box", |o| rects(o).get("chromium-relaunch").cloned());
+    assert_eq!(otto.user_key("escape")["state"]["capture"]["asked"], true);
+    let kept = otto.user_key("enter");
+    assert_eq!((&kept["state"]["capture"]["asked"], &kept["state"]["tasks"]["list"]), (&json!(false), &json!([])));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -19852,8 +19861,38 @@ fn a_crashed_boxs_line_is_kept_until_its_page_is_reloaded() {
     otto.wait_for("the page again", shown);
     otto.user_key("!");
     assert_eq!(state(&otto)["state"]["compose"], "fix!");
+    // Closed while nothing draws it, its line is there at the next ⌘N.
+    kill_renderers(&otto);
+    otto.wait_for("Reload again", reload);
+    assert_eq!(otto.user_key("escape")["state"]["compose"], Value::Null);
+    assert_eq!(otto.user_key("cmd-n")["state"]["compose"], "fix!");
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The box's page crashes while the user dictates into it: the mic closes, what was said kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_crashed_box_stops_its_dictation_and_keeps_the_words() {
+    let fixture = support::temp(&format!("ottospace-e2e-dictate-crash-{}", std::process::id()));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let otto = Otto::launch_paged("dictate-crash", &[("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap())]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.user_key("cmd-n");
+    otto.wait_for("the page's box", |o| (state(o)["drawer"]["task_box_page"]["shown"] == true).then_some(()));
+    otto.user_key("f i x");
+    let down = otto.call(json!({"cmd": "option_key", "down": true}));
+    assert_eq!(down["state"]["dictation"]["target"], "compose", "{}", down["state"]["dictation"]);
+    std::thread::sleep(Duration::from_millis(400));
+    kill_renderers(&otto);
+    otto.wait_for("the mic closed", |o| state(o)["state"]["dictation"].is_null().then_some(()));
+    let after = state(&otto);
+    assert_eq!(
+        (&after["state"]["compose"], &after["state"]["tasks"]["list"]),
+        (&json!("fix made-up words"), &json!([]))
+    );
+    drop(otto);
+    let _ = std::fs::remove_file(&fixture);
 }
 
 /// With no Chromium, Esc on a question nobody sees declines nothing: it stops the turn.

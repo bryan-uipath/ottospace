@@ -267,6 +267,10 @@ impl Workspace {
                 self.side_rail_open(app, Some(&path), window, cx);
             }
         }
+        // Its box's page too: ottospace's window, covered, draws no frame that would (`box_page_sync`).
+        if self.model.side_rail_box() {
+            self.box_page_sync(cx);
+        }
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         if test_run() {

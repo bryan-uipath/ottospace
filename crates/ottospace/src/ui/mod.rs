@@ -219,8 +219,7 @@ pub(crate) fn well(d: Div) -> Div {
         .child(shade)
 }
 
-/// An attachment in the new-task box (a meeting, the workspace in front, a folder): its label in a
-/// quiet fill, `accent` its text's colour (none: the text's). The caller adds its × and click.
+/// A small label in a quiet fill, `accent` its text's colour (none: the text's).
 pub(crate) fn chip(text: impl Into<SharedString>, accent: Option<theme::Token>) -> Div {
     div()
         .flex()

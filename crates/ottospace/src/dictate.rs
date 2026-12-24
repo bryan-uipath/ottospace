@@ -362,6 +362,12 @@ impl Workspace {
     /// What the mic and recogniser gave since the last look, on the loop's wake: the words to the
     /// core, the level to the strip, the end. Hands-free, `SILENCE` with no sound stops it.
     pub(crate) fn dictate_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // The box's page stopped, its red ring with it: the mic closes; what was said is kept.
+        let unseen = self.model.dictation.as_ref().filter(|on| on.press != Press::Closing);
+        if let Some(on) = unseen.filter(|on| on.target == Target::Compose && self.box_page_off()) {
+            let ended = Action::DictateEnded { id: on.id.clone(), why: Ended::FocusLost };
+            self.dispatch(ended, Origin::System, window, cx);
+        }
         let (id, mut taken) = match &self.dictate_sound {
             Some(Sound::Open(live)) => (live.id.clone(), live.take()),
             Some(Sound::Closing(closing)) => (closing.id.clone(), closing.take()),
