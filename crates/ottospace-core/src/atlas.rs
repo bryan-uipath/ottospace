@@ -392,12 +392,14 @@ fn most_levels(counts: &[usize]) -> usize {
 /// Lines added and removed by each path, from `git diff --numstat -z --no-renames`: each record
 /// `added\tremoved\tpath` and a NUL; a binary file's numbers are `-` (none).
 pub fn numstat(said: &str) -> HashMap<String, Option<(u64, u64)>> {
-    let record = |r: &str| {
-        let mut parts = r.splitn(3, '\t');
-        let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
-        Some((path.to_string(), added.parse().ok().zip(removed.parse().ok())))
-    };
-    said.split('\0').filter(|r| !r.is_empty()).filter_map(record).collect()
+    said.split('\0').filter_map(numstat_record).map(|(path, lines)| (path.to_string(), lines)).collect()
+}
+
+/// One record of `--numstat -z`: its path, and its lines added and removed.
+pub(crate) fn numstat_record(said: &str) -> Option<(&str, Option<(u64, u64)>)> {
+    let mut parts = said.splitn(3, '\t');
+    let (added, removed, path) = (parts.next()?, parts.next()?, parts.next()?);
+    Some((path, added.parse().ok().zip(removed.parse().ok())))
 }
 
 /// Each blob's size in bytes, from `git ls-tree -r -l -z`: each record `mode type object size`, a

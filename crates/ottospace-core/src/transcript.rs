@@ -1484,6 +1484,25 @@ impl Transcript {
         })
     }
 
+    /// What its agent's newest own file call does, its label, and the lines an edit adds and removes: one that
+    /// runs, else (`left`) its last call of any kind if on a file, ended well and less than `HOLD_MS` ago.
+    pub(crate) fn on_file(&self, left: bool, now: u64) -> Option<(FileAct, &str, Option<(usize, usize)>)> {
+        let mut own = self.items.iter().rev().filter_map(|item| match &item.entry {
+            Entry::Tool { parent: None, tool, label, state, diff, ended, .. } => {
+                Some((FileAct::of(tool), label.as_str(), *state, diff, *ended))
+            }
+            _ => None,
+        });
+        let held = |ended: Option<u64>| ended.is_some_and(|at| now < at + crate::activity::HOLD_MS);
+        let (act, label, _, diff, _) = match left {
+            true => own.next().filter(|(.., state, _, ended)| *state == Call::Done && held(*ended))?,
+            false => own.find(|(act, _, state, ..)| act.is_some() && *state == Call::Running)?,
+        };
+        let edited = diff.as_ref().and_then(|diff| diff.files.first()).map(|f| (f.added, f.removed));
+        // With no path a search is labelled by its tool's name.
+        Some((act?, if FileAct::of(label).is_some() { "" } else { label }, edited))
+    }
+
     /// The sub-agents `of` started (`None`: the agent's own) for the header's faces: the running
     /// first, then the most recently active (started or ended last). Empty while none of them
     /// runs: the faces show only then.
@@ -1630,6 +1649,11 @@ impl Transcript {
     /// The one file its agent is at now (`Activity::at`).
     pub fn file_at(&self) -> Option<&str> {
         self.activity.at(&self.is())
+    }
+
+    /// The files its agent was last at, it running or not (`Activity::files_left`).
+    pub fn files_left(&self) -> Vec<&str> {
+        self.activity.files_left()
     }
 
     /// The file its agent was last at (`Activity::files_last`).

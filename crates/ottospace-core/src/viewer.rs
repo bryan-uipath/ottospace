@@ -543,6 +543,14 @@ impl Viewer {
         self.change.filter(on)
     }
 
+    /// The rows `c` comments on with none selected: the change gone to, or the row gone to when the page
+    /// does not hold it.
+    pub(crate) fn change_rows(&self) -> Option<[u32; 2]> {
+        let at = self.change_shown()?;
+        let change = self.changes().into_iter().find(|[first, last]| (*first..=*last).contains(&at))?;
+        Some(if change[1] - change[0] < self.page { change } else { [at, at] })
+    }
+
     /// The row a diff's keys start from: the change gone to, else the first on show.
     pub(crate) fn here(&self) -> u32 {
         self.change_shown().unwrap_or(self.insets.row(self.top))
@@ -584,9 +592,10 @@ impl Viewer {
         self.page.saturating_sub(FOOT_ROWS).max(1)
     }
 
-    /// At the change that starts at `row`: marked, and led to (`lead`).
+    /// At the change that starts at `row`: marked, and led to (`lead`). What was selected is left.
     pub(crate) fn change_at(&mut self, row: u32) -> Option<u32> {
         (self.change, self.past) = (Some(row), None);
+        (self.select, self.thread) = (None, None);
         self.lead(row)
     }
 

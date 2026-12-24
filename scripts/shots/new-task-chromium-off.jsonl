@@ -1,0 +1,6 @@
+# ⌘N where Chromium did not start: the box says so, with Relaunch, and takes no words.
+{"env":{"OTTOSPACE_E2E_WEB":"fails"}}
+{"cmd":"split"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":1500}
+{"shot":"off"}
