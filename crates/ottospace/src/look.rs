@@ -62,12 +62,13 @@ pub(crate) fn sheen() -> gpui::Hsla {
 }
 
 /// A change's colour in a list: the city's (one change, one colour), but in light, where that is
-/// made for a dark ground, the theme's. Modified is blue in both: amber is "needs you".
+/// made for a dark ground, the theme's. Modified is blue in both: amber is "needs you", and an
+/// accent may be the green of added (Vitesse Light's).
 pub(crate) fn change(status: Status) -> u32 {
     match status {
         _ if !theme().is_light() => status.colour(),
         Status::Added => hex(theme::ADDED),
-        Status::Modified | Status::Renamed => hex(theme::PRIMARY),
+        Status::Modified | Status::Renamed => hex(theme::MARK),
         Status::Removed => hex(theme::REMOVED),
     }
 }

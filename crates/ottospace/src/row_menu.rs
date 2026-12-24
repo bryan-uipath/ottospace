@@ -51,7 +51,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Back => Some("top:back".into()),
         // A right click's: the row itself.
         MenuOf::Row(ListRow::Repo(path)) => Some(format!("repo:{path}")),
-        MenuOf::Row(ListRow::Task(id)) => Some(format!("task:{id}")),
+        MenuOf::Row(ListRow::Task(id)) | MenuOf::TaskProject(id) => Some(format!("task:{id}")),
         MenuOf::Row(ListRow::Agent(key)) => Some(format!("agent-menu:{key}")),
         MenuOf::Row(ListRow::RoutineRun(id)) => Some(format!("routine-runmenu:{id}")),
         MenuOf::Pane(id) => Some(format!("slot-dots:{id}")),

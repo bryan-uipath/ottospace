@@ -124,6 +124,10 @@ pub enum Item {
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
     Back(u8),
+    /// A task row's Set project…: its projects' menu, in the same place.
+    SetProject,
+    /// A choice there: its place in `Model::project_picks`, and that row's key (as `Start`'s).
+    Project(u16, u64),
     /// A task row's priority, 1 most urgent: the inbox sorts by it.
     Priority(u8),
     /// An app of the status bar's apps, at this place of `Model::desktop_apps`:
@@ -236,6 +240,8 @@ impl Item {
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
             Item::Back(_) => "back",
+            Item::SetProject => "set_project",
+            Item::Project(..) => "project",
             Item::Priority(_) => "priority",
             Item::DesktopApp(_) => "desktop_app",
             Item::Grant(_) => "grant",
@@ -306,6 +312,8 @@ impl Item {
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
             Item::Back(_) => "Back",
+            Item::SetProject => "Set project…",
+            Item::Project(..) => "Project",
             Item::Priority(_) => "Priority",
             Item::DesktopApp(_) => "App",
             Item::Grant(level) => level.label(),
@@ -354,6 +362,8 @@ pub enum MenuOf {
     Snooze(crate::tasks::TaskId),
     /// A task row's Snooze: for a time, while its row is listed.
     RowSnooze(crate::tasks::TaskId),
+    /// A task row's projects, chosen from its menu's Set project…, while its row is listed.
+    TaskProject(crate::tasks::TaskId),
     /// The status bar's ☕.
     Awake,
     /// The layers button of the city an empty place draws.
@@ -418,6 +428,14 @@ pub fn crumb_key(pane: crate::model::PaneId, at: u16, key: &str) -> Action {
     }
 }
 
+/// Tells a project from another at its place, once the list under an open menu changed.
+fn pick_key(name: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Model {
     /// Whose menu is open, without building its items.
     pub fn row_menu_of(&self) -> Option<&MenuOf> {
@@ -472,7 +490,19 @@ impl Model {
             MenuOf::Row(ListRow::Task(id)) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
-                return std::iter::once(Item::Rename).chain(levels).chain(self.move_items(*id)).collect();
+                let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
+                return std::iter::once(Item::Rename)
+                    .chain(project)
+                    .chain(levels)
+                    .chain(self.move_items(*id))
+                    .collect();
+            }
+            // None first, then each.
+            MenuOf::TaskProject(_) => {
+                let picks = self.project_picks();
+                let keys = picks.iter().map(|name| pick_key(name));
+                let rows = std::iter::once(0).filter(|_| !picks.is_empty()).chain(keys);
+                return (0..=u16::MAX).zip(rows).map(|(at, key)| Item::Project(at, key)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
             MenuOf::Row(_) => &[],
@@ -743,6 +773,14 @@ impl Model {
                 };
                 format!("{}P{level}{note}", if on { "✓ " } else { "" })
             }
+            // Its name, the task's own checked: `✓ atlas`.
+            Item::Project(at, _) => {
+                let MenuOf::TaskProject(id) = &menu.row else { return String::new() };
+                let own = self.tasks.get(*id).and_then(|task| task.project.as_deref()).map(str::to_lowercase);
+                let name = usize::from(at).checked_sub(1).and_then(|at| self.project_picks().into_iter().nth(at));
+                let on = own == name.as_deref().map(str::to_lowercase);
+                format!("{}{}", if on { "✓ " } else { "" }, name.as_deref().unwrap_or("no project"))
+            }
             // Its name, the task's own checked: `✓ codex`.
             Item::Start(at, _) => {
                 let MenuOf::Start(id, pick) = &menu.row else { return String::new() };
@@ -763,7 +801,7 @@ impl Model {
     fn menu_there(&self, of: &MenuOf) -> bool {
         let there = match of {
             MenuOf::Row(row) => self.list_rows().contains(row),
-            MenuOf::RowSnooze(id) => self.list_rows().contains(&ListRow::Task(*id)),
+            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Space(id) => self.shown_spaces().iter().any(|space| space.of == Owner::Workbook { id: *id }),
             MenuOf::Model(_)
             | MenuOf::Effort(_)
@@ -869,6 +907,11 @@ impl Model {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
             _ => None,
         }
+    }
+
+    /// The projects a task may be given, as the new-task box lists them.
+    fn project_picks(&self) -> Vec<String> {
+        self.project_names().into_iter().map(|c| c.name).collect()
     }
 
     fn move_items(&self, id: crate::tasks::TaskId) -> impl Iterator<Item = Item> + use<> {
@@ -999,6 +1042,11 @@ impl Model {
             (MenuOf::Pane(pane), Item::LocalForget) => return Some(Action::LocalForget { pane: *pane }),
             (MenuOf::Tab(tab), Item::Rename) => return Some(Action::TabEdit { tab: Some(*tab) }),
             (MenuOf::Row(ListRow::Task(id)), Item::Rename) => return Some(Action::TaskRename { id: *id }),
+            // As the apps' menu opens an app's: the keys on it if they were here.
+            (MenuOf::Row(ListRow::Task(id)), Item::SetProject) => {
+                let keys = menu.selected.is_some();
+                return Some(Action::RowMenu { row: MenuOf::TaskProject(*id), dots: menu.dots, keys });
+            }
             // The shell closes it as its × does: asking first while a program runs there.
             (MenuOf::Tab(tab), Item::Close) => {
                 let index = self.tabs.iter().position(|open| open.id == *tab);
@@ -1020,7 +1068,9 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_)) | (MenuOf::Start(..), Item::Start(..)) => {
+            (MenuOf::Row(ListRow::Task(_)), Item::Priority(_))
+            | (MenuOf::TaskProject(_), Item::Project(..))
+            | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
             }
             (MenuOf::Space(id), Item::Rename) => *id,
@@ -1075,6 +1125,16 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::TaskProject(id), selected, .. }) = &menu {
+            if let Some(at) = index.or(*selected) {
+                let name = at.checked_sub(1).and_then(|at| self.project_picks().into_iter().nth(at));
+                // A client's pick would put a name of the notes' in the state.
+                if self.by_user || self.project_told(name.clone()) == name {
+                    self.tasks.set_project(*id, name);
+                }
+            }
+            return;
         }
         if let Some(RowMenu { row: MenuOf::Start(id, pick), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {
@@ -1512,6 +1572,36 @@ mod tests {
         m.update(open(ListRow::Task(1).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+    }
+
+    /// Set project…: offered once there is a project; its menu checks the task's own.
+    #[test]
+    fn a_tasks_row_menu_sets_its_project() {
+        let mut m = Model::default();
+        for title in ["First", "Second"] {
+            let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::NeedsYou);
+            m.update(Action::TaskAdd { title: title.into(), priority: 3, state, tab: None, assign });
+        }
+        m.tasks.tag(1, Some("atlas".into()), Some("app".into()));
+        m.update(Action::ToggleSection { section: Section::Tasks });
+        let labels = |m: &Model| -> Vec<String> {
+            m.row_menu().map(|(_, items)| items.iter().map(|item| m.menu_label(*item)).collect()).unwrap_or_default()
+        };
+        m.update(open(ListRow::Task(2).into(), false));
+        assert_eq!(labels(&m)[1], "Set project…");
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert_eq!(labels(&m), ["✓ no project", "atlas"]);
+        m.update(Action::RowMenuChoose { index: Some(1) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(2).and_then(|task| task.project.as_deref()), Some("atlas"));
+        // None again; its repository stays.
+        m.update(open(ListRow::Task(1).into(), true));
+        m.update(Action::RowMenuMove { delta: 1 });
+        m.update(Action::RowMenuChoose { index: None });
+        assert_eq!(labels(&m), ["no project", "✓ atlas"]);
+        m.update(Action::RowMenuChoose { index: None });
+        let first = m.tasks.get(1).unwrap();
+        assert_eq!((first.project.as_deref(), first.repo.as_deref()), (None, Some("app")));
     }
 
     /// Review: with the new task open in the drawer, Rename from a menu did nothing (the box held

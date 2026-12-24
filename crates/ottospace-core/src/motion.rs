@@ -52,6 +52,8 @@ pub enum Anim {
     AllClear,
     /// The edge between panes, one of them opened or closed.
     PaneSlide,
+    /// The building of an agent just answered from a city.
+    CityGlow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

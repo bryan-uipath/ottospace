@@ -1,16 +1,25 @@
 # Projects: a made-up notes folder of three project folders, two lone notes and two areas. Titles come
 # from each note's first heading, else the name; the rail's Projects cell opens the list.
 {"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Retry drops the last edit #offline-sync"}
+{"cmd":"task_new","line":"Sync again on wake #offline-sync"}
+{"cmd":"task_new","line":"Pick the launch date #launch-docs-site"}
+{"cmd":"task_set_state","id":1,"state":"needs_you"}
+{"cmd":"task_set_state","id":2,"state":"running"}
 {"cmd":"section","section":"projects"}
 {"until":"projects_bar.rows","len":7}
 {"settle":300}
 {"shot":"list"}
-# The last row dragged to the top: placed, above a thin line. Then a click opens its note read-only.
+# The last row dragged to the top: placed, above a thin line. Then a click unfolds one with open
+# tasks, and its note opens read-only.
 {"drag":{"rect":"projects_bar.rows.4.row"},"at":[0.5,0.5],"by":[0,-140]}
 {"until":"projects_bar.rows.0.placed","is":true}
 {"settle":300}
 {"shot":"placed"}
 {"click":"projects-row:1"}
+{"settle":500}
+{"shot":"unfolded"}
+{"click":"project-note:1"}
 {"settle":500}
 {"shot":"opened"}
 # A heading folds, as Routines' do (the row chosen closed the list).
@@ -19,3 +28,11 @@
 {"click":"project-group:areas"}
 {"settle":500}
 {"shot":"folded"}
+# A task's own menu: Set project…, then its projects, its own checked.
+{"section":"tasks"}
+{"settle":500}
+{"click":"task:1","button":"right"}
+{"settle":300}
+{"click":"row-menu:1"}
+{"settle":300}
+{"shot":"set-project"}

@@ -39,7 +39,7 @@ ottospace            # opens on the Repos list
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Select in a code viewer | Click, drag, ⇧-click, double-click a word; arrows move (⌥ words, ⌘ ends, ⇧ extends); ⌘A all, ⌘C copies, Esc clears |
 | Edit a file in its viewer | Type; ⌫ (⌥ or ⌃W word, ⌘ line), ⌘X ⌘V, ⌘Z / ⇧⌘Z; ⌘S saves (● unsaved); changed on disk meanwhile: Keep mine, Take theirs or Show diff; the gutter's speech bubble comments |
-| Vim's keys in the editor (setting `editor.vim`; `editor.relative_numbers` numbers lines from the caret's) | Opens in Normal (a block): `hjkl wbe WBE 0^$ gg G`, `f F t T` and a character (`;` `,` again), `{ }` by paragraph, `%` (the other bracket), counts (`3j`, `12gg`); `gm` comments, or goes to the comment there, `]n` `[n` go between comments (there `r` answers, ⌃G a bigger box, `x` closes, ⇥ who sees it), `za` folds one, `zM` `zR` all; `i a I A o O` type, Esc back; `d c y` with a motion, doubled, or a text object (`ciw`, `di(`, `yap`), `D C Y x s`, `p P`, `r ~ J > <`, `.` again, `u` ⌃R (`y` copies to the clipboard too); `v`/`V` select; `/` `?` search, `n`/`N`; ⌘ keys work throughout |
+| Vim's keys in the editor (setting `editor.vim`; `editor.relative_numbers` numbers lines from the caret's) | Opens in Normal (a block): `hjkl wbe WBE ge 0^$ gg G`, `H M L` on show, `zt zz zb` scroll the line there, `*` `#` the word's next place, `f F t T` and a character (`;` `,` again), `{ }` by paragraph, `%` (the other bracket), counts (`3j`, `12gg`); `gm` comments, or goes to the comment there, `]n` `[n` go between comments (there `r` answers, ⌃G a bigger box, `x` closes, ⇥ who sees it), `za` folds one, `zM` `zR` all; `i a I A o O` type, Esc back; `d c y` with a motion, doubled, or a text object (`ciw`, `di(`, `yap`), `D C Y x s`, `p P`, `r ~ J > <`, `.` again, `u` ⌃R (`y` copies to the clipboard too); `v`/`V` select; `/` `?` search, `n`/`N`; ⌘ keys work throughout |
 | Zoom a picture in a viewer | ⌘= ⌘- or a pinch; ⌘0 fits it; zoomed, drag or scroll to move it. A GIF's Pause / Play in its foot |
 | Inspect a web page (DevTools) right / below (web bundle) | ⌥⌘I / ⌥⌘⇧I on the page, or its header's ⋯; again goes back and forth |
 | Open a web page right / below (web bundle) | ⌘B / ⌘⇧B, type its address (or a file's `/path`), ↵. ‹ › ↻ in its header, ↗ opens it (a local file too) in your browser; click its address to type another; its profile chip picks whose logins |
@@ -52,7 +52,7 @@ ottospace            # opens on the Repos list
 | Go to a task, workspace or checkout | ⌘P: type words of its name, number, prompt, repository, worktree, state or a page it has open, ↵ goes there. Tab lists its files. `>` for commands |
 | Read a task done | ⌘P, words of it, ↵ reads its conversation; ⌘↵ takes it up again |
 | Go back to the task before | ⌘P ↵ |
-| Edit the settings | ⌘, (Open Settings): `settings.json` in your editor, in a tab of its own |
+| Edit the settings | ⌘, (Open Settings): `settings.json` in the editor, in a tab of its own; ⌘S saves and applies |
 | See what an app exposes to accessibility | Focus its pane, ⌘⇧P, "inspector": its tree in a panel on the right, counted by role. Click a row to outline it |
 | Switch tab (of the focused pane) | ⌘1 … ⌘9 · ⌘⇧] ⌘⇧[ · ⌃Tab |
 | Switch task or workspace | ⌘P, or its row in Tasks |
@@ -102,7 +102,7 @@ ottospace            # opens on the Repos list
 | Reorder repositories | Drag a name in Repos, folded or not: a bar shows where it lands, Esc puts it back. Kept in `repos` in the settings |
 | Delete every done worktree | Repos' header `N done` (or Delete Done Worktrees…), then ⌘↵: each goes, its branch stays; git keeps one with changes, and the toast says which |
 | A worktree's pull request | Its `#number` at the row's end, and in a chat's header under its title: muted draft, ✓ ready, amber waiting, red failing. Hover for checks, review and merge; click opens it (via `gh`, `repos_prs`) |
-| See your projects and areas | Projects on the rail lists `projects` and `areas` of your notes (`~/.ottospace/notes`, or `notes_dir`): active, quiet (folded), areas. Click opens a note read-only (⇧ below); drag a row up to place it |
+| See your projects and areas | Projects on the rail lists `projects` and `areas` of your notes (`~/.ottospace/notes`, or `notes_dir`): active, quiet (folded), areas. Click unfolds one to its note (a click opens it read-only, ⇧ below) and open tasks; + on its row starts a task in it; right-click a task ▸ Set project…; drag a row up to place it |
 | See what changed | ⌘⇧G, or Changes at the rail's foot: staged, unstaged and untracked files, then what the branch adds to its base (its pull request's, else the default branch). A click opens its diff beside; Space or its box marks it done, again clears it. `b`, or the heading's `vs … ▾`: read the branch from a parent, the whole stack or the last commit. The heading's `#985 ▾` (a stack: `#685 3/4 ▾`): review another of the task's pull requests or its stack's |
 | See your agents | Agents on the rail lists the worker, the dispatcher (a device's say, dictation), the briefer (names, briefs) and each saved agent (`~/.ottospace/agents/<name>.md`), Built-in then Yours, each agent a row in its own colour with what it runs and its tasks under it (the dispatcher's: its jobs that ran a tool, also Tasks' Dispatcher group); a click on the row folds them, its ⋯ on hover picks its colour (`agent_colors`). A task's click opens its conversation |
 | See your skills | Skills on the rail lists every skill your agents can load: the workspace's repository's under its name, then Global, each heading folding (click or ↵), and within each by runner (Agents, Claude, Codex, Claude plugins). A dimmed row with a link icon is a link to another folder: hover says where. A click opens its SKILL.md |
@@ -213,6 +213,7 @@ Key Counts forgets it.
 | Run the agent in a folder | Type `~/`, `/` or (with a `>repo`) `./`, and take a folder from the dropdown: "runs in ~/notes/ ×" shows it. The path stays in the title |
 | Point the task at a tab, a pane, a mark or an app | `^name` in the line, or ⌥-click the tab or pane while the box is open |
 | A task's tabs | Its space, behind its badge on the bar. Starting a task (↵) gives it its own, in the same folder or a new worktree; ⌥⌘N first (`this checkout`, `this workspace`), or an empty workspace, puts it where you are, tabs and all untouched: a workspace may hold several, sharing its folder. From Home it opens its own, with one empty tab; ⌘T joins the space on show; drag a tab onto another space; palette: Move Tab to… |
+| Answer an agent from its code city | Click it while it needs you: its card opens beside it. `a` allow, `d` deny, `m` deny with a message, or 1–9 and ↵; Esc closes it, answering nothing; Open conversation goes there |
 | The next task that needs me | ⌘J: its space and chat; again: the one after |
 | A `claude` or `codex` I typed in a terminal waits on me | Counted in `needs you`; ⌘J with no task waiting focuses its pane |
 | See terminal agents with my tasks | Each live one is a card under Needs you or Running, read-only; Hide until it asks again in a new turn (Show peeks, Unhide brings one back); ended ones stay dim a few minutes |
@@ -275,7 +276,7 @@ ottospace ctl '{"cmd":"state"}' | jq --argjson pane "$OTTOSPACE_PANE" '.state.ta
 
 ## Settings
 
-`~/.ottospace/settings.json`, read at start. ⌘, (Open Settings) edits it in `$VISUAL`/`$EDITOR`; on
+`~/.ottospace/settings.json`, read at start. ⌘, (Open Settings) edits it in the editor; on
 save a toast says what is wrong (`settings.json:3:1 trailing comma`) or which keys need a
 restart, and the rest applies at once:
 

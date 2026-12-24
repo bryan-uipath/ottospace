@@ -10,7 +10,8 @@ note") and its "Decided" note.
 - **Since (2026-12-24)**: `notes_dir` replaces `projects_dir`: a notes folder with `projects`, `areas` and
   `resources`, by default `~/.ottospace/notes`, made at the first start. The section always shows, under the
   headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
-- A Projects section on the left rail, like Repos. Nothing is read until it is opened.
+- A Projects section on the left rail, like Repos. Nothing is read until it is opened, or the new-task box, the
+  focus editor or Tasks needs the names (since 2026-12-24).
 - Order: projects the user dragged come first, in that order; the rest by most recently used. No
   switch between the two.
 - ottospace may read the notes. The user's own typed words may later be written into them;
@@ -28,10 +29,11 @@ note") and its "Decided" note.
   most. No front matter key is read yet.
 - **Recently used.** The latest of: the folder's own time (an entry added, removed or renamed;
   most editors save by renaming), any note's in it, and the last time ottospace opened it.
-- **Opening** (slice 2): the note in a file viewer pane, read-only, beside the focused pane (⇧:
-  below), as ⌘-click on a path opens one. A project with no note opens nothing; its row says "no
-  note". Its viewer pane has the note's path in the state, as any viewer's does, so only the user
-  opens one (`projects::USERS_ALONE`); a drag's state never names its path.
+- **Opening** (slice 2; since 2026-12-24 from the Note row of an unfolded project): the note in
+  a file viewer pane, read-only, beside the focused pane (⇧: below), as ⌘-click on a path opens
+  one. A project with no note opens nothing; its row says "no note". Its viewer pane has the
+  note's path in the state, as any viewer's does, so only the user opens one
+  (`projects::USERS_ALONE`); a drag's state never names its path.
 - **Placing** (slice 2): a drag lands among the placed rows or just after them (the line); a
   placed row dragged below stays placed, last ("Back to recent" is open). Kept with the open
   times in `~/.ottospace/projects.json` (`{version, placed, used}`, at most 1000 times), never

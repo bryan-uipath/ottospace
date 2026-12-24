@@ -21,7 +21,8 @@ const WORDS: f32 = 4.5;
 const FAINT: f32 = 2.;
 const CODE: f32 = 2.;
 /// `TEXT` on the ground: above `WORDS`, so that a selected row has room to be lighter.
-const TEXT_ON_GROUND: f32 = 5.5;
+/// More where that leaves none beside the sidebar too: Solarized Light's.
+const TEXT_ON_GROUND: [f32; 3] = [5.5, 6.25, 7.];
 /// A row's fill is seen beside its ground.
 const SEEN: f32 = 1.08;
 /// A button's outline or a meter's track is seen on the ground and the sidebar: Dracula's hardly is.
@@ -30,13 +31,18 @@ const OUTLINE: f32 = 1.2;
 const LOUD: f32 = 2.;
 /// The least OKLab distance between the accent and a state it must not pass for.
 const APART: f32 = 0.08;
-/// How much of their distance in `Theme::DARK` two states or identities keep: less, and one passes for the other.
+/// How much of their distance in our own theme two states or identities keep: less, and one passes for the other.
 const KEPT: f32 = 0.5;
 
 /// VS Code's own defaults (MIT), which many themes leave out: black, red, green, yellow, blue, magenta, cyan, white.
 const ANSI: [u32; 16] = [
     0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, //
     0x666666, 0xf14c4c, 0x23d18b, 0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xe5e5e5,
+];
+/// The same under its light themes.
+const LIGHT_ANSI: [u32; 16] = [
+    0x000000, 0xcd3131, 0x107c10, 0x949800, 0x0451a5, 0xbc05bc, 0x0598bc, 0x555555, //
+    0x666666, 0xf14c4c, 0x14ce14, 0xb5ba00, 0x3b8eea, 0xd670d6, 0x29b8db, 0xa5a5a5,
 ];
 const ANSI_KEYS: [&str; 8] = ["Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White"];
 
@@ -183,7 +189,8 @@ impl File {
         base
     }
 
-    /// The theme it makes. `kind`: what its extension says; none, a lone file: by its ground.
+    /// The theme it makes, on our light one or our dark one by its ground, whatever `kind`, its extension's
+    /// word, says.
     pub fn theme(&self, kind: Option<Kind>) -> Result<Theme, String> {
         if kind == Some(Kind::HighContrast) {
             return Err("high-contrast themes are not supported".into());
@@ -192,10 +199,12 @@ impl File {
             Some((ground, 255)) => *ground,
             _ => return Err("it has no editor.background".into()),
         };
-        if kind == Some(Kind::Light) || luminance(ground) > 0.18 {
-            return Err("light themes are not supported yet".into());
-        }
-        self.dark(ground).ok_or_else(|| "its background is too light for a dark theme".into())
+        // Where black and white read as well.
+        let ours = if luminance(ground) > 0.18 { &Theme::LIGHT } else { &Theme::DARK };
+        let mut texts = TEXT_ON_GROUND.into_iter();
+        texts
+            .find_map(|least| self.over_ours(ours, ground, least))
+            .ok_or_else(|| "its background is too close to mid-grey: our colours are not told apart on it".into())
     }
 
     /// Those of `keys` there, in order, laid over `ground`.
@@ -203,26 +212,28 @@ impl File {
         keys.iter().filter_map(|key| self.colors.get(*key)).map(move |colour| over(*colour, ground))
     }
 
-    fn dark(&self, ground: u32) -> Option<Theme> {
-        let ours = Theme::DARK;
+    /// `ours` with this file's colours, VS Code's for the terminal colours it leaves out; its text at `least`.
+    fn over_ours(&self, ours: &Theme, ground: u32, least: f32) -> Option<Theme> {
+        // `far`: away from the text.
+        let (far, defaults) = if ours.is_light() { (0xffffff, LIGHT_ANSI) } else { (0, ANSI) };
         let text = self.laid(&["foreground", "editor.foreground"], ground).next().unwrap_or(ours.hex(theme::TEXT));
-        let text = readable(text, &[ground], TEXT_ON_GROUND)?;
+        let text = readable(text, &[ground], least)?;
         let read = |fill: u32| contrast(text, fill) >= WORDS;
         // A ground: words are read on it, and our colours, moved to be read there, still tell what they tell.
         // On a mid-grey ground the states alone: a red task's colour nears an error's there.
         let all: Vec<Token> = STATES.into_iter().chain(theme::IDENTITY).collect();
-        let told = [&all[..], &STATES].into_iter().find(|tokens| told_apart(tokens, ground))?;
-        let holds = |fill: &u32| read(*fill) && told_apart(told, *fill);
-        // A fill of our own: `share` of the text over the ground, or less, or darker than the ground.
+        let told = [&all[..], &STATES].into_iter().find(|tokens| told_apart(ours, tokens, ground))?;
+        let holds = |fill: &u32| read(*fill) && told_apart(ours, told, *fill);
+        // A fill of our own: `share` of the text over the ground, or less, or away from it.
         let fills = |share: f32| {
-            let lighter = (0..20).map(move |n| mix(ground, text, share * (1. - n as f32 / 20.)));
-            lighter.chain((1..20).map(move |n| mix(ground, 0, n as f32 / 20.)))
+            let nearer = (0..20).map(move |n| mix(ground, text, share * (1. - n as f32 / 20.)));
+            nearer.chain((1..20).map(move |n| mix(ground, far, n as f32 / 20.)))
         };
         let raised = self.laid(&["sideBar.background", "editorWidget.background"], ground);
         let raised = raised.chain(fills(0.05)).find(holds)?;
         let seen = |fill: &u32| contrast(*fill, ground) >= SEEN;
         let rows = ["list.inactiveSelectionBackground", "list.hoverBackground", "list.activeSelectionBackground"];
-        // A lighter share too: at 12 % it may be the sidebar's very colour.
+        // A larger share too: at 12 % it may be the sidebar's very colour.
         let ours_on = fills(0.12).chain([0.16, 0.2, 0.24].map(|share| mix(ground, text, share)));
         let selected = self.laid(&rows, ground).chain(ours_on);
         let selected = selected.filter(|fill| seen(fill) && contrast(*fill, raised) >= SEEN).find(holds)?;
@@ -281,7 +292,7 @@ impl File {
         }
         for (n, colour) in made.ansi.iter_mut().enumerate() {
             let key = format!("terminal.ansi{}{}", if n < 8 { "" } else { "Bright" }, ANSI_KEYS[n % 8]);
-            *colour = self.laid(&[&key], ground).next().unwrap_or(ANSI[n]);
+            *colour = self.laid(&[&key], ground).next().unwrap_or(defaults[n]);
         }
         Some(made)
     }
@@ -402,9 +413,9 @@ fn plain_json(text: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Whether our colours for `tokens`, moved to be read on `ground`, still differ.
-fn told_apart(tokens: &[Token], ground: u32) -> bool {
-    let ours: Vec<u32> = tokens.iter().map(|token| Theme::DARK.hex(*token)).collect();
+/// Whether `theme`'s colours for `tokens`, moved to be read on `ground`, still differ.
+fn told_apart(theme: &Theme, tokens: &[Token], ground: u32) -> bool {
+    let ours: Vec<u32> = tokens.iter().map(|token| theme.hex(*token)).collect();
     let Some(moved) = ours.iter().map(|c| readable(*c, &[ground], WORDS)).collect::<Option<Vec<u32>>>() else {
         return false;
     };

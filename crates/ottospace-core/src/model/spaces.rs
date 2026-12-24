@@ -718,7 +718,7 @@ impl Model {
 
     /// Why a client's change of space waits, if it does.
     pub(crate) fn space_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
-        let typing = self.talk.as_ref().is_some_and(|talk| talk.keys);
+        let typing = self.chat_keys();
         (origin != Origin::User && typing && self.changes_space(action)).then_some(CHAT_TYPING)
     }
 

@@ -1199,6 +1199,13 @@ impl Tasks {
         self.undo = None;
     }
 
+    /// The project task `id` serves, or none.
+    pub fn set_project(&mut self, id: TaskId, project: Option<String>) {
+        if let Some(task) = self.get_mut(id) {
+            task.project = project;
+        }
+    }
+
     /// Task `id`'s priority, kept in 1 to 9.
     pub fn set_priority(&mut self, id: TaskId, priority: u8) {
         if let Some(task) = self.get_mut(id) {
