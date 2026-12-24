@@ -469,6 +469,9 @@ impl FileView {
             std::thread::spawn(move || {
                 let at = diff_stamp(&path);
                 let read = |space| match &base {
+                    Some(base) if base.base == review::ARMED => {
+                        read_armed_diff(&path, base, crate::config::armed_dir(), space)
+                    }
                     Some(base) => read_base_diff(&path, base, &roots, space),
                     None => read_diff(&path, &roots, space),
                 };
@@ -739,6 +742,29 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
     }
 }
 
+/// `git diff` of two files, in no repository.
+const NO_INDEX: &str = "--no-index";
+
+/// The change to the routine file at `path` since the user armed it: from its text's copy in `kept`
+/// (`routines::keep_armed`). `Missing`: no copy.
+fn read_armed_diff(
+    path: &str,
+    base: &review::Base,
+    kept: Option<std::path::PathBuf>,
+    space: bool,
+) -> (Read, Option<Loaded>) {
+    let hash = base.from.as_deref().unwrap_or_default();
+    let copy = kept.and_then(|dir| {
+        let copy = crate::routines::armed_copy(&dir, hash)?;
+        Some((dir.to_str()?.to_string(), copy.to_str()?.to_string()))
+    });
+    let Some((dir, copy)) = copy else { return (Read::Missing, None) };
+    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }) {
+        (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
+        read => read,
+    }
+}
+
 /// The commit checked out at `top`.
 fn head_commit(top: &str) -> Option<String> {
     let mut git = crate::child::git_read(Path::new(top));
@@ -786,7 +812,8 @@ pub(super) fn patch_by(
     // Past the cap git is stopped: too large, never "no change". A git that failed: unread.
     let said = match crate::child::run(diff, DIFF_TIME, DIFF_BYTES) {
         Ok(said) if said.out.len() as u64 >= DIFF_BYTES => return Err(Read::TooLarge { bytes: DIFF_BYTES }),
-        Ok(said) if said.ok => said,
+        // `--no-index` ends with 1 where they differ: its output says, not its status.
+        Ok(said) if said.ok || revs == [NO_INDEX] && !said.out.is_empty() => said,
         _ => return Err(Read::Unreadable),
     };
     let patch = review::parse(&said.out);
@@ -1799,8 +1826,13 @@ impl Workspace {
         if let Some(view) = view {
             self.viewer_motion(id, view, cx);
         }
+        let from = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
         let shown = match read {
             Read::Reading => return self.viewer_loading(view),
+            // Armed before its text was kept, or not kept yet (`routines::keep_armed`).
+            Read::Missing if from == Some(review::ARMED) => {
+                return said("No copy of it as you armed it: arm it again, and its next change shows here".into());
+            }
             Read::Missing => return said("File not found".into()),
             Read::TooLarge { bytes } => {
                 let image = self.model.viewer(id).is_some_and(|v| v.shows == Shows::Image);
@@ -1831,10 +1863,10 @@ impl Workspace {
                 view.map(|view| &view.body)
             }
             Read::NoChange => {
-                let base = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
-                let text = match base {
+                let text = match from {
                     Some(review::STAGED) => "No line staged",
                     Some(review::UNSTAGED) => "No line changed since it was staged",
+                    Some(review::ARMED) => "No line changed since it was armed",
                     _ => "No line changed since the last commit",
                 };
                 return said(text.into());
@@ -4261,6 +4293,32 @@ mod tests {
                 && matches!(space, Some(Loaded::Spaceless(Some(file), _)) if matches!(*file, Loaded::Lines(..)))
         );
         assert!(matches!(read("words.rs"), (Read::Diff { added: 1, .. }, Some(Loaded::Diff(..)))));
+    }
+
+    #[test]
+    fn an_armed_routines_diff_is_from_its_kept_copy_alone() {
+        let dir = dir();
+        let kept = dir.0.join("kept");
+        fs::create_dir_all(&kept).expect("a folder");
+        let file = dir.0.join("ci.md");
+        let path = file.to_string_lossy().into_owned();
+        let (armed, edited) = ("Check CI.\nReport.\n", "Check CI twice.\nReport.\n");
+        let hash = ottospace_routines::hash(armed);
+        let base = review::Base { base: review::ARMED.into(), from: Some(hash.clone()), ..Default::default() };
+        let read = || read_armed_diff(&path, &base, Some(kept.clone()), true).0;
+        fs::write(&file, edited).expect("an edit");
+        assert_eq!(read(), Read::Missing, "no copy");
+        fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
+        assert!(matches!(read(), Read::Diff { rows: 3, added: 1, removed: 1, .. }));
+        fs::write(&file, armed).expect("put back");
+        assert_eq!(read(), Read::NoChange);
+        // A copy something else wrote is not what the user armed.
+        fs::write(kept.join(format!("{hash}.md")), edited).expect("a forged copy");
+        assert_eq!(read(), Read::Missing, "its hash is another's");
+        // A copy there but git with no file to read: a failure, never "no copy".
+        fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
+        fs::remove_file(&file).expect("gone");
+        assert_eq!(read(), Read::Unreadable);
     }
 
     #[test]

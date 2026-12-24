@@ -35941,6 +35941,53 @@ fn an_armed_routine_fires_by_itself_out_of_sight_and_only_the_user_arms_it() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn routines_section_opens_a_changed_routines_diff_from_its_armed_text() {
+    let home = user_folder("routine-diff", r#"{"repos": [], "restore_layout": false, "sessions": false}"#);
+    let dir = home.join("routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let otto = Otto::launch_with("routine-diff", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    // The same rect twice: the sidebar sliding in moves what it holds.
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then(|| at(now, 0.5, 0.5))
+        })
+    };
+    let armed = |o: &Otto| o.call(json!({"cmd": "state"}))["routines_bar"]["rows"][0]["armed"].clone();
+    otto.user_click(steady("routine-arm:0"));
+    // Its text as armed is kept at once, not at the folder's next read on its cadence.
+    let copy = otto.wait_for("the armed text kept", |_| {
+        std::fs::read_dir(home.join("routine-armed")).ok()?.flatten().map(|e| e.path()).find(|p| {
+            p.extension().is_some_and(|ext| ext == "md") && std::fs::read_to_string(p).is_ok_and(|text| text == file)
+        })
+    });
+    assert!(otto.control_opt("routine-diff:0").is_none(), "no diff while unchanged");
+    std::fs::write(dir.join("made-up-ci.md"), file.replace("Made-up instructions.", "Made-up edit.")).unwrap();
+    otto.wait_for("changed", |o| (armed(o) == "changed").then_some(()));
+    let diff = steady("routine-diff:0");
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": diff[0], "y": diff[1], "as": "user"}));
+    otto.user_click(diff);
+    let read = otto.wait_for("its diff read", |o| {
+        let viewers = o.call(json!({"cmd": "state"}))["state"]["viewers"].clone();
+        let read = viewers.as_object()?.values().next()?["read"].clone();
+        (read["status"] == "diff").then_some(read)
+    });
+    assert_eq!((&read["added"], &read["removed"]), (&json!(1), &json!(1)), "{read}");
+    // Disarmed (the overlay closed as the diff opened): nothing to diff from, and its copy goes.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    otto.user_click(steady("routine-arm:0"));
+    otto.wait_for("disarmed, its copy removed", |o| (armed(o) == "off" && !copy.exists()).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn paused_routines_fire_nothing_until_the_user_resumes_and_stop_ends_a_run() {
     // A made-up routine due every second whose run asks: armed while paused, it files nothing.
     let root = support::temp(&format!("ottospace-e2e-routine-pause-{}", std::process::id()));

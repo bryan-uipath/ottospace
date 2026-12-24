@@ -2043,7 +2043,7 @@ its arm says it has some), newest first: each its state's icon in the tasks' col
 one line), its state and verdict on hover. A run's click: not done, its conversation; done, its report if it wrote one, else its
 row in Tasks' Done. ⋯ on a run's hover, Discuss: a new task in a workspace of its own to ask about that run
 (`Discuss <routine> · run #n`; the default agent, in the routine's folder), told where the routine's file, that run's report, its
-last five others' and its notes are; it is no run of the routine. Only you start one. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), or Delete routine…, which asks, then moves the file to the Trash.
+last five others' and its notes are; it is no run of the routine. Only you start one. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), Open diff once its file changed since armed, or Delete routine…, which asks, then moves the file to the Trash.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
 new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
@@ -2082,7 +2082,7 @@ client's click, ↵ or label runs nothing.
 
 A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
 armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
-fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. Arming records the whole file's SHA-256 in
+fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
 (see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs

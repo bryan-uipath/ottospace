@@ -3477,6 +3477,7 @@ const MAKERS: &[Make] = &[
         let name = format!("routine-{}", g.rng.below(4));
         Action::RoutineView { notes: format!("/m/{name}/notes.md"), name, memory: g.rng.coin() }
     },
+    |g| Action::RoutineDiff { name: format!("routine-{}", g.rng.below(4)) },
     |g| {
         let notes = (0..g.rng.below(4)).map(|n| Notes {
             name: format!("routine-{n}"),
@@ -4015,6 +4016,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::HostSignIn { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
+            | Action::RoutineDiff { .. }
             | Action::ViewerEdit { .. }
             | Action::ViewerKey { .. }
             // A link a web pane already shows focuses that pane, in its tab (#656).

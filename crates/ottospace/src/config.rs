@@ -200,6 +200,11 @@ pub fn memory_file(name: &str) -> Option<PathBuf> {
     Some(memory_dir()?.join(ottospace_core::routines::memory_folder(name)).join("notes.md"))
 }
 
+/// Where routines' text as the user armed them is kept, to diff a changed one from: `<home>/routine-armed`.
+pub fn armed_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routine-armed")).ok()
+}
+
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
 /// until it starts again.
 fn routines_locked(home: &Path) -> bool {
