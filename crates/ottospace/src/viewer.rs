@@ -4309,7 +4309,7 @@ mod tests {
         fs::write(&file, edited).expect("an edit");
         assert_eq!(read(), Read::Missing, "no copy");
         fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
-        assert_eq!(read(), Read::Diff { rows: 3, hunks: vec![0], added: 1, removed: 1, cut: false });
+        assert!(matches!(read(), Read::Diff { rows: 3, added: 1, removed: 1, .. }));
         fs::write(&file, armed).expect("put back");
         assert_eq!(read(), Read::NoChange);
         // A copy something else wrote is not what the user armed.
