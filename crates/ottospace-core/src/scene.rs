@@ -1209,6 +1209,16 @@ mod tests {
     }
 
     /// As the owner's strata: a stub, and a level a commit on it, up to 120.
+    /// The boxes are the ground, the folders, then the buildings, each in the places' order: a place's
+    /// box is found by halving.
+    #[test]
+    fn boxes_are_in_their_places_order_folders_first() {
+        let atlas = many();
+        let blocks = layout(&atlas, &[], 1.5, 0.).blocks;
+        let keys: Vec<_> = blocks.iter().map(|b| (b.place.is_some_and(|p| !atlas.places[p].group), b.place)).collect();
+        assert!(keys.is_sorted() && keys.iter().any(|(building, _)| *building));
+    }
+
     #[test]
     fn a_file_is_as_tall_as_its_commits_stack_in_the_owners_city() {
         assert_eq!((height(0), height(60), height(120), height(u32::MAX)), (0., 0.5, 1., 1.));

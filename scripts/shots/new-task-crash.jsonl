@@ -1,0 +1,14 @@
+# The new-task box's page crashed over a line half typed: the box says so, with Reload; the line is kept.
+{"cmd":"split"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"until":"drawer.task_box_page.shown","is":true}
+{"cmd":"key","keys":"f i x space t h e space z o o m","as":"user"}
+{"settle":800}
+{"shot":"before"}
+{"kill_renderers":true}
+{"settle":2000}
+{"shot":"crashed"}
+{"click":{"rect":"compose_rects.page-reload:box"}}
+{"until":"drawer.task_box_page.shown","is":true}
+{"settle":800}
+{"shot":"reloaded"}
