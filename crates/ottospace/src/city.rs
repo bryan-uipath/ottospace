@@ -1034,7 +1034,7 @@ struct Floating {
     needs: bool,
     /// Its turn is over (`Agent::over`): dimmed, no light on its file.
     over: bool,
-    /// The files it was at (`Agent::last`), its own now left out: a faint line to each.
+    /// The files it was at (`Agent::last`): a faint line to each it is not at now.
     trail: Vec<String>,
     /// The lines its edit adds and removes, after its line (`Agent::edited`).
     edited: Option<(usize, usize)>,
@@ -2203,13 +2203,13 @@ impl Workspace {
         let goto_selected = city.goto.selected.map(String::from);
         let badges = self.badges.borrow();
         let glimpses = std::mem::take(&mut city.glimpses);
-        let floating: Vec<Floating> = (city.agents.iter())
+        let mut floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
                 let at = placed(Some(&plan), &folder, agent.at, &agent.near);
                 let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
                 // One that waits on the person is at its last file, its light whole.
                 let (rests, at) = match at {
-                    Some(at) => (agent.over, Some(at)),
+                    Some(at) => (false, Some(at)),
                     None => last().map_or((false, None), |at| (!agent.needs, Some(at))),
                 };
                 // One whose work is over, none of its files in the city: nowhere to stand.
@@ -2217,8 +2217,8 @@ impl Workspace {
                     return None;
                 }
                 let touched = agent.last.iter().filter_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
-                let trail: Vec<String> = touched.filter(|place| Some(place) != at.as_ref()).collect();
-                let (over, edited) = (agent.over, agent.edited().filter(|_| !rests));
+                let trail: Vec<String> = touched.collect();
+                let (over, edited) = (agent.over, agent.edited);
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
@@ -2337,6 +2337,13 @@ impl Workspace {
             })
             .collect();
         drop(badges);
+        // Of those whose work is over, the newest tasks' alone.
+        let mut past = floating.iter().filter(|a| a.over).count().saturating_sub(ottospace_core::model::city::MAX_OVER);
+        floating.retain(|a| {
+            let gone = a.over && past > 0;
+            past -= usize::from(gone);
+            !gone
+        });
         // Each place once, one agent's colour (as `perches` draws it): one more there renders nothing.
         let mut perched: Vec<(String, u32)> = Vec::new();
         // One that needs the person first: its amber wins a shared roof.
@@ -4204,7 +4211,12 @@ fn shown_for(made: &Made, mut i: usize) -> Option<usize> {
 /// box stands for it then (`shown_for`).
 fn box_of(made: &Made, id: &str) -> Option<usize> {
     let at = made.plan.index(id)?;
-    made.scene.blocks.iter().position(|block| block.place == Some(at))
+    // The folders' boxes (the ground first), then the buildings, each in the places' order (`scene::layout`).
+    let folder = |place: usize| made.plan.places[place].group;
+    let blocks = &made.scene.blocks;
+    let split = blocks.partition_point(|block| block.place.is_none_or(folder));
+    let (from, half) = if folder(at) { (0, &blocks[..split]) } else { (split, &blocks[split..]) };
+    half.binary_search_by_key(&Some(at), |block| block.place).ok().map(|i| from + i)
 }
 
 /// The agents' reads and searches (`Glimpse`), each played once, on the picture as it is (no
@@ -4655,7 +4667,6 @@ fn agents(
         ends.sort_unstable();
         ends.dedup();
         ends.retain(|i| agent.over || Some(*i) != mark.over);
-        ends.extend(mark.over.filter(|i| agent.over && !ends.contains(i)));
         let ends = ends.into_iter().filter_map(|i| to_window(made.scene.blocks[i].top()));
         let ends: Vec<Point<Pixels>> = ends.filter(|end| bounds.contains(end)).collect();
         let faint = colour.opacity(if agent.over { TRAIL * OVER } else { TRAIL });
@@ -4856,7 +4867,7 @@ fn agents(
         });
     }
     discs.into_iter().for_each(|paint| paint(window, cx));
-    // Each call's line, the sidebar's, beside its disc (clear of its light), under it at no file: inside
+    // Each call's line beside its disc (clear of its light), under it at no file: inside
     // the picture and clear of every disc and line, else not written.
     let mut taken: Vec<Bounds<Pixels>> =
         icons.iter().flat_map(|icon: &Icon| icon.subs.iter().map(|sub| sub.rect).chain([icon.rect])).collect();
@@ -4870,13 +4881,14 @@ fn agents(
         let cut = if asks { ottospace_core::ax::truncate(line, ASKS) } else { line.to_string() };
         let text = shape(&cut, ink, theme::TEXT_XS, window);
         // An edit's lines after it, as a diff counts them.
-        let count = |sign: &str, n: usize, hue: theme::Token| (n > 0).then(|| (format!(" {sign}{n}"), rgb(hue).into()));
-        let counts = agent.edited.map(|(added, removed)| {
-            [count("+", added, theme::ADDED), count("−", removed, theme::REMOVED)].into_iter().flatten()
-        });
-        let counts =
-            counts.into_iter().flatten().map(|(text, hue): (String, Hsla)| shape(&text, hue, theme::TEXT_XS, window));
-        let texts: Vec<gpui::ShapedLine> = std::iter::once(text).chain(counts.collect::<Vec<_>>()).collect();
+        let mut texts = vec![text];
+        for (sign, n, hue) in
+            agent.edited.into_iter().flat_map(|(a, r)| [("+", a, theme::ADDED), ("−", r, theme::REMOVED)])
+        {
+            if n > 0 {
+                texts.push(shape(&format!(" {sign}{n}"), rgb(hue).into(), theme::TEXT_XS, window));
+            }
+        }
         let pad = px(4.);
         let wide = texts.iter().fold(px(0.), |wide, text| wide + text.width);
         let size = gpui::size(wide + pad * 2., px(CAPTION));

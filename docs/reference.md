@@ -2417,7 +2417,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   two buildings, it hovers at the picture's top edge. On its way to another file a thin line leads it there,
   and its cone opens as it comes. Beside its disc its call in a few words, with an edit's lines (`edits dialog.rs +9 −2`),
   where there is room. A faint line runs from it to each file it touched, the last 12. Its turn over and nothing
-  asked of you, it stays, dimmed, with its lines (the 4 newest tasks', unless another works on its file; on hold, not). A shell line that names a path in the checkout (after
+  asked of you, it stays, dimmed, with its lines (the 4 newest tasks', unless another works on its file; on hold, snoozed or run in a terminal, not). A shell line that names a path in the checkout (after
   its `cd` there: `cd <checkout> && rg loop src/ui`) stands it over that file or folder, read as
   words only, never run. While a call of it runs one thing moves: a ring breathes round its icon,
   a shell line's light falls down its beam, a network call's waves rise. Between calls: dots while it

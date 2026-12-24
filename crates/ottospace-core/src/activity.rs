@@ -458,8 +458,7 @@ impl Activity {
     /// The files its agent was last at, the newest first, for one at none now or that waits on the person:
     /// its own file calls' to start or end, a search, a shell line or the turn's end since.
     pub fn files_last(&self, is: &Is) -> Vec<&str> {
-        let known = is.live || is.watched;
-        self.last_files.iter().rev().filter(|_| known).map(String::as_str).collect()
+        if is.live || is.watched { self.files_left() } else { Vec::new() }
     }
 
     /// As `files_last`, its agent running or not: where one whose work is over stays.
