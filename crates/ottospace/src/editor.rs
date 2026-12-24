@@ -9,10 +9,11 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, KeyDownEvent, MouseButton, MouseDownEvent, Window, canvas, div, prelude::*, rgb};
+use gpui::{AnyElement, Context, KeyDownEvent, MouseButton, MouseDownEvent, Window, canvas, div, prelude::*};
 use ottospace_core::model::editor::Target;
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::terminal::{self, Terminal};
 use crate::{Workspace, config};
 

@@ -1,0 +1,11 @@
+# A terminal's robot: the dimmed glyph at its default See, its menu, then See and act and Off.
+{"cmd":"split","kind":"terminal"}
+{"settle":1500}
+{"shot":"default"}
+{"click":"agent:1"}
+{"shot":"menu"}
+{"click":"agent-item:2"}
+{"shot":"act"}
+{"click":"agent:1"}
+{"click":"agent-item:0"}
+{"shot":"off"}

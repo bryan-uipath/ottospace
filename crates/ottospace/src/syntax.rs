@@ -551,6 +551,19 @@ pub fn fence(label: &str, code: &str, until: &mut Until) -> Vec<Mark> {
     marks
 }
 
+/// A whole file's tree and runs, once, off the main thread: by its grammar if it parses within `total`,
+/// else no tree and `highlight`'s lexer. Nothing is kept: a file being edited is a new text each time.
+pub fn once(path: &str, code: &str, total: Duration) -> (Option<Tree>, Vec<Mark>) {
+    let parsed =
+        ottospace_core::viewer::lang_of(path).and_then(|lang| Some((lang, parse(lang, code, deadline(total))?)));
+    let Some((lang, tree)) = parsed else {
+        return (None, crate::highlight::marks(crate::viewer::extension(path), code));
+    };
+    let colours = Colours::new(lang, tree.clone(), code.to_string());
+    colours.outer.set(Some(deadline(total)));
+    (Some(tree), colours.all())
+}
+
 /// A file's tree, the languages inside it as drawn, and its lines' colours as they are drawn.
 pub struct Colours {
     lang: Lang,
@@ -575,6 +588,8 @@ pub struct Colours {
     /// The chunk being coloured: its deadline and the languages inside parsed for it.
     until: Cell<Instant>,
     parsed: Cell<usize>,
+    /// Its parts, where asked for (`outlined`).
+    pub outline: std::sync::Arc<[ottospace_core::outline::Outline; 2]>,
 }
 
 impl Colours {
@@ -591,7 +606,27 @@ impl Colours {
         let (chunks, inner) = (RefCell::default(), RefCell::default());
         let (waiting, deferred, pending) = (Cell::new(false), Cell::new(false), Cell::new(false));
         let (outer, until, parsed) = (Cell::new(None), Cell::new(now()), Cell::new(0));
-        Colours { lang, tree, text, lines, chunks, inner, waiting, deferred, pending, outer, until, parsed }
+        Colours {
+            lang,
+            tree,
+            text,
+            lines,
+            chunks,
+            inner,
+            waiting,
+            deferred,
+            pending,
+            outer,
+            until,
+            parsed,
+            outline: Default::default(),
+        }
+    }
+
+    /// With its parts found: a file's, never a reply's code.
+    pub fn outlined(mut self) -> Self {
+        self.outline = std::sync::Arc::new([crate::outline::outline(&self.tree, &self.text), Default::default()]);
+        self
     }
 
     pub fn lang(&self) -> Lang {

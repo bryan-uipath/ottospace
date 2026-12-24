@@ -211,6 +211,14 @@ impl Sneak {
         self.app = None;
     }
 
+    /// The control `letter` would choose now; none while it only narrows the labels, or leaves.
+    pub fn chooses(&self, letter: char) -> Option<String> {
+        match self.clone().type_letter(letter.to_ascii_lowercase()) {
+            sneak::Typed::Chosen(id) => Some(id),
+            _ => None,
+        }
+    }
+
     /// Whether these letters would choose a label in an app, or start one: only the user's may,
     /// so no client picks what the user's next letter presses there.
     pub fn reaches_app(&self, text: &str) -> bool {

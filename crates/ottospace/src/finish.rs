@@ -2,16 +2,19 @@
 //! What each shows and does is the core's (`ottospace_core::model::finish`); a click is
 //! dispatched as whoever made it.
 
-use gpui::{AnyView, Context, Div, MouseButton, Stateful, Window, div, prelude::*, rgb};
+use gpui::{
+    AnyElement, AnyView, Context, Div, MouseButton, SharedString, Stateful, Window, div, prelude::*, px, relative,
+};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, theme};
 
-use crate::{Tooltip, Workspace};
+use crate::look::rgb;
+use crate::{PaneId, Tooltip, Workspace, ui};
 
 /// Done's green: never mistaken for Snooze.
-pub(crate) const DONE: u32 = 0x34c38f;
+pub(crate) const DONE: theme::Token = theme::Token::Seal;
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
@@ -33,6 +36,28 @@ pub(crate) fn resume_time(at: u64) -> String {
 const UNSET: &str = "Set account_switch in settings.json to try another account";
 
 impl Workspace {
+    /// A done task's pane, its conversation not shown: what was done, and Undo.
+    pub(crate) fn done_body(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let task = self.model.tasks.get(self.model.done_pane(pane)?)?;
+        let title = task.shown_name(self.model.briefing().names).to_string();
+        let id = format!("done-undo:{pane}");
+        let undo = ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Undo".into()), ui::State::Rest)
+            .child(self.controls.mark(id))
+            // Not the pane's press: it opens the conversation, the button gone from under the click.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::DoneBack { pane }, this.input, window, cx);
+            }));
+        let line = div().max_w_full().px_4().truncate().text_sm().text_color(rgb(theme::TEXT)).child(title);
+        let done = div().text_sm().text_color(rgb(DONE)).child("Done");
+        // Under the pane's middle, clear of the seal's ✓ that plays there; higher in a short pane.
+        let gap = |d: Div| d.flex_shrink().min_h_0();
+        let above = div().size_full().flex().flex_col().items_center();
+        let above = above.child(gap(div().h(relative(0.5)))).child(gap(div().h(px(crate::seal::GROUND))));
+        let body = div().flex_none().max_w_full().flex().flex_col().items_center().gap_2();
+        Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
+    }
+
     /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
@@ -119,6 +144,15 @@ impl Workspace {
         // Its times (1 hour, tomorrow) count from now, not from the last tick.
         self.dispatch(Action::Tick { now: crate::now_ms() }, ottospace_core::Origin::System, window, cx);
         self.open_row_menu(MenuOf::Snooze(id), false, window, cx);
+    }
+
+    /// Whether the disk is nearly full, as it changes: a call's members are then told not to build.
+    pub(crate) fn tell_disk(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((free, _)) = self.status_usage.disk else { return };
+        let low = free < ottospace_core::call::LOW_DISK;
+        if low != self.model.low_disk() {
+            self.dispatch(Action::DiskLow { low }, ottospace_core::Origin::System, window, cx);
+        }
     }
 
     /// The local day's start, when it turns: what Done today counts from.

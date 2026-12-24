@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px, rgb};
+use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use ottospace_core::list::ListRow;
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::tasks::{State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
+use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
 /// What one read of the folders found.
@@ -490,7 +491,7 @@ impl Workspace {
     }
 
     /// A row's ⋯, `control` its mark: a click opens `menu`, and is no click on the row.
-    fn row_dots(
+    pub(crate) fn row_dots(
         &self,
         id: (&'static str, usize),
         control: String,
@@ -518,7 +519,7 @@ impl Workspace {
     /// under Reduce Motion); needing you by its verdict, immediate ⯃ red, critical ▲ amber, none
     /// valid ? amber; done ✓ green; else a muted dot.
     fn run_icon(&self, run: &ottospace_core::tasks::Task) -> gpui::AnyElement {
-        let icon = |path: &'static str, color: u32| {
+        let icon = |path: &'static str, color: theme::Token| {
             gpui::svg().path(path).flex_none().size(px(theme::ICON_SM)).text_color(rgb(color)).into_any_element()
         };
         // Put away (dismissed, snoozed, held): muted, as Tasks shows it, never loud again.
