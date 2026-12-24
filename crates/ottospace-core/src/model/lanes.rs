@@ -943,6 +943,28 @@ mod tests {
         assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
     }
 
+    /// Paused by a quit in the middle of its turn: what that turn said is no answer once resumed.
+    #[test]
+    fn a_half_turn_read_back_is_no_answer() {
+        let (mut m, _) = working();
+        for (member, said) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+            says(&mut m, member.clone(), said);
+            gone(&mut m, member);
+        }
+        system(&mut m, Action::Tick { now: 60_000 });
+        up(&mut m, HOST);
+        let half = vec![Event::TurnStarted, Event::Text { text: crate::transcript::Text::new("Looking.") }];
+        system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
+        gone(&mut m, HOST);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.agents.push(HOST);
+        m.chat_mut(&HOST).unwrap().transcript.started(true);
+        system(&mut m, Action::Tick { now: 61_000 });
+        assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Paused), "paused"));
+        says(&mut m, HOST, "Fixed.");
+        assert_eq!((m.call_phase(1), m.lanes(&HOST)[0].line.as_str()), (Some(Phase::Over), "answered"));
+    }
+
     /// Paused by a quit, then gone on with in the mediator's own session: at work, then answered.
     #[test]
     fn a_paused_call_gone_on_with_is_answered() {
