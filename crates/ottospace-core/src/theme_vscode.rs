@@ -200,10 +200,10 @@ impl File {
             _ => return Err("it has no editor.background".into()),
         };
         // Where black and white read as well.
-        let (ours, defaults) =
-            if luminance(ground) > 0.18 { (&Theme::LIGHT, LIGHT_ANSI) } else { (&Theme::DARK, ANSI) };
-        let mut made = TEXT_ON_GROUND.into_iter().map(|least| self.over_ours(ours, defaults, ground, least));
-        made.find_map(|made| made)
+        let ours = if luminance(ground) > 0.18 { &Theme::LIGHT } else { &Theme::DARK };
+        let mut texts = TEXT_ON_GROUND.into_iter();
+        texts
+            .find_map(|least| self.over_ours(ours, ground, least))
             .ok_or_else(|| "its background is too close to mid-grey: our colours are not told apart on it".into())
     }
 
@@ -212,10 +212,10 @@ impl File {
         keys.iter().filter_map(|key| self.colors.get(*key)).map(move |colour| over(*colour, ground))
     }
 
-    /// `ours` with this file's colours, `defaults` for the terminal colours it leaves out; its text at `least`.
-    fn over_ours(&self, ours: &Theme, defaults: [u32; 16], ground: u32, least: f32) -> Option<Theme> {
-        // Away from the text.
-        let far = if ours.is_light() { 0xffffff } else { 0 };
+    /// `ours` with this file's colours, VS Code's for the terminal colours it leaves out; its text at `least`.
+    fn over_ours(&self, ours: &Theme, ground: u32, least: f32) -> Option<Theme> {
+        // `far`: away from the text.
+        let (far, defaults) = if ours.is_light() { (0xffffff, LIGHT_ANSI) } else { (0, ANSI) };
         let text = self.laid(&["foreground", "editor.foreground"], ground).next().unwrap_or(ours.hex(theme::TEXT));
         let text = readable(text, &[ground], least)?;
         let read = |fill: u32| contrast(text, fill) >= WORDS;

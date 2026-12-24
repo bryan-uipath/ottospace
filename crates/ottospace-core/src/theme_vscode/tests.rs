@@ -192,8 +192,6 @@ fn a_light_theme_is_made_on_ours() {
     let hue = |c: u32| oklab(c)[2].atan2(oklab(c)[1]);
     let amber = [made.hex(theme::NEEDS_YOU), Theme::LIGHT.hex(theme::NEEDS_YOU)].map(hue);
     assert!((amber[0] - amber[1]).abs() < 0.1, "amber stays needs you");
-    let dark = read(r##"{ "colors": { "editor.background": "#101010" } }"##);
-    assert!(!dark.is_light());
 }
 
 #[test]

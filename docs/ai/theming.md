@@ -127,8 +127,8 @@ hover darkening where it lightens now, alpha tints (162 `opacity` calls) looked 
   the core merges.
 - Refused, with the reason said: a `.tmTheme` (XML), as the theme or as its `tokenColors`, and the two
   high-contrast kinds (`hc-black`, `hc-light`), which draw by borders we do not have.
-- Light or dark comes from `uiTheme` in the extension's `package.json`: none of the four files tried
-  says it itself. A lone file: by its ground's luminance.
+- Light or dark comes from its ground's luminance, whatever `uiTheme` in the extension's `package.json`
+  says: that only tells a high-contrast one.
 - A colour is `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`; one with alpha is laid over the ground at load.
 
 **A missing key is common.** Dark Modern names 152 colours but no `terminal.ansi*` and no selection:
