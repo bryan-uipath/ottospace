@@ -108,10 +108,11 @@ pub struct Settings {
     /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
     /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
-    /// `"publisher.extension/theme"`. No high-contrast ones.
+    /// `"publisher.extension/theme"`. No high-contrast ones. `{ "dark": …, "light": … }`, each one of
+    /// those, follows macOS.
     /// What a colour means (needs you, running, done, an error, whose task) stays the same.
     #[serde(default)]
-    pub theme: Option<crate::model::themes::Choice>,
+    pub theme: Option<crate::model::themes::Setting>,
     /// Where the Repos section's + makes worktrees, as `<dir>/<repo>/<branch>`. Default: `worktrees`
     /// beside the settings file (`~/.ottospace/worktrees`).
     #[serde(default)]
@@ -1460,6 +1461,20 @@ pub fn with_value(text: &str, key: &str, value: &serde_json::Value) -> Result<St
     Ok(format!("{bom}{}", spliced.unwrap_or_else(fresh)))
 }
 
+/// `text` with `new` as its `theme`; of two that follow macOS, the one for `light` or dark: the other stays
+/// as the file has it now, also one that cannot be read.
+pub fn with_theme(text: &str, new: &crate::model::themes::Choice, light: bool) -> Result<String, String> {
+    let new = new.json();
+    let theme = match object(text)?.remove("theme") {
+        Some(serde_json::Value::Object(mut both)) if both.contains_key("dark") || both.contains_key("light") => {
+            both.insert(if light { "light" } else { "dark" }.into(), new);
+            both.into()
+        }
+        _ => new,
+    };
+    with_value(text, "theme", &theme)
+}
+
 /// `text` with `dictation.translate` set to `on`: the other `dictation` keys, and every other key,
 /// as the file has them now.
 pub fn with_dictation_translate(text: &str, on: bool) -> Result<String, String> {
@@ -1598,10 +1613,14 @@ pub fn for_clients(text: &str) -> serde_json::Value {
         *line = redacted(line);
     }
     // An installed theme's name is its author's words: its extension alone.
-    if let Some(theme) = keys.get_mut("theme")
-        && let Some((extension, _)) = theme.as_str().and_then(crate::theme_vscode::parts)
-    {
-        *theme = format!("{extension}/…").into();
+    let cut = |theme: &mut serde_json::Value| {
+        if let Some((extension, _)) = theme.as_str().and_then(crate::theme_vscode::parts) {
+            *theme = format!("{extension}/…").into();
+        }
+    };
+    if let Some(theme) = keys.get_mut("theme") {
+        cut(theme);
+        theme.as_object_mut().into_iter().flatten().filter(|(key, _)| *key != "file").for_each(|(_, half)| cut(half));
     }
     let mut catalog = descriptions();
     catalog.insert("assistant", catalog["dispatcher"]);
@@ -1770,6 +1789,8 @@ mod tests {
         let theme = |text: &str| for_clients(text)["values"]["theme"].clone();
         assert_eq!(theme(r#"{"theme": "a.b/its author's words"}"#), "a.b/…");
         assert_eq!(theme(r#"{"theme": "Dracula"}"#), "Dracula");
+        let both = theme(r#"{"theme": {"dark": "a.b/its author's words", "light": "Dracula"}}"#);
+        assert_eq!(both, serde_json::json!({"dark": "a.b/…", "light": "Dracula"}));
         // A layout may name windows by their titles: never given, nor in what is wrong with it.
         for rank in [r#"["Offer letter"]"#, r#""Offer letter""#] {
             let layout = format!(r#"{{"window_layouts": {{"Notes": {{"rank": {rank}}}}}}}"#);
@@ -2505,5 +2526,20 @@ mod tests {
         let line = watch.line().unwrap();
         assert!(!line.chars().any(char::is_control) && line.ends_with('…'), "{line}");
         assert_eq!(line.chars().count(), MAX_PROBLEM + 1);
+    }
+
+    #[test]
+    fn a_theme_chosen_leaves_the_other_of_two_as_the_file_has_it() {
+        let new = crate::model::themes::Choice::Named("Dracula");
+        let theme = |text: &str, light| {
+            let text = with_theme(text, &new, light).unwrap();
+            (object(&text).unwrap()["theme"].to_string(), text.contains("\"opacity\": \"x\""))
+        };
+        let both = r#"{"opacity": "x", "theme": {"dark": "ottospace", "light": "Drakula"}}"#;
+        assert_eq!(theme(both, false), (r#"{"dark":"Dracula","light":"Drakula"}"#.into(), true));
+        assert_eq!(theme(both, true), (r#"{"dark":"ottospace","light":"Dracula"}"#.into(), true));
+        for one in ["{}", r#"{"theme": "ottospace"}"#, r#"{"theme": {"file": "a.json"}}"#] {
+            assert_eq!(theme(one, true).0, r#""Dracula""#);
+        }
     }
 }

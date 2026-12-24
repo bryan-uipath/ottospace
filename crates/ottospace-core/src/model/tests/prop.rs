@@ -3008,6 +3008,7 @@ const MAKERS: &[Make] = &[
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
+                r#"{"theme": {"dark": "Dracula", "light": {"file": "b.json"}}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -3022,6 +3023,7 @@ const MAKERS: &[Make] = &[
         },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
+    |g| Action::SystemLook { light: g.rng.coin() },
     |g| Action::ThemesListed {
         themes: ["Harbor", "Fog"]
             .into_iter()
@@ -9438,6 +9440,11 @@ impl Run {
                     let acts = user && matches!(action, Action::FocusEditSave { .. });
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
+                Effect::SaveTheme { theme, light } => {
+                    // The user's choice in Color Theme….
+                    let chose = user && matches!(action, Action::PaletteChoose { .. });
+                    ensure!(chose && *light == m.system_light(), "{origin:?}'s {action:?} wrote the theme {theme:?}");
+                }
                 // Only the user's Set it on a setting's row writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
@@ -9456,10 +9463,8 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
-                    // Or the user's choice in Color Theme….
-                    let themed = matches!(action, Action::PaletteChoose { .. }) && key == "theme";
                     ensure!(
-                        user && (same || picked || themed),
+                        user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
