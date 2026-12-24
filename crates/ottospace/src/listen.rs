@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, Context, Div, Stateful, Window, actions, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, Context, Div, Stateful, Window, actions, div, prelude::*, px};
 use ottospace_core::listen::file::PastLine;
 use ottospace_core::listen::{self, Heard, Record, Row, Speaker, Status};
 use ottospace_core::{Action, Effect, Origin, PaneId, theme};
@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::ear::Ear;
 use crate::listen_live::{self, Live};
 use crate::listen_meter::{Hearing, Meter};
+use crate::look::rgb;
 use crate::overlays::Kept;
 use crate::{Workspace, config, listen_file, now_ms, rect, ui};
 
@@ -175,7 +176,7 @@ fn dot(paused: bool) -> Div {
 /// The red dot pulsing with the sound: a halo as wide as the level.
 fn pulse(level: f32) -> Div {
     let halo = 8. + 6. * level.clamp(0., 1.);
-    let colour = gpui::Rgba { a: 0.45, ..gpui::rgb(theme::RECORDING) };
+    let colour = gpui::Rgba { a: 0.45, ..crate::look::rgb(theme::RECORDING) };
     let ring = div().flex_none().size(px(halo)).rounded_full().bg(colour).flex().items_center().justify_center();
     div().flex_none().size(px(14.)).flex().items_center().justify_center().child(ring.child(dot(false)))
 }
@@ -887,7 +888,7 @@ impl Workspace {
             )
             // What it hears now, for the eye alone: never in the state.
             .children(self.listen_hearing().map(|hearing| {
-                let colour = if hearing == Hearing::Silent { theme::SNEAK } else { theme::MUTED };
+                let colour = if hearing == Hearing::Silent { theme::WARNING } else { theme::MUTED };
                 // Clipped: past its label, the bars give way too.
                 div()
                     .min_w_0()
@@ -910,8 +911,8 @@ impl Workspace {
             .children(toggle.map(|toggle| toggle.text_xs()))
             .child(self.listen_button("listen-stop", "■", "view", Some(STOP_TIP), cx).text_xs());
         let speaker = |from: Speaker| match from {
-            Speaker::Them => ("them", theme::PRIMARY),
-            Speaker::Me => ("me", theme::PICK),
+            Speaker::Them => ("them", theme::Token::SpeakerThem),
+            Speaker::Me => ("me", theme::Token::SpeakerMe),
         };
         let line = |time: String, from: Speaker, text: String, volatile: bool| {
             let (word, colour) = speaker(from);
@@ -1105,12 +1106,12 @@ impl Workspace {
             .gap_2()
             .rounded_md()
             .bg(rgb(theme::PRIMARY))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(|s| s.opacity(0.9))
             .text_sm()
-            .child(gpui::svg().path("icons/waveform.svg").size(px(16.)).text_color(rgb(theme::BACKGROUND)))
+            .child(gpui::svg().path("icons/waveform.svg").size(px(16.)).text_color(rgb(theme::ON_ACCENT)))
             .child("Transcribe a window…")
             .child(self.controls.mark("listen-pick"))
             .on_click(cx.listener(|this, _, window, cx| this.listen_pick(window, cx)));
@@ -1199,8 +1200,8 @@ impl Workspace {
         let rows = lines.iter().map(|line| match line {
             PastLine::Heard { time, from, text } => {
                 let (word, colour) = match from {
-                    Speaker::Them => ("them", theme::PRIMARY),
-                    Speaker::Me => ("me", theme::PICK),
+                    Speaker::Them => ("them", theme::Token::SpeakerThem),
+                    Speaker::Me => ("me", theme::Token::SpeakerMe),
                 };
                 div()
                     .flex()

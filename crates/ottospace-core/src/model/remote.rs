@@ -85,6 +85,8 @@ pub enum Refused {
     Terminal,
     /// The task's agent cannot start here: its session is at work elsewhere, say.
     NoAgent,
+    /// The new worktree chosen for the task cannot be made now: nothing starts it elsewhere.
+    NoWorktree,
     /// The task's agent is stopping: nothing restarts it for a device. Ask again once it has.
     Stopping,
     /// The task's queue has no room for it.
@@ -324,6 +326,11 @@ pub fn tone(rgb: u32) -> &'static str {
         h if h < 260. => "blue",
         _ => "magenta",
     }
+}
+
+/// One of a terminal's 16 colours by its place, whatever a theme makes it: a light theme's text is no `dim`.
+pub fn ansi_tone(index: u8) -> &'static str {
+    ["dim", "red", "green", "yellow", "blue", "magenta", "cyan", "default"][index as usize % 8]
 }
 
 pub(super) fn hash(value: &impl Serialize) -> u64 {
@@ -610,6 +617,9 @@ impl Model {
         if !self.talk_live(&subject) && self.agent_start(&subject).is_none() {
             return Err(Refused::NoAgent);
         }
+        if self.worktree_stuck(task) {
+            return Err(Refused::NoWorktree);
+        }
         if !grants.control && self.remote_unasked(task) {
             return Err(Refused::Unasked);
         }
@@ -677,7 +687,8 @@ impl Model {
     }
 
     /// Task `task`'s agent started (or its session gone on with) if it does not run, as the
-    /// user's ↵ starts it, with the view left alone: no space opened, no drawer, no worktree.
+    /// user's ↵ starts it, with the view left alone: no space opened, no drawer, no worktree but the
+    /// one chosen for it (`chosen_worktree`).
     /// One that would ask nothing starts only for a device with `control`.
     fn remote_start(&mut self, task: TaskId, grants: Grants, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(task);
@@ -689,6 +700,9 @@ impl Model {
             return;
         }
         if !grants.control && self.starts_unasked(&subject) {
+            return;
+        }
+        if self.chosen_worktree(task, effects) {
             return;
         }
         let brief = self.tasks.get(task).and_then(|task| task.materials_dir().map(str::to_string));
@@ -712,6 +726,7 @@ impl Model {
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let Some((_, answers)) = chat.transcript.reply_with(&answers, now) else { return };
                 effects.push(Effect::AgentAnswers { task: subject.clone(), ticket, answers });
+                self.end_snooze(&subject);
                 self.chat_state(&subject);
             }
             Action::RemoteInput { pane, text } => {
@@ -1400,6 +1415,15 @@ mod tests {
         let done = Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
         let effects = turn(&mut m, vec![mode, done]);
         assert!(effects.contains(&Effect::AgentSend { task: subject.clone(), text: "push it".into() }), "{effects:?}");
+    }
+
+    /// By its place, not its value: a theme may make white dark.
+    #[test]
+    fn an_ansi_colours_tone_is_its_name() {
+        assert_eq!(
+            [0, 1, 2, 7, 8, 10, 14, 15].map(super::ansi_tone),
+            ["dim", "red", "green", "default", "dim", "green", "cyan", "default"]
+        );
     }
 
     #[test]

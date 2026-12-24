@@ -1,0 +1,6 @@
+#!/bin/sh
+# The agents crate's stand-in, its wake 12 minutes from now.
+now=$(date +%s)
+mkdir -p "$FAKE_DIR/fixtures"
+sed "s/\"{WAKE}\"/$((now + 715))000/" "$FAKE_FIXTURES/turn1.jsonl" >"$FAKE_DIR/fixtures/turn1.jsonl"
+FAKE_FIXTURES="$FAKE_DIR/fixtures" exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

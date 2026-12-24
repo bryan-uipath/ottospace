@@ -7,9 +7,10 @@
 
 use ottospace_core::agents::Found;
 use ottospace_core::ask::{self, Choice, Chosen, Question};
+use ottospace_core::limits::Window;
 use ottospace_core::runner::{RunnerId, SessionId};
-use ottospace_core::transcript::{By, Outcome, Status, Text};
-use ottospace_sessions::claude::describe;
+use ottospace_core::transcript::{By, Outcome, Status, Text, WAKEUP};
+use ottospace_sessions::claude::{describe, message_id};
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
@@ -155,9 +156,27 @@ pub struct Claude {
     sides: Vec<u64>,
     /// Model changes sent and not answered yet, by their request id: `ottospace-3`.
     models: Vec<String>,
+    /// The usage read sent and not answered yet, by its request id.
+    limits: Option<String>,
+    /// As `models`, of the mode changes asked.
+    modes: Vec<String>,
     /// This turn's output tokens, by model message: sub-agents' count too, as Claude Code's own.
     tally: Tally,
+    /// The main agent's calls that set or end a wake, not answered yet: at most `MOST_WAKES`.
+    wakes: Vec<(String, WakeCall)>,
 }
+
+/// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
+/// `tool_use_result` {scheduledFor, stopped, …}, `CronCreate`'s {id, recurring, nextFireAt, …},
+/// `CronDelete`'s {id}.
+#[derive(Debug)]
+enum WakeCall {
+    Wakeup { reason: Untrusted },
+    Cron { reason: Untrusted },
+    CronDelete,
+}
+
+const MOST_WAKES: usize = 16;
 
 /// A turn's model messages, for its output tokens. Each counts its usage's `output_tokens`; while
 /// it streams, at least its streamed chars over 4 (an estimate its final usage corrects).
@@ -254,6 +273,11 @@ impl Tally {
     }
 }
 
+/// A permission mode's name, if `value` is one.
+fn mode_of(value: &Value) -> Option<String> {
+    value.as_str().filter(|mode| station::is_name(mode)).map(str::to_string)
+}
+
 impl Claude {
     pub fn new() -> Self {
         Self::default()
@@ -264,8 +288,16 @@ impl Claude {
         let main = record["parent_tool_use_id"].is_null();
         let emit = &mut out.events;
         // Claude names no turn start: the first of its output after a `result` is one.
-        let starts =
-            matches!(kind, Some("stream_event" | "assistant")) && !std::mem::replace(&mut self.announced, true);
+        // A wake fired ({state, wakeup_source, scheduled_for}) starts one too, seconds before its first
+        // output, or the agent would look idle between.
+        let fired = record["wakeup_source"]
+            .as_str()
+            .filter(|_| kind == Some("command_lifecycle") && record["state"] == "started");
+        if let Some(source) = fired {
+            emit.push(Event::WakeOver { slot: (source == "loop_wakeup").then(|| WAKEUP.to_string()) });
+        }
+        let starts = (fired.is_some() || matches!(kind, Some("stream_event" | "assistant")))
+            && !std::mem::replace(&mut self.announced, true);
         if starts {
             // A message sent mid-turn may run as a turn of its own, after the `result`.
             self.pending = self.pending.max(1);
@@ -289,8 +321,12 @@ impl Claude {
                 Some("init") => emit.push(Event::Started {
                     session: session_of(&record["session_id"]),
                     model: model_of(&record["model"]),
-                    mode: record["permissionMode"].as_str().filter(|mode| station::is_name(mode)).map(str::to_string),
+                    mode: mode_of(&record["permissionMode"]),
                 }),
+                // A mode it went on to by itself (a plan approved), or by a request of ours.
+                Some("status") if let Some(mode) = mode_of(&record["permissionMode"]) => {
+                    emit.push(Event::Started { session: None, model: None, mode: Some(mode) })
+                }
                 Some("compact_boundary") => emit.push(Event::Compaction),
                 Some("api_retry") => {
                     emit.push(Event::Error { kind: code(&record["error"], "api_error"), retrying: true })
@@ -345,6 +381,9 @@ impl Claude {
                 }
             }
             Some("assistant") => {
+                if main {
+                    self.wake_calls(&record["message"]["content"]);
+                }
                 if let Some(kind) = assistant(record, main, emit) {
                     self.error = Some(kind);
                 }
@@ -359,7 +398,7 @@ impl Claude {
                     && let Some(body) = origin["body"].as_str()
                 {
                     let name = Untrusted::new(origin["name"].as_str().unwrap_or_default(), MAX_DETAIL);
-                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT) });
+                    emit.push(Event::Peer { name, text: Untrusted::new(body, MAX_TEXT), msg: message_id(origin) });
                 }
                 for block in record["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result"
@@ -367,7 +406,10 @@ impl Claude {
                     {
                         let output = ottospace_core::gist::output(&block["content"]);
                         let output = Untrusted::new(output.text(), ottospace_core::gist::MAX_OUTPUT);
-                        emit.push(Event::ToolEnd { id, failed: block["is_error"] == true, output });
+                        let failed = block["is_error"] == true;
+                        let call = self.wakes.iter().position(|(of, _)| *of == id).map(|at| self.wakes.remove(at).1);
+                        emit.push(Event::ToolEnd { id, failed, output });
+                        emit.extend(call.filter(|_| !failed).and_then(|c| wake(c, &record["tool_use_result"])));
                     }
                 }
             }
@@ -408,16 +450,44 @@ impl Claude {
                 };
                 emit.push(Event::TurnFinished { outcome });
             }
-            Some("rate_limit_event") => emit.push(Event::Limit { resets: limit_resets(&record["rate_limit_info"]) }),
+            Some("rate_limit_event") => {
+                let info = &record["rate_limit_info"];
+                emit.push(Event::Limit { resets: limit_resets(info) });
+                let windows = windows(&info["unifiedWindows"], 100.);
+                if !windows.is_empty() {
+                    emit.push(Event::Windows { windows, whole: false });
+                }
+            }
+            // A wake's is read above; every other command's start and end is said by its turn.
+            Some("command_lifecycle") => {}
             Some("control_request") => self.control(record, out),
             Some("control_cancel_request") => {
                 if let Some(id) = request_id(record) {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
+            Some("control_response") if self.limits_read(&record["response"], emit) => {}
             Some("control_response") if self.model_set(&record["response"], emit) => {}
+            Some("control_response") if self.mode_set(&record["response"], emit) => {}
             Some("control_response") => self.side_answer(&record["response"], emit),
             other => emit.push(unread(record, kind_of(other))),
+        }
+    }
+
+    /// Remembers the calls that set or end a wake: their results say when.
+    fn wake_calls(&mut self, content: &Value) {
+        for block in content.as_array().into_iter().flatten().filter(|block| block["type"] == "tool_use") {
+            let reason = |key: &str| Untrusted::new(block["input"][key].as_str().unwrap_or(""), MAX_DETAIL);
+            let call = match block["name"].as_str() {
+                Some("ScheduleWakeup") => WakeCall::Wakeup { reason: reason("reason") },
+                Some("CronCreate") => WakeCall::Cron { reason: reason("prompt") },
+                Some("CronDelete") => WakeCall::CronDelete,
+                _ => continue,
+            };
+            let Some(id) = opaque(&block["id"]) else { continue };
+            self.wakes.push((id, call));
+            let over = self.wakes.len().saturating_sub(MOST_WAKES);
+            self.wakes.drain(..over);
         }
     }
 
@@ -436,6 +506,22 @@ impl Claude {
         self.sides.iter().copied().find(|id| named == format!("{SIDE}{id}"))
     }
 
+    /// The answer to `ReadLimits`: its windows, or none if they are not its to say (a token of
+    /// `claude setup-token`: `rate_limits_available` false). One that failed says nothing: the
+    /// next read may not. False: not one.
+    fn limits_read(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        if self.limits.is_none() || response["request_id"].as_str() != self.limits.as_deref() {
+            return false;
+        }
+        self.limits = None;
+        let answer = &response["response"];
+        let windows = windows(&answer["rate_limits"], 1.);
+        if !windows.is_empty() || answer["rate_limits_available"] == false {
+            emit.push(Event::Windows { windows, whole: true });
+        }
+        true
+    }
+
     /// The answer to a model change of ours: its model, as the next turn's `init` will say it.
     /// Seen in 2.1.333: `{subtype: success, request_id, response: {model}}`. False: not one.
     fn model_set(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
@@ -447,6 +533,21 @@ impl Claude {
             emit.push(Event::Note { text: Untrusted::new(&format!("Model not changed: {why}"), MAX_TEXT) });
         } else if let Some(model) = model_of(&response["response"]["model"]) {
             emit.push(Event::Started { session: None, model: Some(model), mode: None });
+        }
+        true
+    }
+
+    /// The answer to a mode change of ours: the mode it is in now. Seen in 2.1.354: `{subtype:
+    /// success, request_id, response: {mode}}`. False: not one.
+    fn mode_set(&mut self, response: &Value, emit: &mut Vec<Event>) -> bool {
+        let Some(at) = self.modes.iter().position(|id| response["request_id"] == id.as_str()) else { return false };
+        self.modes.remove(at);
+        if response["subtype"] != "success" {
+            // Refused (a mode the account or its settings lack): said in the conversation, the old one stays.
+            let why = response["error"].as_str().unwrap_or("refused");
+            emit.push(Event::Note { text: Untrusted::new(&format!("Mode not changed: {why}"), MAX_TEXT) });
+        } else if let Some(mode) = mode_of(&response["response"]["mode"]) {
+            emit.push(Event::Started { session: None, model: None, mode: Some(mode) });
         }
         true
     }
@@ -613,6 +714,26 @@ fn limit_resets(info: &Value) -> Option<u64> {
     window.or(whole)?.checked_mul(1000)
 }
 
+/// The plan's windows, as a turn says them (`utilization` 0 to 1, `resetsAt` in seconds) or
+/// `get_usage` does (0 to 100, `resets_at` a UTC time); `scale` makes it percent. Seen in 2.1.356.
+fn windows(of: &Value, scale: f64) -> Vec<Window> {
+    let window = |(key, mins): (&str, u64)| {
+        let w = &of[key];
+        let used = w["utilization"].as_f64()?;
+        let resets = match w["resetsAt"].as_u64() {
+            Some(at) => at.checked_mul(1000),
+            None => w["resets_at"].as_str().and_then(utc),
+        };
+        Window::new(mins, used * scale, resets)
+    };
+    [("five_hour", 300), ("seven_day", 10_080)].into_iter().filter_map(window).collect()
+}
+
+/// `2026-12-23T18:30:00+00:00` in ms since 1970.
+fn utc(text: &str) -> Option<u64> {
+    ottospace_sessions::jsonl::parse_time(&format!("{}Z", text.strip_suffix("+00:00").or(text.strip_suffix('Z'))?))
+}
+
 /// A record no rule reads: an `Error` if it looks like one (`is_error`, an `error` field, or
 /// "error" in its kind), so a failure is never silent; else `Unknown`.
 fn unread(record: &Value, kind: String) -> Event {
@@ -621,6 +742,20 @@ fn unread(record: &Value, kind: String) -> Event {
         true => Event::Error { kind, retrying: false },
         false => Event::Unknown { kind },
     }
+}
+
+/// What a wake call's `tool_use_result` says. The time is the CLI's, never the delay asked for
+/// (60 s asked, 102 s set). None for a repeating schedule: only its first run's time is ever said.
+fn wake(call: WakeCall, result: &Value) -> Option<Event> {
+    // `nextFireAt` may be a fraction: 1798053449928.283.
+    let time = |key: &str| result[key].as_f64().filter(|at| *at >= 1.).map(|at| at as u64);
+    Some(match call {
+        WakeCall::Wakeup { .. } if result["stopped"] == true => Event::WakeOver { slot: Some(WAKEUP.into()) },
+        WakeCall::Wakeup { reason } => Event::Wakes { slot: WAKEUP.into(), at: time("scheduledFor")?, reason },
+        WakeCall::Cron { .. } if result["recurring"] == true => return None,
+        WakeCall::Cron { reason } => Event::Wakes { slot: opaque(&result["id"])?, at: time("nextFireAt")?, reason },
+        WakeCall::CronDelete => Event::WakeOver { slot: Some(opaque(&result["id"])?) },
+    })
 }
 
 /// An assistant message's events. Returns its `error` code, if it had one.
@@ -782,6 +917,23 @@ impl Wire for Claude {
                 self.models.push(id.clone());
                 json!({"type": "control_request", "request_id": id, "request": {"subtype": "set_model", "model": model}})
             }
+            // `skip_behaviors`: the plan's windows alone, answered beside a turn.
+            Input::ReadLimits => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.limits = Some(id.clone());
+                json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_usage", "skip_behaviors": true}})
+            }
+            Input::SetPermission { .. } if !RunnerId::Claude.spec().structured.set_mode => {
+                return Err(Refused("no mode change"));
+            }
+            Input::SetPermission { mode } => {
+                self.next += 1;
+                let id = format!("ottospace-{}", self.next);
+                self.modes.push(id.clone());
+                let request = json!({"subtype": "set_permission_mode", "mode": mode.id()});
+                json!({"type": "control_request", "request_id": id, "request": request})
+            }
             Input::SideQuestion { .. } if !RunnerId::Claude.spec().structured.side_question => {
                 return Err(Refused("no side questions"));
             }
@@ -840,6 +992,60 @@ mod tests {
         assert_eq!(models_of("not json"), None);
         let failed = json!({"type": "control_response", "response": {"subtype": "error", "request_id": MODELS}});
         assert_eq!(models_of(&failed.to_string()), Some(Vec::new()));
+    }
+
+    /// Lines as 2.1.356 wrote them, cut down: a wake set, replaced, stopped and fired; a schedule's.
+    #[test]
+    fn a_wake_is_read_from_its_calls_result_and_ends_as_it_fires() {
+        let mut c = Claude::new();
+        let mut call = |name: &str, input: Value, result: Value, parent: Value| {
+            let used = json!({"type": "assistant", "parent_tool_use_id": parent,
+                "message": {"content": [{"type": "tool_use", "id": "toolu_1", "name": name, "input": input}]}});
+            let ended = json!({"type": "user", "parent_tool_use_id": parent, "tool_use_result": result,
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]}});
+            c.read(&used.to_string());
+            let events = c.read(&ended.to_string()).events.into_iter();
+            events.filter(|e| matches!(e, Event::Wakes { .. } | Event::WakeOver { .. })).collect::<Vec<_>>()
+        };
+        let wakes = |slot: &str, at, reason: &str| {
+            vec![Event::Wakes { slot: slot.into(), at, reason: Untrusted::new(reason, MAX_DETAIL) }]
+        };
+        let over = |slot: Option<&str>| vec![Event::WakeOver { slot: slot.map(str::to_string) }];
+        let asked = json!({"delaySeconds": 60, "reason": "checking CI", "prompt": "p"});
+        let set = json!({"scheduledFor": 1798053300000u64, "clampedDelaySeconds": 60, "wasClamped": false});
+        let null = Value::Null;
+        assert_eq!(
+            call("ScheduleWakeup", asked.clone(), set.clone(), null.clone()),
+            wakes(WAKEUP, 1798053300000, "checking CI")
+        );
+        let stopped = json!({"scheduledFor": 0, "stopped": true, "cancelledWakeups": 1});
+        assert_eq!(call("ScheduleWakeup", json!({"stop": true}), stopped, null.clone()), over(Some(WAKEUP)));
+        assert_eq!(call("ScheduleWakeup", asked, set, json!("toolu_agent")), [], "a sub-agent's is not its agent's");
+        let cron = |recurring: bool| json!({"id": "9c72785c", "recurring": recurring, "nextFireAt": 1798053449928.283});
+        let id = opaque(&json!("9c72785c")).unwrap();
+        assert_eq!(
+            call("CronCreate", json!({"prompt": "look"}), cron(false), null.clone()),
+            wakes(&id, 1798053449928, "look")
+        );
+        assert_eq!(
+            call("CronCreate", json!({"prompt": "look"}), cron(true), null.clone()),
+            [],
+            "its later runs are never said"
+        );
+        assert_eq!(
+            call("CronDelete", json!({"id": "9c72785c"}), json!({"id": "9c72785c"}), null.clone()),
+            over(Some(&id))
+        );
+        assert_eq!(call("Read", json!({}), json!({"id": "x"}), null), []);
+        // `Read` above was a turn's first output: a result ends it, and the fire starts the next.
+        c.read(r#"{"type":"result","subtype":"success"}"#);
+        let mut fired = |state: &str, source: Option<&str>| {
+            c.read(&json!({"type": "command_lifecycle", "state": state, "wakeup_source": source}).to_string()).events
+        };
+        let started = |slot| [over(slot), vec![Event::TurnStarted]].concat();
+        assert_eq!(fired("started", Some("loop_wakeup")), started(Some(WAKEUP)));
+        assert_eq!(fired("started", Some("schedule_wakeup")), over(None), "its turn runs already");
+        assert_eq!((fired("completed", Some("loop_wakeup")), fired("started", None)), (vec![], vec![]), "never unread");
     }
 
     #[test]
@@ -1026,6 +1232,39 @@ mod tests {
         assert_eq!((&reply["response"]["subtype"], &reply["response"]["request_id"]), (&json!("error"), &json!("h1")));
     }
 
+    /// The same windows, as a turn says them and as `get_usage` answers; a token's account says none.
+    #[test]
+    fn the_plans_windows_are_read_from_a_turn_and_from_a_usage_read() {
+        let mut claude = Claude::new();
+        let window = |mins, used, resets| Window { mins, used, resets: Some(resets) };
+        let info = json!({"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": 0.15, "resetsAt": 1_798_050_600, "status": "allowed"},
+            "seven_day": {"utilization": 0.77, "resetsAt": 1_798_326_000, "status": "allowed_warning"}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let both = vec![window(300, 15, 1_798_050_600_000), window(10_080, 77, 1_798_326_000_000)];
+        assert_eq!(said, [Event::Limit { resets: None }, Event::Windows { windows: both, whole: false }]);
+        let info = json!({"unifiedWindows": {"five_hour": {"utilization": 0.92, "resetsAt": null}}});
+        let said = claude.read(&json!({"type": "rate_limit_event", "rate_limit_info": info}).to_string()).events;
+        let windows = vec![Window { mins: 300, used: 92, resets: None }];
+        assert_eq!(said[1], Event::Windows { windows, whole: false }, "its scale is not its reset's to say");
+
+        let mut ask = |answer: Value| {
+            let line: Value = serde_json::from_str(&claude.write(Input::ReadLimits).unwrap()[0]).unwrap();
+            assert_eq!(line["request"], json!({"subtype": "get_usage", "skip_behaviors": true}));
+            let response = json!({"subtype": "success", "request_id": line["request_id"], "response": answer});
+            claude.read(&json!({"type": "control_response", "response": response}).to_string()).events
+        };
+        let five = json!({"utilization": 10, "resets_at": "2026-12-23T18:30:00+00:00"});
+        let windows = vec![window(300, 10, 1_798_050_600_000)];
+        assert_eq!(
+            ask(json!({"rate_limits": {"five_hour": five, "seven_day": null}})),
+            [Event::Windows { windows, whole: true }]
+        );
+        assert_eq!(ask(json!({"rate_limits_available": true, "rate_limits": null})), [], "it failed: read again");
+        let none = json!({"rate_limits_available": false, "rate_limits": null});
+        assert_eq!(ask(none), [Event::Windows { windows: Vec::new(), whole: true }]);
+    }
+
     /// A `rate_limit_event` says when the window that refuses resets; one that allows, none.
     #[test]
     fn a_rate_limit_event_says_when_the_refusing_window_resets() {
@@ -1106,6 +1345,31 @@ mod tests {
         let text = Untrusted::new("Model not changed: no access", MAX_TEXT);
         assert_eq!(claude.read(&refused.to_string()).events, [Event::Note { text }]);
         assert_eq!(claude.write(Input::SetModel { model: "--x".into() }), Err(Refused("not a model's id")));
+    }
+
+    #[test]
+    fn a_mode_change_is_a_control_request_and_its_answer_the_mode() {
+        use ottospace_core::agents::Permission;
+        let mut claude = Claude::new();
+        let ask = |claude: &mut Claude, mode| -> Value {
+            serde_json::from_str(&claude.write(Input::SetPermission { mode }).unwrap()[0]).unwrap()
+        };
+        let sent = ask(&mut claude, Permission::Manual);
+        assert_eq!(sent["request"], json!({"subtype": "set_permission_mode", "mode": "manual"}));
+        let response = json!({"subtype": "success", "request_id": sent["request_id"], "response": {"mode": "default"}});
+        let answer = json!({"type": "control_response", "response": response}).to_string();
+        let started = |mode: &str| Event::Started { session: None, model: None, mode: Some(mode.into()) };
+        assert_eq!(claude.read(&answer).events, [started("default")]);
+        assert_eq!(claude.read(&answer).events, [], "answered once");
+        // One it went on to by itself.
+        let status = json!({"type": "system", "subtype": "status", "status": null, "permissionMode": "acceptEdits"});
+        assert_eq!(claude.read(&status.to_string()).events, [started("acceptEdits")]);
+        // Refused: a note, the mode unchanged.
+        let sent = ask(&mut claude, Permission::Auto);
+        let response = json!({"subtype": "error", "request_id": sent["request_id"], "error": "not available"});
+        let text = Untrusted::new("Mode not changed: not available", MAX_TEXT);
+        let refused = json!({"type": "control_response", "response": response}).to_string();
+        assert_eq!(claude.read(&refused).events, [Event::Note { text }]);
     }
 
     /// A message sent mid-turn, as 2.1.332 answers it (probe 2026-11-25): folded into the turn
@@ -1206,9 +1470,9 @@ mod tests {
         let own = json!({"type": "user", "isReplay": true, "message": {"content": [{"type": "text", "text": "hi"}]}});
         assert_eq!(claude.read(&own.to_string()).events, []);
         let peer = json!({"type": "user", "isReplay": true, "isSynthetic": true, "message": {"content": "wrapped"},
-            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c"}});
+            "origin": {"kind": "peer", "name": "bright-beacon", "body": "a <b> & c", "msg_id": "aeb7-1"}});
         let (name, text) = (Untrusted::new("bright-beacon", 99), Untrusted::new("a <b> & c", 99));
-        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text }]);
+        assert_eq!(claude.read(&peer.to_string()).events, [Event::Peer { name, text, msg: Some("aeb7-1".into()) }]);
         // Its own sub-agent handing back, and one a sub-agent got: neither is the conversation's.
         let (mut own, mut inner) = (peer.clone(), peer);
         own["origin"]["senderTaskId"] = json!("a3b");
@@ -1316,7 +1580,18 @@ mod tests {
             shown.iter().map(|e| format!("{e:?}").split([' ', '{', '(']).next().unwrap_or("").to_string()).collect();
         assert_eq!(
             kinds,
-            ["Started", "TurnStarted", "Usage", "TextDelta", "Text", "Usage", "Limit", "Usage", "TurnFinished"],
+            [
+                "Started",
+                "TurnStarted",
+                "Usage",
+                "TextDelta",
+                "Text",
+                "Usage",
+                "Limit",
+                "Windows",
+                "Usage",
+                "TurnFinished"
+            ],
             "{shown:#?}"
         );
         assert_eq!(outputs(&events), [1], "its one message's output token, said once");

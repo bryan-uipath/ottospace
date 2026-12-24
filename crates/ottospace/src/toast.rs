@@ -1,32 +1,40 @@
 //! The toast: the app's one place for what is transient. Cards in the window's bottom right, over
 //! the panes, just above the status bar (and the timeline's band): it takes no room, so nothing moves for it.
 //! The first card is nearest the status bar; the others stack upward. Each card
-//! has a level's colours and glyph, an optional title, one line of text, up to three actions and ×.
+//! has a level's edge and glyph, an optional title, one line of text, up to three actions and ×.
 //! Pointed at, a card shows its whole text, wrapped, and grows upward as tall as that takes.
 //! Generic: what a card says is its caller's (`notices` for the app's notices).
-//! A card's line is `ui::notice_line`. Over a live app's window each card is drawn in a floating
-//! panel of its own instead (`float_panel`), so a click between two goes to the app.
+//! A card's line is `ui::notice_line` (open over its buttons, `ui::notice_frame`). Over a live app's window
+//! each card is drawn in a floating panel of its own instead (`float_panel`), so a click between two goes to the app.
 
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, BoxShadow, DispatchPhase, Div, ElementId, MouseButton, MouseExitEvent, MouseMoveEvent};
-use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px, rgb};
+use gpui::{SharedString, Stateful, Window, black, canvas, div, point, prelude::*, px, relative};
 
-use ottospace_core::notice;
+use ottospace_core::{notice, theme};
+
+use crate::look::rgb;
+use crate::ui;
 
 /// How wide a card is, and the gap to the window's edge and between cards, in points.
 const WIDTH: f32 = 380.;
 const GAP: f32 = 8.;
+/// The narrowest card that holds a settings problem's two buttons beside its glyph and ×.
+pub(crate) const TWO: f32 = 320.;
 /// How far a card slides in from the right as it comes.
 const SLIDE: f32 = 24.;
 /// A card's height, and a title's line on top of it; "+N more"'s.
-const CARD: f32 = 28.;
+const CARD: f32 = 34.;
 const TITLE: f32 = 16.;
 pub(crate) const MORE: f32 = 20.;
 const MORE_WIDTH: f32 = 72.;
 /// At most this many lines of a card's text while it is pointed at, and the room over and under them.
 const LINES: usize = 8;
 const OPEN_PAD: f32 = 6.;
+/// A card's bar: how thick, and how far in from the card's round corners.
+const BAR: f32 = 2.;
+const BAR_IN: f32 = 6.;
 /// The stack's pieces at most: the cards and "+N more". Over an app each has its own panel.
 pub(crate) const PIECES: usize = notice::CARDS + 1;
 /// At most this many actions on a card.
@@ -34,7 +42,7 @@ pub(crate) const ACTIONS: usize = 3;
 
 /// One card as drawn.
 pub(crate) struct Card {
-    /// Its colours and glyph (`ui::notice_line`).
+    /// Its edge's and glyph's colour (`ui::notice_line`).
     pub(crate) level: notice::Level,
     pub(crate) glyph: &'static str,
     pub(crate) title: Option<SharedString>,
@@ -44,8 +52,12 @@ pub(crate) struct Card {
     pub(crate) open: bool,
     /// Whether the pointer is over it, told at each move and when it leaves the window.
     pub(crate) on_hover: Rc<dyn Fn(&bool, &mut Window, &mut App)>,
+    /// How much of its time is left, 1 to 0: a bar along its foot. None: it does not go by itself.
+    pub(crate) bar: Option<f32>,
     /// Up to `ACTIONS` buttons, made with `button`.
     pub(crate) actions: Vec<Stateful<Div>>,
+    /// Open, its text lies over its buttons, as wide as the card: two long ones leave no room beside them.
+    pub(crate) over: bool,
     /// Its ×, made with `button`.
     pub(crate) close: Stateful<Div>,
     /// Invisible children that note where it is drawn.
@@ -54,16 +66,12 @@ pub(crate) struct Card {
 
 /// A card's button: `id` unique per card, e.g. `("toast-close", 1)`. The click is the card's: it
 /// does not also leave a mode, as one on the workspace would.
-pub(crate) fn button(id: impl Into<ElementId>) -> Stateful<Div> {
-    let button = div().id(id).relative().flex_none().px_1p5().rounded_sm().cursor_pointer();
-    button
-        .hover(|s| s.bg(gpui::white().opacity(0.12)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+pub(crate) fn button(id: impl Into<ElementId>, kind: ui::Button) -> Stateful<Div> {
+    ui::button(id, kind, ui::State::Rest).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
-/// A card: glyph, title over text, actions, ×; the level's colours and a soft shadow, so it floats.
+/// A card: glyph, title over text, actions, ×; the level's edge and a soft shadow, so it floats.
 fn card(card: Card) -> Div {
-    let (_, text) = ottospace_core::theme::notice(card.level);
     let height = px(rest(card.title.is_some()));
     let line = if card.open { div().line_clamp(LINES).child(card.text) } else { crate::cut_text(card.text) };
     let words = div()
@@ -74,26 +82,40 @@ fn card(card: Card) -> Div {
         .children(card.title.map(|title| crate::cut_text(title).font_weight(gpui::FontWeight::SEMIBOLD)));
     let mut actions = card.actions;
     actions.truncate(ACTIONS);
+    let words = words.child(line);
+    let drawn = if card.open && card.over {
+        // The buttons stay in a row at the foot, where they are at rest: a resting card less its border.
+        let foot = div().h(height - px(2.)).flex().items_center().gap(px(theme::SPACE_2));
+        let foot = foot.child(ui::notice_mark(card.level, card.glyph)).child(div().flex_1());
+        ui::notice_frame(card.level)
+            .flex_col()
+            .child(words.flex_none().pt(px(OPEN_PAD)))
+            .child(foot.children(actions).child(card.close))
+    } else {
+        ui::notice_line(card.level, card.glyph, words)
+            // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
+            .map(|this| if card.open { this.min_h(height).items_end().py(px(OPEN_PAD)) } else { this.h(height) })
+            .children(actions)
+            .child(card.close)
+    };
     // Occluded: a click on its body does not reach the pane under it.
-    crate::ui::notice_line(card.level, card.glyph, words.child(line))
-        .relative()
+    let drawn = drawn
         .occlude()
         .w_full()
-        // Open, it grows upward: its glyph and buttons stay at the foot, where they are at rest.
-        .map(|this| if card.open { this.min_h(height).items_end().py(px(OPEN_PAD)) } else { this.h(height) })
         .child(pointed(card.on_hover))
-        .rounded_md()
-        .border_1()
-        .border_color(gpui::Hsla::from(rgb(text)).opacity(0.25))
         .shadow(vec![BoxShadow {
             color: black().opacity(0.55),
             offset: point(px(0.), px(6.)),
             blur_radius: px(18.),
             spread_radius: px(-4.),
         }])
-        .children(actions.into_iter().map(|action| action.underline()))
-        .child(card.close)
-        .children(card.marks)
+        .children(card.bar.map(|left| {
+            let bar =
+                div().h_full().w(relative(left)).bg(gpui::Hsla::from(rgb(theme::notice(card.level))).opacity(0.7));
+            div().absolute().bottom_0().left(px(BAR_IN)).right(px(BAR_IN)).h(px(BAR)).child(bar)
+        }));
+    // Marked from outside its border: its panel is as tall as its mark, else the border is cut off.
+    div().relative().w_full().child(drawn).children(card.marks)
 }
 
 /// An invisible child that tells `over` whether the pointer is over its parent. Not `on_hover`:
@@ -154,8 +176,8 @@ pub(crate) fn places(
 /// "+N more", over the cards.
 fn more_label(more: usize) -> Div {
     let label = div().h(px(MORE)).w(px(MORE_WIDTH)).max_w_full().flex().items_center().justify_center().rounded_md();
-    let label = label.bg(rgb(ottospace_core::theme::RAISED)).text_xs();
-    label.text_color(rgb(ottospace_core::theme::MUTED)).child(format!("+{more} more"))
+    let label = label.bg(rgb(theme::RAISED)).text_xs();
+    label.text_color(rgb(theme::MUTED)).child(format!("+{more} more"))
 }
 
 /// The cards, first at the foot, and "+N more" over them: the stack's inside, `mark` noting where.

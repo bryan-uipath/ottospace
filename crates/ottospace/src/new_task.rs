@@ -7,26 +7,29 @@ use std::path::PathBuf;
 
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions,
-    Pixels, Point, Window, div, prelude::*, px, rgb,
+    Pixels, Point, Window, div, prelude::*, px,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
-use ottospace_core::model::{Pointed, TAG_KEYS, TerminalInfo, fit_status};
+use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
+use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
 use ottospace_core::{Action, Origin, theme};
 
+use crate::look::rgb;
 use crate::{Workspace, dialog, new_task_key, ui};
 
 /// The dropdown's width, and a row's height: the shell knows its room from them.
 const MENU_WIDTH: f32 = 340.;
 const ROW: f32 = 26.;
 /// A picker's list: wide enough for a model's id and its word of detail.
-const PICKER_WIDTH: f32 = 280.;
+pub(crate) const PICKER_WIDTH: f32 = 280.;
 
 /// A tag's colour, by its mark: in the line, and on the dropdown's kind marks.
-pub fn tag_color(mark: char) -> u32 {
+pub fn tag_color(mark: char) -> theme::Token {
     match mark {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
         '@' => theme::VISUAL,
+        '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
         _ => theme::TEXT,
@@ -218,8 +221,18 @@ impl Workspace {
         menu: &Dropdown,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let letters = row.name.chars().enumerate().fold(Vec::<(bool, String)>::new(), |mut runs, (at, c)| {
-            let hit = row.matched.contains(&at);
+        // Who: named and coloured as Agents lists it (`worker` for the default runner).
+        let agent = menu.mark == '@' && self.model.picker_menu().is_some();
+        let said = if agent { self.model.agent_label(&row.name) } else { row.name.clone() };
+        // `worker` is its name there: beside it, what it runs.
+        let detail = match row.detail.strip_prefix("worker") {
+            Some(rest) if said == "worker" => format!("{}{rest}", row.name),
+            _ => row.detail.clone(),
+        };
+        let matched: &[usize] = if said == row.name { &row.matched } else { &[] };
+        let dot = agent.then(|| self.model.shown_colour(&row.name).map(|c| crate::home::dot(theme::identity(Some(c)))));
+        let letters = said.chars().enumerate().fold(Vec::<(bool, String)>::new(), |mut runs, (at, c)| {
+            let hit = matched.contains(&at);
             match runs.last_mut() {
                 Some((was, text)) if *was == hit => text.push(c),
                 _ => runs.push((hit, c.to_string())),
@@ -243,20 +256,13 @@ impl Workspace {
             .hover(|s| s.bg(rgb(theme::SELECTED)))
             // A tag's row says what it is; a picker's needs not (its picker says it).
             .when(self.model.picker_menu().is_none(), |d| {
-                d.child(div().w(px(46.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
+                d.child(div().w(px(54.)).flex_none().text_color(rgb(tag_color(menu.mark))).child(row.kind))
             })
+            .when_some(dot, |d, dot| d.child(div().w(px(8.)).flex_none().children(dot)))
             .child(
                 div().flex().flex_none().max_w(px(180.)).overflow_hidden().text_color(rgb(theme::MUTED)).children(name),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(theme::MUTED))
-                    .opacity(0.7)
-                    .child(row.detail.clone()),
-            )
+            .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).opacity(0.7).child(detail))
             // On the press, and no further: a click must not move the line's cursor or close the box.
             .on_mouse_down(
                 MouseButton::Left,
@@ -267,10 +273,44 @@ impl Workspace {
             )
     }
 
+    /// A row of the attachments' list: what it is, and × to leave it out; a click elsewhere on it does nothing.
+    fn attached_row(&self, index: usize, menu: &Dropdown, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = self.model.compose_attached().get(index).map(|a| self.attached_text(a)).unwrap_or_default();
+        let x = div()
+            .id(("attached-off", index))
+            .relative()
+            .px_1()
+            .rounded_sm()
+            .cursor_pointer()
+            .text_color(rgb(theme::MUTED))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)).text_color(rgb(theme::TEXT)))
+            .child("×")
+            .child(self.controls.mark(format!("attached-off:{index}")))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.dispatch(Action::ComposeAccept { index }, this.input, window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+        div()
+            .h(px(ROW))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(theme::TEXT))
+            .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(div().flex_1().min_w_0().truncate().child(text))
+            .child(x)
+    }
+
     /// The tags a line may hold, under it: each mark in a small cap, then its word, e.g. [>] repo.
     /// A click types the mark at the cursor, as the user's key would, and its dropdown opens.
     fn tag_caps(&self, cx: &mut Context<Self>) -> Div {
-        let tags = TAG_KEYS.iter().map(|&(key, word)| {
+        let tags = self.model.tag_keys().map(|(key, word)| {
             let mark = key.chars().next().filter(|_| key.chars().count() == 1);
             let id = format!("compose:tag:{key}");
             div()
@@ -324,7 +364,17 @@ impl Workspace {
         let most = complete::MAX_ROWS;
         let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
         let shown = menu.rows.iter().enumerate().skip(from).take(most);
-        let rows = shown.map(|(i, row)| self.dropdown_row(i, row, menu, cx).into_any_element());
+        let rows = shown.flat_map(|(i, row)| {
+            let heading = self.model.picker_heading(menu, i).map(|said| {
+                let line = div().h(px(ROW)).px_2().flex().items_center().text_xs();
+                line.text_color(rgb(theme::MUTED)).opacity(0.7).child(said).into_any_element()
+            });
+            let row = match menu.mark {
+                ATTACHED_MENU => self.attached_row(i, menu, cx).into_any_element(),
+                _ => self.dropdown_row(i, row, menu, cx).into_any_element(),
+            };
+            heading.into_iter().chain([row])
+        });
         let more = menu.rows.len().saturating_sub(most);
         let note = menu.note.clone().or_else(|| (more > 0).then(|| format!("{more} more: ↑ ↓"))).map(|note| {
             div().h(px(ROW)).px_2().flex().items_center().text_xs().text_color(rgb(theme::MUTED)).child(note)
@@ -352,20 +402,52 @@ impl Workspace {
             .children(note)
     }
 
-    /// What the box will point at, inside its field: the quick note's pills (a meeting, a
-    /// transcript, what is in front) and the folder its agent runs in, each with × to leave it out.
-    /// A meeting's title is drawn from the calendar here, never kept in the state.
-    fn attachments(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    fn pill_text(&self, pill: &ottospace_core::model::quick::Pill, at: u64) -> String {
         use ottospace_core::model::{Owner, quick::Pill};
-        let off = |id: String, mark: Option<String>, action: Action| self.pill_off(id, mark, action, cx);
-        let label = |pill: &Pill, at: u64| match pill {
+        match pill {
             Pill::Meeting(meeting) => format!("Meeting · {}", meeting.title),
             Pill::Transcript(_) => {
                 format!("Transcript · {}", ottospace_core::calendar::clock(at, crate::calendar::zone_offset(at)))
             }
             Pill::Front { of: of @ Owner::Task { .. } } => format!("Task · {}", self.model.space_title(of)),
             Pill::Front { of } => format!("Workspace · {}", self.model.space_title(of)),
-        };
+        }
+    }
+
+    /// What an attachment is, in words: drawn, never in the state (a meeting's title, a folder).
+    pub(crate) fn attached_text(&self, attached: &Attached) -> String {
+        match attached {
+            Attached::Pill(kind) => {
+                let pills = self.model.quick_pills().unwrap_or_default();
+                let pill = pills.iter().find(|pill| pill.kind() == *kind);
+                pill.zip(self.model.quick_at()).map(|(pill, at)| self.pill_text(pill, at)).unwrap_or_default()
+            }
+            Attached::Folder => {
+                format!(
+                    "runs in {}",
+                    ottospace_core::transcript::clean(self.model.compose_folder().unwrap_or_default())
+                )
+            }
+            Attached::Snapshot(n) => {
+                let draft = self.model.capture.as_ref();
+                let material = draft.and_then(|draft| draft.materials.iter().find(|m| m.n == *n));
+                // What it is of; a chip has no room for more words.
+                let text = material.map(snapshot_text).unwrap_or_default();
+                text.strip_prefix("Snapshot · ").unwrap_or(&text).to_string()
+            }
+            Attached::Image(n) => {
+                let comment = self.model.compose_images().get(*n).is_some_and(|image| image.is_comment());
+                format!("{} {}", if comment { "Comment" } else { "Image" }, n + 1)
+            }
+        }
+    }
+
+    /// What the box will point at, inside its field: the quick note's pills (a meeting, a
+    /// transcript, what is in front) and the folder its agent runs in, each with × to leave it out.
+    /// A meeting's title is drawn from the calendar here, never kept in the state.
+    fn attachments(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use ottospace_core::model::quick::Pill;
+        let off = |id: String, mark: Option<String>, action: Action| self.pill_off(id, mark, action, cx);
         let pills = self.model.quick_pills().zip(self.model.quick_at()).into_iter().flat_map(|(pills, at)| {
             pills.iter().map(move |pill| {
                 let kind = pill.kind();
@@ -373,7 +455,7 @@ impl Workspace {
                 // A meeting's title is another's words: in its own colour, as data.
                 let accent = matches!(pill, Pill::Meeting(_)).then_some(theme::VISUAL);
                 let x = off(format!("pill-off:{name}"), Some(format!("pill:{name}")), Action::QuickPill { kind });
-                ui::chip(label(pill, at), accent).child(x).into_any_element()
+                ui::chip(self.pill_text(pill, at), accent).child(x).into_any_element()
             })
         });
         let pills: Vec<_> = pills.collect();
@@ -393,9 +475,7 @@ impl Workspace {
         let Some(draft) = self.model.capture.as_ref().filter(|draft| draft.boxed) else { return Vec::new() };
         let pill = |material: &ottospace_core::capture::Material| {
             let n = material.n;
-            let marks = material.marks.shapes.len();
-            let label =
-                format!("Snapshot · {} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" });
+            let label = snapshot_text(material);
             let off = self.pill_off(
                 format!("snapshot-off:{n}"),
                 Some(format!("snapshot:{n}")),
@@ -450,13 +530,15 @@ impl Workspace {
         let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
         let open = menu.is_some();
         let id = format!("picker:{mark}");
-        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '!' | '~'), cx));
+        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '!' | '?' | '~'), cx));
         // Names the picker and its mark: a project and a repository may share a name.
         let tip: &'static str = match mark {
             '#' => "Project · type #",
             '>' => "Repository · type >",
             '~' => "When it starts",
             '!' => "Effort · type @agent@high",
+            '?' => "Permission mode",
+            '%' => "Machine · type %",
             _ => "Agent · type @",
         };
         ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
@@ -522,7 +604,7 @@ impl Workspace {
             )
     }
 
-    /// The project and repository pickers, and where there is a choice, this checkout or a new
+    /// The project and repository pickers, the machine's once a worker is paired, and where there is a choice, this checkout or a new
     /// worktree (⌥⌘N).
     fn pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         // The quick note: its project's alone, × leaves it untagged.
@@ -535,13 +617,33 @@ impl Workspace {
             let label = project.unwrap_or_else(|| "no project".into());
             let pill =
                 div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
-            return vec![pill.into_any_element()];
+            let pill = self.model.compose_offers_project().then(|| pill.into_any_element());
+            return self.place_pickers(cx).into_iter().chain(pill).collect();
         }
         let Some(choices) = self.model.compose_choices() else { return Vec::new() };
         // Plain names: the marks are the line's, for who types them.
         let project = choices.project.unwrap_or_else(|| "no project".into());
-        let place = choices.place.unwrap_or_else(|| "no repository".into());
-        let worktree = self.model.compose_where().map(|label| {
+        let project = self.model.compose_offers_project().then(|| self.picker('#', project, cx));
+        self.place_pickers(cx).into_iter().chain(project).collect()
+    }
+
+    /// Where the task goes, and on which machine: each picker Tab steps to is drawn, its list with it.
+    fn place_pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let shown = self.model.compose_shown();
+        let label = |mark: char| shown.iter().find(|shown| shown.mark == mark).map(|shown| shown.label.clone());
+        // A new agent's file has a folder of its own: its workspace alone, no toggle beside it.
+        let agent = self.model.compose_agent.is_some();
+        let place = self.model.compose_choices().and_then(|choices| choices.place);
+        let place = label('>').map(|goes| if agent { goes } else { place.unwrap_or_else(|| "no repository".into()) });
+        let place = place.map(|place| self.picker('>', place, cx));
+        let toggle = if agent { None } else { self.where_toggle(cx) };
+        let machine = label('%').map(|machine| self.picker('%', machine, cx));
+        place.into_iter().chain(toggle).chain(machine).collect()
+    }
+
+    /// Where the task goes, while there is a choice (`compose_where`): a click flips it (⌥⌘N).
+    fn where_toggle(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.model.compose_where().map(|label| {
             ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
                 .child(self.controls.mark("pick:worktree"))
                 .on_mouse_down(
@@ -552,8 +654,7 @@ impl Workspace {
                     }),
                 )
                 .into_any_element()
-        });
-        [self.picker('#', project, cx), self.picker('>', place, cx)].into_iter().chain(worktree).collect()
+        })
     }
 
     /// The agent's picker, at the edge's right: the default shows from the start; then the clock's
@@ -562,8 +663,19 @@ impl Workspace {
         let choices = self.model.compose_choices()?;
         let agent = self.picker('@', choices.agent.to_string(), cx);
         let effort = choices.effort.map(|effort| self.picker('!', effort, cx));
+        let mode = choices.permission.map(|mode| self.picker('?', mode, cx));
         let when = choices.when.map(|when| self.picker('~', when, cx));
-        Some(div().flex().items_center().gap_1().child(agent).children(effort).children(when).into_any_element())
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(agent)
+                .children(effort)
+                .children(mode)
+                .children(when)
+                .into_any_element(),
+        )
     }
 
     /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
@@ -594,8 +706,8 @@ impl Workspace {
     pub fn new_task_content(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let menu = self.model.dropdown().map(|menu| self.render_dropdown(&menu, cx));
         // What the box could not do: a name with no room, files left out.
-        let note =
-            self.model.compose_note().map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note.to_string()));
+        let note = self.model.compose_note().map(str::to_string);
+        let note = note.map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note));
         let panel = self.field.clone();
         let tip = |text: &'static str| {
             move |_: &mut Window, cx: &mut gpui::App| gpui::AnyView::from(cx.new(|_| crate::Tooltip(text.into())))
@@ -850,7 +962,7 @@ impl Workspace {
     }
 
     /// The native box: its body lifted off what is under it.
-    fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(crate) fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         ui::lifted(div())
             .id("new-task-centred")
             .relative()
@@ -882,7 +994,6 @@ impl Workspace {
                 .hover(|s| s.underline())
                 .child(format!("Switch to {}", self.model.space_title(self.model.space())))
                 .child(self.controls.mark("compose-switch"))
-                .child(crate::mark(&self.marks, crate::Mark::ComposeSwitch))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(
                     cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
@@ -922,6 +1033,11 @@ impl Workspace {
             .children(open.then(|| self.new_task_content(cx)))
             .children(idle)
     }
+}
+
+fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
+    let marks = material.marks.shapes.len();
+    format!("Snapshot · {} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).

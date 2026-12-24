@@ -1,21 +1,31 @@
 //! Web panes: Chromium (CEF) renders each page offscreen and the pane draws its
 //! frames, GPU surfaces as they come. The pane's pointer, wheel and keys reach the page.
-//! Only a build with `--features web`, run from the bundle `scripts/web-bundle` lays out.
+//! Chromium starts only from the bundle `scripts/web-bundle` lays out: a bare binary has none.
 
-use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div, rgb};
-#[cfg(not(feature = "web"))]
-use gpui::{Keystroke, Modifiers, Pixels, Point};
+use gpui::{AnyElement, IntoElement, MouseButton, ParentElement, Styled, div};
 use ottospace_core::model::PaneId;
-#[cfg(not(feature = "web"))]
-use ottospace_core::model::local_access::LocalAnswer;
 use ottospace_core::model::local_access::LocalTarget;
 
+use crate::look::rgb;
 use crate::theme;
+
+/// How a web pane's page is seen: its pane on show; drawn (on show, or recorded as if it were:
+/// `Model::web_drawn`); live (`Model::web_paints`).
+#[derive(Clone, Copy)]
+pub(crate) struct Seen {
+    pub(crate) shown: bool,
+    pub(crate) drawn: bool,
+    pub(crate) live: bool,
+}
+
+/// The file pickers web pages would have opened in a test run, which shows none (`counts.web_file_picks`).
+pub(crate) static FILE_PICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The right-click menus the user would have been shown in a test run, which shows none (`counts.web_menus`).
+pub(crate) static MENUS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The pointer over a web pane, as its page gets it.
 #[derive(Clone, Copy, Debug)]
-// Read by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) enum Pointer {
     Press {
         button: MouseButton,
@@ -63,8 +73,6 @@ pub(crate) static PAINTED: ottospace_mac::wake::Bell = ottospace_mac::wake::Bell
 
 /// A cookie to write into a profile (`cookie_import`): `domain` none for a host-only one, set
 /// from `url`'s host; `expires` in seconds since 1970, none for a session cookie.
-// Read by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) struct CookieOut {
     pub(crate) url: String,
     pub(crate) name: String,
@@ -101,187 +109,7 @@ fn unavailable(why: &str, url: &str) -> AnyElement {
         .into_any_element()
 }
 
-#[cfg(not(feature = "web"))]
-#[derive(Default)]
-pub(crate) struct Pages;
-
-#[cfg(not(feature = "web"))]
-impl Pages {
-    pub(crate) fn running(&self) -> bool {
-        false
-    }
-
-    pub(crate) fn start(&mut self, _persist: bool) {}
-
-    pub(crate) fn sync(
-        &mut self,
-        _panes: Vec<(PaneId, &str, Option<&str>, bool, (bool, bool), bool)>,
-        _tools: Vec<Tools>,
-        _local: Vec<Local>,
-    ) {
-    }
-
-    pub(crate) fn paints(&mut self, _pane: PaneId, _live: bool, _shown: bool) {}
-
-    pub(crate) fn profiles(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// No browser: nothing written.
-    pub(crate) fn write_cookies(
-        &self,
-        _profile: Option<&str>,
-        cookies: Vec<CookieOut>,
-        done: Box<dyn FnOnce(Written)>,
-    ) {
-        done(Written { written: 0, refused: cookies.len(), fatal: true });
-    }
-
-    pub(crate) fn pointer(&self, _pane: PaneId, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
-
-    pub(crate) fn key(&self, _pane: PaneId, _key: &Keystroke, _held: bool) -> bool {
-        false
-    }
-
-    pub(crate) fn key_up(&self, _pane: PaneId, _key: &Keystroke) {}
-
-    pub(crate) fn edit(&self, _pane: PaneId, _edit: WebEdit) {}
-
-    pub(crate) fn cursor(&self, _pane: PaneId) -> gpui::CursorStyle {
-        gpui::CursorStyle::Arrow
-    }
-
-    pub(crate) fn drop_files(&self, _pane: PaneId, _at: Option<Point<Pixels>>, _paths: &[std::path::PathBuf]) {}
-
-    pub(crate) fn load(&self, _pane: PaneId, _url: &str) {}
-
-    pub(crate) fn asked(&self, _pane: PaneId, _url: &str) {}
-
-    pub(crate) fn guard(&self, _pane: PaneId, _hold: (Option<ottospace_core::agent_mode::WebReach>, bool)) {}
-
-    pub(crate) fn left(&self, _pane: PaneId) -> Option<&'static str> {
-        None
-    }
-
-    pub(crate) fn refused(&self, _pane: PaneId) -> Option<&'static str> {
-        None
-    }
-
-    pub(crate) fn looked(&self) {}
-
-    pub(crate) fn checked(&self, _pane: PaneId, _host: String, _reach: ottospace_core::agent_mode::WebReach) {}
-
-    pub(crate) fn go(&self, _pane: PaneId, _step: ottospace_core::model::web::WebStep, _user: bool) {}
-
-    pub(crate) fn history(&self, _pane: PaneId) -> (bool, bool) {
-        (false, false)
-    }
-
-    pub(crate) fn take_local(&self) -> Vec<(PaneId, LocalSaid)> {
-        Vec::new()
-    }
-
-    pub(crate) fn local_answer(&self, _pane: PaneId, _id: u64, _answer: LocalAnswer) {}
-
-    pub(crate) fn local_forget(&self, _pane: PaneId) {}
-
-    pub(crate) fn take_went(&mut self) -> Vec<(PaneId, String)> {
-        Vec::new()
-    }
-
-    pub(crate) fn devtools(&mut self, _pane: PaneId, _method: &str, _params: serde_json::Value) -> Option<Answer> {
-        None
-    }
-
-    pub(crate) fn is_open(&self, _pane: PaneId) -> bool {
-        false
-    }
-
-    pub(crate) fn latest(&self, _pane: PaneId) -> Option<(core_video::pixel_buffer::CVPixelBuffer, u64)> {
-        None
-    }
-
-    pub(crate) fn inspected(&self, _pane: PaneId) -> bool {
-        false
-    }
-
-    pub(crate) fn scripted(&self, _pane: PaneId, _sent: bool) {}
-
-    pub(crate) fn listen(&mut self, _pane: PaneId, _hear: Hear) -> Result<i32, &'static str> {
-        Err("no page open in this pane: it opens once on show")
-    }
-
-    pub(crate) fn heard(&self, _browser: i32) -> Vec<(String, serde_json::Value)> {
-        Vec::new()
-    }
-
-    pub(crate) fn records(&mut self, _panes: Vec<Recorded>) {}
-
-    pub(crate) fn requests(&self, _pane: PaneId) -> Option<ottospace_core::ax_web::Net> {
-        None
-    }
-
-    pub(crate) fn body(&self, _pane: PaneId, url: &str) -> AnyElement {
-        unavailable("This build has no browser: scripts/web-bundle builds one", url)
-    }
-
-    pub(crate) fn chat_sync(&mut self, _host: ChatHost, _open: bool, _shown: bool, _size: Option<(i32, i32)>) {}
-
-    pub(crate) fn chat_close(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_swap(&self, _a: ChatHost, _b: ChatHost) {}
-
-    pub(crate) fn chat_run(&self, _host: ChatHost, _script: &str) {}
-
-    pub(crate) fn chat_take(&self, _host: ChatHost) -> Vec<(String, std::time::Instant)> {
-        Vec::new()
-    }
-
-    pub(crate) fn chat_body(&self, _host: ChatHost, _painted: bool) -> Option<AnyElement> {
-        None
-    }
-
-    pub(crate) fn chat_stopped(&self, _host: ChatHost) -> Option<ottospace_core::model::web::PageStop> {
-        None
-    }
-
-    pub(crate) fn stopped(&self, _pane: PaneId) -> Option<ottospace_core::model::web::PageStop> {
-        None
-    }
-
-    pub(crate) fn reopen(&mut self, _pane: PaneId) {}
-
-    pub(crate) fn chat_pointer(&self, _host: ChatHost, _at: Point<Pixels>, _pointer: Pointer, _modifiers: Modifiers) {}
-
-    pub(crate) fn chat_cursor(&self, _host: ChatHost) -> gpui::CursorStyle {
-        gpui::CursorStyle::Arrow
-    }
-
-    pub(crate) fn chat_painted(&self, _host: ChatHost) -> Option<std::time::Instant> {
-        None
-    }
-
-    pub(crate) fn chat_seq(&self, _host: ChatHost) -> u64 {
-        0
-    }
-
-    pub(crate) fn chat_frame(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_repaint(&self, _host: ChatHost) {}
-
-    pub(crate) fn chat_moving(&self, _host: ChatHost, _on: bool) {}
-
-    pub(crate) fn chat_open(&self, _host: ChatHost) -> bool {
-        false
-    }
-
-    pub(crate) fn chat_fits(&self, _host: ChatHost) -> bool {
-        false
-    }
-}
-
-#[cfg(feature = "web")]
-pub(crate) use cef_pages::Pages;
+pub(crate) use cef_pages::{Pages, before_shutdown};
 
 /// A DevTools pane: its pane, the web pane it inspects, on show, focused.
 pub(crate) type Tools = (ottospace_core::model::PaneId, ottospace_core::model::PaneId, bool, bool);
@@ -318,13 +146,11 @@ const IMAGES: &str = "ottospace://image";
 /// An image beside a page of ours (`allowed`, its `local_url`): `url` in the page's folder or one
 /// under it, named as an image, at `LOCAL` (the page's own relative link: `<img src="shot.png">`) or
 /// `IMAGES` (where that is sent). Its file and type. No `..`, `?` or empty segment.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn beside_image(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
     beside(allowed, url, &IMAGE_TYPES)
 }
 
 /// A video beside a page of ours, as `beside_image` finds an image: `clip.mp4`. Its file and type.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathBuf, &'static str)> {
     beside(allowed, url, &VIDEO_TYPES)
 }
@@ -332,7 +158,6 @@ pub(crate) fn beside_video(allowed: &str, url: &str) -> Option<(std::path::PathB
 /// A Range header's one span in a file of `len` bytes, its first and last byte, as CEF reads it:
 /// `bytes=A-` or `bytes=A-B` (cut at the end). None: none CEF skips for (a suffix, several, none),
 /// or one starting past the end.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
     let spans = header.trim().strip_prefix("bytes")?.trim_start().strip_prefix('=')?;
     let (first, last) = spans.trim().split_once('-').filter(|_| !spans.contains(','))?;
@@ -377,7 +202,6 @@ fn beside(allowed: &str, url: &str, types: &[(&str, &'static str)]) -> Option<(s
 
 /// Whether `image` (`beside_image`'s, or `beside_video`'s) really is in page `allowed`'s folder or under it: no symlinked
 /// folder between them leads out.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
     let page = allowed.strip_prefix(LOCAL).and_then(ottospace_core::links::decode).map(std::path::PathBuf::from);
     let folder = page.as_deref().and_then(std::path::Path::parent).and_then(|dir| std::fs::canonicalize(dir).ok());
@@ -387,8 +211,6 @@ pub(crate) fn really_beside(allowed: &str, image: &std::path::Path) -> bool {
 
 /// Whether a local page may load `url`: its own file (a `#` part aside) or a `data:` URL; nothing
 /// else, so a report reaches no network and no other file.
-// Read by Chromium's side, a build with `--features web`, alone; and the tests.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
     let own = url.split('#').next() == Some(allowed);
     own || url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
@@ -399,8 +221,6 @@ pub(crate) fn local_allows(allowed: &str, url: &str) -> bool {
 /// a public host. Never plain `http:`, nor a host of this machine or its network
 /// (`https://127.0.0.1/`, `https://router.local/`), which untrusted markup copied into a report
 /// could otherwise reach. A public name that resolves to a private address still passes.
-// As `local_allows`.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn report_loads(allowed: &str, url: &str, part: bool) -> bool {
     local_allows(allowed, url)
         || part
@@ -429,7 +249,6 @@ fn public_host(host: url::Host<&str>) -> bool {
     }
 }
 
-#[cfg_attr(not(feature = "web"), allow(dead_code))] // Said by Chromium's pages alone.
 /// What a page said of loading from this Mac or the local network (`Pages::take_local`).
 pub(crate) enum LocalSaid {
     /// Chromium's prompt `id`; `users`: the user took the page where it is (`Guard::users_page`).
@@ -443,7 +262,6 @@ pub(crate) enum LocalSaid {
 /// A DevTools method's result, as JSON, once the page answers; Err: its error, as JSON.
 pub(crate) type Answer = std::sync::mpsc::Receiver<Result<Vec<u8>, Vec<u8>>>;
 
-#[cfg_attr(not(feature = "web"), allow(dead_code))] // Read by Chromium's pages alone.
 /// A web pane's page for `Pages::records`: its `Network` on, its requests kept, and where its bodies are.
 pub(crate) struct Recorded {
     pub pane: PaneId,
@@ -460,7 +278,6 @@ pub(crate) enum Hear {
     Contexts,
 }
 
-#[cfg(feature = "web")]
 mod cef_pages {
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -537,6 +354,8 @@ mod cef_pages {
         web_since: Option<u64>,
         /// Live off show, for a task (`paints`): its paints wake no one.
         behind: bool,
+        /// Its pane is not on show, recorded or not: it opens no file picker (`Files`).
+        off_show: bool,
         chat: bool,
         /// The conversation's page draws on the app's begin frames (`pace`): those still to send,
         /// one a refresh, while a change settles; something on it moves (its own word); the refresh the
@@ -555,6 +374,8 @@ mod cef_pages {
         laid: bool,
         /// A page of ours whose renderer ended (`Local`): shown no more, but its stop.
         stopped: Option<PageStop>,
+        /// Whose right-click a menu is (`Menus`): a task's is refused, the user's opens.
+        presses: ottospace_core::web_steps::RightPresses,
         /// A task's hold on it: each step of a navigation checked at its profile's reach.
         guard: Guard,
     }
@@ -800,10 +621,14 @@ mod cef_pages {
         /// Not started yet.
         #[default]
         Idle,
-        /// Why no page is drawn: a test run, or no framework beside the app.
+        /// Why no page is drawn: a test run (`TEST_RUN`), no framework beside the app (`NO_FRAMEWORK`),
+        /// or it did not start.
         Off(&'static str),
         Running(HashMap<PaneId, Page>),
     }
+
+    const TEST_RUN: &str = "A test run starts no browser";
+    const NO_FRAMEWORK: &str = "Chromium is not beside this app: run the bundle scripts/web-bundle makes";
 
     #[derive(Clone)]
     struct Host;
@@ -829,10 +654,13 @@ mod cef_pages {
                 if let Some(line) = command_line {
                     line.append_switch(Some(&"use-mock-keychain".into()));
                     // No copy of the app per launch (`X/<bundle id>.code_sign_clone`): a killed run leaks ~400 MB.
+                    // No least window size for a file picker (400x300, against pop-ups that hide it): a pane is
+                    // as narrow as the user made it, and its page's upload button did nothing.
+                    const OFF: &str = "MacAppCodeSignClone,FileChooserMinWindowSize";
                     // Added to CEF's own list (`LensOverlay`, ..): a second switch would replace it.
                     let name: CefString = "disable-features".into();
                     let had = CefString::from(&line.switch_value(Some(&name))).to_string();
-                    let value = if had.is_empty() { "MacAppCodeSignClone".to_string() } else { format!("{had},MacAppCodeSignClone") };
+                    let value = if had.is_empty() { OFF.to_string() } else { format!("{had},{OFF}") };
                     line.remove_switch(Some(&name));
                     line.append_switch_with_value(Some(&name), Some(&value.as_str().into()));
                     // A test's page server on this Mac taken as one on the internet (`127.0.0.1:8080=public`).
@@ -1410,6 +1238,8 @@ mod cef_pages {
         static QUIT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         /// Inside `do_message_loop_work`, from the timer.
         static PUMPING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// ottospace's own quit, done before Chromium's shutdown (`before_shutdown`).
+        static BEFORE_SHUTDOWN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
         /// Chromium has shut down: a release of one of its objects would reach freed state.
         static SHUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The DevTools panes' bridge (`devtools_bridge`), started at the first pane's.
@@ -1585,7 +1415,7 @@ mod cef_pages {
         impl ContextMenuHandler {
             // A right-click's menu: the page's entries (Back, Reload, Copy, Inspect…) in AppKit's
             // menu, the one chosen handed back. A test run shows none: AppKit's menu would take the
-            // keyboard and wait for the user's hand.
+            // keyboard and wait for the user's hand. Nor does a task's right-click, for the same reason.
             fn run_context_menu(
                 &self,
                 browser: Option<&mut Browser>,
@@ -1595,12 +1425,20 @@ mod cef_pages {
                 callback: Option<&mut RunContextMenuCallback>,
             ) -> ::std::os::raw::c_int {
                 let (Some(params), Some(model), Some(callback)) = (params, model, callback) else { return 0 };
+                // The frame is let go first: cancelling may come back to it.
+                let place = (params.xcoord().into(), params.ycoord().into());
+                let refused = self.painter.frame.borrow_mut().presses.refuses(place);
+                if refused {
+                    callback.cancel();
+                    return 1;
+                }
                 let (origin, view) = {
                     let frame = self.painter.frame.borrow();
                     (frame.origin, frame.view)
                 };
                 // Not while quitting: its window may be gone.
                 if view.is_null() || QUIT.get().is_some() || std::env::var_os("OTTOSPACE_E2E").is_some() {
+                    super::MENUS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     callback.cancel();
                     return 1;
                 }
@@ -2119,7 +1957,7 @@ mod cef_pages {
         }
     }
 
-    // A page live off show opens no file picker over what the user is doing: none is chosen. (Its
+    // A page off show opens no file picker over what the user is doing: none is chosen. (Its
     // `alert` and `confirm` Chromium cancels itself: off-screen, they have no window.)
     wrap_dialog_handler! {
         struct Files { painter: Painter }
@@ -2136,7 +1974,13 @@ mod cef_pages {
                 _accept_descriptions: Option<&mut CefStringList>,
                 callback: Option<&mut FileDialogCallback>,
             ) -> ::std::os::raw::c_int {
-                match callback.filter(|_| self.painter.frame.borrow().behind) {
+                let refused = self.painter.frame.borrow().off_show;
+                // A test run shows none: counted, as if chosen from and cancelled.
+                let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+                if test && !refused {
+                    super::FILE_PICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                match callback.filter(|_| refused || test) {
                     Some(callback) => {
                         callback.cancel();
                         1
@@ -2209,18 +2053,24 @@ mod cef_pages {
 
         fn started(persist: bool) -> Self {
             if std::env::var_os("OTTOSPACE_E2E").is_some() && std::env::var_os("OTTOSPACE_E2E_WEB").is_none() {
-                return Pages::Off("A test run starts no browser");
+                return Pages::Off(TEST_RUN);
+            }
+            // A test's stand-in for a start that failed.
+            if std::env::var_os("OTTOSPACE_E2E").is_some()
+                && std::env::var_os("OTTOSPACE_E2E_WEB").is_some_and(|web| web == "fails")
+            {
+                return Pages::Off("Chromium's start failed");
             }
             let Ok(exe) = std::env::current_exe() else { return Pages::Off("No path to this app") };
             // `LibraryLoader::new` panics on a framework that is not there: looked for first.
             let framework = "../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework";
             if exe.parent().is_none_or(|dir| dir.join(framework).canonicalize().is_err()) {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off(NO_FRAMEWORK);
             }
             // Kept loaded for the app's life.
             let loader = Box::leak(Box::new(library_loader::LibraryLoader::new(&exe, false)));
             if !loader.load() {
-                return Pages::Off("Chromium is not beside this app: run the bundle scripts/web-bundle makes");
+                return Pages::Off("Chromium's framework did not load");
             }
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
@@ -2251,7 +2101,7 @@ mod cef_pages {
                 std::ptr::null_mut(),
             );
             if started != 1 {
-                return Pages::Off("Chromium did not start");
+                return Pages::Off("Chromium's start failed");
             }
             pump();
             // A quit waits for Chromium to shut down, outside GPUI's quit (`quitting`).
@@ -2263,6 +2113,14 @@ mod cef_pages {
             matches!(self, Pages::Running(_))
         }
 
+        /// Why Chromium does not run, and whether starting the app again may help. None while it runs.
+        pub(crate) fn off(&self) -> Option<(&'static str, bool)> {
+            match self {
+                Pages::Off(why) => Some((why, ![TEST_RUN, NO_FRAMEWORK].contains(why))),
+                Pages::Idle | Pages::Running(_) => None,
+            }
+        }
+
         /// A page for each web pane in `panes` (pane, url, profile, loads unseen: a task's agent opened
         /// it, on show and live (`Model::web_paints`), focused); the page of
         /// a pane gone is closed, and one not live is hidden: Chromium paints nothing for it
@@ -2271,7 +2129,7 @@ mod cef_pages {
         /// Each of `tools` gets its page's DevTools once both are open, and loses them with it.
         pub(crate) fn sync(
             &mut self,
-            panes: Vec<(PaneId, &str, Option<&str>, bool, (bool, bool), bool)>,
+            panes: Vec<(PaneId, &str, Option<&str>, bool, super::Seen, bool)>,
             tools: Vec<super::Tools>,
             local: Vec<super::Local>,
         ) {
@@ -2302,14 +2160,14 @@ mod cef_pages {
             {
                 served.retain(|url, _| pages.values().any(|page| page.local.as_ref() == Some(url)));
             }
-            for (pane, url, profile, unseen, (shown, _), _) in &panes {
+            for (pane, url, profile, unseen, seen, _) in &panes {
                 // None for a pane with no address yet (⌘B's): its first address opens it. A page
                 // made blank and sent somewhere after held Chromium's shutdown up for seconds.
                 // Only once on show: a restored tab not looked at contacts no site. A task's agent's
                 // `web_open` loads at once: it asked for that page.
                 if !pages.contains_key(pane)
                     && !url.is_empty()
-                    && (*shown || *unseen)
+                    && (seen.drawn || *unseen)
                     && let Some(page) = open(url, *profile, false)
                 {
                     // The user's first address (`load`): its navigation theirs; a task's or a restored one's not.
@@ -2393,14 +2251,14 @@ mod cef_pages {
                 text.replace_range(at, &id.to_string());
                 host.send_dev_tools_message(Some(text.as_bytes()));
             }
-            let both = |shown: bool| (shown, shown);
-            let states = panes.iter().map(|(pane, .., drawn, focused)| (*pane, *drawn, *focused));
+            let both = |shown: bool| super::Seen { shown, drawn: shown, live: shown };
+            let states = panes.iter().map(|(pane, .., seen, focused)| (*pane, *seen, *focused));
             let states = states.chain(local.iter().map(|(pane, _, shown, focused, _)| (*pane, both(*shown), *focused)));
-            for (pane, (shown, live), focused) in
+            for (pane, seen, focused) in
                 states.chain(tools.iter().map(|(pane, _, shown, focused)| (*pane, both(*shown), *focused)))
             {
                 if let Some(page) = pages.get_mut(&pane) {
-                    paints(page, live, shown);
+                    paints(page, seen);
                 }
                 if let Some(page) = pages.get_mut(&pane)
                     && page.focused != focused
@@ -2413,11 +2271,11 @@ mod cef_pages {
         }
 
         /// Pane `pane`'s page live or hidden now (`Effect::WebPaints`), not at the next `sync`.
-        pub(crate) fn paints(&mut self, pane: PaneId, live: bool, shown: bool) {
+        pub(crate) fn paints(&mut self, pane: PaneId, seen: super::Seen) {
             if let Pages::Running(pages) = self
                 && let Some(page) = pages.get_mut(&pane)
             {
-                paints(page, live, shown);
+                paints(page, seen);
             }
         }
 
@@ -2552,6 +2410,15 @@ mod cef_pages {
             });
         }
 
+        /// The user's right press at `at` over the conversation page at `host`: the page says what link is there
+        /// (`Ask::Link`). Never Chromium's own menu.
+        pub(crate) fn chat_menu(&self, host: ChatHost, at: Point<Pixels>) {
+            let from = CHAT.with_borrow(|chat| chat.get(&host).map(|page| at - page.frame.borrow().origin));
+            if let Some(from) = from {
+                self.chat_run(host, &format!("window.chatMenu({}, {})", f32::from(from.x), f32::from(from.y)));
+            }
+        }
+
         /// The pointer's shape over the conversation page at `host`, as it asks.
         pub(crate) fn chat_cursor(&self, host: ChatHost) -> gpui::CursorStyle {
             CHAT.with_borrow(|chat| chat.get(&host).map_or(gpui::CursorStyle::Arrow, |page| page.frame.borrow().cursor))
@@ -2614,10 +2481,13 @@ mod cef_pages {
         }
     }
 
-    /// `page` live (it paints and takes input) or hidden from Chromium; live off show (`shown` not),
+    /// `page` live (it paints and takes input) or hidden from Chromium; live and not drawn,
     /// its paints draw no frame of the window.
-    fn paints(page: &mut Page, live: bool, shown: bool) {
-        page.frame.borrow_mut().behind = live && !shown;
+    fn paints(page: &mut Page, seen: super::Seen) {
+        let super::Seen { shown, drawn, live } = seen;
+        let mut frame = page.frame.borrow_mut();
+        (frame.behind, frame.off_show) = (live && !drawn, !shown);
+        drop(frame);
         if page.hidden == live
             && let Some(host) = page.browser.host()
         {
@@ -2771,6 +2641,12 @@ mod cef_pages {
             y: f32::from(at.y) as i32,
             modifiers: flags(modifiers) | held.map_or(0, button_flag),
         };
+        // Their own right-click (⌃-click too): its menu opens, whatever a task's last one did.
+        if let Pointer::Press { button, .. } = pointer
+            && (button == MouseButton::Right || modifiers.control)
+        {
+            page.frame.borrow_mut().presses.pressed((event.x.into(), event.y.into()), false);
+        }
         if page.frame.borrow().drag.is_some() {
             return drag(&page.frame, &host, pointer, &event);
         }
@@ -3017,6 +2893,10 @@ mod cef_pages {
                 let mut frame = page.frame.borrow_mut();
                 frame.guard.task_at = Some(std::time::Instant::now());
                 frame.guard.users = false;
+                if params["type"] == "mousePressed" && params["button"] == "right" {
+                    let at = (params["x"].as_f64().unwrap_or_default(), params["y"].as_f64().unwrap_or_default());
+                    frame.presses.pressed(at, true);
+                }
             }
             if page.tools.is_none() {
                 page.tools = host
@@ -3036,6 +2916,12 @@ mod cef_pages {
                 return None;
             }
             Some(answer)
+        }
+
+        /// Whether pane `pane`'s page left a task's right-click at `at` to the browser's menu, refused.
+        pub(crate) fn menu_refused(&self, pane: PaneId, at: (f64, f64)) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            pages.get(&pane).is_some_and(|page| page.frame.borrow().presses.refused(at))
         }
 
         /// A task's script goes to pane `pane`'s page now (`sent`), or has just answered: a navigation
@@ -3499,6 +3385,10 @@ mod cef_pages {
                         do_message_loop_work();
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }
+                    // It waits up to 10 s for its network process, then may end the app: ottospace's own quit first.
+                    if let Some(work) = BEFORE_SHUTDOWN.take() {
+                        work();
+                    }
                     shutdown();
                 }
                 // Kept from here on, as the pages' are (`Live`): a release could reach freed state.
@@ -3513,6 +3403,11 @@ mod cef_pages {
         TIMER.store(timer.as_concrete_TypeRef().cast(), std::sync::atomic::Ordering::Release);
         // Never released: another thread may still move it as it is invalidated (`schedule`).
         std::mem::forget(timer);
+    }
+
+    /// `work` runs once every page closed, outside GPUI's updates, before Chromium shuts down.
+    pub(crate) fn before_shutdown(work: impl FnOnce() + 'static) {
+        BEFORE_SHUTDOWN.set(Some(Box::new(work)));
     }
 
     /// Asked as the app quits (`ottospace_mac::quit::hold`): every browser closes, and the quit
@@ -3932,6 +3827,7 @@ mod cef_pages {
             copied: false,
             web_since: None,
             behind: false,
+            off_show: false,
             chat,
             train: 0,
             moving: false,
@@ -3941,6 +3837,7 @@ mod cef_pages {
             asks: 0,
             laid: false,
             stopped: None,
+            presses: Default::default(),
             guard: Guard {
                 fresh: true,
                 cleared: Some(url.to_string()),

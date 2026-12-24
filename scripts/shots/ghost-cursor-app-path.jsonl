@@ -1,0 +1,19 @@
+{"env":{"FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
+# The ghost cursor over a run of acts on an app pane (--record), as `ghost-cursor-path` on a page. A test run hosts no window:
+# `act_fixture` tells the cursor of an act, nothing is pressed.
+{"cmd":"task_new","line":"plan the launch"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"section":"tasks"}
+{"cmd":"app_fixture","name":"Calendar","user":true}
+{"record":"start"}
+{"sleep_ms":300}
+{"cmd":"act_fixture","pane":2,"target":[60,90,120,32],"status":"Adding the kickoff","pass":"{PASS}"}
+{"sleep_ms":1800}
+{"cmd":"act_fixture","pane":2,"target":[60,170,240,32],"set":true,"text":"Hi Ana, the kickoff moved to Tuesday at ten","pass":"{PASS}"}
+{"sleep_ms":1800}
+{"cmd":"act_fixture","pane":2,"target":[60,250,120,32],"status":"Sending it","pass":"{PASS}"}
+{"sleep_ms":6000}
+{"record":"stop"}

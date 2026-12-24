@@ -67,9 +67,30 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 5;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
+/// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
+pub const MOVES: u32 = 3;
+/// The first version that takes `ReadLimits`: an older worker would end the session.
+pub const LIMITS: u32 = 4;
+/// The first version that gives a job's work back (`Fetch`, `Got`).
+pub const GIVES: u32 = 5;
+/// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
+pub const MAX_PACK: u64 = 64 * 1024 * 1024;
+pub const PART: usize = 1024 * 1024;
+/// The most commits an `Offer` or a `Fetch` names.
+pub const MAX_OFFER: usize = 256;
+
+/// What a moved task's agent works on, its commits by their whole hex names. `commit`: the checkout as it
+/// was, changes not committed included; `head`: the commit under those (`commit` itself with none).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    /// Names its branch and folder there: untrusted.
+    pub name: String,
+    pub commit: String,
+    pub head: String,
+}
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +174,37 @@ pub enum ToWorker {
         /// Added to the runner's system prompt: a saved agent's instructions, a skill's page.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         told: Option<String>,
+        /// The work it goes on with, its pack sent whole before (`Part`). Only to a worker of `MOVES` or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<Work>,
+    },
+    /// A task's work is to come for `job`, in the folder `alias`: commits this side has, newest first. Answered
+    /// with `Has`, or `Rejected`. A new one drops a pack half sent.
+    Offer {
+        job: JobId,
+        alias: String,
+        policy_rev: u64,
+        commits: Vec<String>,
+    },
+    /// Part `n` (from 0) of the pack, base64: each answered with `Took` before the next is sent.
+    Part {
+        job: JobId,
+        n: u32,
+        data: String,
+        last: bool,
+    },
+    /// Give an ended job's work back (`GIVES` or later). `commits`: what this side has, newest first. Answered
+    /// with `Work` and its pack's parts, or `Kept`, each saying its `ask`: another's is an ask given up. A new one
+    /// drops a pack half given: a part before the `Work` that answers it is the dropped one's, never `Got`.
+    Fetch {
+        job: JobId,
+        ask: u64,
+        commits: Vec<String>,
+    },
+    /// The worker's `Part` `n` is written: the next may come.
+    Got {
+        job: JobId,
+        n: u32,
     },
     /// Go on with the job's session. Never a session id: the worker bound it to the job.
     Resume {
@@ -169,6 +221,11 @@ pub enum ToWorker {
         job: JobId,
     },
     Stop {
+        job: JobId,
+    },
+    /// Ask the job's runner for its account's usage limits (`LIMITS` or later). From then on, on this
+    /// connection, the worker says them (`ToMain::Limits`), as turns say them too.
+    ReadLimits {
         job: JobId,
     },
     /// Events up to `seq` are in.
@@ -196,6 +253,10 @@ pub enum Rejection {
     /// The answer's digest, policy revision or expiry no longer matches.
     Stale,
     Policy,
+    /// The work of a moved task: why it cannot land there. Only to a main that sent an `Offer`.
+    Work {
+        why: String,
+    },
 }
 
 /// The worker's reading of itself. Percentages; `disk`: free and total bytes of its shared
@@ -203,12 +264,26 @@ pub enum Rejection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vitals {
     pub cpu: u8,
+    /// Each core's share busy; empty, also absent: not said (an older worker).
+    #[serde(default)]
+    pub cores: Vec<u8>,
     pub memory: u8,
+    /// Memory used and all there is, in bytes; `(0, 0)`, also absent: not said.
+    #[serde(default)]
+    pub ram: (u64, u64),
     #[serde(default)]
     pub disk: (u64, u64),
     pub on_battery: bool,
     pub locked: bool,
     pub jobs: Vec<JobId>,
+}
+
+/// One window of the runner's plan: its length, percent used, when it starts again (ms since 1970).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub mins: u64,
+    pub used: u8,
+    pub resets: Option<u64>,
 }
 
 /// One pending approval, resent after every reconnect.
@@ -230,6 +305,44 @@ pub enum ToMain {
     Vitals(Vitals),
     Accepted {
         job: JobId,
+    },
+    /// The commits of an `Offer` it has too.
+    Has {
+        job: JobId,
+        commits: Vec<String>,
+    },
+    /// `Part` `n` is written.
+    Took {
+        job: JobId,
+        n: u32,
+    },
+    /// An ended job's work as it is there (`Fetch`), as `msg::Work`'s: its pack follows. `commits`: how many the
+    /// main lacks; `files`: changed or new since `head`.
+    Work {
+        job: JobId,
+        ask: u64,
+        commit: String,
+        head: String,
+        commits: usize,
+        files: usize,
+    },
+    /// Part `n` (from 0) of that pack, base64: the next once the main `Got` it.
+    Part {
+        job: JobId,
+        n: u32,
+        data: String,
+        last: bool,
+    },
+    /// Its work stays there, and why.
+    Kept {
+        job: JobId,
+        ask: u64,
+        why: String,
+    },
+    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    Landed {
+        job: JobId,
+        branch: String,
     },
     Rejected {
         job: JobId,
@@ -265,6 +378,14 @@ pub enum ToMain {
     Survivors {
         job: JobId,
         pids: Vec<u32>,
+    },
+    /// The runner's usage limits, only to a main that asked on this connection: an older one ends the
+    /// session at it. Not an `Ev`, never replayed: the next read says them again. `whole`: all its
+    /// plan has; whole and empty, it cannot say.
+    Limits {
+        job: JobId,
+        windows: Vec<Window>,
+        whole: bool,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

@@ -19,6 +19,26 @@ sneak label and its rect in the state), the tooltip and the click.
 | `Focus` | the keys are on it (list mode, a rail's keys): list mode's colour, a ring or outline |
 | `Disabled` | 40 % opacity, no hover, no pointer cursor |
 
+## Colours
+
+A colour is a `theme::Token`, by what it says, not how it looks; `look::rgb` draws it. Two that look
+the same today may not under another theme.
+
+| Token | Says |
+|---|---|
+| `PRIMARY`, `ON_ACCENT` | the accent: what a pane is for, what is picked; words on a filled button. Never a state |
+| `NEEDS_YOU` | it waits for the person |
+| `WARNING` | something is off, or not there yet; nothing waits for the person |
+| `RUNNING`, `SLEEPING`, `DONE` | an agent's or a task's state; `DONE` also what is well (a passed check, a machine online) |
+| `ERROR` | it failed |
+| `ADDED`, `REMOVED`, `MODIFIED` | a change's lines and files |
+| `Token::Syntax*` | code alone |
+| `Token::Skyline*` | the commits behind a city: lines grown, shrunk or even, the wall's old and new ends, the commits' row, the mark |
+| `SNEAK`, `PICK`, `APP` and the other modes' | that mode's accent, and its marks (an annotation is `SNEAK`). Never a state |
+
+A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
+counts them by file, and the counts only go down.
+
 ## Components
 
 | Builder | For | Variants |
@@ -34,7 +54,7 @@ sneak label and its rect in the state), the tooltip and the click.
 | `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
 | `rail_cell` | a cell of the left or right rail | `Side::Left`/`Right`; `open`: raised in the panel's background with an accent bar on the window's edge and no line toward the panel, joined to it |
 | `tooltip` | text under the pointer | `Hint`: a tooltip. `Drag`: what a dragged pane or tab carries |
-| `notice_line` | a toast card's line | by `notice::Level`: its colours and glyph |
+| `notice_line` | a toast card's line | a neutral card; by `notice::Level`: its left edge's and glyph's colour. The caller adds `button`s (`Secondary`; × `Ghost`) |
 | `divider` | the grab of the line between two panes | by `Axis`: `Right` a vertical line, `Down` a horizontal one. `DIVIDER_GRAB` across (a pane's border and padding each side), the resize pointer; hover lights a line down its middle, `Pressed` (dragging) brighter |
 | `shimmer` | an agent's working words (the drawer's working line, a running task's row) | by `phase`: a brighter band sweeping across, or none (still: Reduce Motion, waiting on the user). Colours only, `MUTED` to `TEXT`, never amber; `Sweep` asks for its frames while one is drawn |
 
@@ -82,7 +102,7 @@ action row.
 | `summary` | the rule or question in one sentence (15/500), first in the body |
 | `window_list` | the windows open now, those a rule takes ticked |
 
-- **One primary**, filled cyan, right-most, with its key. Cyan in a dialog is the primary's alone:
+- **One primary**, filled in the accent, right-most, with its key. The accent in a dialog is the primary's alone:
   never selection (a lifted fill), never information.
 - **Focus is a ring** in list mode's colour; selection is a fill. Both can sit on one control.
 - **Destructive**: red words, no fill, at the far left, never the default. A dialog that exists to

@@ -11,13 +11,14 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, ElementId, MouseButton, MouseDownEvent, UniformListScrollHandle, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    uniform_list,
 };
 use ottospace_core::explorer::{Entry, Listing, MAX_ENTRIES, Mark, listable};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// How long `git status` may take, and how much of what it says is read.
 const STATUS_TIME: Duration = Duration::from_secs(5);
@@ -369,8 +370,8 @@ impl Workspace {
                         });
                         let icon = icon(row.name(), row.dir, row.open, row.link);
                         let tint = row.mark.map(|mark| match mark {
-                            Mark::Modified => theme::SNEAK,
-                            Mark::Added | Mark::Untracked => theme::PICK,
+                            Mark::Modified => theme::MODIFIED,
+                            Mark::Added | Mark::Untracked => theme::ADDED,
                             Mark::Conflicted => theme::ERROR,
                         });
                         let mark = row.mark.zip(tint).map(|(mark, colour)| {
@@ -392,8 +393,8 @@ impl Workspace {
                                 .flex()
                                 .gap_1()
                                 .text_xs()
-                                .children(count(added, "+", theme::PICK))
-                                .children(count(removed, "−", theme::ERROR))
+                                .children(count(added, "+", theme::ADDED))
+                                .children(count(removed, "−", theme::REMOVED))
                         });
                         let control = format!("explorer-row:{id}:{at}");
                         div()

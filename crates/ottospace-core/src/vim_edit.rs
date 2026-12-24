@@ -153,6 +153,8 @@ pub enum Command {
     OtherEnd,
     /// `gm`: a comment on the caret's line, or Visual's.
     Comment,
+    /// `gs`: the file's breadcrumbs, by keys.
+    Crumbs,
     /// `]n`, `[n`: the caret to the next comment, or the one before.
     CommentStep {
         forward: bool,
@@ -433,6 +435,7 @@ impl Vim {
         let motion = match key {
             "g" if g => Motion::Top,
             "m" if g => return Command::Comment,
+            "s" if g => return Command::Crumbs,
             _ if g => return Command::Unbound,
             "h" | "left" | "backspace" => Motion::Left,
             "l" | "right" | " " | "space" => Motion::Right,

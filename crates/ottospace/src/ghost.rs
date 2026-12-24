@@ -6,14 +6,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
-use gpui::{
-    AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, rgb, svg,
-};
+use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, svg};
 use ottospace_core::act::{self, Ghost, Mark, Place, Point, Spots};
 use ottospace_core::{PaneId, theme};
 
 use crate::Workspace;
 use crate::dial::colour;
+use crate::look::rgb;
 
 /// The cursor's triangle, in points from its tip: no tail, so it is not taken for the user's pointer.
 const TRIANGLE: [(f32, f32); 3] = [(0., 0.), (5., 16.), (16., 5.)];

@@ -41,10 +41,12 @@ pub enum Feature {
     SessionSend,
     PrThreads,
     PrPost,
+    SideRail,
+    UsageLimits,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 12] = [
+pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -57,6 +59,8 @@ pub const ALL: [Feature; 12] = [
     Feature::SessionSend,
     Feature::PrThreads,
     Feature::PrPost,
+    Feature::SideRail,
+    Feature::UsageLimits,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -133,6 +137,8 @@ impl Feature {
             Feature::SessionSend => "session_send",
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
+            Feature::SideRail => "side_rail",
+            Feature::UsageLimits => "usage_limits",
         }
     }
 
@@ -149,7 +155,9 @@ impl Feature {
             | Feature::WarmTarget
             | Feature::SessionSend
             | Feature::PrThreads
-            | Feature::PrPost => Stage::Experimental,
+            | Feature::PrPost
+            | Feature::SideRail
+            | Feature::UsageLimits => Stage::Experimental,
         }
     }
 
@@ -173,6 +181,8 @@ impl Feature {
             Feature::SessionSend => "Messages between agents",
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
+            Feature::SideRail => "Side rail on a second display",
+            Feature::UsageLimits => "Usage limits in the status bar",
         }
     }
 
@@ -185,7 +195,7 @@ impl Feature {
     pub fn description(self) -> &'static str {
         match self {
             Feature::SideQuestions => {
-                "In a Claude Code conversation, \"btw\" at the composer's foot opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
+                "In a Claude Code conversation, ⌘⇧K opens a column beside it: a side question to the running agent, answered from its context without entering the conversation; \"Use as my answer\" fills the card's Other… or the composer, unsent"
             }
             Feature::Whisper => {
                 "Transcripts and dictation heard by Whisper on this Mac when settings say speech.engine \"whisper\"; its model downloaded once, on your first start"
@@ -215,10 +225,16 @@ impl Feature {
                 "A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
             Feature::PrThreads => {
-                "A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
+                "A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
             }
             Feature::PrPost => {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
+            }
+            Feature::SideRail => {
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+            }
+            Feature::UsageLimits => {
+                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
         }
     }
@@ -242,6 +258,8 @@ impl Feature {
             Feature::SessionSend => "feature off: session_send",
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
+            Feature::SideRail => "feature off: side_rail",
+            Feature::UsageLimits => "feature off: usage_limits",
         }
     }
 }
@@ -374,6 +392,8 @@ mod tests {
             Feature::SessionSend,
             Feature::PrThreads,
             Feature::PrPost,
+            Feature::SideRail,
+            Feature::UsageLimits,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -398,7 +418,9 @@ mod tests {
                 Feature::WarmTarget,
                 Feature::SessionSend,
                 Feature::PrThreads,
-                Feature::PrPost
+                Feature::PrPost,
+                Feature::SideRail,
+                Feature::UsageLimits
             ])
         );
         assert_eq!(
@@ -414,10 +436,12 @@ mod tests {
                 .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
                 .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true),
+                .with(Feature::PrPost, true)
+                .with(Feature::SideRail, true)
+                .with(Feature::UsageLimits, true),
             Features::all()
         );
-        let list = " pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,ghost_cursor,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -466,7 +490,9 @@ mod tests {
                     ("warm_target", false),
                     ("session_send", false),
                     ("pr_threads", false),
-                    ("pr_post", false)
+                    ("pr_post", false),
+                    ("side_rail", false),
+                    ("usage_limits", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -491,7 +517,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

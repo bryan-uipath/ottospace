@@ -157,10 +157,13 @@ impl Model {
     }
 
     /// `city_beside_task`: a city pane right of new task conversation pane `id`, unless its tab
-    /// shows one, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
+    /// shows one, the side rail does, a live window is on show, or there is no checkout to draw. The caller sets the focus after.
     fn city_beside(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
         // Not while a live window is on show: the conversation waits behind it, and the city would split it.
-        let shown = self.city_beside_task && self.live.is_none() && !self.city_pane_shown();
+        let shown = self.city_beside_task
+            && self.live.is_none()
+            && !self.city_pane_shown()
+            && self.side_rail_code_frame().is_none();
         if !shown || self.empty_folder(super::city::At::Pane(id)).is_none() {
             return;
         }
@@ -229,7 +232,13 @@ impl Model {
         }
         // Its conversation is the space's: in front, or a session looked at over it.
         match &subject {
-            Subject::Task(task) => self.set_front(*task),
+            // One snoozed, its pane left open, is opened again by it. A done one stays put away.
+            Subject::Task(task) => {
+                if self.snoozed(*task) {
+                    self.finish.away.retain(|id| id != task);
+                }
+                self.set_front(*task);
+            }
             Subject::Session { .. } if Owner::of(&subject) != *self.space() => {
                 self.glance = Some((self.space().clone(), subject.clone()));
             }

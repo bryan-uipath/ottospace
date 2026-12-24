@@ -304,7 +304,7 @@ default ("keep default the permissions to see + act like we added to agent mode"
   asks go with their page.
 - **Act** (web panes only; an app pane's acts still come later). `app_read`'s web nodes carry a
   `ref` (DevTools' `backendDOMNodeId`). `web_click` (`DOM.scrollIntoViewIfNeeded`,
-  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`),
+  `DOM.getContentQuads`, then a move, press and release through `Input.dispatchMouseEvent`; `button: "right"` for the page's own menu),
   `web_type` (`DOM.describeNode`: a credential field, `ax_web::secret`, is refused; `DOM.focus`;
   then what has the keys, `document.activeElement`, must be that field and no credential one;
   `Input.insertText`, at most 4000 characters), `web_key` (named keys, `ax_web::key`),
@@ -322,8 +322,8 @@ default ("keep default the permissions to see + act like we added to agent mode"
   Off ends it at once. A page no task uses is hidden as before, and one never on show is not
   opened. Its paints draw no frame of the window (`Frame::behind`). Cost, a page animating all of
   1200x900: 6% of a core in Chromium's GPU process and 3% in its renderer (a dev build), so no cap
-  and no lower frame rate. The keyboard and what is on show never move: behind, a
-  page's file picker is cancelled (`Files`). The status bar says `1 page behind`.
+  and no lower frame rate. The keyboard and what is on show never move: off show,
+  recorded too, a page's file picker is cancelled (`Files`, `Frame::off_show`). The status bar says `1 page behind`.
 - **Not done.** A `ref` is any node of the page, not only one the last read showed. Acts are not
   refused while the user types in the page. Both owner's calls.
 

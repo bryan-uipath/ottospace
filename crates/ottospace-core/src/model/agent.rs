@@ -2,15 +2,22 @@
 //! and menu, and who may read a pane. Who may send each action is `Model::refusal`.
 
 use super::{Action, Effect, Kind, Model, PaneId, STALE_PASS};
-use crate::agent_mode::{self, AppUse, Grant, Kept, Level, Menu, PaneView, TabView, WorkspaceView};
+use crate::agent_mode::{self, AppUse, Grant, Level, Menu, PaneView, TabView, WorkspaceView};
 use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::Notice;
 
+/// Whether a record of `kind` keeps the level the user picked: an app's window, a terminal.
+fn keeps_level(kind: &crate::marks::RecordKind) -> bool {
+    use crate::marks::RecordKind;
+    matches!(kind, RecordKind::App { .. } | RecordKind::Terminal)
+}
+
 impl Model {
     /// After every step: every app pane has a grant, for every task. Its level is the one the
     /// user picked for it (on the robot, or kept from a run before once the same app's window
-    /// fills it), else the default. A closed or emptied pane forgets it.
+    /// fills it), else the default. A closed or emptied pane forgets it. A terminal's default is See,
+    /// or See and act for one a task's agent opened.
     pub(super) fn settle_agent(&mut self) {
         let apps: Vec<PaneId> = self
             .tab_panes()
@@ -38,9 +45,18 @@ impl Model {
         self.agent.chosen.retain(|pane, _| apps.contains(pane));
         self.agent.last.retain(|pane, _| apps.contains(pane));
         self.agent.opened.retain(|pane, _| apps.contains(pane));
+        let terminals = std::mem::take(&mut self.agent.terminals);
+        self.agent.terminals = terminals.into_iter().filter(|(pane, _)| self.is_terminal(*pane)).collect();
         self.agent.landed.retain(|pane, _| apps.contains(pane));
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
+            if self.is_terminal(*pane) {
+                // Its opener's own: `terminal_level` says another task's.
+                return self.terminal_level(
+                    *pane,
+                    self.agent.terminals.get(pane).map_or(Caller::Unknown, |by| Caller::Task(*by)),
+                );
+            }
             let level = self.agent.chosen.get(pane).copied().unwrap_or(self.agent.default);
             level.min(self.profile_of(*pane).map_or(Level::Act, |name| self.profile_rule(&name).0))
         };
@@ -48,6 +64,10 @@ impl Model {
         if self.agent.menu.is_some_and(|menu| !self.agent.panes.contains_key(&menu.pane)) {
             self.agent.menu = None;
         }
+    }
+
+    fn is_terminal(&self, pane: PaneId) -> bool {
+        self.pane(pane).is_some_and(|pane| pane.kind == Kind::Terminal)
     }
 
     /// After every step: a use that is over (its turn ended, too long ago, Off) goes; the shell hides
@@ -223,13 +243,18 @@ impl Model {
         }
     }
 
-    /// The level the user picked for each app pane of `record`, on its pane (`agent_mode::KEY`);
-    /// no other. Read back (a restart, a tab mark) it waits for its window (`wait_for_kept`).
+    /// The level the user picked for each app pane and terminal of `record`, on its pane
+    /// (`agent_mode::KEY`); no other. Read back (a restart, a tab mark) an app's waits for its window
+    /// (`wait_for_kept`).
     pub(crate) fn keep_levels(&self, record: &mut crate::marks::TabRecord) {
         for pane in &mut record.panes {
             pane.extra.remove(agent_mode::KEY);
-            let kept = self.agent.kept(pane.id).filter(|_| matches!(pane.kind, crate::marks::RecordKind::App { .. }));
-            if let Some(kept) = kept.and_then(|kept| serde_json::to_value(kept).ok()) {
+            let kept = self.agent.kept(pane.id).filter(|_| keeps_level(&pane.kind));
+            // A terminal still waiting for its folder: the level its record keeps.
+            let waiting = self.marks.unfilled().iter().find(|empty| empty.pane == pane.id);
+            let waiting =
+                waiting.and_then(|empty| empty.record.extra.get(agent_mode::KEY)).filter(|_| keeps_level(&pane.kind));
+            if let Some(kept) = kept.and_then(|kept| serde_json::to_value(kept).ok()).or_else(|| waiting.cloned()) {
                 pane.extra.insert(agent_mode::KEY.into(), kept);
             }
         }
@@ -244,7 +269,7 @@ impl Model {
         for (panes, record) in self.marks.tab_records(tab) {
             let Some(id) = panes.iter().find(|(_, now)| *now == pane).map(|(id, _)| *id) else { continue };
             let Some(kept_pane) = record.panes.iter_mut().find(|recorded| recorded.id == id) else { continue };
-            if matches!(kept_pane.kind, crate::marks::RecordKind::App { .. }) && kept_pane.kind.is(&live) {
+            if keeps_level(&kept_pane.kind) && kept_pane.kind.is(&live) {
                 match &kept {
                     Some(kept) => drop(kept_pane.extra.insert(agent_mode::KEY.into(), kept.clone())),
                     None => drop(kept_pane.extra.remove(agent_mode::KEY)),
@@ -253,20 +278,30 @@ impl Model {
         }
     }
 
+    /// `pane`, a terminal from `record`: at the level the user picked for it, if one is kept.
+    pub(crate) fn terminal_kept(&mut self, pane: PaneId, record: &crate::marks::PaneRecord) {
+        if let Some(level) = record.kept_level().filter(|_| self.is_terminal(pane)) {
+            self.agent.chosen.insert(pane, level);
+        }
+    }
+
     /// Each pane rebuilt from its record: an empty or slot pane whose record keeps a level waits
     /// for its window, to take it (`settle_agent`). Any free window of an app may fill any empty
     /// pane waiting for it (a title is only a hint, `pick_window`), so those all take the strictest
     /// level among them, earlier waits too; a slot's own selector picks its window (#820).
     pub(crate) fn wait_for_kept(&mut self, rebuilt: &[(PaneId, &crate::marks::PaneRecord)]) {
+        // A terminal is there already: its level is its own again at once.
+        for (pane, kept) in rebuilt {
+            self.terminal_kept(*pane, kept);
+        }
         let slot = |model: &Model, pane: PaneId| matches!(model.pane(pane).map(|p| &p.kind), Some(Kind::Slot { .. }));
         // (pane, its wait at its own level, picked by the user).
         let mut waits: Vec<(PaneId, agent_mode::Waiting, bool)> = (rebuilt.iter())
             .filter(|(pane, _)| self.waits_for_window(*pane))
             .filter_map(|(pane, kept)| {
                 let crate::marks::RecordKind::App { bundle, name, .. } = &kept.kind else { return None };
-                let picked = kept.extra.get(agent_mode::KEY).cloned();
-                let picked = picked.and_then(|value| serde_json::from_value::<Kept>(value).ok());
-                let level = picked.map_or(self.agent.default, |picked| picked.level);
+                let picked = kept.kept_level();
+                let level = picked.unwrap_or(self.agent.default);
                 Some((
                     *pane,
                     agent_mode::Waiting { level, bundle: bundle.clone(), name: name.clone() },
@@ -345,7 +380,7 @@ impl Model {
             Caller::Unknown => return Err(STALE_PASS.into()),
             Caller::Task(task) => task,
         };
-        let Some(grant) = self.agent.panes.get(&pane) else {
+        let Some(grant) = self.agent.panes.get(&pane).filter(|_| !self.is_terminal(pane)) else {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
         if grant.level < Level::See {
@@ -392,7 +427,55 @@ impl Model {
         (self.agent.level(pane) >= Level::See).then_some(()).ok_or_else(|| off_at(pane))
     }
 
-    /// Whether `caller` may read, type into or close pane `pane` (`capture`, `wait`, `type`, `close`): a
+    /// What `caller` may do in terminal `pane`: the user's pick, for every client. With none, a task's
+    /// agent at See, or at See and act in one it opened; a client with no pass anything, as ever.
+    pub fn terminal_level(&self, pane: PaneId, caller: Caller) -> Level {
+        match (self.agent.chosen.get(&pane), caller) {
+            (Some(level), _) => *level,
+            (None, Caller::Anyone) => Level::Act,
+            (None, Caller::Task(task)) if self.agent.terminals.get(&pane) == Some(&task) => Level::Act,
+            (None, _) => Level::See,
+        }
+    }
+
+    /// Whether `caller` may read `pane`'s text (`capture`, `wait`, a picture, a recording, the state):
+    /// `pane_access`, and a terminal at See or more.
+    pub fn pane_reads(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
+        self.pane_access(pane, caller)?;
+        let off = self.is_terminal(pane) && self.terminal_level(pane, caller) < Level::See;
+        if off { Err(off_at(pane)) } else { Ok(()) }
+    }
+
+    /// Whether `caller` may type into `pane` or close it (`type`, `terminal_type`, `key`, `close`):
+    /// `pane_access`, and a terminal at See and act.
+    pub fn pane_types(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
+        self.pane_reads(pane, caller)?;
+        let act = !self.is_terminal(pane) || self.terminal_level(pane, caller) == Level::Act;
+        act.then_some(()).ok_or_else(|| format!("pane {pane} is at See: {}", agent_mode::TERMINAL_SEE_ONLY))
+    }
+
+    /// Whether `caller` may press a key now: `key_access`, and `pane_types` where it would land.
+    pub fn key_types(&self, caller: Caller) -> Result<(), String> {
+        self.key_access(caller)?;
+        self.focused.map_or(Ok(()), |pane| self.pane_types(pane, caller))
+    }
+
+    /// Whether `caller` may choose the control `id` by its sneak label: a × only of what it may close.
+    pub fn control_access(&self, id: &str, caller: Caller) -> Result<(), String> {
+        let Some((kind, Ok(of))) = id.split_once(':').map(|(kind, of)| (kind, of.parse::<u32>())) else {
+            return Ok(());
+        };
+        match kind {
+            "close" | "pane-tab-close" => self.pane_types(of, caller),
+            "tab-close" => match self.tabs.iter().position(|tab| tab.id == of) {
+                Some(index) => self.tab_closes(Some(index), caller),
+                None => Ok(()),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether `caller` reaches pane `pane` at all (to move it, open beside it): a
     /// task's agent (its pass) only a pane of its own workspace, never another task's or the user's
     /// elsewhere; a made-up or dead pass nothing. With no pass, any same-user client may. A guard against
     /// slips, no boundary: an agent can drop its pass.
@@ -410,7 +493,64 @@ impl Model {
         }
     }
 
-    /// Whether `caller` may close the tab at `index` (`close_tab`; none: the one on show), as `pane_access`.
+    /// The task whose agent asks for a terminal of its own; no one else has one.
+    pub fn terminal_caller(caller: Caller) -> Result<TaskId, String> {
+        match caller {
+            Caller::Task(task) => Ok(task),
+            Caller::Unknown => Err(STALE_PASS.into()),
+            Caller::Anyone => Err(agent_mode::NO_PASS_TERMINAL.into()),
+        }
+    }
+
+    /// Whether task `task`'s agent may open one more terminal (`terminal_open`): not as the first pane of
+    /// its workspace while the user is there and nothing else has their keys, which it would take.
+    pub fn terminal_open_check(&self, task: TaskId) -> Result<(), String> {
+        if self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task) {
+            return Err(agent_mode::TAKES_KEYS.into());
+        }
+        let most = agent_mode::TERMINALS_MOST;
+        let open = self.agent.terminals.values().filter(|by| **by == task).count();
+        (open < most).then_some(()).ok_or_else(|| {
+            format!(
+                "your task has {most} terminals open by terminal_open: use one of them, or ask the user to close one"
+            )
+        })
+    }
+
+    /// `TerminalOpen`: a terminal in the task's workspace, as `web_open`'s page: the keyboard stays.
+    pub(crate) fn terminal_open(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        // The user splits with their own keys: this is an agent's.
+        if !self.by_user
+            && self.terminal_open_check(task).is_ok()
+            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, effects)
+        {
+            self.agent.terminals.insert(id, task);
+            // Where the task works, not its workspace's default: another task's may be that.
+            let dir = self.task_worktree(task).map(str::to_string);
+            let dir = dir.or_else(|| self.tasks.get(task).and_then(|task| task.dir().cloned()));
+            if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                pane.cwd = dir;
+            }
+        }
+    }
+
+    /// Whether `caller` may type into `pane` by `terminal_type`: a task's agent, into a terminal of its
+    /// workspace it opened itself, or one the user set to See and act.
+    pub fn terminal_type_access(&self, pane: PaneId, caller: Caller) -> Result<TaskId, String> {
+        let task = Self::terminal_caller(caller)?;
+        self.pane_types(pane, caller)?;
+        self.is_terminal(pane).then_some(task).ok_or_else(|| format!("pane {pane} is not a terminal"))
+    }
+
+    /// Whether `caller` may close the tab at `index` (`close_tab`; none: the one on show): `tab_access`,
+    /// and each of its panes (`pane_types`).
+    pub fn tab_closes(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
+        self.tab_access(index, caller)?;
+        let panes = self.tab_panes().into_iter().nth(index.unwrap_or(self.active)).unwrap_or_default();
+        panes.into_iter().try_for_each(|pane| self.pane_types(pane, caller))
+    }
+
+    /// Whether `caller` reaches the tab at `index` (none: the one on show), as `pane_access`.
     pub fn tab_access(&self, index: Option<usize>, caller: Caller) -> Result<(), String> {
         match caller {
             Caller::Anyone => Ok(()),
@@ -466,7 +606,11 @@ impl Model {
         };
         let view = |id: PaneId| {
             let pane = self.pane(id)?;
-            let grant = self.agent.panes.get(&id).copied();
+            // A terminal's is the caller's own: See in one another task's agent opened.
+            let grant = match self.is_terminal(id) {
+                true => Some(Grant { level: self.terminal_level(id, caller) }),
+                false => self.agent.panes.get(&id).copied(),
+            };
             let profile = self.profile_of(id).filter(|name| self.profile_rule(name).0 > Level::Off);
             Some(PaneView { id, kind: pane.kind.clone(), cwd: pane.cwd.clone(), grant, profile })
         };
@@ -478,7 +622,9 @@ impl Model {
         });
         let (tabs, name) = (tabs.collect(), self.space_title(&space));
         let others = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space != space);
-        let apps = others.flat_map(|(_, panes)| panes).filter(|id| self.agent.panes.contains_key(id));
+        let apps = others
+            .flat_map(|(_, panes)| panes)
+            .filter(|id| self.agent.panes.contains_key(id) && !self.is_terminal(*id));
         let elsewhere = apps.filter_map(view).collect();
         let profiles = self.profile_views();
         Ok(WorkspaceView { task, space, name, tabs, elsewhere, agent_mode: true, profiles })

@@ -85,6 +85,12 @@ pub fn settings_text() -> Option<String> {
     fs::read_to_string(get().home.as_ref()?.join("settings.json")).ok()
 }
 
+/// The folder `settings.json` is in, absolute: its fixer's agent works there. `None` in a test run
+/// that named none.
+pub fn settings_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?).ok()
+}
+
 /// Where Open Settings edits: `settings.json` in the user's folder, made `{}` if there is none
 /// yet. `Err`: a test run that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
@@ -149,7 +155,7 @@ pub fn clone_dir() -> Option<String> {
 }
 
 /// `dir` with its links resolved, as far as it is there: `/var/x/new` → `/private/var/x/new`.
-fn resolved(dir: &Path) -> PathBuf {
+pub(crate) fn resolved(dir: &Path) -> PathBuf {
     match (dir.canonicalize(), dir.parent(), dir.file_name()) {
         (Ok(dir), ..) => dir,
         (Err(_), Some(parent), Some(name)) => resolved(parent).join(name),
@@ -198,6 +204,11 @@ pub fn memory_dir() -> Option<PathBuf> {
 /// Routine `name`'s notes, kept between its runs (`$OTTO_MEMORY`): `<home>/routine-memory/<folder>/notes.md`.
 pub fn memory_file(name: &str) -> Option<PathBuf> {
     Some(memory_dir()?.join(ottospace_core::routines::memory_folder(name)).join("notes.md"))
+}
+
+/// Where routines' text as the user armed them is kept, to diff a changed one from: `<home>/routine-armed`.
+pub fn armed_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routine-armed")).ok()
 }
 
 /// Takes `<home>/routines.lock` once, held until the app exits: another instance then has none
@@ -512,6 +523,11 @@ pub fn save_value(key: &str, value: &serde_json::Value) -> Result<(), String> {
 /// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
 pub fn save_dictation_translate(on: bool) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+}
+
+/// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
+pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.

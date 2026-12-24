@@ -39,7 +39,7 @@ person through what waits on them, one card at a time, in a 15-minute block.
 | Needs you: a task state; the Tasks section and the status bar's `● n needs you` | `ottospace-core/src/tasks.rs` (`Group::NeedsYou`), `status_bar.rs` |
 | ⌘J: the next task that needs you (`Action::TaskGo { id: None }`). ⌘⇧N is bound to nothing (#340) | `ottospace/src/main.rs` `keymap()` (`cmd-j` → `NextTask`) |
 | Ask cards: `AskUserQuestion` as a `Form` (1–8 questions, 1–8 options, Other…, multi-select, Review), answered through the runner's structured protocol (`Effect::AgentAnswers`). A runner offers them by `RunnerSpec::structured.asks`, never by its name | `ottospace-core/src/ask.rs`, `model/chat.rs` (`ask_key`, `Action::TalkAsk`), view `ottospace/src/conversation.rs` (`ask_card`) |
-| Permission cards: Allow (a) / Deny (d) / Show all (s) / Deny with a message (m) | `model/chat.rs` (`key`, `TalkAnswer`), `conversation.rs` (`chat_card`) |
+| Permission cards: Allow (a) / Deny (d) / Show all (s) / Deny with a message (m) | `model/chat.rs` (`key`, `TalkAnswer`), the page (`CardView`) |
 | Who answers: `TalkSend`, `TalkAnswer`, `TalkAsk`, `TalkExpand`, `TalkDenyNote` are refused from any origin but `User` (`chat::USERS_ALONE`); a client's key or click on a card picks and sends nothing (e2e `a_question_card_sends_the_users_pick`) | `Model::refusal` |
 | Priority 1–9 (1 most urgent), snooze (`snoozed_until`), hold. No due date | `tasks.rs` |
 | Workspaces: `Owner` (Home, Task, Session, Workbook); a temporary workspace is an unkept workbook; tabs titled "Tab n" or by the task's repository | `model/spaces.rs`, `workbook.rs`, `Model::push_tab_of` |

@@ -3,11 +3,12 @@
 //! below a divider, the transcript, idle or recording; the drawer collapsed, ← to open it. Which
 //! items, their order and which is selected are the core's (`ottospace_core::model::rail`).
 
-use gpui::{AnyElement, AnyView, Context, Div, Stateful, Window, div, prelude::*, px, rgb, svg};
+use gpui::{AnyElement, AnyView, Context, Div, Stateful, Window, div, prelude::*, px, svg};
 use ottospace_core::listen::Status;
 use ottospace_core::model::rail::RailItem;
 use ottospace_core::{Action, theme};
 
+use crate::look::rgb;
 use crate::{Tooltip, Workspace, rect, ui};
 
 /// The rail's width, and +'s, in points.

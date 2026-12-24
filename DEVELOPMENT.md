@@ -19,39 +19,27 @@ Build and run:
 ```sh
 git clone https://github.com/bryan-uipath/ottospace
 cd ottospace
-cargo run -p ottospace
+brew install cmake ninja
+scripts/web-bundle   # first run downloads CEF 158 (~135 MB)
+open target/web/ottospace.app
 ```
 
 A window opens. Press ⌘D to open a terminal pane. With another ottospace running, it is brought
-to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev cargo run -p ottospace`.
+to the front instead: run this one with its own folder, `OTTOSPACE_HOME=/tmp/dev target/web/ottospace.app/Contents/MacOS/ottospace`.
+`cargo run -p ottospace` runs the bare binary: no Chromium, so no web panes.
 
 ## The `ottospace` command
 
 ```sh
-cargo install --path crates/ottospace --bin ottospace
+cargo install --path crates/ottospace --bin ottospace   # after scripts/web-bundle --cef
 ottospace
 ```
 
-This puts `ottospace` on your `PATH`. It shows its icon in the Dock without an app bundle,
+This puts the bare binary on your `PATH`, for `ottospace ctl`; it draws no web panes (`osi` installs
+the app). It shows its icon in the Dock without an app bundle,
 and uses the permissions of the terminal you run it from.
 
 ## Build the app
-
-```sh
-scripts/bundle.sh
-open target/release/bundle/ottospace.app
-```
-
-This builds a release binary and wraps it as `ottospace.app` with the icon, so it has a Dock icon
-and its own identity.
-
-- Permissions attach to the app, not the terminal: macOS asks for Accessibility and Screen
-  Recording for ottospace itself.
-- The signature is ad hoc, so each rebuild is a new identity to macOS and you may have to grant
-  both again. A stable identity needs a signing certificate, which the script does not set up.
-- Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
-
-### With web panes
 
 ```sh
 brew install cmake ninja
@@ -59,15 +47,24 @@ scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ot
 open target/web/ottospace.app
 ```
 
+This wraps a dev build (`--release`: a release one) as `ottospace.app` with the icon and Chromium,
+so it has a Dock icon and its own identity.
+
+- Permissions attach to the app, not the terminal: macOS asks for Accessibility and Screen
+  Recording for ottospace itself.
+- The signature is ad hoc, so each rebuild is a new identity to macOS and you may have to grant
+  both again. A stable identity needs a signing certificate, which the script does not set up.
+- Opened from Finder or the Dock, terminal panes start in `/`, not your home directory.
+
 `CEF_PATH` names another folder of CEF 158's binaries (an Intel Mac needs one: the download is
 Apple silicon's); one whose `include/cef_version.h` names no or another version is refused. Quit an
 installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
-A dev build with `--features web`: Chromium (CEF) draws web panes. Its framework
+Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
-cannot load them, so `cargo run` has no browser. Chromium starts with the app
-when the flag is on, its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
-`build-web.yml` builds it in release (`scripts/package.sh --web`) on main and on a pull request
+cannot load them, so `cargo run` has no browser. Chromium starts with the app,
+its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+`build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
 `osi install main` installs it (`docs/install.md`).
@@ -78,7 +75,8 @@ of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-
 ## Tests
 
 ```sh
-cargo test   # core unit tests. No window.
+scripts/web-bundle --cef   # once in a new checkout: the CEF the app links.
+cargo test   # unit tests. No window.
 scripts/web-bundle   # the app the next two run: again after each change.
 cargo e2e    # launches the app and drives it over the socket.
 cargo e2e-apps   # hosts real windows of the canary test app; needs both permissions.
@@ -331,13 +329,14 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   zipped (the artifact `ottospace-worker-windows`); main's replaces the `worker-windows-latest`
   prerelease's assets. Pull requests take none.
 - `.github/workflows/app-windows.yml`, by hand: `cargo e2e-apps`, or one test repeated.
+- `.github/workflows/hero.yml`, by hand or labelled `pr-hero`: whether a hosted runner can record hero demos.
 - `.github/workflows/reliability.yml`, nightly and by hand (`repeat`, `test`): `cargo e2e` and
   `cargo e2e-apps` five times each, tallied: each `cargo e2e` run on a runner of its own, then
   tallied together; `cargo e2e-apps`' runs on one. The nightly run keeps the issue "Flaky tests", one it
   opened (never one a person opened); a run by hand writes its body to the summary only.
-- `.github/workflows/build.yml`, on pushes to `main` and on pull requests with the label
-  `pr-build`: tests the installer and packages a build. On `main` it publishes the `main-latest`
-  prerelease. (`osi install pr <n>` adds `pr-build-web`: the web build.)
+- `.github/workflows/build-web.yml`, on pushes to `main` and on pull requests with the label
+  `pr-build-web`: packages a build. On `main` it also tests the installer and publishes the
+  `main-latest` prerelease. `osi install pr <n>` adds the label.
 - `.github/workflows/scripts.yml`, on pull requests that change `install.sh`, `scripts/osi`,
   `scripts/test-osi.sh` or `scripts/package.sh`: tests the installer.
 - `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
@@ -350,7 +349,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   release binary is pinned by version and checksum. Run it locally with
   `duped check --base origin/main`.
 - The Rust build cache: `macos.yml` saves one, on `main` only; its `pr-e2e` runs, `app-windows.yml`,
-  `bench.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
+  `bench.yml`, `hero.yml` and `reliability.yml` read it (`shared-key: e2e`) and save none. `check`
   (Linux) and `build` keep their own.
 - `.github/workflows/bench.yml`, on pull requests with the label `pr-bench` that change a crate, `Cargo.lock`,
   `scripts/bench`, `scripts/shot` or the shots fixtures it copies: `scripts/bench --compare` against the base branch's tip (the pull request merged into it after), the table
@@ -420,14 +419,17 @@ Over SSH from the Mac, `-R 127.0.0.1:7879:127.0.0.1:7879` makes the Mac's addres
 1. Bump `version` in the workspace `Cargo.toml` and merge it to `main`.
 2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`.
 
-The release workflow runs `scripts/package.sh` and attaches four files to a GitHub Release:
-`ottospace-aarch64-apple-darwin.tar.gz` (the command), `ottospace-aarch64-apple-darwin.app.zip`
-(the app), `BUILD` (version, commit, date) and `SHA256SUMS`. It fails if the tag does not match
-the crate version. `osi install stable` then installs it.
+The release workflow runs `scripts/package.sh` and attaches five files to a GitHub Release:
+`ottospace-aarch64-apple-darwin-web.app.zip` (the app), the same app in
+`ottospace-aarch64-apple-darwin-web.dmg`, `osi`, `BUILD-web` (version, commit, date) and
+`SHA256SUMS-web`. It fails if the tag does not match the crate version. `osi install stable` then
+installs it.
 
-Every push to `main` that changes more than docs publishes the same four files to the `main-latest` prerelease, whose tag
-moves to the new commit (`git fetch --tags` then reports a clobbered tag: use `--force`). Every
-pull request gets them as a workflow artifact, kept 14 days.
+Every push to `main` that changes more than docs publishes the same files to the `main-latest`
+prerelease, whose tag moves to the new commit (`git fetch --tags` then reports a clobbered tag: use
+`--force`). A pull request with the label `pr-build-web` gets them as a workflow artifact, kept 5 days.
+`main-latest`'s `.tar.gz`, `.app.zip` without `-web`, `BUILD` and `SHA256SUMS` are the last lite build:
+osi 8 and older update from them. Never delete them.
 
 ## The site
 

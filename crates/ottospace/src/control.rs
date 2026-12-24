@@ -584,6 +584,17 @@ pub enum Request {
     /// the Curtain ottospace is brought back (`counts.curtain_fronts`). Refused outside a test run:
     /// only macOS says which app is in front.
     AppActivated,
+    /// For tests (`OTTOSPACE_E2E`): the side rail's pointer (`at`, global, at `now` ms), or its drop at
+    /// a point (`drop`), over `displays_set`'s made-up displays. Refused outside a test run: only
+    /// the user's own hand calls or moves the rail.
+    SideRail {
+        #[serde(default)]
+        at: Option<[f64; 2]>,
+        #[serde(default)]
+        now: u64,
+        #[serde(default)]
+        drop: Option<[f64; 2]>,
+    },
     /// For tests (`OTTOSPACE_E2E`): the app shown again after a hide (⌘H), the app in front kept
     /// in front. Refused outside a test run: only the user brings ottospace back.
     Unhide,
@@ -742,10 +753,13 @@ pub enum Request {
     /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. With `ghost_cursor` on, a
     /// test run's state gives each pane's ghost cursor drawn (`act_rects`: `cursor`, `target`, `to`,
     /// `mark`; null outside a test run) and `counts.ghost_frames`, the frames its glides asked for.
+    /// `button`: `left` or `right`, for the page's own menu; it shows none, the reply's `note` says so.
     WebClick {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
+        #[serde(default)]
+        button: ottospace_core::web_steps::Button,
         /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
         #[serde(default)]
         status: Option<String>,
@@ -840,6 +854,16 @@ pub enum Request {
         url: String,
         #[serde(default)]
         profile: Option<String>,
+    },
+    /// A task's agent's (its pass): a new terminal in its workspace, the keyboard where it was
+    /// (`Model::terminal_open_check`), in the folder the task works in. The reply is
+    /// `{"ok":true,"pane":5,"task":2,"cwd":"/src/app"}`.
+    TerminalOpen,
+    /// A task's agent's (its pass): `text` (at most 4000 characters; a newline is Return) typed into a
+    /// terminal it opened by `terminal_open`, no other. The reply is `{"ok":true,"pane":5,"task":2}`.
+    TerminalType {
+        pane: PaneId,
+        text: String,
     },
     /// At See, on a web pane (`web_devtools` flag): waits until a node shows, `root` (its `ref`) or
     /// `query` (a name's part, any case), or with `gone` until none does; `timeout_ms` at most 60000
@@ -1084,6 +1108,14 @@ pub enum Request {
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
     /// that cannot be read: an error. Only the user changes them.
     Settings,
+    /// Proposes that the pass's task goes on on a paired machine: `{"cmd":"task_move","machine":"atlas",
+    /// "why":".."}`. Nothing moves: a card in its conversation asks the user. The reply is
+    /// `{"ok":true,"status":"pending","revision":..}`. Refused: no live task pass, no such machine, or
+    /// one that cannot take the task now, saying why.
+    TaskMove {
+        machine: String,
+        why: String,
+    },
     /// Proposes one setting, for the pass's task: `{"cmd":"settings_propose","key":"opacity",
     /// "value":0.8,"why":".."}`. It writes nothing: the foot of its conversation asks the user. The
     /// reply is `{"ok":true,"status":"pending","revision":..}` (or `same`: the file says it already).
@@ -1296,7 +1328,7 @@ pub fn region(region: Option<Side>, rect: Option<[f64; 4]>) -> Result<Option<Reg
 /// `pinch`: it would zoom the user's canvas or city as their trackpad does.
 /// `modifier_flags`: it would take the keyboard from the user's app and bring ottospace forward.
 /// `display_change`: no client needs it, and it makes the window draw by GPUI's own paths.
-/// `displays_set`: it would make up displays that are not there.
+/// `displays_set`: it would make up displays that are not there. `side_rail`: it would move ottospace's window.
 pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
     match request {
         _ if e2e => None,
@@ -1393,6 +1425,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("display_change is for tests (OTTOSPACE_E2E): macOS says when the displays change")
         }
         Request::UiGallery { .. } => Some("ui_gallery is for tests (OTTOSPACE_E2E): it covers the user's workspace"),
+        Request::SideRail { .. } => {
+            Some("side_rail is for tests (OTTOSPACE_E2E): only the user's own hand calls or moves the rail")
+        }
         Request::DisplaysSet { .. } => {
             Some("displays_set is for tests (OTTOSPACE_E2E): ottospace reads the displays itself")
         }

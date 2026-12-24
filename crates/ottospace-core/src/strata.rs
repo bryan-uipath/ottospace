@@ -52,7 +52,7 @@ pub struct History {
     pub clipped: HashMap<String, (usize, usize)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layer {
     Hotspots(std::num::NonZeroUsize),
@@ -163,7 +163,8 @@ fn channels(hex: u32, f: impl Fn(f32) -> f32) -> u32 {
     })
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
+/// `t` of the way from colour `a` to `b`, by channel.
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     [16, 8, 0].iter().fold(0, |out, shift| {
         let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
         out | ((x + (y - x) * t).round() as u32) << shift

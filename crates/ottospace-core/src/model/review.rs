@@ -1,15 +1,20 @@
 //! The review list pane in the model (`Kind::Review { root }`): a checkout's
-//! change from its base, in reading order (`crate::review`), its keys, clicks and ticks. The
+//! change from its base, in reading order (`crate::review`), its keys, clicks and files done. The
 //! shell reads the change asked (`Model::changes_asked`) and opens each file's diff from the same base;
 //! never a path in the state.
 
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
+use crate::changes::{Area, Done};
+use crate::insets::Shown;
 use crate::layout::Axis;
-use crate::review::{Base, File, Listing, Pick, Review, bases};
+use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen, bases};
+use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace reads a checkout's change";
+/// The brief's piece of the progress bar is as wide as a change of this many lines.
+const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then Review";
 
@@ -29,7 +34,8 @@ impl Model {
     pub fn review_takes(&self, key: &str) -> bool {
         let review = self.keyboard_review().and_then(|id| self.reviews.get(&id));
         review.is_some_and(|review| {
-            matches!(key, "up" | "down" | "enter" | "j" | "k" | "]" | "[") || (key == "f" && review.bracket.is_some())
+            matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[")
+                || (key == "f" && review.bracket.is_some())
         })
     }
 
@@ -63,6 +69,7 @@ impl Model {
         files: Option<Vec<File>>,
         cut: bool,
         head: Option<String>,
+        effects: &mut Vec<Effect>,
     ) {
         let base = base.filter(|base| asked.contains(base));
         // The Changes section's own read, from the base the user picked or of another pull request.
@@ -82,10 +89,13 @@ impl Model {
             }
         };
         std::sync::Arc::make_mut(change).listing = listing;
+        if head.is_none() {
+            self.review_followed(&root, effects);
+        }
     }
 
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
-    /// the generated files), `]f` `[f` open the next or previous file's.
+    /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
         let Some(review) = self.reviews.get_mut(&id) else { return };
@@ -102,6 +112,11 @@ impl Model {
                     self.review_choose(id, pick, effects);
                 }
             }
+            (_, "space") => {
+                if let Some(pick) = review.selected.clone() {
+                    self.review_turn_done(id, &pick);
+                }
+            }
             _ => {}
         }
     }
@@ -116,6 +131,198 @@ impl Model {
         review.selected = Some(pick.clone());
         self.focus(pane, effects);
         self.review_choose(pane, pick, effects);
+    }
+
+    /// A click on the box of row `row` of review `pane`: its file done, or not; nothing opens.
+    pub(super) fn review_done(&mut self, pane: PaneId, row: usize) {
+        // The list's own box, or the one in the header of a diff it opened.
+        let shown = self.shown_panes();
+        if !shown.contains(&pane) && !shown.iter().any(|id| self.review_shown(*id).is_some_and(|(of, _)| of == pane)) {
+            return;
+        }
+        let Some(review) = self.reviews.get(&pane) else { return };
+        if let Some(pick) = review.rows().get(row).and_then(|row| review.pick(row)) {
+            self.review_turn_done(pane, &pick);
+        }
+    }
+
+    /// The brief of the checkout at `root` as a done change is kept: by its words. None: not read yet.
+    fn brief_tick(&self, root: &str) -> Option<Done> {
+        Some((root.into(), Area::Branch, BRIEF.into(), self.review_brief(root)?.record.clone()))
+    }
+
+    /// Whether the user read the brief of review `pane`, its words the same since.
+    pub fn review_brief_done(&self, pane: PaneId) -> bool {
+        let Some(Kind::Review { root }) = self.pane(pane).map(|p| &p.kind) else { return false };
+        self.brief_tick(root).is_some_and(|tick| self.done.contains(&tick))
+    }
+
+    fn review_turn_done(&mut self, pane: PaneId, pick: &Pick) {
+        let Some(Kind::Review { root }) = self.pane(pane).map(|p| &p.kind) else { return };
+        let path = match pick {
+            Pick::Brief => return self.brief_tick(root).into_iter().for_each(|tick| self.turn_done(tick)),
+            Pick::File(path) => path,
+            Pick::Generated => return,
+        };
+        let file = self.reviews.get(&pane).and_then(|review| review.files().iter().find(|file| file.path == *path));
+        if let Some(file) = file {
+            self.turn_done((root.clone(), Area::Branch, path.clone(), file.seen.clone()));
+        }
+    }
+
+    /// The files of review `pane` the user marked done, each the same since: the Changes section's too.
+    pub fn review_files_done(&self, pane: PaneId) -> std::collections::BTreeSet<String> {
+        let (Some(review), Some(Kind::Review { root })) = (self.reviews.get(&pane), self.pane(pane).map(|p| &p.kind))
+        else {
+            return Default::default();
+        };
+        let tick = |file: &&File| (root.clone(), Area::Branch, file.path.clone(), file.seen.clone());
+        let files = review.files().iter().filter(|_| !self.done.is_empty());
+        files.filter(|file| self.done.contains(&tick(file))).map(|file| file.path.clone()).collect()
+    }
+
+    /// The files of review `pane` in reading order, each as a page to read: the generated ones only
+    /// while they show.
+    pub fn review_pages(&self, pane: PaneId) -> Vec<Page> {
+        let Some(review) = self.reviews.get(&pane) else { return Vec::new() };
+        let (files, done) = (review.files(), self.review_files_done(pane));
+        let page = |(row, entry)| {
+            let at = match entry {
+                Entry::Brief => {
+                    let done = self.review_brief_done(pane);
+                    return Some(Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() });
+                }
+                Entry::File { at, .. } => at,
+                _ => return None,
+            };
+            let file = files.get(at)?;
+            let seen = review.seen.get(&file.path).filter(|seen| seen.of == file.seen);
+            Some(Page {
+                row,
+                pick: Pick::File(file.path.clone()),
+                size: file.added.saturating_add(file.removed).max(1),
+                done: done.contains(&file.path),
+                seen: seen.map(Seen::whole).unwrap_or_default(),
+            })
+        };
+        review.rows().into_iter().enumerate().filter_map(page).collect()
+    }
+
+    /// The review list that opened diff `id`, and its page there: not another diff of that file, beside
+    /// the list too (a staged change's).
+    fn review_diff(&self, id: PaneId) -> Option<(PaneId, Pick)> {
+        let view = self.viewers.get(&id)?;
+        match self.review_shown(id)? {
+            (list, Some(Pick::Brief)) => Some((list, Pick::Brief)),
+            (list, Some(Pick::File(path))) if view.record.is_some() => Some((list, Pick::File(path))),
+            _ => None,
+        }
+    }
+
+    /// Diff `id` was read: what was seen of its file goes if its changes are others now.
+    pub(super) fn review_reseen(&mut self, id: PaneId) {
+        let Some((list, Pick::File(path))) = self.review_diff(id) else { return };
+        let changes = self.viewers.get(&id).map(crate::viewer::Viewer::changes);
+        if let Some(review) = self.reviews.get_mut(&list) {
+            review.seen.retain(|of, seen| *of != path || Some(&seen.changes) == changes.as_ref());
+        }
+    }
+
+    /// After every step: each open brief shows its pull request's words as they are now; its
+    /// checkout has none open: it says so.
+    pub(super) fn settle_briefs(&mut self) {
+        let brief = |(id, view): (&PaneId, &crate::viewer::Viewer)| {
+            let base = view.base.as_ref().filter(|base| base.is_brief())?;
+            let record = self.review_brief(&base.root).map(|read| read.record.clone());
+            Some((*id, record, self.review_pr(&base.root).is_some()))
+        };
+        for (id, record, open) in self.viewers.iter().filter_map(brief).collect::<Vec<_>>() {
+            let Some(view) = self.viewers.get_mut(&id) else { continue };
+            let Some(base) = view.base.as_mut() else { continue };
+            if base.from != record || open == (view.read == Read::Missing) {
+                base.from = record;
+                view.read = if open { Read::Reading } else { Read::Missing };
+            }
+        }
+    }
+
+    /// The change of `root` was read again: each diff its lists opened whose file's record or base is
+    /// another's now is read again too.
+    fn review_followed(&mut self, root: &str, effects: &mut Vec<Effect>) {
+        let Some(Listing::Read { files, base, .. }) = self.changes.get(root).map(|change| &change.listing) else {
+            return;
+        };
+        let listed =
+            |id: PaneId| matches!(self.pane(id).map(|pane| &pane.kind), Some(Kind::Review { root: of }) if of == root);
+        let diffs = self.viewers.keys().filter_map(|id| {
+            let (_, Pick::File(path)) = self.review_diff(*id).filter(|(list, _)| listed(*list))? else { return None };
+            let file = files.iter().find(|file| file.path == path)?;
+            let now = Base { root: root.into(), base: base.clone(), from: file.from.clone(), head: None };
+            Some((*id, file.seen.clone(), now))
+        });
+        for (id, record, base) in diffs.collect::<Vec<_>>() {
+            let Some(view) = self.viewers.get_mut(&id) else { continue };
+            if view.record.as_ref() == Some(&record) && view.base.as_ref() == Some(&base) {
+                continue;
+            }
+            (view.record, view.base, view.again) = (Some(record), Some(base), true);
+            effects.push(Effect::DiffAgain { pane: id });
+        }
+    }
+
+    /// The page diff `id` shows of the review list that opened it, that list, and the next page not
+    /// read yet, round from the end to the start.
+    pub fn review_page(&self, id: PaneId) -> Option<(PaneId, Page, Option<Page>)> {
+        let (list, pick) = self.review_diff(id)?;
+        let pages = self.review_pages(list);
+        let at = pages.iter().position(|page| page.pick == pick)?;
+        let next = pages[at + 1..].iter().chain(&pages[..at]).find(|page| !page.done).cloned();
+        Some((list, pages[at].clone(), next))
+    }
+
+    /// Space in a diff a review list opened: its file read, and on to the next not read yet. It
+    /// never clears one: its box does.
+    pub(super) fn review_read(&mut self, id: PaneId, effects: &mut Vec<Effect>) {
+        let Some((list, page, next)) = self.review_page(id) else { return };
+        // Another change of it is on its way, or the brief's words are not drawn: not read yet.
+        let undrawn = |view: &crate::viewer::Viewer| {
+            let brief = view.base.as_ref().is_some_and(|base| base.is_brief() && base.from.is_some());
+            view.again || (brief && view.read == Read::Reading)
+        };
+        if self.viewers.get(&id).is_some_and(undrawn) {
+            return;
+        }
+        if !page.done {
+            self.review_turn_done(list, &page.pick);
+        }
+        if let (Some(next), Some(review)) = (next, self.reviews.get_mut(&list)) {
+            review.selected = Some(next.pick.clone());
+            self.review_choose(list, next.pick, effects);
+        }
+    }
+
+    /// Diff `id`'s view was still for a moment: the changed rows on show in it were seen.
+    pub(super) fn viewer_rested(&mut self, id: PaneId) {
+        let Some((list, Pick::File(path))) = self.review_diff(id) else { return };
+        let Some(view) = self.viewers.get(&id).filter(|view| !view.again) else { return };
+        let changes = view.changes();
+        let on = (view.top..view.top.saturating_add(view.page)).flat_map(|at| match view.insets.at(at) {
+            Shown::Line(row) => row..row + 1,
+            // Moved code folded: its one row says all of it.
+            Shown::Fold { first, last } => first..last + 1,
+            Shown::Inset { .. } => 0..0,
+        });
+        let on: Vec<u32> = on.collect();
+        let Some(review) = self.reviews.get_mut(&list) else { return };
+        let Some(of) = review.files().iter().find(|file| file.path == path).map(|file| file.seen.clone()) else {
+            return;
+        };
+        let seen = review.seen.entry(path).or_default();
+        // Other changes (white space hidden, a commit since): from none seen.
+        if seen.of != of || seen.changes != changes {
+            *seen = Seen { of, changes, rows: Default::default() };
+        }
+        seen.rows.extend(on);
     }
 
     /// File `path` of review `pane`'s change, picked from elsewhere (its building in the city):
@@ -139,7 +346,7 @@ impl Model {
         self.review_choose(pane, pick, effects);
     }
 
-    /// A file: ticked, its diff from the list's base in the viewer beside (the same one for the
+    /// A file: its diff from the list's base in the viewer beside (the same one for the
     /// next file), which takes the keyboard. The generated files' row: they show, or fold.
     fn review_choose(&mut self, pane: PaneId, pick: Pick, effects: &mut Vec<Effect>) {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| p.kind.clone()) else { return };
@@ -149,14 +356,28 @@ impl Model {
                 review.open = !review.open;
                 return;
             }
+            Pick::Brief => {
+                let base = Base {
+                    root: root.clone(),
+                    base: BRIEF.into(),
+                    from: self.review_brief(&root).map(|read| read.record.clone()),
+                    head: None,
+                };
+                return self.open_brief(pane, base, effects);
+            }
             Pick::File(path) => path,
         };
         let Listing::Read { base, files, .. } = &review.change.listing else { return };
-        let from = files.iter().find(|file| file.path == path).and_then(|file| file.from.clone());
+        let file = files.iter().find(|file| file.path == path);
+        let (from, record) = (file.and_then(|file| file.from.clone()), file.map(|file| file.seen.clone()));
         let base = Base { root: root.clone(), base: base.clone(), from, head: None };
-        review.read.insert(path.clone());
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
+        if let Some(view) =
+            self.focused.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.opener == Some(pane))
+        {
+            view.record = record;
+        }
     }
 
     /// Each change asked, by its checkout, with its bases and its ask's number: the shell reads one
@@ -225,7 +446,7 @@ impl Model {
             .collect();
         self.reviews.retain(|id, _| panes.iter().any(|(pane, _)| pane == id));
         for (id, root) in panes {
-            let focused = self.focused == Some(id);
+            let (focused, brief) = (self.focused == Some(id), self.review_pr(&root).is_some());
             let review = self.reviews.entry(id).or_default();
             // None read (its checkout off Repos): one unlisted, kept as it is.
             let change = match self.changes.get(&root) {
@@ -233,16 +454,9 @@ impl Model {
                 None if review.change.listing == Listing::Unlisted => review.change.clone(),
                 None => Default::default(),
             };
-            if !std::sync::Arc::ptr_eq(&review.change, &change) {
-                review.change = change;
-                // Ticks only of files still in a change read (kept while it is read again, or its
-                // checkout off Repos a while); the cursor stays on its file, else the first.
-                if matches!(review.change.listing, Listing::Read { .. }) {
-                    let change = review.change.clone();
-                    let files: std::collections::HashSet<&str> =
-                        change.files().iter().map(|f| f.path.as_str()).collect();
-                    review.read.retain(|path| files.contains(path.as_str()));
-                }
+            if !std::sync::Arc::ptr_eq(&review.change, &change) || review.brief != brief {
+                (review.change, review.brief) = (change, brief);
+                // The cursor stays on its file, else the first.
                 if review.selected_at(&review.rows()).is_none() {
                     review.selected = None;
                     review.selected = review.step(true, false);
@@ -260,11 +474,21 @@ mod tests {
     use super::*;
     use crate::model::{Action, Origin, Repo};
     use crate::review::{Entry, Status};
+    use crate::viewer::Read;
 
     const ROOT: &str = "/code/app";
 
     fn file(path: &str, status: Status, added: u32) -> File {
-        File { path: path.into(), from: None, status, added, removed: 1, commits: 0, binary: false }
+        File {
+            path: path.into(),
+            from: None,
+            status,
+            added,
+            removed: 1,
+            commits: 0,
+            seen: String::new(),
+            binary: false,
+        }
     }
 
     /// A review list of a listed checkout, its change read from `main`.
@@ -310,10 +534,10 @@ mod tests {
         assert_eq!((said, home.panes.len()), (vec![Effect::Notice { text: NO_CHECKOUT.into() }], 0));
     }
 
-    /// ↓ skips the heading, ↵ ticks the file and opens its diff from the list's base beside,
+    /// ↓ skips the heading, ↵ opens the file's diff from the list's base beside,
     /// which takes the keyboard; `]f` there opens the next file's in the same viewer.
     #[test]
-    fn enter_ticks_a_file_and_opens_its_diff_from_the_base_and_f_steps_files() {
+    fn enter_opens_a_files_diff_from_the_base_and_f_steps_files() {
         let (mut m, id) = opened();
         m.update(Action::ReviewKey { key: "down".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
@@ -323,7 +547,6 @@ mod tests {
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
         assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
-        assert!(m.review(id).is_some_and(|r| r.read.contains("src/store.rs")));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
         m.update(Action::ViewerKey { key: "f".into() });
@@ -339,13 +562,77 @@ mod tests {
         m.update(Action::ViewerKey { key: "[".into() });
         m.update(Action::ViewerKey { key: "f".into() });
         assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
-        assert_eq!(m.review(id).map(|r| r.read.len()), Some(2));
+        assert_eq!(m.review_files_done(id).len(), 0, "opened is not done");
         // The list's cursor moved off the file on show: `]f` in the viewer goes on from the file shown.
         m.update(Action::Focus { pane: id });
         m.update(Action::ReviewKey { key: "up".into() });
         m.update(Action::Focus { pane: viewer });
         m.update(Action::ViewerKey { key: "]".into() });
         m.update(Action::ViewerKey { key: "f".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
+    }
+
+    /// `]c` past a diff's last change names the list's next file, and again opens it at its first;
+    /// `[c` the one before at its last. Another key between forgets it.
+    #[test]
+    fn past_the_last_change_the_same_keys_go_on_to_the_next_file() {
+        let (mut m, id) = opened();
+        for key in ["down", "enter"] {
+            m.update(Action::ReviewKey { key: key.into() });
+        }
+        let viewer = m.focused.unwrap_or_default();
+        let read = |m: &mut Model, name: &str| {
+            let read = crate::viewer::Read::Diff {
+                rows: 50,
+                hunks: vec![5, 30],
+                ends: vec![],
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+                moved: vec![],
+            };
+            let path = format!("{ROOT}/src/{name}");
+            m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+            m.update(Action::ViewerScrolled { pane: viewer, top: 0, most: 40, page: 10 }.sent_by(Origin::System));
+        };
+        let keys = |m: &mut Model, typed: &[&str]| {
+            for key in typed {
+                m.update(Action::ViewerKey { key: (*key).into() });
+            }
+        };
+        let change = |m: &Model| m.viewer(viewer).and_then(|v| v.change);
+        read(&mut m, "store.rs");
+        keys(&mut m, &["]", "c", "]", "c"]);
+        assert_eq!(m.viewer_past(), Some((true, "src/store_test.rs".into())));
+        keys(&mut m, &["j", "]", "c"]);
+        assert_eq!((m.viewer_past(), selected(&m, id)), (None, Some(Pick::File("src/store.rs".into()))));
+        keys(&mut m, &["]", "c", "]", "c"]);
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
+        read(&mut m, "store_test.rs");
+        assert_eq!(change(&m), Some(5));
+        keys(&mut m, &["[", "c", "[", "c"]);
+        assert_eq!(selected(&m, id), Some(Pick::File("src/store.rs".into())));
+        read(&mut m, "store.rs");
+        assert_eq!(change(&m), Some(30), "its last");
+        assert_eq!(m.viewer(viewer).and_then(|v| v.start_hunk), None, "not the city's pick: white space stays hidden");
+        m.update(Action::ViewerScrolled { pane: viewer, top: 27, most: 40, page: 10 }.sent_by(Origin::System));
+        // The list's cursor moved meanwhile: still the file after the one shown.
+        keys(&mut m, &["]", "c"]);
+        m.reviews.get_mut(&id).unwrap().selected = Some(Pick::File("README.md".into()));
+        assert_eq!(m.viewer_past(), Some((true, "src/store_test.rs".into())));
+        // Scrolled by hand: `]c` is armed no more.
+        m.update(Action::ViewerScrolled { pane: viewer, top: 20, most: 40, page: 10 }.sent_by(Origin::System));
+        assert_eq!(m.viewer_past(), None);
+        // A file with no line changed is passed as one at its last change.
+        let read = Action::ViewerRead {
+            pane: viewer,
+            path: format!("{ROOT}/src/store.rs"),
+            read: crate::viewer::Read::NoChange,
+        };
+        m.update(read.sent_by(Origin::System));
+        keys(&mut m, &["]", "c", "]", "c"]);
         assert_eq!(selected(&m, id), Some(Pick::File("src/store_test.rs".into())));
     }
 
@@ -358,6 +645,29 @@ mod tests {
         m.update(Action::ReviewClick { pane: id, row: fold });
         assert_eq!(m.review(id).map(|r| (r.open, r.rows().len())), Some((true, 6)));
         assert_eq!(m.focused, Some(id), "the fold opens no viewer");
+    }
+
+    /// The checkout's branch has a pull request onto develop.
+    fn with_pr(m: &mut Model) {
+        let branch = crate::prs::Branch {
+            path: ROOT.into(),
+            name: "feature".into(),
+            slug: Some("o/app".into()),
+            tracked: false,
+            oid: None,
+            prs: None,
+        };
+        let pr = crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("feature".into()),
+            head_ref_oid: Some("a".repeat(40)),
+            url: Some("https://github.com/o/app/pull/7".into()),
+            base_ref_name: Some("develop".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        m.update(Action::SetPrs { repo: ROOT.into(), branches: vec![branch], prs: vec![pr] }.sent_by(Origin::System));
     }
 
     /// An answer for other bases is dropped; the pull request read since asks again from its base,
@@ -375,23 +685,7 @@ mod tests {
         };
         m.update(stale.sent_by(Origin::System));
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
-        let branch = crate::prs::Branch {
-            path: ROOT.into(),
-            name: "feature".into(),
-            slug: Some("o/app".into()),
-            tracked: false,
-            oid: None,
-            prs: None,
-        };
-        let pr = crate::prs::Pr {
-            number: 7,
-            head_ref_name: Some("feature".into()),
-            base_ref_name: Some("develop".into()),
-            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
-            head_repository: Some(crate::prs::Named { name: "app".into() }),
-            ..Default::default()
-        };
-        m.update(Action::SetPrs { repo: ROOT.into(), branches: vec![branch], prs: vec![pr] }.sent_by(Origin::System));
+        with_pr(&mut m);
         let asked = bases(Some("develop"));
         assert_eq!(m.changes_asked(), [(ROOT, asked.as_slice(), 2)], "asked again from the pull request's base");
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4), "the rows stay while it reads");
@@ -400,21 +694,228 @@ mod tests {
         assert_eq!(m.review(id).map(|r| r.change.listing.clone()), Some(Listing::NoBase));
     }
 
-    /// Ticks stay while the checkout's change is away a while (off Repos and back) and while it
-    /// is read again; a new answer keeps only those of files still in it.
+    fn shown(m: &mut Model, viewer: PaneId, [top, page]: [u32; 2]) {
+        m.update(Action::ViewerScrolled { pane: viewer, top, most: 90, page }.sent_by(Origin::System));
+        m.update(Action::ViewerRested { pane: viewer }.sent_by(Origin::System));
+    }
+
+    /// Space in a diff the list opened: its file done and the next one not done opened, round from
+    /// the end; on a file done it only goes on. The user's alone; its box clears it.
     #[test]
-    fn ticks_outlive_a_read_again_and_follow_its_answer() {
+    fn space_in_a_diff_reads_its_file_and_turns_to_the_next_not_read() {
+        let (mut m, id) = opened();
+        let done = |m: &Model| m.review_files_done(id).into_iter().collect::<Vec<_>>();
+        for key in ["down", "enter"] {
+            m.update(Action::ReviewKey { key: key.into() });
+        }
+        let viewer = m.focused.unwrap_or_default();
+        let at = |m: &Model| {
+            m.review_page(viewer)
+                .map(|(_, page, next)| (page.name().to_string(), next.map(|next| next.name().to_string())))
+        };
+        let (readme, store, test) = ("README.md", "src/store.rs", "src/store_test.rs");
+        let to = |path: &str, next: Option<&str>| Some((path.to_string(), next.map(String::from)));
+        let space = Action::ViewerKey { key: "space".into() };
+        assert_eq!(at(&m), to(store, Some(test)));
+        m.update(space.clone().sent_by(Origin::Socket));
+        assert!(done(&m).is_empty(), "a client's");
+        m.update(space.clone());
+        assert_eq!((done(&m), at(&m), m.focused), (vec![store.into()], to(test, Some(readme)), Some(viewer)));
+        // Back on the file done: on to the next, still done.
+        for key in ["[", "f"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        m.update(space.clone());
+        assert_eq!((done(&m), at(&m)), (vec![store.into()], to(test, Some(readme))));
+        m.update(Action::ViewerKey { key: " ".into() });
+        assert_eq!(at(&m), to(readme, None), "round to the first, the last not read; the lock is folded");
+        m.update(space.clone());
+        m.update(space);
+        assert_eq!((done(&m), at(&m)), (vec![readme.into(), store.into(), test.into()], to(readme, None)));
+        let row = m.review_page(viewer).map_or(9, |(_, page, _)| page.row);
+        m.update(Action::ReviewDone { pane: id, row });
+        assert_eq!(done(&m), [store, test], "its box clears it");
+    }
+
+    /// A change is seen once every row of it was on show in a view at rest, over several if it is
+    /// longer than one; kept when another file is opened, gone when the file's changes are others.
+    #[test]
+    fn the_changes_on_show_at_rest_are_seen() {
         let (mut m, id) = opened();
         m.update(Action::ReviewKey { key: "enter".into() });
-        m.update(Action::Focus { pane: id });
-        m.update(Action::ReviewKey { key: "down".into() });
+        let viewer = m.focused.unwrap_or_default();
+        let read = |m: &mut Model, hunks: Vec<u32>, ends: Vec<u32>| {
+            let folds = vec![[10, 27]];
+            let read = Read::Diff {
+                rows: 100,
+                hunks,
+                ends,
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds,
+                moved: vec![],
+            };
+            let path = format!("{ROOT}/README.md");
+            m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+        };
+        let seen = |m: &Model| m.review_page(viewer).map(|(_, page, _)| page.seen).unwrap_or_default();
+        read(&mut m, vec![5, 30], vec![7, 45]);
+        m.update(Action::ViewerScrolled { pane: viewer, top: 0, most: 90, page: 10 }.sent_by(Origin::System));
+        assert!(seen(&m).is_empty(), "passed, not at rest");
+        shown(&mut m, viewer, [0, 7]);
+        assert_eq!(seen(&m), [false, false], "its last row is under the view");
+        shown(&mut m, viewer, [0, 10]);
+        assert_eq!(seen(&m), [true, false]);
+        shown(&mut m, viewer, [29, 10]);
+        shown(&mut m, viewer, [39, 10]);
+        assert_eq!(seen(&m), [true, true], "longer than the view");
+        // Another file and back: as they were.
+        for key in ["]", "f", "[", "f"] {
+            m.update(Action::ViewerKey { key: key.into() });
+        }
+        assert_eq!(seen(&m), [true, true]);
+        // Its changes are others now; with its unchanged lines folded, what the view shows counts.
+        read(&mut m, vec![5, 30], vec![7, 31]);
+        m.update(Action::DiffFold { pane: viewer, at: None });
+        shown(&mut m, viewer, [0, 16]);
+        assert_eq!(seen(&m), [true, true]);
+        // A click on a change's mark goes to it.
+        m.update(Action::DiffChange { pane: viewer, n: 1 });
+        assert_eq!(m.viewer(viewer).and_then(|view| view.change), Some(30));
+        assert_eq!(m.review_pages(id).iter().filter(|page| !page.seen.is_empty()).count(), 1);
+    }
+
+    /// Moved code folds into one row: that row on show, all of it was seen.
+    #[test]
+    fn a_moved_block_is_seen_by_the_row_it_folds_into() {
+        let (mut m, _) = opened();
         m.update(Action::ReviewKey { key: "enter".into() });
-        let ticks = |m: &Model| m.review(id).map(|r| r.read.len());
-        assert_eq!(ticks(&m), Some(2));
+        let viewer = m.focused.unwrap_or_default();
+        let half = crate::moves::Moved {
+            rows: [20, 59],
+            away: true,
+            at: 20,
+            lines: 40,
+            edited: 0,
+            line: 20,
+            to: 5,
+            file: Some(format!("{ROOT}/src/store.rs")),
+            from: None,
+            name: None,
+        };
+        let read = Read::Diff {
+            rows: 100,
+            hunks: vec![20],
+            ends: vec![59],
+            added: 0,
+            removed: 40,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![half],
+        };
+        let path = format!("{ROOT}/README.md");
+        m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+        let seen = |m: &Model| m.review_page(viewer).map(|(_, page, _)| page.seen).unwrap_or_default();
+        shown(&mut m, viewer, [0, 10]);
+        assert_eq!(seen(&m), [false]);
+        shown(&mut m, viewer, [15, 10]);
+        assert_eq!(seen(&m), [true]);
+    }
+
+    /// The list read again with another record of the file, or from another base: its diff is read
+    /// again, and Space reads nothing till it is. The same file's other diff beside the list is not its page.
+    #[test]
+    fn a_diff_follows_its_list_and_space_reads_only_what_it_shows() {
+        let (mut m, id) = opened();
+        m.update(Action::ReviewKey { key: "enter".into() });
+        let viewer = m.focused.unwrap_or_default();
+        let read = |m: &mut Model, hunks: Vec<u32>| {
+            let ends = hunks.clone();
+            let read = Read::Diff {
+                rows: 100,
+                hunks,
+                ends,
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+                moved: vec![],
+            };
+            let path = format!("{ROOT}/README.md");
+            m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+        };
+        let seen = |m: &Model| m.review_page(viewer).map(|(_, page, _)| page.seen);
+        read(&mut m, vec![5, 9]);
+        shown(&mut m, viewer, [0, 10]);
+        assert_eq!(seen(&m), Some(vec![true, true]));
+        read(&mut m, vec![5]);
+        assert_eq!(seen(&m), Some(vec![]), "white space hidden: none of the new ones seen yet");
+        let listed = |m: &mut Model, base: &str, seen: &str| {
+            let files = vec![File { seen: seen.into(), ..file("README.md", Status::Modified, 2) }];
+            let asked = m.changes_asked()[0].1.to_vec();
+            let (base, files) = (Some(base.to_string()), Some(files));
+            m.update(
+                Action::ReviewListed { root: ROOT.into(), asked, base, files, cut: false, head: None }
+                    .sent_by(Origin::System),
+            )
+        };
+        let again = Effect::DiffAgain { pane: viewer };
+        assert!(!listed(&mut m, "main", "").contains(&again), "as it was");
+        for (base, record) in [("main", "b"), ("master", "b")] {
+            assert!(listed(&mut m, base, record).contains(&again), "{base} {record}");
+            shown(&mut m, viewer, [0, 10]);
+            m.update(Action::ViewerKey { key: "space".into() });
+            assert_eq!((m.review_files_done(id).len(), seen(&m)), (0, Some(vec![])), "what it was, still drawn");
+            read(&mut m, vec![5]);
+            assert_eq!(m.viewer(viewer).and_then(|v| v.base.clone()).map(|b| b.base), Some(base.into()));
+        }
+        // Its unstaged change, opened beside the list: no page of it, and Space is a page down.
+        let base = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, head: None };
+        m.open_diff(format!("{ROOT}/README.md"), Some(id), Some(base), &mut vec![]);
+        assert!(m.focused == Some(viewer) && m.review_page(viewer).is_none() && !m.viewer_reads("space"));
+        m.update(Action::ViewerKey { key: "space".into() });
+        assert_eq!(m.review_files_done(id).len(), 0);
+    }
+
+    /// Space marks the file under the cursor done and clears it, a click on a box its row's: no
+    /// diff opens. A heading and the folded files' row have none.
+    #[test]
+    fn space_or_a_box_marks_a_file_done_and_clears_it() {
+        let (mut m, id) = opened();
+        let done = |m: &Model| m.review_files_done(id).into_iter().collect::<Vec<_>>();
+        let space = Action::ReviewKey { key: "space".into() };
+        m.update(space.clone().sent_by(Origin::Socket));
+        m.update(Action::ReviewDone { pane: id, row: 0 }.sent_by(Origin::Socket));
+        assert!(done(&m).is_empty(), "a client's");
+        assert_eq!((m.update(space.clone()), done(&m)), (vec![], vec!["README.md".to_string()]));
+        m.update(space);
+        assert!(done(&m).is_empty());
+        for row in 0..5 {
+            m.update(Action::ReviewDone { pane: id, row });
+        }
+        assert_eq!(done(&m), ["README.md", "src/store.rs", "src/store_test.rs"]);
+        assert_eq!((selected(&m, id), m.focused), (Some(Pick::File("README.md".into())), Some(id)));
+        m.update(Action::ReviewDone { pane: id, row: 2 });
+        assert_eq!(done(&m), ["README.md", "src/store_test.rs"]);
+    }
+
+    /// Done outlives the checkout's change going a while (off Repos and back): read again, the files
+    /// as they were marked are.
+    #[test]
+    fn done_outlives_a_read_again_and_follows_its_answer() {
+        let (mut m, id) = opened();
+        m.update(Action::ReviewKey { key: "space".into() });
+        m.update(Action::ReviewKey { key: "down".into() });
+        m.update(Action::ReviewKey { key: "space".into() });
+        let ticks = |m: &Model| m.review_files_done(id).len();
+        assert_eq!(ticks(&m), 2);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![] });
         m.update(Action::SetRepos { repos: vec![repo] });
-        assert_eq!(ticks(&m), Some(2), "kept while it is read again");
         let (asked, at) = m.changes_asked().first().map(|(_, b, n)| (b.to_vec(), *n)).unwrap_or_default();
         assert!(at > 1, "asked under a new number");
         let files = vec![file("README.md", Status::Modified, 2)];
@@ -427,7 +928,7 @@ mod tests {
             head: None,
         };
         m.update(read.sent_by(Origin::System));
-        assert_eq!(ticks(&m), Some(1), "README's alone");
+        assert_eq!(ticks(&m), 1, "README's alone");
     }
 
     #[test]
@@ -445,5 +946,120 @@ mod tests {
         assert_eq!(m.review(id).map(|r| r.files().len()), Some(4));
         let state = serde_json::to_string(&m).unwrap_or_default();
         assert!(!state.contains("store") && !state.contains("Cargo.lock"), "{state}");
+    }
+
+    /// The pull request of `opened`'s checkout, its description read as `brief`.
+    fn briefed(m: &mut Model, brief: &str) {
+        let of = m.review_pr(ROOT).unwrap();
+        let read = Action::SetPrThreads { of, threads: Vec::new(), mine: false, brief: brief.into() };
+        m.update(read.sent_by(Origin::System));
+    }
+
+    /// The first page is the pull request's description: opened, read, and unread again once its words change.
+    #[test]
+    fn a_reviews_first_page_is_its_pull_requests_brief() {
+        let (mut m, id) = opened();
+        assert!(m.prs_viewed().is_empty() && !m.review(id).unwrap().brief, "no pull request, no brief");
+        with_pr(&mut m);
+        assert_eq!(m.prs_viewed().iter().map(|of| of.number).collect::<Vec<_>>(), [7], "read with the list alone open");
+        assert_eq!(m.review(id).unwrap().rows()[0], Entry::Brief);
+        assert_eq!(selected(&m, id), Some(Pick::File("README.md".into())), "the cursor stays on its file");
+        m.update(Action::ReviewClick { pane: id, row: 0 });
+        let page = m.focused.unwrap();
+        let read = |m: &Model| m.review_page(page).map(|(_, page, next)| (page.pick, page.done, next.map(|n| n.pick)));
+        assert_eq!(read(&m), Some((Pick::Brief, false, Some(Pick::File("README.md".into())))));
+        assert!(!m.viewer_edit_shown(page) && m.viewer(page).unwrap().base.as_ref().unwrap().from.is_none());
+        briefed(&mut m, "# Waits have a ceiling");
+        assert!(m.viewer(page).unwrap().base.as_ref().unwrap().from.is_some(), "its pane is to draw it");
+        m.update(Action::ViewerKey { key: " ".into() });
+        assert!(m.focused == Some(page) && selected(&m, id) == Some(Pick::Brief), "not drawn yet: nothing is read");
+        drawn(&mut m, page);
+        m.update(Action::ViewerKey { key: " ".into() });
+        assert_eq!((selected(&m, id), m.focused), (Some(Pick::File("README.md".into())), Some(page)));
+        assert!(m.review_pages(id)[0].done && !m.review_pages(id)[1].done);
+        m.update(Action::ViewerKey { key: "]".into() });
+        m.update(Action::ReviewClick { pane: id, row: 0 });
+        m.update(Action::ReviewDone { pane: id, row: 0 });
+        assert!(!m.review_pages(id)[0].done, "its box clears it");
+        m.update(Action::ReviewDone { pane: id, row: 0 });
+        briefed(&mut m, "# Waits have a ceiling, now of 5 s");
+        assert!(!m.review_pages(id)[0].done, "other words: to be read again");
+    }
+
+    /// The shell drew the brief in viewer `page`.
+    fn drawn(m: &mut Model, page: PaneId) {
+        let path = m.file_path(page).unwrap_or_default();
+        m.update(Action::ViewerRead { pane: page, path, read: Read::Shown { lines: 3 } }.sent_by(Origin::System));
+    }
+
+    /// From the brief `]f` goes to the first file, `[f` back.
+    #[test]
+    fn file_steps_leave_the_brief_and_come_back() {
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        briefed(&mut m, "# t");
+        m.update(Action::ReviewClick { pane: id, row: 0 });
+        let page = m.focused.unwrap();
+        drawn(&mut m, page);
+        for (keys, to) in [(["]", "f"], Pick::File("README.md".into())), (["[", "f"], Pick::Brief)] {
+            for key in keys {
+                assert!(m.viewer_takes(key), "{key}");
+                m.update(Action::ViewerKey { key: key.into() });
+            }
+            assert_eq!(selected(&m, id), Some(to));
+        }
+    }
+
+    /// A push reads the pull request again: until then its brief, and that it was read, stay. The
+    /// pull request closed: its words go.
+    #[test]
+    fn a_brief_outlives_a_push_and_goes_with_its_pull_request() {
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        briefed(&mut m, "# t");
+        m.update(Action::ReviewClick { pane: id, row: 0 });
+        let page = m.focused.unwrap();
+        drawn(&mut m, page);
+        m.update(Action::ReviewDone { pane: id, row: 0 });
+        let shows = |m: &Model| m.viewer(page).map(|view| view.read.clone());
+        let of = m.review_pr(ROOT);
+        for pr in m.prs.iter_mut().flat_map(|(_, prs, _)| prs) {
+            pr.head_ref_oid = Some("f".repeat(40));
+        }
+        m.update(Action::ReviewKey { key: "z".into() });
+        assert!(m.review_pr(ROOT) != of && m.review_brief_done(id));
+        assert_eq!(shows(&m), Some(Read::Shown { lines: 3 }));
+        m.prs.clear();
+        m.update(Action::ReviewKey { key: "z".into() });
+        assert!(shows(&m) == Some(Read::Missing) && !m.review(id).unwrap().brief);
+        assert!(m.pr_threads.is_empty(), "its words are kept no more");
+    }
+
+    /// A file at the top named as the brief is: a page of its own.
+    #[test]
+    fn a_file_named_as_the_brief_is_not_it() {
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        briefed(&mut m, "# t");
+        let asked = m.changes_asked()[0].1.to_vec();
+        let files = Some(vec![file(crate::review::BRIEF_NAME, Status::Modified, 2)]);
+        let base = asked.first().cloned();
+        let read = Action::ReviewListed { root: ROOT.into(), asked, base, files, cut: false, head: None };
+        m.update(read.sent_by(Origin::System));
+        m.update(Action::ReviewClick { pane: id, row: 1 });
+        m.update(Action::ViewerKey { key: " ".into() });
+        let done: Vec<bool> = m.review_pages(id).iter().map(|page| page.done).collect();
+        assert_eq!((done, selected(&m, id)), (vec![false, true], Some(Pick::Brief)));
+    }
+
+    /// Not read (gh failed): Space goes on, and it is not said read.
+    #[test]
+    fn space_goes_past_a_brief_that_was_not_read() {
+        let (mut m, id) = opened();
+        with_pr(&mut m);
+        m.update(Action::ReviewClick { pane: id, row: 0 });
+        m.update(Action::ViewerKey { key: " ".into() });
+        assert_eq!(selected(&m, id), Some(Pick::File("README.md".into())));
+        assert!(!m.review_pages(id)[0].done);
     }
 }

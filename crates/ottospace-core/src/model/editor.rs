@@ -16,9 +16,6 @@ pub const TYPES_ALONE: &str = "only the user types into their editor";
 /// The fewest terminal columns the drawer has while it shows the editor: narrower, it widens.
 pub const COLUMNS: usize = 60;
 
-/// How long the status bar says how the editor's text came back.
-pub const NOTE_MS: u64 = 6_000;
-
 /// What the editor edits.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -34,8 +31,6 @@ pub struct Editing {
     pub target: Target,
     /// What the editor was given: the same text back changes nothing.
     pub given: String,
-    /// The editor has the keyboard. False: the user clicked the card shown above it.
-    pub keys: bool,
     /// What it was given held a btw answer (`Chat::untrusted`) or a client's words
     /// (`Model::compose_theirs`): so does what it saves.
     pub untrusted: bool,
@@ -90,7 +85,7 @@ impl Model {
 
     /// The drawer's editor has the keyboard: keys go to it, never to the composer or a card.
     pub fn editor_keys(&self) -> bool {
-        let Some(editing) = self.editing.as_ref().filter(|editing| editing.keys) else { return false };
+        let Some(editing) = &self.editing else { return false };
         let mode = match editing.target {
             Target::Compose => Mode::Compose,
             Target::Chat(_) => Mode::Talk,
@@ -99,10 +94,9 @@ impl Model {
         self.editor_shown() && self.mode() == mode && self.slot_words().is_none() && self.cookie_import.is_none()
     }
 
-    /// What the status bar says of the last text the editor gave back, for `NOTE_MS`.
+    /// What the toast says of the last text the editor gave back, until dismissed (its card's time up too).
     pub fn editor_note(&self) -> Option<&str> {
-        let (text, at) = self.editor_note.as_ref()?;
-        (self.now < at.saturating_add(NOTE_MS)).then_some(text.as_str())
+        self.editor_note.as_ref().map(|(text, _)| text.as_str())
     }
 
     /// ⌃G: the editor on what the user writes. Open already: the keyboard goes back to it, if
@@ -113,7 +107,7 @@ impl Model {
                 let text = "your editor is open on another message: finish it there first".into();
                 return effects.push(Effect::Notice { text });
             }
-            return self.editor_keys_to(true, effects);
+            return self.editor_keys_to(effects);
         }
         let Some(target) = self.editor_target() else { return };
         let given = match &target {
@@ -125,7 +119,7 @@ impl Model {
             Target::Chat(subject) => self.chat(subject).is_some_and(|chat| chat.untrusted),
             Target::Compose => self.compose_theirs,
         };
-        self.editing = Some(Editing { target, given: given.clone(), keys: true, untrusted });
+        self.editing = Some(Editing { target, given: given.clone(), untrusted });
         self.editor_note = None;
         if chat {
             self.talk_keys(true, effects);
@@ -133,15 +127,12 @@ impl Model {
         effects.push(Effect::OpenEditor { text: given });
     }
 
-    /// The keyboard to the editor (`on`), or to the card above it. Either way it is in the drawer.
-    pub(super) fn editor_keys_to(&mut self, on: bool, effects: &mut Vec<Effect>) {
+    /// The keyboard to the editor, in the drawer.
+    fn editor_keys_to(&mut self, effects: &mut Vec<Effect>) {
         if !self.editor_shown() {
             return;
         }
         let chat = self.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_)));
-        if let Some(editing) = &mut self.editing {
-            editing.keys = on;
-        }
         if chat {
             self.talk_keys(true, effects);
         }
@@ -308,8 +299,11 @@ mod tests {
         m.update(Action::EditorOpen);
         finished(&mut m, Some("short"), true);
         assert_eq!((draft(&m, &one).as_str(), m.editor_note().is_some()), ("short", true));
-        // It goes after a while.
-        m.update(Action::Tick { now: m.now + super::NOTE_MS }.sent_by(Origin::System));
+        // It goes with its card's time, not before.
+        m.update(Action::Tick { now: m.now + crate::notice::INFO_MS }.sent_by(Origin::System));
+        let text = m.editor_note().expect("the note").to_string();
+        let kind = crate::notice::Kind::Editor;
+        m.update(Action::NoticeDismiss { notice: kind, text }.sent_by(Origin::System));
         assert_eq!(m.editor_note(), None);
     }
 
@@ -349,11 +343,10 @@ mod tests {
         assert_eq!(draft(&m, &one), "after the end");
     }
 
-    /// A card that arrives while the editor runs shows above it; the editor keeps the keyboard,
-    /// so no keystroke meant for it answers the card. A click on the card gives it the keys
-    /// (the user's alone); ⌃G goes back to the editor.
+    /// A card that arrives while the editor runs waits: the editor keeps the keyboard, so no
+    /// keystroke meant for it answers the card. A client moves no keyboard to it.
     #[test]
-    fn a_card_while_editing_is_answered_only_once_the_user_moves_to_it() {
+    fn a_card_while_editing_waits_and_the_editor_keeps_the_keyboard() {
         let (mut m, one) = live();
         typed(&mut m, "go");
         m.update(Action::TalkSend);
@@ -372,22 +365,31 @@ mod tests {
         assert!(m.editor_shown() && m.editor_keys(), "the editor keeps the keyboard");
         // The shell gives the editor its keys: `chat::key` is never asked, so `a` answers nothing.
         assert!(m.chat(&one).is_some_and(|chat| chat.transcript.cards.len() == 1));
-        for origin in [Origin::Socket, Origin::System] {
-            assert_eq!(m.update(Action::EditorKeys { on: false }.sent_by(origin)), []);
-            assert!(m.editor_keys(), "{origin:?} moved the keyboard");
-        }
-        m.update(Action::EditorKeys { on: false });
-        assert!(!m.editor_keys() && m.editor_shown(), "the card has the keys; the editor stays on show");
-        assert_eq!(
-            crate::model::chat::key("a", crate::keys::Mods::default(), Some(1)),
-            crate::model::chat::Key::Act(Action::TalkAnswer { allow: true, ticket: 1 })
-        );
-        let effects = m.update(Action::TalkAnswer { allow: false, ticket: 1 });
-        assert!(matches!(&effects[..], [Effect::AgentAnswer { allow: false, .. }]), "{effects:?}");
+        m.update(Action::TalkKeys { on: false });
         // ⌃G: back to the editor, no second one.
         assert_eq!(m.update(Action::EditorOpen), []);
         assert!(m.editor_keys());
-        assert_eq!(m.editing.as_ref().map(|e| e.target.clone()), Some(Target::Chat(one)));
+        assert_eq!(m.editing.as_ref().map(|e| e.target.clone()), Some(Target::Chat(one.clone())));
+        // A question with no options types its answer: only once the editor closed, never in the draft.
+        let question = Event::Permission {
+            ticket: 2,
+            tool: "AskUserQuestion".into(),
+            label: "Which?".into(),
+            detail: Text::default(),
+            len: 0,
+            cut: false,
+            claim: Text::default(),
+            questions: vec![crate::ask::tests::question(0, false)],
+        };
+        m.update(Action::TalkAnswer { allow: false, ticket: 1 });
+        events(&mut m, &one, vec![question]);
+        assert!(m.editor_keys() && m.field().is_none());
+        let draft = m.chat(&one).map(|chat| chat.draft.text().to_string());
+        finished(&mut m, None, false);
+        assert_eq!(m.field().map(|(of, _)| of), Some("talk"));
+        crate::model::chat::tests::typed(&mut m, "that one");
+        assert_eq!(m.field().map(|(_, field)| field.text().to_string()).as_deref(), Some("that one"));
+        assert_eq!(m.chat(&one).map(|chat| chat.draft.text().to_string()), draft);
     }
 
     /// The new-task box: its line in the editor, back with its lines, the last break dropped.

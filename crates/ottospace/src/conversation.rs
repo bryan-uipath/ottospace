@@ -1,7 +1,7 @@
 //! Shell half of the native conversation: runs Claude Code through `ottospace-agents`
 //! (`claude -p`, stream-json in and out), turns its events into the core's (`AgentEvents`),
-//! carries out sends, answers and interrupts, and draws the transcript, the permission card
-//! and the composer in the drawer. The core decides; this translates and draws. Everything the
+//! carries out sends, answers and interrupts, and places the page that draws them (`chat_page`) in
+//! the drawer. The core decides; this translates. Everything the
 //! model or a tool wrote is untrusted: drawn as text, never fetched, never run; a link opens
 //! only on the user's click. See `docs/ai/agent-runners.md`.
 
@@ -15,29 +15,27 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, ScrollWheelEvent, StrikethroughStyle,
-    UnderlineStyle, Window, div, img, prelude::*, px, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
+    div, img, prelude::*, px,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
-use ottospace_core::ask::{Act, Form};
-use ottospace_core::diff::{self, Change, Diff, Sign};
-use ottospace_core::gist;
+use ottospace_core::chat_page::{Picture, captured, pictures};
 use ottospace_core::links::Target;
-use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::model::chat::{self, Key};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::scrollbar::LATEST;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::{Pasted, TaskId};
-use ottospace_core::transcript::{By, Call, Entry, Event, Group, Item, MAX_CARDS, Notice, Text, Uses, View, clean};
+use ottospace_core::transcript::{By, Entry, Event, MAX_CARDS, Notice, Text, View, clean};
 use ottospace_core::{Action, Origin, compose, theme, working};
 
 use crate::highlight;
+use crate::look::rgb;
 use crate::markdown::{self, Align, Block, Callout, Span};
-use crate::scrollbar::{Axis, Fade, extent};
+use crate::scrollbar::Fade;
 use crate::text_runs::Runs;
 use crate::{Tooltip, Workspace};
 
@@ -47,23 +45,6 @@ use crate::{Tooltip, Workspace};
 pub(crate) enum Links {
     Chat(Subject),
     File { pane: ottospace_core::PaneId, dir: String },
-}
-
-impl Links {
-    /// The conversation whose text this is: selectable there (`chat_select`). None for a file's.
-    pub(crate) fn subject(&self) -> Option<&Subject> {
-        match self {
-            Links::Chat(subject) => Some(subject),
-            Links::File { .. } => None,
-        }
-    }
-}
-
-/// A call's part shown open: what it was given, or what it gave back.
-#[derive(Clone, Copy)]
-enum Part {
-    Input,
-    Output,
 }
 
 /// A native agent: its process, the requests it waits on by our number, and when it started.
@@ -86,13 +67,9 @@ pub struct Native {
     pub(crate) pass: Option<crate::pass::Live>,
 }
 
-/// What the drawer keeps of a conversation's look, not its state: where it is scrolled, the
-/// rows opened, the replies laid out.
+/// What the drawer keeps of a conversation's look, not its state: the rows opened, the replies laid out.
 #[derive(Default)]
 pub struct Look {
-    scroll: ScrollHandle,
-    /// The user scrolled up: new text does not pull the view down.
-    away: bool,
     open: HashSet<u64>,
     /// Groups of calls the user opened, by their first row's id (`transcript::groups`).
     groups: HashSet<u64>,
@@ -102,17 +79,8 @@ pub struct Look {
     /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
     details: bool,
     pub(crate) unread: bool,
-    /// A question card's options, scrolled; the cursor last brought into view (ticket, tab, row);
-    /// the contexts opened in full (ticket, question).
-    ask_scroll: ScrollHandle,
-    ask_seen: std::cell::Cell<Option<(u64, usize, usize)>>,
-    ask_open: HashSet<(u64, usize)>,
-    /// Text selected in it (`chat_select`).
-    pub(crate) select: crate::chat_select::Selecting,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     pub(crate) context: bool,
-    /// The rows drawn last, to measure from (`Rows`).
-    rows: std::cell::RefCell<Rows>,
 }
 
 impl Look {
@@ -132,28 +100,8 @@ impl Look {
     }
 }
 
-/// The rows of a transcript as drawn last: each row's id, its child's place in the scroll and what
-/// it showed (`Item::look`, opened); the scroll's size and the sub-agent drilled into then. A
-/// row's height is known again only while all of it is as it was.
-#[derive(Clone, Default, PartialEq)]
-struct Rows {
-    placed: Vec<(u64, usize, RowLook)>,
-    size: (f32, f32),
-    drilled: Option<String>,
-}
-
-/// An item's look, whether it is open, and the newest revision of the uses its row stands for
-/// (`transcript::uses`).
-type RowLook = ((u64, usize, Option<ottospace_core::transcript::Call>, bool), bool, u64);
-
-/// The last rows of a transcript, always drawn in full: a reply growing at its foot while scrolled away.
-const LAST_ROWS: usize = 2;
-
-/// A question's context past this many lines folds behind "Show all".
-const FOLD_LINES: usize = 6;
-/// The working line's height, and the summary row's that takes its place when the turn ends:
-/// nothing under the transcript moves.
-const FOOT_ROW: f32 = 26.;
+/// Why a client's Copy in a conversation puts nothing on the clipboard.
+const USERS_COPY: &str = "only the user copies from a conversation";
 
 /// A question's markdown, parsed whole: the blocks before the question (context), and the
 /// question itself, its last block. `None`: drawn as plain text, as it came (a line past what
@@ -167,11 +115,6 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
     (blocks, asked)
 }
 
-/// About how many rows `text` takes as drawn in a card: a long line wraps.
-fn rows_drawn(text: &str) -> usize {
-    text.lines().map(|line| line.chars().count() / 60 + 1).sum()
-}
-
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
 /// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 fn message_card(
@@ -182,7 +125,7 @@ fn message_card(
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(theme::MUTED);
+    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -427,7 +370,9 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
             let kept = if keep { kept_images(images) } else { Vec::new() };
             vec![Event::UserText { text: text.clone(), images: kept }]
         }
-        What::Peer { name, text } => vec![Event::Peer { name: name.clone(), text: text.clone() }],
+        What::Peer { name, text, msg } => {
+            vec![Event::Peer { name: name.clone(), text: text.clone(), msg: msg.clone() }]
+        }
         What::Words { user: false, text, .. } => vec![Event::Text { text: text.clone() }],
         What::ModelStep { model, usage, window } => {
             let context = usage.map(|usage| usage.input.saturating_add(usage.output));
@@ -476,11 +421,6 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
     // prompt timed at the read made a month-old session's hover say 620h.
     let recorded = (!said.is_empty()).then_some(Event::Recorded { at: event.at });
     recorded.into_iter().chain(said).collect()
-}
-
-/// A call's time at its row's right: dim, mono (`41s`, running `0:41`).
-fn call_time(time: String) -> Div {
-    div().flex_none().font_family(crate::terminal::font_family()).text_size(px(11.)).opacity(0.7).child(time)
 }
 
 /// The largest pasted image, in bytes: what an agent's API takes in one image.
@@ -716,6 +656,7 @@ impl Workspace {
                 let mut added =
                     crate::talk::resumed(subject.task().is_some(), told.as_deref(), *runner, server.as_ref());
                 added.extend(start.effort_args());
+                added.extend(start.mode_args());
                 (*runner, ottospace_agents::Start::Resume { id: session.clone() }, None, model.clone(), None, added)
             }
         };
@@ -785,7 +726,8 @@ impl Workspace {
         let task_id = subject.task().ok_or("a worker runs tasks only")?;
         let task = self.model.tasks.get(task_id).ok_or("a worker runs tasks only")?;
         // Its kept job (after a quit) goes on under its own id: the worker's journal runs it once.
-        let kept = task.job.clone().filter(|j| j.resumes() && j.worker == worker);
+        let moved = self.model.work_of(task_id);
+        let kept = task.job.clone().filter(|j| moved.is_none() && j.resumes() && j.worker == worker);
         let fresh = kept.is_none();
         let mut left = Vec::new();
         let record = match kept {
@@ -797,7 +739,11 @@ impl Workspace {
                 let told = ottospace_core::workers::tell(launch.instructions.as_deref(), pages);
                 left = told.left;
                 ottospace_core::workers::Job {
-                    id: crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    // A moved task's work is there under its job's id.
+                    id: match moved {
+                        Some(moved) => moved.job.clone(),
+                        None => crate::talk::new_uuid().ok_or("no random bytes for a job id")?,
+                    },
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
@@ -806,6 +752,8 @@ impl Workspace {
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
+                    work: moved.map(|m| m.work.clone()),
+                    branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
                 }
@@ -899,6 +847,8 @@ impl Workspace {
             NativeInput::Send(text, images) => Input::Send { text, images },
             NativeInput::Interrupt => Input::Interrupt,
             NativeInput::SetModel(model) => Input::SetModel { model },
+            NativeInput::ReadLimits => Input::ReadLimits,
+            NativeInput::SetPermission(mode) => Input::SetPermission { mode },
             NativeInput::Answer { ticket: n, allow, message } => {
                 if native.reply_decision(n, serde_json::json!({"ok": true, "declined": true})) {
                     return true;
@@ -919,7 +869,11 @@ impl Workspace {
                 Input::Answer { ticket, answer: Answer::Questions(answers) }
             }
         };
-        if let Err(err) = native.driver.send(input) {
+        // The limits' read is ours: one that fails is not the user's to know.
+        let quiet = matches!(input, Input::ReadLimits);
+        if let Err(err) = native.driver.send(input)
+            && !quiet
+        {
             self.broke(err.to_string());
             return !sends;
         }
@@ -1045,9 +999,19 @@ impl Workspace {
     /// colours: drawn now.
     fn lay_out(&mut self) -> bool {
         let mut wanted: Vec<(String, Option<String>)> = Vec::new();
-        let (images_dir, mut pasted) = (crate::config::images_dir(), Vec::new());
+        let mut pictured: Vec<(String, Picture)> = Vec::new();
         let shared = crate::config::shared_dir().map(|dir| dir.to_string_lossy().into_owned());
         let mut recoloured = false;
+        // The pictures of `t`'s messages, to read.
+        let mut picture = |subject: &Subject, t: &ottospace_core::transcript::Transcript| {
+            let captured = captured(&self.model, subject, t);
+            let shown = t.items().flat_map(|item| pictures(item, captured.as_ref()));
+            pictured.extend(shown.filter_map(|picture| Some((message_image(&picture)?, picture))));
+        };
+        // A kept Terminal-view conversation's page draws its session's file, not its chat.
+        for (subject, ..) in self.model.talks_kept_read() {
+            self.model.kept_transcript(&subject).into_iter().for_each(|t| picture(&subject, t));
+        }
         let subjects: Vec<Subject> = self.drawer.looks.keys().cloned().collect();
         for subject in subjects.iter().chain(self.model.talk.as_ref().map(|talk| &talk.task)) {
             let Some(chat) = self.model.chat(subject) else { continue };
@@ -1055,10 +1019,8 @@ impl Workspace {
             let look = self.drawer.looks.entry(subject.clone()).or_default();
             let ids: HashSet<u64> = chat.transcript.items().map(|item| item.id).collect();
             look.parsed.retain(|id, _| ids.contains(id));
+            picture(subject, &chat.transcript);
             for item in chat.transcript.items() {
-                if let Some(dir) = &images_dir {
-                    pasted.extend(item.entry.images().iter().map(|image| (message_image(dir, image), image.clone())));
-                }
                 let Entry::Assistant { text, streaming } = &item.entry else { continue };
                 // By its revision: a reply replaced in place (a watched file read anew) is parsed again.
                 let made = (item.rev, crate::syntax::built());
@@ -1076,15 +1038,16 @@ impl Workspace {
             self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_thumb(path, repo));
         }
         // Read message images no transcript on show (nor Quick Look) holds are let go.
-        if let Some(dir) = &images_dir {
-            let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
-            let kept = |path: &String| {
-                !Path::new(path).starts_with(dir) || pasted.iter().any(|(p, _)| p == path) || look.contains(path)
-            };
-            self.drawer.thumbs.retain(|path, _| kept(path));
-            self.drawer.page_thumbs.retain(|path, _| kept(path));
-        }
-        for (path, image) in pasted {
+        let dirs = [crate::config::images_dir(), crate::config::materials_dir()];
+        let look = self.model.quick_look.as_ref().map_or(&[][..], |look| &look.pictures[..]);
+        let kept = |path: &String| {
+            !dirs.iter().flatten().any(|dir| Path::new(path).starts_with(dir))
+                || pictured.iter().any(|(p, _)| p == path)
+                || look.contains(path)
+        };
+        self.drawer.thumbs.retain(|path, _| kept(path));
+        self.drawer.page_thumbs.retain(|path, _| kept(path));
+        for (path, image) in pictured {
             self.drawer.thumbs.entry(path.clone()).or_insert_with(|| read_message_image(image.clone()));
             self.drawer.page_thumbs.entry(path).or_insert_with(|| read_page_thumb(image));
         }
@@ -1140,7 +1103,7 @@ impl Workspace {
     /// starts and ends a reader as they change, and gives the core what each read. True if one
     /// read anything.
     fn sync_follows(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        // No page to draw them (the lite build, Chromium off): only the cities' follows.
+        // No page to draw them (Chromium off): only the cities' follows.
         let wanted = if self.chat_page_on() { self.model.session_follows() } else { self.model.city_follows() };
         let key = |runner: &ottospace_core::runner::RunnerId, id: &str| (runner.name().to_string(), id.to_string());
         let keys: Vec<(String, String)> = wanted.iter().map(|(runner, id, _)| key(runner, id)).collect();
@@ -1195,35 +1158,37 @@ impl Workspace {
         if key == "escape" && (event.is_held || ottospace_mac::window::key_repeating()) {
             return cx.stop_propagation();
         }
+        // Text selected in the transcript: Esc clears it, before it stops a turn.
+        if self.chat_page_key(key, mods) {
+            return cx.stop_propagation();
+        }
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
+        let drawn = self.chat_page_draws(&subject);
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
-        let suggested = || self.model.suggestion_key(key, mods);
-        let what = self.model.mention_key(key, mods).or_else(suggested).or_else(queued);
+        let suggested = || self.model.suggestion_key(key, mods).filter(|_| drawn);
+        let what = self.model.mention_key(key, mods).filter(|_| drawn).or_else(suggested).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
+            // A card not drawn takes no answer: nobody saw what it asks. Esc still leaves, or stops the turn.
+            Key::Act(Action::TalkAsk { .. }) if key == "escape" && !self.chat_card_drawn(&subject) => {
+                Key::Act(Action::TalkEscape)
+            }
+            Key::Act(
+                Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
+            ) if !self.chat_card_drawn(&subject) => Key::Swallow,
+            // Nor is a draft with no page to show it written (`draft_unseen`); btw's column is drawn natively.
+            Key::Newline | Key::Field if !drawn && !self.model.btw_typing() => Key::Swallow,
             what => what,
         };
-        // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
+        // Timed from here to its echo drawn (`chat_page::Sent::echoes`).
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         crate::chat_trace::mark("key", || serde_json::json!({}));
-        if self.transcript_escape(key, mods) {
-            cx.notify();
-            return cx.stop_propagation();
-        }
-        let key = what;
-        // Typing goes to the composer: the keys are no longer the transcript's.
-        let took = matches!(key, Key::Act(Action::Brief { does: summary::Act::Take(_), .. }));
-        if (took || matches!(key, Key::Field | Key::Newline | Key::Act(Action::BtwOpen)))
-            && let Some(look) = self.drawer.looks.get_mut(&subject)
-        {
-            look.select.keys = false;
-        }
-        match key {
+        match what {
             Key::Pass => return,
             Key::Act(action) => drop(self.dispatch(action, self.input, window, cx)),
             Key::Newline => {
@@ -1239,6 +1204,43 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The user's `action` would write or send the shown conversation's draft while nothing draws it (its page
+    /// stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
+    pub(crate) fn draft_unseen(&self, action: &Action) -> bool {
+        let typing = || self.model.field().is_some_and(|(of, _)| of == "talk");
+        let drafts = match action {
+            Action::TalkSend | Action::TalkSendNow | Action::TalkMention { .. } => true,
+            Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
+            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => typing(),
+            // One on already may stop.
+            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => {
+                self.model.dictation.is_none() && typing()
+            }
+            _ => false,
+        };
+        drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
+    }
+
+    /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
+    /// sneak label, the user's alone (`CallGo`). HTML as its source: a page the agent only read (a download)
+    /// runs nothing.
+    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // A worker's file is not this Mac's.
+        if self.model.on_worker(subject) {
+            return;
+        }
+        let repo = self.repo_of(subject);
+        let path = self.model.kept_transcript(subject).and_then(|transcript| {
+            let item = transcript.items().find(|item| item.id == id)?;
+            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
+            gist.file(repo.as_deref()).map(str::to_string)
+        });
+        if let Some(path) = path {
+            self.go_to(Go::Pane(Opened::File { path, page: false }), window, cx);
+        }
     }
 
     /// A click on a link: a web page in a pane (⌘: the default browser), an HTML file in a pane, a file of
@@ -1310,58 +1312,6 @@ impl Workspace {
                     None => self.error = Some("that file is not in the task's repository".into()),
                 }
             }
-        }
-        cx.notify();
-    }
-
-    /// The file a call read or wrote, opened beside as the user's click: any folder, as the call named it.
-    /// Row `id`'s, by its click or sneak label.
-    pub(crate) fn open_call_file(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) {
-        if self.input != Origin::User {
-            self.error = Some("only the user's click opens a file".into());
-            return cx.notify();
-        }
-        let repo = self.repo_of(subject);
-        let path = self.model.kept_transcript(subject).and_then(|transcript| {
-            let item = transcript.items().find(|item| item.id == id)?;
-            let Entry::Tool { gist: Some(gist), .. } = &item.entry else { return None };
-            gist.file(repo.as_deref()).map(str::to_string)
-        });
-        let Some(path) = path else { return };
-        if let Some(why) = crate::viewer::open_refusal(&path) {
-            self.error = Some(why.into());
-            return cx.notify();
-        }
-        self.drawer.opened.push("viewer");
-        let open = Action::OpenFile {
-            path,
-            axis: ottospace_core::Axis::Right,
-            beside: None,
-            reuse: false,
-            at: None,
-            owner: None,
-            tab: false,
-        };
-        self.dispatch(open, Origin::User, window, cx);
-        cx.notify();
-    }
-
-    /// The wheel over the transcript: scrolled up, it stays; back at the bottom, it follows again.
-    /// The user scrolled the transcript: `up`, back from the latest, leaves it however little
-    /// (a trackpad's first points are fewer than `LATEST`, and the next frame would pin it back),
-    /// when there is anything to leave it for.
-    fn chat_wheel(&mut self, subject: &Subject, up: bool, cx: &mut Context<Self>) {
-        if let Some(look) = self.drawer.looks.get_mut(subject) {
-            let extent = extent(&look.scroll, Axis::Down);
-            look.away = (up && extent.content > extent.viewport) || extent.beyond(LATEST).1;
-        }
-        cx.notify();
-    }
-
-    fn chat_latest(&mut self, subject: &Subject, cx: &mut Context<Self>) {
-        if let Some(look) = self.drawer.looks.get_mut(subject) {
-            look.away = false;
-            look.scroll.scroll_to_bottom();
         }
         cx.notify();
     }
@@ -1464,7 +1414,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The conversation drawn natively: the transcript, the working row, the first card, the composer.
+    /// The conversation: its page; where none draws it (stopped, or no Chromium), why.
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else {
             let dock = self.asks_dock(subject, cx);
@@ -1472,345 +1422,58 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        // Its page stopped (`web::PageStop`): why, in place of the conversation.
-        if self.chat_page_subject().as_ref() == Some(subject)
-            && let Some(stop) = self.web.chat_stopped(crate::web::ChatHost::Talk)
-        {
-            // The transcript's place only: its cards and composer stay native, the user's to answer.
-            let rows = self.page_stop_body(None, stop, cx);
-            return self.chat_frame(subject, chat, None, rows, Vec::new(), cx);
-        }
-        // The page draws the transcript and its working line (the web build); the foot stays native.
-        if let Some(page) = self.chat_page_body(subject, cx) {
-            let heads = self.chat_page_heads(subject);
-            // The page draws the composer too (slice 2): what docks on it, the offer line, the
-            // brief; native stay the context dot, the watch banner and an ended agent's details.
-            if self.chat_page_placed(subject) {
-                let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-                // With the page's header the context dot is over the page, under it (`chat_page_body`).
-                let drilled = chat.drilled().is_some() || heads;
-                let context =
-                    chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
-                let shown = self.chat_page_shown();
-                // Until it painted this conversation at its size, its ground covers it; past
-                // `COVER_WAIT`, the native drawer (and its foot line and header, which the page
-                // draws): never a stretched frame, nor the old drawer flashing before the page.
-                let (native, wait) = self.drawer.page.borrow_mut().cover(shown);
-                if let Some(wait) = wait {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(wait).await;
-                        drop(this.update(cx, |_, cx| cx.notify()));
-                    })
-                    .detach();
-                }
-                let cover = (!shown).then(|| {
-                    let ground = div().absolute().inset_0().occlude().bg(rgb(theme::BACKGROUND));
-                    if !native {
-                        return ground;
-                    }
-                    let header = heads.then(|| self.talk_header(subject, cx)).flatten();
-                    let native = div().size_full().flex().flex_col().children(header);
-                    let native = native.child(self.chat_body_native(subject, chat, cx));
-                    let native = native.children(self.agent_foot(subject, cx));
-                    ground.child(native)
-                });
-                return div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .children(watching)
-                    .children(context.map(|dot| div().px_3().pt_2().child(dot)))
-                    .child(page)
-                    .children(self.chat_ended(subject, chat, cx))
-                    .children(cover)
-                    .into_any_element();
-            }
-            // What ottospace added stays native, over the page, and the offer and unread lines under
-            // it: slice 1's page draws neither.
-            let drilled = chat.drilled().is_some();
-            // The page's header leaves the context dot's room under it (`head_strip`).
-            let context = (chat.added.as_ref().filter(|_| !drilled && !heads))
-                .map(|added| self.context_dot(subject, &key, added, cx));
-            let offer = (!drilled).then(|| self.restart_line(subject, cx)).flatten();
-            let unread = (t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx));
-            let foot = (offer.is_some() || unread.is_some())
-                .then(|| div().px_3().py_1().flex().flex_col().gap_2().children(offer).children(unread));
-            let over = context.map(|dot| div().px_3().pt_2().child(dot).into_any_element());
-            let under = foot.map(IntoElement::into_any_element);
-            return self.chat_frame(subject, chat, over, page, under.into_iter().collect(), cx);
-        }
-        self.chat_body_native(subject, chat, cx)
-    }
-
-    /// The conversation drawn natively, every part of it.
-    fn chat_body_native(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> AnyElement {
-        let t = &chat.transcript;
-        let key = crate::talk::key(subject);
-        self.drawer.texts.begin(subject);
-        let look = self.drawer.looks.get(subject);
-        let scroll = look.map(|look| look.scroll.clone()).unwrap_or_default();
-        let away = look.is_some_and(|look| look.away);
-        if !away {
-            scroll.scroll_to_bottom();
-        }
-        let dropped = (t.dropped > 0)
-            .then(|| muted(format!("{} earlier entries are not kept here; the session's file has them.", t.dropped)));
-        let context = chat.added.as_ref().map(|added| self.context_dot(subject, &key, added, cx));
-        // A sub-agent's view: its own calls alone.
-        let drilled = chat.drilled().map(|face| face.id.clone());
-        let mine = |item: &&ottospace_core::transcript::Item| match (&drilled, &item.entry) {
-            (None, _) => true,
-            (Some(id), Entry::Tool { parent: Some(of), .. }) => of == id,
-            _ => false,
+        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+        // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
+        let held = self.chat_page_held().as_ref() == Some(subject);
+        let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
+            (Some(stop), _) => Some(self.page_stop_body(None, Some(subject), stop, cx)),
+            (_, Some((why, again))) => Some(self.chromium_off_body(subject, why, again, cx)),
+            _ => None,
         };
-        let all = ottospace_core::transcript::drawn(t.items().filter(mine).collect());
-        // A closed group's rows are not drawn: its head stands for them.
-        // A sub-agent's view: its calls as rows (`chat_page::view` decides the same).
-        let groups = match &drilled {
-            Some(_) => Vec::new(),
-            None => ottospace_core::transcript::groups(&all, |id| look.is_some_and(|look| look.opened(id))),
-        };
-        let in_group = |n: usize| groups.iter().find(|group| group.items.contains(&n));
-        // A run of uses of an app pane is one row, at its first.
-        let uses = ottospace_core::transcript::uses(&all);
-        let used = |n: usize| uses.iter().find(|run| run.items.contains(&n));
-        let joined =
-            |n: usize| used(n).and_then(|run| all[run.items.clone()].iter().map(|item| item.rev).max()).unwrap_or(0);
-        let (at, items): (Vec<usize>, Vec<&Item>) = all
-            .iter()
-            .enumerate()
-            .filter(|(n, _)| in_group(*n).is_none_or(|group| group.open))
-            .filter(|(n, _)| used(*n).is_none_or(|run| run.items.start == *n))
-            // What waits for the user is docked over the composer alone (`asks_dock`).
-            .filter(|(_, item)| !ottospace_core::chat_page::held_at_foot(&self.model, subject, item))
-            .map(|(n, i)| (n, *i))
-            .unzip();
-        let mut heads = groups.iter().peekable();
-        // An open group's card, gathering its rows: drawn whole, never standing in.
-        let mut card: Option<(&Group, Vec<AnyElement>)> = None;
-        // Rows far from the view stand in at their last height: a frame lays out what is seen.
-        let was = look.map(|look| look.rows.borrow().clone()).unwrap_or_default();
-        let view = scroll.bounds();
-        let size = (f32::from(view.size.width), f32::from(view.size.height));
-        let opened = |id: u64| look.is_some_and(|look| look.open.contains(&id));
-        let last: HashMap<u64, (usize, RowLook)> = (was.size == size && was.drilled == drilled)
-            .then(|| was.placed.iter().map(|(id, at, row)| (*id, (*at, *row))).collect())
-            .unwrap_or_default();
-        // As it was: the same look, at its place then. Else not measured.
-        let rows: Vec<ottospace_core::shown_rows::Laid> = items
-            .iter()
-            .zip(&at)
-            .map(|(item, n)| {
-                let look = (item.look(), opened(item.id), joined(*n));
-                let (at, _) = last.get(&item.id).filter(|(_, row)| *row == look)?;
-                let b = scroll.bounds_for_item(*at)?;
-                Some((f32::from(b.top() - view.top()), f32::from(b.size.height)))
-            })
-            .collect();
-        // Following the latest, the view is the foot (`scroll_to_bottom` moves it at prepaint).
-        let foot = rows.iter().flatten().map(|(at, tall)| at + tall).fold(0., f32::max);
-        let top = if away { f32::from(-scroll.offset().y) } else { (foot - size.1).max(0.) };
-        let shown = ottospace_core::shown_rows::shown(&rows, (top, size.1), LAST_ROWS);
-        self.drawer.texts.retain(subject, &items.iter().map(|item| item.id).collect());
-        let before = usize::from(dropped.is_some()) + usize::from(context.is_some() && drilled.is_none());
-        let (mut children, mut placed) = (Vec::new(), Vec::new());
-        for (((item, shown), row), n) in items.iter().zip(shown).zip(&rows).zip(&at) {
-            if let Some((group, rows)) = card.take_if(|(group, _)| !group.items.contains(n)) {
-                children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
-            }
-            while let Some(group) = heads.next_if(|group| group.items.start <= *n) {
-                match group.open {
-                    true => card = Some((group, Vec::new())),
-                    false => children.push(self.group_card(
-                        subject,
-                        &key,
-                        all[group.items.start].id,
-                        group,
-                        &all,
-                        vec![],
-                        cx,
-                    )),
-                }
-            }
-            if let Some((_, rows)) = card.as_mut() {
-                rows.push(self.drawer.texts.row(subject, item.id));
-                rows.push(self.chat_item(subject, &key, item, cx));
-                continue;
-            }
-            // Only a row whose texts are kept stands in: ⌘A and ⌘C still take all of them.
-            let stand = row.filter(|_| !shown && self.drawer.texts.kept(subject, item.id));
-            placed.push((
-                item.id,
-                before + children.len() + usize::from(stand.is_none()),
-                (item.look(), opened(item.id), joined(*n)),
-            ));
-            match stand {
-                Some((_, height)) => children.push(self.drawer.texts.stand_in(item.id, px(height))),
-                None => {
-                    children.push(self.drawer.texts.row(subject, item.id));
-                    children.push(match used(*n) {
-                        Some(run) => self.uses_row(subject, &key, item.id, run, cx),
-                        None => self.chat_item(subject, &key, item, cx),
-                    });
-                }
-            }
+        if let Some(notice) = notice {
+            // What is native goes on beside it: Take over, the rows that ask, an ended agent's details.
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(watching(cx))
+                .child(div().flex_1().min_h_0().child(notice))
+                .children(self.asks_dock(subject, cx))
+                .children(self.chat_ended(subject, chat, cx))
+                .into_any_element();
         }
-        if let Some((group, rows)) = card {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, rows, cx));
+        // The page draws the whole of it, the composer too; native stay the context dot (with the
+        // page's header it is over the page: `chat_page_body`), the watch banner and an ended agent's
+        // details. Until the page is laid out it takes the keys all the same, under its cover.
+        if self.chat_page_draws(subject) {
+            let page = self.chat_page_body(subject, cx).unwrap_or_else(|| {
+                let input = self.page_input("talk", None, None, false, cx);
+                div().relative().flex_1().min_h_0().child(input).into_any_element()
+            });
+            let watching = watching(cx);
+            let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
+            let context =
+                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            return div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .children(watching)
+                .children(context.map(|dot| div().px_3().pt_2().child(dot)))
+                .child(page)
+                .children(self.chat_ended(subject, chat, cx))
+                .children(self.chat_cover(subject, cx))
+                .into_any_element();
         }
-        for group in heads {
-            children.push(self.group_card(subject, &key, all[group.items.start].id, group, &all, vec![], cx));
-        }
-        if let Some(look) = look {
-            look.rows.replace(Rows { placed, size, drilled: drilled.clone() });
-        }
-        let list = div()
-            .id(ElementId::Name(format!("chat-scroll:{key}").into()))
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .px_3()
-            .py_2()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(dropped)
-            .children(context.filter(|_| drilled.is_none()))
-            .children(children)
-            .child(self.drawer.texts.rows_end())
-            .children(drilled.is_none().then(|| self.restart_line(subject, cx)).flatten())
-            .children((t.unread_lines() > 0).then(|| self.chat_unread(subject, t, cx)))
-            .on_scroll_wheel(cx.listener({
-                let subject = subject.clone();
-                move |this, e: &ScrollWheelEvent, window, cx| {
-                    // Up, and mostly up: a sideways swipe over a code block leaves the latest alone.
-                    let d = e.delta.pixel_delta(window.line_height());
-                    let up = d.y > px(0.) && d.y.abs() > d.x.abs();
-                    this.chat_wheel(&subject, up, cx)
-                }
-            }))
-            // A press selects text, as in a text field; one elsewhere takes the keys from it.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener({
-                    let subject = subject.clone();
-                    move |this, event: &MouseDownEvent, _, cx| this.transcript_press(&subject, event, cx)
-                }),
-            )
-            .on_mouse_down_out(cx.listener({
-                let subject = subject.clone();
-                move |this, _: &MouseDownEvent, _, _| this.transcript_leave(&subject)
-            }))
-            .child(self.transcript_listener(subject, cx));
-        // A drag or a page of the bar leaves the latest, as a wheel does.
-        let (this, who) = (cx.entity().downgrade(), subject.clone());
-        let moved = move |cx: &mut gpui::App| drop(this.update(cx, |this, cx| this.chat_wheel(&who, false, cx)));
-        let bar = self.bars.follow(
-            &format!("chat:{key}"),
-            Axis::Down,
-            &scroll,
-            // On its latest within `LATEST`, as `chat_wheel` says: no fade at its foot then. In a
-            // see-through pane, as see-through (`city_behind`).
-            Fade { within: LATEST, through: self.talk_through(subject), ..Fade::to(theme::BACKGROUND) },
-            !away,
-            moved,
-        );
-        let latest = away.then(|| {
-            let subject = subject.clone();
-            self.talk_button("chat-latest", "↓ Jump to latest", "Back to the newest message")
-                .on_click(cx.listener(move |this, _, _, cx| this.chat_latest(&subject, cx)))
-        });
-        let latest = latest.map(|button| div().flex().justify_center().py_0p5().child(button).into_any_element());
-        let working = self.chat_working(subject, chat).map(IntoElement::into_any_element);
-        let rows =
-            div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(list).child(bar).into_any_element();
-        self.chat_frame(subject, chat, None, rows, latest.into_iter().chain(working).collect(), cx)
-    }
-
-    /// The drawer round its transcript (`rows`: native, or the page): the watch banner and `over`
-    /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
-    /// composer. One place: both renderers get every part.
-    fn chat_frame(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        over: Option<AnyElement>,
-        rows: AnyElement,
-        under: Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = &chat.transcript;
-        // The open brief takes its own room under the transcript, which ends above it (`brief_panel`).
-        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows);
-        let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-        // As wide as the drawer, never wider: text wraps, code scrolls sideways.
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .children(watching)
-            .children(over)
-            .child(list)
-            .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
-            .children(brief)
-            .children(under)
-            .children(self.asks_dock(subject, cx))
-            .children(self.chat_summary(subject, chat, cx))
-            .children(self.chat_card(subject, chat, cx))
-            .children(self.chat_ended(subject, chat, cx))
-            .child(self.chat_composer(subject, chat, cx))
-            .into_any_element()
-    }
-
-    /// Lines the runner sent that no rule reads: counted, their kinds (labels) on a click.
-    fn chat_unread(
-        &self,
-        subject: &Subject,
-        t: &ottospace_core::transcript::Transcript,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
-        let n = t.unread_lines();
-        // Diagnostics, not conversation: a small mark at the end, its words on hover and click.
-        let tip: gpui::SharedString =
-            format!("{n} line{} from the agent not understood", if n == 1 { "" } else { "s" }).into();
-        let subject = subject.clone();
-        let kinds = open.then(|| t.unread.iter().map(|(kind, n)| muted(format!("{} × {n}", clean(kind)))));
-        div()
-            .flex()
-            .flex_col()
-            .items_end()
-            .child(
-                div()
-                    .id("chat-unread")
-                    .relative()
-                    .cursor_pointer()
-                    .px_1()
-                    .rounded_sm()
-                    .text_color(gpui::Hsla::from(rgb(theme::MUTED)).opacity(0.7))
-                    .hover(|s| s.bg(rgb(theme::SELECTED)))
-                    .child(div().text_xs().child(format!("? {n}")))
-                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
-                    .child(self.controls.mark("talk:chat-unread".to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let look = this.drawer.looks.entry(subject.clone()).or_default();
-                        look.unread = !look.unread;
-                        cx.notify();
-                    })),
-            )
-            .children(kinds.into_iter().flatten())
+        // Chromium still starts.
+        div().flex_1().into_any_element()
     }
 
     /// Under a transcript whose agent ended: Show details, which opens the end of its stderr,
@@ -1964,273 +1627,6 @@ impl Workspace {
         )
     }
 
-    fn chat_item(&self, subject: &Subject, key: &str, item: &Item, cx: &mut Context<Self>) -> AnyElement {
-        let id = item.id;
-        // A `task_evidence` call: a row of the piece it attached.
-        if let Entry::Tool { tool, .. } = &item.entry
-            && tool == ottospace_core::evidence::TOOL
-            && let Some(row) = self.proof_row(subject, id)
-        {
-            return self.proof_call(key, id, row, cx);
-        }
-        if let Some(row) = self.model.call_link(subject, item, self.repo_of(subject).as_deref()) {
-            return self.link_call(subject, key, id, row, cx);
-        }
-        // An agent's message, sent or received: neither a call nor the user's words.
-        if let Some(message) = ottospace_core::chat_page::message_row(&self.model, subject, item) {
-            return self.message(subject, key, message);
-        }
-        match &item.entry {
-            Entry::User { text, images } => {
-                let copy = text.text().to_string();
-                // The task's first message: the user's line, its tags as pills in place.
-                let asked = self.model.chat(subject).and_then(|chat| chat.asked.as_ref()).filter(|(at, _)| *at == id);
-                let words = match asked {
-                    Some((_, parts)) => div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_1()
-                        .children(parts.iter().map(|part| match part {
-                            // min_w_0: GPUI's min-content text is one unwrapped line; without it a long part overflows.
-                            compose::Part::Text(text) => div().min_w_0().child(text.trim().to_string()),
-                            compose::Part::Tag { mark, word } => {
-                                crate::ui::chip(word.clone(), Some(crate::new_task::tag_color(*mark)))
-                            }
-                        }))
-                        .into_any_element(),
-                    None => self.picked_text(Some(subject), &format!("msg:{id}"), text.text()).into_any_element(),
-                };
-                let body = div()
-                    .rounded_md()
-                    .bg(rgb(theme::SELECTED))
-                    .px_2()
-                    .py_1()
-                    .text_sm()
-                    .child(div().text_xs().text_color(rgb(theme::MUTED)).child("You"))
-                    .when(!text.text().trim().is_empty(), |d| d.child(words))
-                    .children((!images.is_empty()).then(|| self.message_images(key, id, images, cx)));
-                self.with_copy(key, id, body, copy.clone(), copy, cx)
-            }
-            // Drawn above, by `message_row`.
-            Entry::Peer { .. } => div().into_any_element(),
-            Entry::Assistant { text, streaming } => {
-                let blocks =
-                    self.drawer.looks.get(subject).and_then(|look| look.parsed.get(&id)).map(|(_, b)| b.clone());
-                let blocks = blocks.unwrap_or_else(|| Rc::new(markdown::parse(text.text(), None)));
-                let plain = markdown::plain(&blocks);
-                let (at, of) = (format!("{key}:{id}"), Links::Chat(subject.clone()));
-                let (pictures, through) = (self.shown_pictures(&blocks), self.talk_through(subject));
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .text_sm()
-                    .children(
-                        blocks
-                            .iter()
-                            .enumerate()
-                            .map(|(n, block)| self.block(&of, &at, n, block, &pictures, through, cx)),
-                    )
-                    .children(streaming.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("…")));
-                self.with_copy(key, id, body, plain, text.text().to_string(), cx)
-            }
-            Entry::Tool { parent, tool, label, detail, state, task, diff, gist, output, .. } => {
-                let mark = self.call_mark(subject, state.with(*task));
-                // A running clock ticks on the spinner's frames: none while it is still, so no time then.
-                let ticks = !self.working_still(subject);
-                let time = item.entry.took(crate::now_ms()).filter(|(_, running)| !running || ticks);
-                let time = time.map(ottospace_core::transcript::call_time);
-                let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
-                // A save to the agent's memory: what and where, its note's words when open.
-                let repo = self.repo_of(subject);
-                let memory = (tool == ottospace_core::memory::TOOL)
-                    .then(|| {
-                        let place = repo.as_deref().and_then(|repo| self.model.memory_place(repo));
-                        ottospace_core::memory::row(detail.text(), *state, place)
-                    })
-                    .flatten();
-                let row = match (memory, gist) {
-                    (Some((line, words)), _) => self.row(subject, key, id, mark, line, &words, time, cx),
-                    (None, Some(gist)) => {
-                        let line = gist.line(repo.as_deref());
-                        let words = match gist.kind {
-                            gist::Kind::Command => code_text(&line).truncate().text_color(rgb(theme::TEXT)),
-                            _ => div().truncate().child(line),
-                        };
-                        // A read or written file's path: a click opens it beside, the row stays as it was.
-                        let words = match gist.file(repo.as_deref()) {
-                            Some(_) => {
-                                let (who, control) = (subject.clone(), format!("chat-file:{key}:{id}"));
-                                div()
-                                    .id(ElementId::Name(control.clone().into()))
-                                    .relative()
-                                    .min_w_0()
-                                    .child(self.controls.mark(control))
-                                    .cursor_pointer()
-                                    .hover(|style| style.text_color(rgb(theme::TEXT)).underline())
-                                    .child(words)
-                                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                                        cx.stop_propagation();
-                                        if !crate::chat_select::dragged(e) {
-                                            this.open_call_file(&who, id, window, cx)
-                                        }
-                                    }))
-                                    .into_any_element()
-                            }
-                            None => words.into_any_element(),
-                        };
-                        let head = div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_1p5()
-                                    .min_w_0()
-                                    .child(div().flex_none().child(gist.lead(tool)))
-                                    .child(div().min_w_0().child(words)),
-                            )
-                            .children(gist.note().map(|note| div().truncate().opacity(0.75).child(note)));
-                        // Open: the command whole and what it printed; another call, its detail.
-                        let body = open.then(|| match gist.command() {
-                            Some(command) => {
-                                // As an agent's stderr is shown: cleaned, credential-shaped parts hidden.
-                                let printed = output.as_ref().map(|output| {
-                                    let printed = ottospace_core::transcript::details(output.text());
-                                    // A tab drawn as four spaces: cut again to what was kept.
-                                    ottospace_core::transcript::cut(&printed, gist::MAX_OUTPUT).to_string()
-                                });
-                                div()
-                                    .id(ElementId::Name(format!("chat-row-body:{key}:{id}").into()))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .child(self.tool_part(subject, key, id, Part::Input, &command, cx))
-                                    .children(
-                                        printed.map(|out| self.tool_part(subject, key, id, Part::Output, &out, cx)),
-                                    )
-                            }
-                            None => div()
-                                .id(ElementId::Name(format!("chat-row-body:{key}:{id}").into()))
-                                .child(self.tool_part(subject, key, id, Part::Input, detail.text(), cx)),
-                        });
-                        self.gist_row(subject, key, id, mark, head, body, time, cx)
-                    }
-                    (None, None) => {
-                        let line = ottospace_core::chat_page::tool_line(tool, label);
-                        self.row(subject, key, id, mark, line, detail.text(), time, cx)
-                    }
-                };
-                // A sub-agent's calls sit under the row that started it.
-                let row = if parent.is_some() { div().ml_4().child(row).into_any_element() } else { row };
-                match diff {
-                    Some(diff) => {
-                        div().flex().flex_col().gap_1().child(row).child(self.diff_card(subject, key, id, diff, cx))
-                    }
-                    None => return row,
-                }
-                .into_any_element()
-            }
-            Entry::Note { note, text } => {
-                // Untrusted words on one line, after fixed ones.
-                let words = ottospace_core::chat_page::note_words(text.text());
-                let lead = ottospace_core::chat_page::note_lead(*note, words.is_empty());
-                div()
-                    .id(ElementId::Name(format!("chat-note:{key}:{id}").into()))
-                    .flex()
-                    .gap_1p5()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(div().flex_none().child(lead))
-                    .child(self.picked_text(Some(subject), &format!("note:{id}"), &words).truncate().min_w_0())
-                    .into_any_element()
-            }
-            Entry::AutoDenied { tool, label, reason, detail } => {
-                let line = ottospace_core::chat_page::denied_line(reason, tool, label);
-                let mark = div().text_color(rgb(theme::ERROR)).child("✕");
-                self.row(subject, key, id, mark, line, detail.text(), None, cx)
-            }
-            Entry::Notice(notice) => match divider(notice) {
-                Some((word, tip)) => {
-                    let rule = || div().flex_1().h(px(1.)).bg(rgb(theme::BORDER));
-                    let line = div().id(ElementId::Name(format!("chat-divider:{key}:{id}").into()));
-                    let line = line.flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-                    let line = line.child(rule()).child(word).child(rule());
-                    match tip {
-                        Some(tip) => line
-                            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-                            .into_any_element(),
-                        None => line.into_any_element(),
-                    }
-                }
-                None => self
-                    .picked_text(Some(subject), &format!("notice:{id}"), &notice_text(notice))
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .into_any_element(),
-            },
-        }
-    }
-
-    /// A run of the task's uses of an app pane: the robot, the app, what it did there in order
-    /// (what only read is dimmer), the pane; refused, why, in red; its looks' pictures under it.
-    fn uses_row(&self, subject: &Subject, key: &str, id: u64, run: &Uses, cx: &mut Context<Self>) -> AnyElement {
-        let text = |part: &str, words: &str| self.picked_text(Some(subject), &format!("{part}:{id}"), words);
-        let refused = run.refused.is_some();
-        let steps = run.steps.iter().enumerate().map(|(n, step)| {
-            let color = if refused || !step.acts { theme::MUTED } else { theme::TEXT };
-            let chip = text(&format!("use-step-{n}"), &step.said()).max_w_full().truncate().px_1p5().rounded(px(4.));
-            chip.border_1().border_color(rgb(theme::BORDER)).text_color(rgb(color))
-        });
-        let robot = if refused { theme::ERROR } else { theme::PRIMARY };
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .child(gpui::svg().path("icons/robot.svg").flex_none().size(px(14.)).text_color(rgb(robot)))
-            .child(
-                text("use-app", &run.app)
-                    .flex_none()
-                    .max_w(gpui::relative(0.4))
-                    .truncate()
-                    .text_color(rgb(theme::TEXT)),
-            )
-            .child(div().flex().flex_1().min_w_0().flex_wrap().gap_1().children(steps))
-            .child(text("use-pane", &format!("pane {}", run.pane)).flex_none());
-        let why = run
-            .refused
-            .as_ref()
-            .map(|why| text("use-why", &format!("Refused: {why}")).pl(px(22.)).text_color(rgb(theme::ERROR)));
-        let row = div().flex().flex_col().gap_1().min_w_0().px_3().text_xs().text_color(rgb(theme::MUTED));
-        let looks: Vec<AnyElement> = run
-            .looks
-            .iter()
-            .map(|look| self.message_images(key, look.id, std::slice::from_ref(&look.image), cx))
-            .collect();
-        let looks = (!looks.is_empty()).then(|| div().flex().flex_wrap().gap_1p5().pl(px(22.)).children(looks));
-        row.child(head).children(why).children(looks).into_any_element()
-    }
-
-    /// A call's state as a braille cell: done ⠿ dim, failed ⠿ red, running a spinner.
-    fn call_mark(&self, subject: &Subject, state: Call) -> Div {
-        let cell = |color| div().font_family(crate::terminal::font_family()).text_color(rgb(color)).child("⠿");
-        match state {
-            Call::Running => self.spinner(subject),
-            Call::Done => cell(theme::PICK).opacity(0.6),
-            Call::Failed => cell(theme::ERROR),
-        }
-    }
-
-    /// A running call's spinner, on the working line's frames (`ui::Sweep`) while it sweeps; still
-    /// when it does not (Reduce Motion, waiting on the user, a background shell after its turn).
-    fn spinner(&self, subject: &Subject) -> Div {
-        self.spinner_glyph(self.working_still(subject))
-    }
-
     /// The braille spinner, turning on the working line's frames unless `still`.
     pub(crate) fn spinner_glyph(&self, still: bool) -> Div {
         let frame = if still { 0 } else { (crate::now_ms() / 100 % 10) as usize };
@@ -2242,313 +1638,6 @@ impl Workspace {
             .text_color(rgb(theme::PRIMARY))
             .child(glyph.to_string())
             .children(next)
-    }
-
-    /// A group as a raised card: its head, its title (else its count), at the right a dot a call
-    /// (`transcript::dots`; done green, failed red, a spinner while one runs) beside the count;
-    /// open, its rows under a rule. Only the user's click or label opens it.
-    #[allow(clippy::too_many_arguments)]
-    fn group_card(
-        &self,
-        subject: &Subject,
-        key: &str,
-        id: u64,
-        group: &Group,
-        all: &[&Item],
-        rows: Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let count = |state| group.calls.iter().filter(|call| **call == state).count();
-        let (done, failed, n) = (count(Call::Done), count(Call::Failed), group.calls.len());
-        // `6 calls · 48s`: its first call's start to its last's end, or now while one runs.
-        let ticks = count(Call::Running) == 0 || !self.working_still(subject);
-        let calls = match group.took(all, crate::now_ms()).filter(|_| ticks) {
-            Some(ms) => format!("{n} calls · {}", ottospace_core::transcript::lasted(ms)),
-            None => format!("{n} calls"),
-        };
-        let (title, meta) = match &group.title {
-            Some(title) => (title.clone(), Some(calls)),
-            None => (calls, None),
-        };
-        let chevron = if group.open { "icons/codicons/chevron-down.svg" } else { "icons/codicons/chevron-right.svg" };
-        let dots = |n, color| div().text_color(rgb(color)).child(ottospace_core::transcript::dots(n));
-        let meter = div()
-            .flex()
-            .text_size(px(15.))
-            .line_height(px(15.))
-            .font_family(crate::terminal::font_family())
-            .child(dots(done, theme::PICK).opacity(0.8))
-            .child(dots(failed, theme::ERROR))
-            .children((count(Call::Running) > 0).then(|| self.spinner(subject)));
-        let failures = (failed > 0).then(|| div().text_color(rgb(theme::ERROR)).child(format!("{failed} failed")));
-        let (who, control) = (subject.clone(), format!("chat-group:{key}:{id}"));
-        let head = div()
-            .id(ElementId::Name(control.clone().into()))
-            .relative()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .px_3()
-            .py_2()
-            .cursor_pointer()
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            .child(self.controls.mark(control))
-            .child(gpui::svg().path(chevron).flex_none().size(px(14.)).text_color(rgb(theme::MUTED)))
-            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(rgb(theme::TEXT)).child(title))
-            .child(div().flex().flex_none().items_center().gap(px(10.)).child(meter).children(meta).children(failures))
-            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                if !crate::chat_select::dragged(e) {
-                    this.toggle_group(&who, id, cx)
-                }
-            }));
-        let body = (!rows.is_empty()).then(|| {
-            div().flex().flex_col().gap_2().px_3().py_2().border_t_1().border_color(rgb(theme::BORDER)).children(rows)
-        });
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .bg(rgb(theme::RAISED))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .rounded(px(8.))
-            .child(head)
-            .children(body)
-            .into_any_element()
-    }
-
-    /// A call whose gist shows: its words as the core gave them, its body below while open. A
-    /// click (or its sneak label) opens and closes it; only a read or written file's path is a link.
-    #[allow(clippy::too_many_arguments)]
-    fn gist_row(
-        &self,
-        subject: &Subject,
-        key: &str,
-        id: u64,
-        mark: Div,
-        head: Div,
-        body: Option<gpui::Stateful<Div>>,
-        time: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let subject = subject.clone();
-        let control = format!("chat-row:{key}:{id}");
-        div()
-            .id(ElementId::Name(control.clone().into()))
-            .relative()
-            .flex()
-            .flex_col()
-            .child(self.controls.mark(control.clone()))
-            // Its head opens and closes it: a click in what it printed leaves it open.
-            .child(
-                div()
-                    .id(ElementId::Name(format!("{control}:head").into()))
-                    .flex()
-                    .gap_1p5()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(mark.flex_none())
-                    .child(head.flex_1())
-                    .children(time.map(call_time))
-                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                        if !crate::chat_select::dragged(e) {
-                            this.toggle_row(&subject, id, cx)
-                        }
-                    })),
-            )
-            .children(body.map(|body| body.ml_4().mt_0p5()))
-            .into_any_element()
-    }
-
-    /// A tool call as one compact row; a click opens its detail as plain text.
-    #[allow(clippy::too_many_arguments)]
-    fn row(
-        &self,
-        subject: &Subject,
-        key: &str,
-        id: u64,
-        mark: Div,
-        line: String,
-        detail: &str,
-        time: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.open.contains(&id));
-        let body = open.then(|| self.tool_part(subject, key, id, Part::Input, detail, cx).ml_4().mt_0p5());
-        let who = subject.clone();
-        let control = format!("chat-row:{key}:{id}");
-        div()
-            .id(ElementId::Name(control.clone().into()))
-            .relative()
-            .flex()
-            .flex_col()
-            .child(self.controls.mark(control.clone()))
-            // Its head opens and closes it: a click or a drag in its input leaves it open.
-            .child(
-                div()
-                    .id(ElementId::Name(format!("{control}:head").into()))
-                    .flex()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(mark)
-                    .child(div().flex_1().truncate().child(clean(&line)))
-                    .children(time.map(call_time))
-                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
-                        if !crate::chat_select::dragged(e) {
-                            this.toggle_row(&who, id, cx)
-                        }
-                    })),
-            )
-            .children(body)
-            .into_any_element()
-    }
-
-    /// An open call's input (wrapped: JSON comes pretty-printed) or output (scrolls sideways, as
-    /// code does), selectable, with Copy on hover.
-    fn tool_part(&self, subject: &Subject, key: &str, id: u64, part: Part, text: &str, cx: &mut Context<Self>) -> Div {
-        let (name, tip) = match part {
-            Part::Input => ("in", "Copy the call's input (or select part of it and ⌘C)"),
-            Part::Output => ("out", "Copy what it printed (or select part of it and ⌘C)"),
-        };
-        let shown = self.picked_text(Some(subject), &format!("{name}:{id}"), text);
-        let shown = match part {
-            Part::Input => shown
-                .font_family(crate::terminal::font_family())
-                .text_xs()
-                .min_w_0()
-                .text_color(rgb(theme::TEXT))
-                .into_any_element(),
-            Part::Output => div()
-                .id(ElementId::Name(format!("chat-out:{key}:{id}").into()))
-                .overflow_x_scroll()
-                .child(code_style(shown))
-                .into_any_element(),
-        };
-        let copy = clean(text);
-        let word = self.word(
-            format!("chat-io-copy:{key}:{id}:{name}"),
-            ("Copy", tip),
-            move |this, _, cx| this.copy_untrusted(copy.clone(), cx),
-            cx,
-        );
-        let words = crate::words::words("chat-io", false).top(px(-2.)).child(word);
-        div().group("chat-io").relative().min_w_0().child(shown).child(words)
-    }
-
-    /// An edit's change under its call: each file's path (a click reveals it, if `File::target`
-    /// allows), then its lines, −/+ coloured. Plain monospaced text, as the core cut and cleaned it.
-    fn diff_card(&self, subject: &Subject, key: &str, id: u64, diff: &Diff, cx: &mut Context<Self>) -> Div {
-        let repo = self.repo_of(subject);
-        let files = diff.files.iter().enumerate().map(|(n, file)| {
-            let target = file.target(repo.as_deref());
-            let path = div()
-                .id(ElementId::Name(format!("chat-diff-path:{key}:{id}:{n}").into()))
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(theme::TEXT))
-                .child(file.shown(repo.as_deref()));
-            let path = match target {
-                Some(target) => {
-                    let of = Links::Chat(subject.clone());
-                    path.cursor_pointer().hover(|s| s.text_color(rgb(theme::PRIMARY))).on_click(cx.listener(
-                        move |this, e: &gpui::ClickEvent, window, cx| {
-                            this.open_link(&of, &target, e.modifiers().platform, window, cx)
-                        },
-                    ))
-                }
-                None => path,
-            };
-            let what = match file.change {
-                Change::Add => Some("new file"),
-                Change::Delete => Some("deleted"),
-                Change::Write => Some("written whole"),
-                Change::Edit => None,
-            };
-            let to = file.to.as_ref().map(|to| format!("→ {}", diff::shown_path(to.text(), repo.as_deref())));
-            let header = div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .px_2()
-                .py_0p5()
-                .border_b_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(path)
-                .children(to.map(crate::cut_text))
-                .children(what.or(file.all.then_some("every occurrence")).map(|what| div().flex_none().child(what)))
-                .child(div().flex_1())
-                .child(div().flex_none().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
-                .child(div().flex_none().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)));
-            let lines = file.lines.iter().map(|line| {
-                let (sign, color) = match line.sign {
-                    Sign::Added => ("+", theme::PICK),
-                    Sign::Removed => ("−", theme::ERROR),
-                    Sign::Context => (" ", theme::MUTED),
-                    Sign::Hunk => ("", theme::BORDER_STRONG),
-                };
-                code_text(&format!("{sign} {}", line.text.text())).text_color(rgb(color))
-            });
-            let body = div()
-                .id(ElementId::Name(format!("chat-diff:{key}:{id}:{n}").into()))
-                .overflow_x_scroll()
-                .px_2()
-                .py_1()
-                .children(lines);
-            let more = (file.more > 0).then(|| muted(format!("… {} more lines", file.more)).px_2().pb_1());
-            div()
-                .flex()
-                .flex_col()
-                .when(n > 0, |d| d.border_t_1().border_color(rgb(theme::BORDER)))
-                .child(header)
-                .child(body)
-                .children(more)
-        });
-        let more_files =
-            (diff.more_files > 0).then(|| muted(format!("… {} more files", diff.more_files)).px_2().py_0p5());
-        div()
-            .ml_4()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::RAISED))
-            .flex()
-            .flex_col()
-            .children(files)
-            .children(more_files)
-    }
-
-    /// A message with its hover words: Copy (plain text) and Copy as Markdown.
-    fn with_copy(
-        &self,
-        key: &str,
-        id: u64,
-        body: Div,
-        plain: String,
-        raw: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let copy = self.word(
-            format!("chat-copy:{key}:{id}"),
-            ("Copy", "Copy as plain text (or select part of it and ⌘C)"),
-            move |this, _, cx| this.copy_untrusted(plain.clone(), cx),
-            cx,
-        );
-        let markdown = self.word(
-            format!("chat-copy-md:{key}:{id}"),
-            ("Copy as Markdown", "Copy the message as its author wrote it"),
-            move |this, _, cx| this.copy_untrusted(raw.clone(), cx),
-            cx,
-        );
-        let words = crate::words::words("chat-msg", false).top(px(-2.)).child(copy).child(markdown);
-        div().group("chat-msg").relative().child(body).child(words).into_any_element()
     }
 
     /// One block of a reply, or of a viewed markdown file. `pictures`: its message's, drawn
@@ -2591,10 +1680,7 @@ impl Workspace {
                 let copy = copy.clone();
                 let button = self.word(
                     format!("chat-code-copy:{at}"),
-                    match of.subject() {
-                        Some(_) => ("Copy", "Copy the code (or select part of it and ⌘C)"),
-                        None => ("Copy", "Copy the code"),
-                    },
+                    ("Copy", "Copy the code"),
                     move |this, _, cx| this.copy_untrusted(copy.clone(), cx),
                     cx,
                 );
@@ -2612,7 +1698,7 @@ impl Workspace {
                     .child(label.clone().filter(|_| !prose).unwrap_or_default())
                     .child(button);
                 let id = format!("chat-code:{at}");
-                // Selectable as `picked_text` draws it, coloured where cleaning left the text as marked.
+                // Coloured where cleaning left the text as marked.
                 let cleaned = clean(shown);
                 let styles = if cleaned == *shown {
                     let style = |token| HighlightStyle {
@@ -2623,8 +1709,7 @@ impl Workspace {
                 } else {
                     Vec::new()
                 };
-                let (styled, note) = self.picked(of.subject(), &format!("code:{at}"), cleaned, styles);
-                let code = div().relative().cursor_text().child(styled).children(note);
+                let code = div().child(StyledText::new(cleaned).with_highlights(styles));
                 let body = match prose {
                     // Wrapped to the drawer: nothing to scroll across.
                     true => div().child(code_font(code).px_2().py_1()),
@@ -2659,9 +1744,9 @@ impl Workspace {
             Block::Quote { callout: Some(callout), blocks: inner } => {
                 let (word, colour) = match callout {
                     Callout::Note => ("Note", theme::MARK),
-                    Callout::Tip => ("Tip", theme::PICK),
+                    Callout::Tip => ("Tip", theme::DONE),
                     Callout::Important => ("Important", theme::VISUAL),
-                    Callout::Warning => ("Warning", theme::SNEAK),
+                    Callout::Warning => ("Warning", theme::WARNING),
                     Callout::Caution => ("Caution", theme::ERROR),
                 };
                 div()
@@ -2792,7 +1877,7 @@ impl Workspace {
         let (mut styles, mut links, mut mono) = (Vec::new(), Vec::new(), Vec::new());
         let viewer = matches!(of, Links::File { .. });
         for span in spans {
-            // Cleaned as a selectable text is drawn (`picked_text`), each span on its own.
+            // Cleaned, each span on its own.
             let shown = clean(&span.text);
             let range = text.len()..text.len() + shown.len();
             text.push_str(&shown);
@@ -2824,12 +1909,13 @@ impl Workspace {
                 (None, None) => {}
             }
         }
-        let (styled, text, styles, note) = self.picked_parts(of.subject(), at, text, styles);
+        let text = SharedString::from(text);
+        let styled = StyledText::new(text.clone());
         let family = (!mono.is_empty()).then(|| (crate::terminal::font_family(), mono));
-        let host = div().relative().when(note.is_some(), |d| d.cursor_text());
+        let host = div();
         if links.is_empty() {
             let runs = Runs::new(styled, text, styles, family, |styled| styled.into_any_element());
-            return host.child(runs).children(note).into_any_element();
+            return host.child(runs).into_any_element();
         }
         let ranges: Vec<_> = links.iter().map(|(range, _)| range.clone()).collect();
         let (targets, tips) = (Rc::new(links), ranges.clone());
@@ -2861,8 +1947,6 @@ impl Workspace {
                     let Some((_, goes)) = clicked.get(n) else { return };
                     let cmd = window.modifiers().platform;
                     let _ = workspace.update(cx, |this, cx| match (goes, &of) {
-                        // A drag that selected the link's words opens nothing.
-                        _ if of.subject().is_some_and(|subject| this.transcript_has_selection(subject)) => {}
                         (Goes::Link(link), _) => this.open_link(&of, &link.target, cmd, window, cx),
                         (Goes::Anchor(anchor), Links::File { pane, .. }) => this.viewer_anchor(*pane, anchor, cx),
                         (Goes::Anchor(_), Links::Chat(_)) => {}
@@ -2878,371 +1962,17 @@ impl Workspace {
                 })
                 .into_any_element()
         };
-        host.child(Runs::new(styled, text, styles, family, wrap)).children(note).into_any_element()
+        host.child(Runs::new(styled, text, styles, family, wrap)).into_any_element()
     }
 
-    /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
-    /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
-    fn chat_working(&self, subject: &Subject, chat: &chat::Chat) -> Option<Div> {
-        let turn = chat.transcript.turn.as_ref()?;
-        let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let said: gpui::SharedString = working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()).into();
-        let (phase, next) = self.sweep.now(still).unzip();
-        Some(
-            div()
-                .h(px(FOOT_ROW))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(crate::home::dot(theme::task(ottospace_core::tasks::Group::Running)))
-                .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(working::clock(turn.since, now, turn.tokens)))
-                .children(next),
-        )
-    }
-
-    /// Under a task's transcript while it needs you for a reply (`task_summaries`): its brief,
-    /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
-    /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
-    /// the foot never shifts.
-    /// A new brief comes open under the transcript (`brief_panel`); a click folds or opens it.
-    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let id = subject.task()?;
-        let t = &chat.transcript;
-        if !self.model.briefing().briefs || t.turn.is_some() || t.items().next().is_none() {
-            return None;
+    /// Copies what a model or a tool wrote, as every copy goes (`copy_text`): the user's act
+    /// only. The state reply's `copied` shows only a test run's stand-in clipboard.
+    pub(crate) fn copy_untrusted(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.input != Origin::User {
+            self.error = Some(USERS_COPY.into());
+            return cx.notify();
         }
-        // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
-        let row = self.model.brief_row(id);
-        let (said, next, click) = match row {
-            Some(Row::Ready(brief)) => {
-                let next = (!brief.next.is_empty()).then_some(brief.next.as_str());
-                (brief.status.as_str(), next, Some(("brief-toggle", summary::Act::Toggle)))
-            }
-            Some(Row::Pending) => ("…", None, None),
-            Some(Row::Failed) => ("— ↻", None, Some(("brief-refresh", summary::Act::Refresh))),
-            None => ("", None, None),
-        };
-        let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
-        let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
-        // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
-        let glyphs = (!self.model.brief_open(id))
-            .then(|| ottospace_core::chat_page::brief_shelf(&self.model, id))
-            .flatten()
-            .map(|shelf| div().flex_none().pl_2().text_color(rgb(theme::MUTED)).child(shelf.glyphs));
-        let line = match click {
-            Some((name, act)) => line
-                .cursor_pointer()
-                .child(self.controls.mark(format!("talk:{name}")))
-                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, act, window, cx))),
-            None => line,
-        };
-        Some(
-            div()
-                .relative()
-                .h(px(FOOT_ROW))
-                .px_3()
-                .flex()
-                .items_center()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .child(line)
-                .children(glyphs),
-        )
-    }
-
-    /// The open brief, under the transcript, scrolling past half the drawer. What it
-    /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
-    fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        let brief = self.model.brief(id)?;
-        let labelled = |label: &str, text: &str| {
-            div()
-                .flex()
-                .gap_1()
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
-                .child(div().flex_1().min_w_0().child(text.to_string()))
-        };
-        let shelf =
-            ottospace_core::chat_page::brief_shelf(&self.model, id).map(|shelf| self.proof_shelf(id, shelf, cx));
-        let links = self.model.brief_links(id);
-        let chips = brief.artifacts.iter().zip(links).enumerate().map(|(n, (artifact, link))| {
-            let linked = link.is_some();
-            let chip = crate::ui::button(
-                ("brief-link", n),
-                crate::ui::Button::Secondary(artifact.label.clone().into()),
-                crate::ui::State::Rest,
-            );
-            if linked {
-                chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
-                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                        let browser = e.modifiers().platform;
-                        this.brief(id, summary::Act::Open { n, browser }, window, cx)
-                    }))
-                    .into_any_element()
-            } else {
-                div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
-            }
-        });
-        let copy = self
-            .talk_button("brief-copy", "Copy", "The brief as Markdown, its checked links as links")
-            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Copy, window, cx)));
-        let again = self
-            .talk_button("brief-refresh", "↻", "Ask for the brief again")
-            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
-        let panel = div()
-            .id("brief-panel")
-            // Gives way before the composer does.
-            .min_h(px(FOOT_ROW))
-            .max_h(gpui::relative(0.5))
-            .overflow_y_scroll()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER_STRONG))
-            .bg(rgb(theme::RAISED))
-            .text_color(rgb(theme::TEXT))
-            .occlude()
-            .child(brief.status.clone())
-            .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
-            .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
-            .children(shelf)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .pt_1()
-                    .children(chips)
-                    .child(div().flex_1())
-                    .child(copy)
-                    .child(again),
-            );
-        Some(panel)
-    }
-
-    /// Task `id`'s handoff (`task_handoff`): one row, folded; the user's click opens its parts.
-    /// Another agent's words, drawn as text.
-    fn handoff_card(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<Div> {
-        let card = ottospace_core::chat_page::handoff(&self.model, id)?;
-        let mut said = vec![card.when.clone()];
-        said.splice(0..0, card.runner.clone());
-        if card.replaced > 0 {
-            said.push(format!("replaced {}", card.replaced));
-        }
-        let first = card.summary.lines().next().unwrap_or_default().to_string();
-        let row = div()
-            .id("handoff-row")
-            .relative()
-            .h(px(FOOT_ROW))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_1()
-            .min_w_0()
-            .cursor_pointer()
-            .text_xs()
-            .child(div().flex_none().text_color(rgb(theme::MUTED)).child("Handoff"))
-            .child(div().flex_none().child(format!("\u{a0}· {}", said.join(" · "))))
-            .children(
-                (!card.open).then(|| {
-                    div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(format!("· {first}"))
-                }),
-            )
-            .child(div().flex_none().ml_auto().child(crate::ui::fold_mark(card.open).text_color(rgb(theme::MUTED))))
-            .child(self.controls.mark("talk:handoff-toggle"))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Saved by the task's agent for the next runner".into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::HandoffFold { id }, this.input, window, cx);
-                cx.notify();
-            }));
-        let labelled = |label: &str, items: &[String]| {
-            (!items.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_none().w(px(64.)).text_color(rgb(theme::MUTED)).child(label.to_string()))
-                    .child(div().flex_1().min_w_0().flex().flex_col().children(items.iter().map(|item| item.clone())))
-            })
-        };
-        let body = card.open.then(|| {
-            div()
-                .id("handoff-panel")
-                .flex_none()
-                .max_h(gpui::relative(0.5))
-                .overflow_y_scroll()
-                .px_3()
-                .pb_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_xs()
-                .children(labelled("Summary", std::slice::from_ref(&card.summary)))
-                .children(labelled("Decisions", &card.decisions))
-                .children(labelled("Open", &card.left))
-                .children(labelled("Verify", &card.verify))
-                .children(labelled("Files", &card.files))
-                // The next runner takes the task over, this checkpoint its first message.
-                .children(card.next.as_ref().map(|next| {
-                    let label = format!("Continue with {next}");
-                    let tip = "A new session of the other runner, told this checkpoint";
-                    let button = self.talk_action("handoff-continue", &label, tip).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.dispatch(Action::HandoffContinue { id, agent: None }, this.input, window, cx);
-                            cx.notify();
-                        },
-                    ));
-                    div().flex().pt_1().child(button)
-                }))
-        });
-        Some(
-            div()
-                .flex_none()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(theme::RAISED))
-                .text_color(rgb(theme::TEXT))
-                .occlude()
-                .child(row)
-                .children(body),
-        )
-    }
-
-    /// Proof tiles, a pair's two pictures, a run's counts: the brief's shelf's, or a question
-    /// card's (`card`). A click opens a piece beside.
-    fn proof_tiles(
-        &self,
-        id: ottospace_core::tasks::TaskId,
-        tiles: &[ottospace_core::chat_page::ProofTile],
-        card: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
-        let mark = if card { "talk:card-proof" } else { "talk:proof" };
-        use ottospace_core::evidence::Kind;
-        let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
-        // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, u32)>, gone: bool| {
-            let picture = match glyph {
-                Some((glyph, color)) => div()
-                    .h(px(56.))
-                    .flex()
-                    .items_center()
-                    .text_lg()
-                    .text_color(rgb(color))
-                    .child(glyph)
-                    .into_any_element(),
-                None => match copy(n).filter(|_| !gone) {
-                    Some(path) => img(path).w(px(96.)).h(px(56.)).object_fit(ObjectFit::Contain).into_any_element(),
-                    None => div().h(px(56.)).into_any_element(),
-                },
-            };
-            let face = div()
-                .id(ElementId::Name(format!("{mark}:{n}").into()))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_0p5()
-                .child(self.controls.mark(format!("{mark}:{n}")))
-                .child(picture)
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()));
-            if gone {
-                return face;
-            }
-            face.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| match card {
-                // The card's: any piece it names; the shelf's: one on it.
-                true => drop(this.dispatch(Action::EvidenceOpen { task: id, n }, this.input, window, cx)),
-                false => this.brief(id, summary::Act::Proof(n), window, cx),
-            }))
-        };
-        let tiles = tiles.iter().map(|t| {
-            // A video has no picture here: its glyph, a pair's too.
-            let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
-            // A card's tile says its age; a gone copy draws no picture and opens nothing.
-            let said = t.said.clone();
-            let faces: Vec<_> = match (t.kind, t.before) {
-                (_, Some(before)) => vec![face(before, "before", play(), t.gone), face(t.n, "after", play(), t.gone)],
-                (Kind::Tests, _) => {
-                    let color = match (&t.verdict, t.failing) {
-                        (None, _) => theme::TEXT,
-                        (_, true) => theme::ERROR,
-                        _ => theme::PICK,
-                    };
-                    vec![face(
-                        t.n,
-                        "tests",
-                        Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)),
-                        t.gone,
-                    )]
-                }
-                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)), t.gone)],
-                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)), t.gone)],
-                (Kind::Snippet, _) => vec![face(t.n, "snippet", Some(("❝".into(), theme::TEXT)), t.gone)],
-                _ => vec![face(t.n, "screenshot", t.gone.then(|| ("▣".to_string(), theme::MUTED)), t.gone)],
-            };
-            div()
-                .p_1p5()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(if t.failing { theme::ERROR } else { theme::BORDER_STRONG }))
-                .bg(rgb(theme::WELL))
-                .child(div().flex().gap_1p5().children(faces))
-                .child(crate::cut_text(t.label.clone()).max_w(px(200.)).text_xs())
-                .children(said.map(|said| div().text_xs().text_color(rgb(theme::MUTED)).child(said)))
-        });
-        tiles.collect()
-    }
-
-    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; how many went stale. A click opens a piece beside.
-    fn proof_shelf(
-        &self,
-        id: ottospace_core::tasks::TaskId,
-        shelf: ottospace_core::chat_page::BriefShelf,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let tiles = self.proof_tiles(id, &shelf.tiles, false, cx);
-        let snippet = shelf.snippet.map(|s| {
-            div()
-                .p_1p5()
-                .rounded_md()
-                .bg(rgb(theme::WELL))
-                .font_family(crate::terminal::font_family())
-                .text_xs()
-                .child(s.text)
-        });
-        let stale = (shelf.stale > 0).then(|| {
-            let what = if shelf.stale == 1 { "1 piece of proof is" } else { "pieces of proof are" };
-            let n = if shelf.stale == 1 { String::new() } else { format!("{} ", shelf.stale) };
-            div().text_xs().text_color(rgb(theme::MUTED)).child(format!("◌ {n}{what} of older code"))
-        });
-        div()
-            .pt_1()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().flex().flex_wrap().gap_1p5().children(tiles))
-            .children(snippet)
-            .children(stale)
-    }
-
-    /// A message between agents: who, what it answers, its status, then its words. Plain text: data,
-    /// never followed.
-    fn message(&self, subject: &Subject, key: &str, row: ottospace_core::chat_page::MessageRow) -> AnyElement {
-        let words = self.picked_text(Some(subject), &format!("msg:{}", row.id), &row.text);
-        message_card(&row.colour, row.who, row.status, row.reply, words)
-            .child(self.controls.mark(format!("chat-message:{key}:{}", row.id)))
-            .into_any_element()
+        self.copy_text(text, None, ottospace_core::clip::Verb::Copied, cx);
     }
 
     /// What waits for the user in `subject`'s conversation (`foot_rows`), docked outside the scroll:
@@ -3357,134 +2087,58 @@ impl Workspace {
         rows.into_iter().find(|(at, _)| *at == id).map(|(_, row)| row)
     }
 
-    /// A proof row: the piece's picture or lead, its summary, its commit and place. The user's
-    /// click opens it beside.
-    fn proof_call(
-        &self,
-        key: &str,
-        id: u64,
-        row: ottospace_core::chat_page::ProofRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use ottospace_core::evidence::Kind;
-        // Its copy gone: the lead, not a broken picture.
-        let gone = row.place == Some(ottospace_core::evidence::Place::Missing);
-        let picture = (row.kind == Kind::Screenshot && !gone)
-            .then(|| crate::evidence::kept_copy(&self.model, row.task, row.n))
-            .flatten();
-        let color = match (row.failing, row.verdict.is_some()) {
-            (true, _) => theme::ERROR,
-            (false, true) => theme::PICK,
-            _ => theme::MUTED,
-        };
-        let lead = match picture {
-            Some(path) => img(path).w(px(48.)).h(px(28.)).object_fit(ObjectFit::Contain).into_any_element(),
-            None => div().text_color(rgb(color)).child(row.lead.clone()).into_any_element(),
-        };
-        let snippet = row.snippet.clone().map(|line| code_text(&line).truncate().text_color(rgb(theme::MUTED)));
-        let (task, n) = (row.task, row.n);
-        div()
-            .id(ElementId::Name(format!("chat-proof:{key}:{id}").into()))
-            .relative()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .text_xs()
-            .cursor_pointer()
-            .child(self.controls.mark(format!("chat-proof:{key}:{id}")))
-            .child(div().flex_none().mr_1().child(lead))
-            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
-            .children(snippet)
-            .child(div().flex_none().ml_auto().text_color(rgb(theme::MUTED)).child(row.said))
-            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if !crate::chat_select::dragged(e) {
-                    this.dispatch(Action::EvidenceOpen { task, n }, this.input, window, cx);
-                    cx.notify();
-                }
-            }))
-            .into_any_element()
-    }
-
-    /// A call whose row says what it did and how it stands. The user's click goes there, if it `goes`.
-    fn link_call(
-        &self,
-        subject: &Subject,
-        key: &str,
-        id: u64,
-        row: ottospace_core::model::call_rows::Link,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (who, control) = (subject.clone(), format!("chat-row:{key}:{id}"));
-        let said = if row.lit { theme::TEXT } else { theme::MUTED };
-        div()
-            .id(ElementId::Name(control.clone().into()))
-            .relative()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .min_w_0()
-            .text_xs()
-            .when(row.goes, |d| d.child(self.controls.mark(control)))
-            .child(div().flex_none().mr_1().text_color(rgb(theme::MUTED)).child(row.mark))
-            .child(crate::cut_text(row.label).min_w_0().text_color(rgb(theme::TEXT)))
-            .child(div().flex_none().ml_auto().text_color(rgb(said)).child(row.said))
-            .when(row.goes, |d| {
-                d.cursor_pointer().on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    if !crate::chat_select::dragged(e) {
-                        this.call_go(&who, id, window, cx);
-                    }
-                }))
-            })
-            .into_any_element()
-    }
-
     /// Where row `id` leads, as the user's click. False: nowhere.
     pub(crate) fn call_go(&mut self, subject: &Subject, id: u64, window: &Window, cx: &mut Context<Self>) -> bool {
         use ottospace_core::model::call_rows::{Go, Opened, go};
         let item = self.model.kept_transcript(subject).and_then(|t| t.items().find(|item| item.id == id));
-        // One that leads nowhere now (its task dismissed) is an ordinary call.
-        let item = item.filter(|item| self.model.call_link(subject, item, None).is_some());
-        let Some(mut go) = item.and_then(go) else { return false };
-        // No pane left on it: the file is read again.
-        if let Go::Pane(opened) = &mut go
-            && self.model.opened_pane(opened).is_none()
-            && let Opened::File { path, page } = opened
+        // A message between agents: its other end. A call that leads nowhere now (its task
+        // dismissed) is an ordinary one.
+        let to = item.and_then(|item| {
+            let call = || self.model.call_link(subject, item, None).and_then(|_| go(item));
+            self.model.message_go(subject, item).or_else(call)
+        });
+        let Some(mut go) = to else { return false };
+        // A client's is refused below, before any file is read.
+        let known = |runner: &str, id: &str| self.model.session_task(runner, id).is_some();
+        if self.input == Origin::User
+            && (matches!(go, Go::Sender { .. })
+                || matches!(&go, Go::Session { runner, id, found: None } if !known(runner, id)))
         {
+            self.seek_session(go);
+            return true;
+        }
+        if let Go::Pane(Opened::File { path, page }) = &mut go {
             *page = self.draws_as_page(path);
+        }
+        self.go_to(go, window, cx);
+        true
+    }
+
+    /// `go`, as the user's click: its pane focused, else opened beside.
+    fn go_to(&mut self, go: ottospace_core::model::call_rows::Go, window: &Window, cx: &mut Context<Self>) {
+        use ottospace_core::model::call_rows::{Go, Opened};
+        // No pane left on it: the file is read again.
+        if let Go::Pane(opened) = &go
+            && self.model.opened_pane(opened).is_none()
+            && let Opened::File { path, .. } = opened
+        {
             // Gone since: said, not an empty viewer.
             if let Some(why) = crate::viewer::open_refusal(path) {
                 self.error = Some(why.into());
-                cx.notify();
-                return true;
+                return cx.notify();
             }
         }
         self.dispatch(Action::CallGo { go }, self.input, window, cx);
         cx.notify();
-        true
     }
 
-    /// Whether the file at `path` opens as a web page: HTML, in a build that draws pages, a file it
+    /// Whether the file at `path` opens as a web page: HTML, while Chromium runs, a file it
     /// reads (plain, no symlink, at most `MAX_PAGE`) and a path an address takes (`/a\b.html`: none).
     pub(crate) fn draws_as_page(&self, path: &str) -> bool {
         ottospace_core::viewer::lang_of(path) == Some(ottospace_core::viewer::Lang::Html)
             && self.web.running()
             && ottospace_core::model::web::address(path).is_some()
             && crate::collect::read_plain(std::path::Path::new(path), crate::web::MAX_PAGE).is_some()
-    }
-
-    /// The user's `act` on task `id`'s summary row.
-    fn brief(
-        &mut self,
-        id: ottospace_core::tasks::TaskId,
-        does: summary::Act,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dispatch(Action::Brief { id, does }, self.input, window, cx);
-        cx.notify();
     }
 
     /// What the state says of the summary row: which, and its links by kind. Never its words.
@@ -3524,514 +2178,8 @@ impl Workspace {
         crate::dial::calm() || !self.model.working_sweeps(subject)
     }
 
-    /// The first permission request: what it would do, as the CLI asked it, one labelled line
-    /// per field; the agent's own words apart; Allow and Deny. Allow waits for "Show all" on a
-    /// cut request. ↵ does nothing here.
-    pub(crate) fn chat_card(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let card = chat.transcript.cards.front()?;
-        if let Some(form) = chat.form() {
-            return Some(self.ask_card(subject, chat, form, card.ticket, cx));
-        }
-        let full = card.expanded.then(|| self.drawer.native.get(subject).and_then(|n| n.full(card.ticket))).flatten();
-        let payload = full.unwrap_or_else(|| card.detail.text().to_string());
-        let lines = payload.lines().map(|line| {
-            let (label, value) = line.split_once(": ").unwrap_or(("", line));
-            div()
-                .flex()
-                .gap_1p5()
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
-                .child(div().flex_1().min_w_0().child(clean(value)))
-        });
-        // A few lines as they are; more scroll in a box of fixed height (a scroll box grows to its cap).
-        // Rows as drawn, about: a long line wraps.
-        let rows = rows_drawn(&payload);
-        let most = if card.expanded { 16 } else { 8 };
-        let body = div()
-            .id("chat-card-payload")
-            .when(rows > most, |d| d.h(px(18. * most as f32)).overflow_y_scroll())
-            .font_family(crate::terminal::font_family())
-            .text_xs()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .children(lines);
-        // Each button names the card drawn: one the CLI withdrew meanwhile takes its click along.
-        let ticket = card.ticket;
-        let cut = (card.cut && !card.expanded).then(|| {
-            let show = self.talk_button("chat-show-all", "Show all (s)", "See all of it before you allow it").on_click(
-                cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkExpand { ticket }, this.input, window, cx))
-                }),
-            );
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .text_color(rgb(theme::SNEAK))
-                .child(format!("Cut: {} bytes in all. Allow opens once you have seen all of it.", card.len))
-                .child(show)
-        });
-        let claim = (!card.claim.is_empty()).then(|| {
-            div()
-                .text_xs()
-                .italic()
-                .text_color(rgb(theme::MUTED))
-                .child(format!("The agent says: {}", clean(card.claim.text())))
-        });
-        let allowable = card.allowable();
-        let allow = self
-            .talk_button("chat-allow", "Allow (a)", "Allow this one request, as shown")
-            .when(allowable, |b| b.text_color(rgb(theme::PICK)))
-            .when(!allowable, |b| b.opacity(0.4))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: true, ticket }, this.input, window, cx))
-            }));
-        let deny = self
-            .talk_button("chat-deny", "Deny (d)", "Deny it; the agent goes on without it")
-            .text_color(rgb(theme::ERROR))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: false, ticket }, this.input, window, cx))
-            }));
-        let note = self.talk_button("chat-deny-note", "Deny with a message (m)", "Tell the agent why").on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkDenyNote, this.input, window, cx))),
-        );
-        let queued = chat.transcript.cards.len() - 1;
-        Some(
-            div()
-                .mx_3()
-                .mb_2()
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::SNEAK))
-                .bg(rgb(theme::RAISED))
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .text_sm()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", card.tool)))
-                        .child(crate::cut_text(card.label.clone()).flex_1().text_color(rgb(theme::MUTED)))
-                        .children((queued > 0).then(|| muted(format!("{queued} more waiting")))),
-                )
-                .child(body)
-                .children(cut)
-                .children(claim)
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(allow)
-                        .child(deny)
-                        .children(self.model.can_deny_note(subject).then_some(note)),
-                ),
-        )
-    }
-
-    /// A question card. Several questions show one at a time, each header a tab (✓ once
-    /// answered), a thin bar a segment per question, and Review last: every answer, a row back to
-    /// its question, Send. A question is markdown: its last paragraph the question, what comes
-    /// before it context, folded past `FOLD_LINES`. The options scroll with the cursor's row in
-    /// view; the foot stays. The card grows to the drawer's height.
-    pub(crate) fn ask_card(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        form: &Form,
-        ticket: u64,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let look = self.drawer.looks.get(subject);
-        let (tab, row) = form.cursor;
-        let n = form.questions.len();
-        let tabs = (form.tabs() > 0).then(|| {
-            let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
-            for at in 0..=n {
-                buttons.push(self.ask_tab(form, at, ticket, cx));
-            }
-            let review = buttons.pop();
-            // Many tabs scroll sideways: Review stays reachable.
-            div()
-                .id(ElementId::Name(format!("chat-ask-tabs:{ticket}").into()))
-                .overflow_x_scroll()
-                .flex_none()
-                .flex()
-                .gap_0p5()
-                .px_1p5()
-                .pt_1p5()
-                .border_b_1()
-                .border_color(rgb(theme::BORDER))
-                .children(buttons)
-                .child(div().flex_1())
-                .children(review)
-        });
-        // A segment per question: green answered, the accent on show, amber on Review if left, grey to come.
-        let bar = (form.tabs() > 0).then(|| {
-            let segment = |q: usize| {
-                let (color, faint) = match () {
-                    _ if form.answered(q) => (theme::PICK, false),
-                    _ if q == tab => (theme::PRIMARY, true),
-                    _ if form.review() => (theme::SNEAK, false),
-                    _ => (theme::BORDER_STRONG, false),
-                };
-                div().flex_1().h(px(3.)).rounded_sm().bg(rgb(color)).when(faint, |d| d.opacity(0.55))
-            };
-            div().flex_none().flex().gap(px(3.)).px_3().pt_2().children((0..n).map(segment))
-        });
-        let scroll = look.map(|look| look.ask_scroll.clone()).unwrap_or_default();
-        // The cursor's row in view, once each time it moves.
-        if let Some(look) = look
-            && look.ask_seen.replace(Some((ticket, tab, row))) != Some((ticket, tab, row))
-        {
-            scroll.scroll_to_item(row);
-        }
-        let rows: Vec<AnyElement> = match form.review() {
-            true => (0..n).map(|q| self.review_row(form, q, ticket, cx)).collect(),
-            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, ticket, cx)).collect(),
-        };
-        let rows = div()
-            .id(ElementId::Name(format!("chat-ask-rows:{ticket}:{tab}").into()))
-            .flex_shrink()
-            .min_h(px(40.))
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .flex()
-            .flex_col()
-            .pb_1()
-            .children(rows);
-        let question = (!form.review()).then(|| self.ask_question(subject, form, tab, ticket, cx));
-        // A task decision's proof, above its options (`docs/ai/proof-shelf.md`).
-        let proof = subject.task().and_then(|id| {
-            let shelf = ottospace_core::chat_page::card_shelf(&self.model, id)?;
-            let tiles = self.proof_tiles(id, &shelf.tiles, true, cx);
-            Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
-        });
-        let primary = |label: &'static str, tip: &'static str, act: Act| {
-            self.talk_button("chat-ask-send", label, tip)
-                .bg(rgb(theme::PRIMARY))
-                .text_color(rgb(theme::BACKGROUND))
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-                }))
-        };
-        let (hint, send) = match () {
-            _ if form.tabs() == 0 => {
-                ("↵ send · Esc decline".to_string(), primary("Send", "Send the answer to the agent", Act::Submit))
-            }
-            _ if form.review() => (
-                "a row goes back to it · ↵ send · Esc decline".into(),
-                primary("Send", "Send these answers; one left goes as no answer", Act::Submit),
-            ),
-            _ => (
-                format!("{} of {n} · ↵ next · ⇥ / ⇧⇥ between · Esc decline", tab + 1),
-                primary("Next", "Answer this one and go on", Act::Submit),
-            ),
-        };
-        let decline = self
-            .talk_button(
-                "chat-ask-decline",
-                if form.tabs() > 0 { "Decline all" } else { "Decline" },
-                "Answer nothing; the agent goes on",
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Decline }, this.input, window, cx))
-            }));
-        let queued = chat.transcript.cards.len() - 1;
-        let foot = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .child(muted(hint).flex_1().min_w_0())
-            .children((queued > 0).then(|| muted(format!("{queued} more waiting"))))
-            .child(decline)
-            .child(send);
-        div()
-            .mx_3()
-            .mb_2()
-            .flex_shrink()
-            .min_h_0()
-            .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::PRIMARY))
-            .bg(rgb(theme::RAISED))
-            .flex()
-            .flex_col()
-            .children(tabs)
-            .children(bar)
-            .children(question.into_iter().flatten())
-            .children(proof)
-            .child(rows)
-            .child(foot)
-    }
-
-    /// A question's tab, or Review's (`at` = the questions' count): ✓ once answered, amber on
-    /// Review if left, underlined while on show. A click shows it.
-    fn ask_tab(&self, form: &Form, at: usize, ticket: u64, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let n = form.questions.len();
-        let answered = form.answered(at);
-        let label = if at < n { clean(&form.name(at)) } else { "Review".to_string() };
-        let shown = form.cursor.0 == at;
-        let color = match () {
-            _ if shown => theme::TEXT,
-            _ if answered => theme::PICK,
-            _ if form.review() && at < n => theme::SNEAK,
-            _ => theme::MUTED,
-        };
-        div()
-            .id(ElementId::Name(format!("chat-ask-tab:{at}").into()))
-            .relative()
-            .px_2p5()
-            .py_1p5()
-            .text_xs()
-            .cursor_pointer()
-            .text_color(rgb(color))
-            .when(shown, |d| d.border_b_2().border_color(rgb(theme::PRIMARY)))
-            .child(if answered { format!("✓ {label}") } else { label })
-            .child(self.controls.mark(format!("talk:chat-ask-tab:{at}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Show { tab: at } }, this.input, window, cx))
-            }))
-    }
-
-    /// A question as markdown: its last paragraph the question, in bold; what comes before it
-    /// context, folded behind "Show all · N lines" past `FOLD_LINES`. With no tabs, its header too.
-    /// Its parts are the card's own children: in a short drawer the shown context alone shrinks
-    /// (with the options), so the question, the options and the foot keep their room.
-    fn ask_question(&self, subject: &Subject, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> Vec<Div> {
-        let question = &form.questions[q];
-        let of = Links::Chat(subject.clone());
-        let at = format!("ask:{ticket}:{q}");
-        let text = question.question.text();
-        let (blocks, asked) = question_blocks(text);
-        // Parsed with no repository: no local picture to show big.
-        let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
-            let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], 0., cx)).collect();
-            div().flex().flex_col().gap_1p5().children(drawn)
-        };
-        let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {
-            div()
-                .px_1p5()
-                .rounded_sm()
-                .bg(rgb(theme::SELECTED))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(clean(question.header.text()))
-        });
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.ask_open.contains(&(ticket, q)));
-        let context = (!blocks.is_empty()).then(|| {
-            let lines = rows_drawn(&markdown::plain(&blocks));
-            let folds = lines > FOLD_LINES && !open;
-            let body = draw(&blocks, 0, cx)
-                .text_sm()
-                .text_color(rgb(theme::MUTED))
-                .when(folds, |d| d.max_h(px(18. * FOLD_LINES as f32)).overflow_hidden());
-            // Shown in full it scrolls in a box of its own: the question under it stays in view.
-            let body = div()
-                .id(ElementId::Name(format!("chat-ask-context:{ticket}:{q}").into()))
-                .when(open, |d| d.max_h(px(18. * 2. * FOLD_LINES as f32)).overflow_y_scroll())
-                .child(body);
-            let who = subject.clone();
-            let show = (lines > FOLD_LINES).then(|| {
-                let label = if open { "Show less".to_string() } else { format!("Show all · {lines} lines") };
-                div()
-                    .id("chat-ask-show-all")
-                    .relative()
-                    .text_xs()
-                    .cursor_pointer()
-                    .text_color(rgb(theme::PRIMARY))
-                    .child(label)
-                    .child(self.controls.mark(format!("talk:chat-ask-show-all")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_ask_context(&who, ticket, q, cx)))
-            });
-            (body, show)
-        });
-        let asked = match asked {
-            Some(asked) => draw(std::slice::from_ref(&asked), blocks.len(), cx),
-            None => div().child(clean(text)),
-        };
-        let asked = asked.text_sm().font_weight(FontWeight::SEMIBOLD);
-        // The question in view whatever the context: a long one scrolls in a box of its own,
-        // so the options and the foot stay in the card.
-        let asked = div()
-            .id(ElementId::Name(format!("chat-ask-asked:{ticket}:{q}").into()))
-            .max_h(px(18. * (FOLD_LINES as f32 + 2.)))
-            .overflow_y_scroll()
-            .child(asked);
-        // Spaced as a column of `gap_2` (Show all `gap_1` under its context), padded `px_3 pt_2 pb_1p5`.
-        let part = |d: AnyElement| div().flex_none().px_3().pt_2().child(d);
-        let mut parts: Vec<Div> =
-            header.map(|chip| part(div().flex().child(chip).into_any_element())).into_iter().collect();
-        if let Some((body, show)) = context {
-            parts.push(match open {
-                true => div().flex_shrink().min_h_0().flex().flex_col().px_3().pt_2().child(body),
-                // Folded, its context gives way first when the card is short of room (a small
-                // window): Show all, the question and the foot stay on show.
-                false => div().flex_shrink().min_h(px(18.)).overflow_hidden().px_3().pt_2().child(body),
-            });
-            parts.extend(show.map(|show| div().flex_none().px_3().pt_1().child(show)));
-        }
-        parts.push(part(asked.into_any_element()));
-        parts.extend(question.multi.then(|| part(muted("pick any".into()).into_any_element())));
-        if let Some(last) = parts.pop() {
-            parts.push(last.pb_1p5());
-        }
-        parts
-    }
-
-    /// Review's row for a question: its header and its answer, or "Not answered" in amber. A
-    /// click goes back to it.
-    fn review_row(&self, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
-        let name = clean(&form.name(q));
-        let here = form.cursor.1 == q;
-        let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
-        let answered = form.answered(q);
-        let answer = match answered {
-            true => div().flex_1().min_w_0().text_sm().child(parts.join(", ")),
-            false => div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(rgb(theme::SNEAK))
-                .child("Not answered · goes as “no answer”"),
-        };
-        let n = form.questions.len();
-        let id = format!("chat-ask:{n}:{q}");
-        div()
-            .id(ElementId::Name(id.clone().into()))
-            .relative()
-            .flex()
-            .gap_2p5()
-            .px_3()
-            .py_1p5()
-            .cursor_pointer()
-            .when(here, |d| d.bg(rgb(theme::SELECTED)))
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(div().flex_none().w(px(80.)).truncate().text_sm().text_color(rgb(theme::MUTED)).child(name))
-            .child(answer)
-            .child(self.controls.mark(format!("talk:{id}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let act = Act::Row { question: n, row: q };
-                drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-            }))
-            .into_any_element()
-    }
-
-    /// "Show all" on a question's context, or less again. The drawer's look, not the card's state.
-    pub(crate) fn toggle_ask_context(&mut self, subject: &Subject, ticket: u64, q: usize, cx: &mut Context<Self>) {
-        // The user's card: a client's click changes nothing of it.
-        if self.input != Origin::User {
-            self.error = Some(chat::USERS_ALONE.into());
-            return cx.notify();
-        }
-        let look = self.drawer.looks.entry(subject.clone()).or_default();
-        if !look.ask_open.remove(&(ticket, q)) {
-            look.ask_open.insert((ticket, q));
-        }
-        // The options' room changed: the cursor's row is brought into view again.
-        look.ask_seen.set(None);
-        cx.notify();
-    }
-
-    /// One row of a question: its mark, its number key, its label and description; "Other…"
-    /// last, its words in a field while the cursor is on it. A click picks it.
-    fn ask_row(&self, form: &Form, q: usize, row: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
-        let question = &form.questions[q];
-        let (here, picked) = (form.cursor == (q, row), form.picked(q, row));
-        let mark = match (question.multi, picked) {
-            (true, true) => "☑",
-            (true, false) => "☐",
-            (false, true) => "●",
-            (false, false) => "○",
-        };
-        let other = row == question.options.len();
-        let words = form.other(q).map(|field| field.text()).unwrap_or_default();
-        let body = match question.options.get(row) {
-            Some(choice) => div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child({
-                    // The agent's recommendation: its "(Recommended)" drawn as a tag, as the page's.
-                    let (label, rec) = ottospace_core::ask::shown(choice.label.text());
-                    let tag = rec.then(|| div().text_xs().text_color(rgb(theme::PRIMARY)).child("rec"));
-                    div().flex().gap_2().items_center().text_sm().child(clean(label)).children(tag)
-                })
-                .children((!choice.description.is_empty()).then(|| muted(clean(choice.description.text())))),
-            None if here => {
-                div().flex_1().min_w_0().text_sm().child(self.render_field_of("talk", "Other: type your answer", cx))
-            }
-            None if words.is_empty() => div().flex_1().text_sm().text_color(rgb(theme::MUTED)).child("Other…"),
-            None => div().flex_1().min_w_0().text_sm().child(clean(words)),
-        };
-        let number = (row < 9).then(|| (row + 1).to_string()).unwrap_or_default();
-        let id = format!("chat-ask:{q}:{row}");
-        div()
-            .id(ElementId::Name(id.clone().into()))
-            .relative()
-            .flex()
-            .flex_none()
-            .items_start()
-            .gap_2()
-            .px_3()
-            .py_1p5()
-            .border_l_2()
-            .border_color(rgb(theme::RAISED))
-            .cursor_pointer()
-            .when(here, |d| d.bg(rgb(theme::SELECTED)).border_color(rgb(theme::PRIMARY)))
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(12.))
-                    .text_sm()
-                    .text_color(rgb(if picked { theme::PICK } else { theme::MUTED }))
-                    .child(mark),
-            )
-            .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(number))
-            .child(body)
-            // The press goes on to the drawer, which takes the keyboard: "Other…" is typed in next.
-            .child(self.controls.mark(format!("talk:{id}")))
-            // The field takes clicks in its own row: a click there places the cursor.
-            .when(!(other && here), |d| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
-                    let act = Act::Row { question: q, row };
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-                }))
-            })
-            .into_any_element()
-    }
-
-    /// The composer: the draft, what ↵ does now, and at its right the one button the core
-    /// names (`composer_button`): Stop while a turn runs, Resume or Start once the agent ended.
-    pub(crate) fn chat_composer(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Div {
-        let card = !chat.transcript.cards.is_empty();
-        // The user's editor has the draft: the composer says so, and takes no typing.
-        let editing = self.model.edits(subject).then(|| muted(self.editing_words()).text_sm().py_0p5());
-        let (placeholder, hint, _) = self.composer_words(subject, chat);
-        self.drawer.page.borrow_mut().echo_native();
-        let suggestion = subject.task().and_then(|id| Some((id, self.model.suggestion(id)?)));
-        let chips = suggestion.and_then(|(id, suggestion)| self.suggestion_chips(id, suggestion, cx));
-        let open = chat.transcript.live || self.model.shown_draft_chat().is_some();
-        let field = (open && (!card || chat.deny) && editing.is_none())
-            .then(|| self.render_field_with("talk", placeholder, cx));
-        self.composer_rest(subject, chat, field, editing, hint, chips, cx)
-    }
-
     /// What the composer says now: its placeholder, what its keys do, and whether the placeholder is
-    /// the brief's suggested reply (ghost text). The native composer's and the page's.
+    /// the brief's suggested reply (ghost text).
     pub(crate) fn composer_words(
         &self,
         subject: &Subject,
@@ -4042,7 +2190,6 @@ impl Workspace {
         let editing = self.model.edits(subject);
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
-            _ if editing && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
             _ if editing => ("", "⌃G back to the editor"),
             // ↵ meanwhile: sent once the session is gone on with, after the process is gone.
             _ if ending => ("Stopping…", ""),
@@ -4077,266 +2224,6 @@ impl Workspace {
             }
             _ => (placeholder.into(), hint, false),
         }
-    }
-
-    /// The composer around its field: the queue, chips, images, the mic, Start, the hint and btw.
-    #[allow(clippy::too_many_arguments)]
-    fn composer_rest(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        field: Option<impl IntoElement>,
-        editing: Option<Div>,
-        hint: &'static str,
-        chips: Option<Div>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        // Stop is the header's, in Done's slot (`talk_header`).
-        let button = self.model.composer_button().and_then(|primary| match primary {
-            Primary::Stop => None,
-            Primary::Resume | Primary::Start => self.start_button(cx),
-        });
-        let btw = self.btw_button(subject, cx);
-        // A card waits and no turn to stop: nothing to write and nothing to say, so no empty strip.
-        let queued = !self.model.queue_of(subject).is_empty();
-        if field.is_none()
-            && editing.is_none()
-            && hint.is_empty()
-            && button.is_none()
-            && btw.is_none()
-            && !queued
-            && self.model.dictation.is_none()
-        {
-            return div();
-        }
-        // The foot: the hint, and "btw" at its end.
-        let foot = (!hint.is_empty() || btw.is_some()).then(|| {
-            let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
-            div().flex().items_center().gap_2().child(hint).children(btw)
-        });
-        // While dictating into it, the strip floats above the composer: nothing in it moves.
-        let strip = self.dictate_strip(crate::dictate::Spot::Reply, cx).map(|strip| {
-            let float = div().absolute().left_3().right_3().top(px(-40.)).h(px(36.)).flex().rounded_md();
-            float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
-        });
-        let takes_drops = field.is_some();
-        div()
-            .relative()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .flex()
-            .flex_col()
-            .gap_1()
-            // Files from Finder, while the message can be written: their paths go into it, quoted.
-            .when(takes_drops, |composer| {
-                composer.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
-                    cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
-                        let (paths, unreadable) = crate::dropped_names(dropped.paths());
-                        drop(this.dispatch(Action::TalkDrop { paths, unreadable }, this.input, window, cx));
-                    }),
-                )
-            })
-            .children(self.queue_rows(chat, cx))
-            .children(chips)
-            // The images pasted for the message being written.
-            .when(!chat.images.is_empty(), |composer| {
-                composer.child(div().flex().flex_wrap().gap_1().children(self.image_chips(
-                    &chat.images,
-                    "talk-image",
-                    cx,
-                )))
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .children(field)
-                            .children(editing)
-                            .children(self.dictate_ring(crate::dictate::Spot::Reply)),
-                    )
-                    .children(self.composer_comment(&chat.subject, cx))
-                    .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
-                    .children(button.map(|button| button.flex_none())),
-            )
-            .children(foot)
-            .children(strip)
-            .children(self.mention_list(cx))
-    }
-
-    /// The `@` dropdown over the composer (`Model::mention_menu`): each agent's dot, its name,
-    /// what it runs. A click takes the row, as ↵ does; the field keeps the keyboard.
-    fn mention_list(&self, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
-        let menu = self.model.mention_menu()?;
-        let most = ottospace_core::complete::MAX_ROWS;
-        let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
-        let rows = menu.rows.iter().enumerate().skip(from).take(most).map(|(index, row)| {
-            let colour = self.model.mention_colour(&row.name);
-            let dot = div()
-                .size(px(10.))
-                .flex_none()
-                .children(colour.map(|colour| crate::home::dot(theme::identity(Some(colour))).size(px(10.))));
-            let control = format!("talk:mention:{index}");
-            div()
-                .id(("talk-mention", index))
-                .relative()
-                .h(px(theme::CONTROL))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .cursor_pointer()
-                .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(dot)
-                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(format!("@{}", row.name)))
-                .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(row.detail.clone()))
-                .child(self.controls.mark(control))
-                // On the press: the field keeps the keyboard and its cursor.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        let act = ottospace_core::model::mention::Mention::Take { index };
-                        this.dispatch(Action::TalkMention { act }, this.input, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-        });
-        let list = div()
-            .absolute()
-            .left_3()
-            .bottom_full()
-            .mb_1()
-            .w(px(340.))
-            .py_1()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .bg(rgb(theme::BACKGROUND))
-            .border_1()
-            .border_color(rgb(theme::BORDER_STRONG))
-            .shadow(crate::dialog::shadow())
-            .occlude()
-            .children(rows)
-            .children(menu.rows.len().checked_sub(most).filter(|more| *more > 0).map(|more| {
-                let note = format!("{more} more: ↑ ↓");
-                div()
-                    .h(px(theme::CONTROL))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(note)
-            }));
-        Some(gpui::deferred(list))
-    }
-
-    /// The brief's choices over the empty composer, the recommended one lit: a click or ⌥1–3 puts
-    /// that one in the composer, unsent. Model text: drawn only.
-    fn suggestion_chips(&self, id: TaskId, suggestion: summary::Suggestion, cx: &mut Context<Self>) -> Option<Div> {
-        let summary::Suggestion::Choices(choices, recommended) = suggestion else { return None };
-        let chips = choices.iter().enumerate().map(|(n, text)| {
-            let lit = recommended == Some(n);
-            div()
-                .id(("suggest", n))
-                .h(px(theme::CONTROL))
-                .px(px(theme::SPACE_1_5))
-                .min_w_0()
-                .max_w_full()
-                .flex()
-                .items_center()
-                .gap_1()
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(if lit { theme::PRIMARY } else { theme::BORDER_STRONG }))
-                .bg(rgb(if lit { theme::SELECTED } else { theme::RAISED }))
-                .text_xs()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("⌥{}", n + 1)))
-                .child(div().min_w_0().truncate().child(text.clone()))
-                .child(self.controls.mark(format!("talk:suggest:{n}")))
-                // The press must not reach the drawer, which takes the keyboard on a press.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Take(Some(n)), window, cx)),
-                )
-        });
-        Some(div().flex().flex_wrap().gap_1().children(chips))
-    }
-
-    /// The messages queued while the agent works, above the composer: "Queued", Send now (all of
-    /// them as one message), and each on one line with Edit and × on its hover.
-    fn queue_rows(&self, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let queue = self.model.queue_of(&chat.subject);
-        if queue.is_empty() {
-            return None;
-        }
-        // Said only when they do not simply go once the agent is done.
-        let when = ottospace_core::chat_page::queue_when(chat);
-        let stops = self.model.send_now_stops(&chat.subject);
-        let now_tip = ottospace_core::chat_page::send_now_tip(stops);
-        let button = |mark: String, label: &'static str, tip: &'static str, action: Action| {
-            crate::ui::button(
-                ElementId::Name(mark.clone().into()),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            )
-            .child(self.controls.mark(mark))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(
-                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
-            )
-        };
-        // A row's Edit and × show on its hover; all of them while sneak labels them.
-        let labelled = self.model.sneak.is_some();
-        let rows = queue.iter().map(|queued| {
-            let at = queued.id;
-            let hover = |kind: &str, label, tip, action| {
-                button(format!("talk:{kind}:{at}"), label, tip, action)
-                    .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
-            };
-            // One line of it: the first, cut; its actions beside it, not at the far edge.
-            let line = self.model.queued_line(queued);
-            // An agent's words are never the user's to edit.
-            let own = queued.draft.is_none();
-            div()
-                .group("queue-row")
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
-                .when(own, |row| {
-                    let tip = "Back in the composer, unsent";
-                    row.child(hover("queue-edit", "Edit", tip, Action::QueueEdit { id: at }))
-                })
-                .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
-        });
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            .child("Queued")
-            .children(when.map(|when| format!("· {when}")))
-            .child(div().flex_1())
-            .when(self.model.queue_sends(&chat.subject), |head| {
-                head.child(button("talk:queue-now".into(), "Send now", now_tip, Action::QueueSendAll))
-            });
-        Some(div().flex().flex_col().gap_0p5().child(head).children(rows))
     }
 
     /// The header's Chat | Terminal switch, for a Claude Code
@@ -4395,6 +2282,7 @@ impl Workspace {
                 .filter(|_| test_run)
                 .map(|task| ottospace_core::chat_page::proof_rows(&self.model, task, &chat.transcript))
                 .unwrap_or_default();
+            let captured = captured(&self.model, &subject, &chat.transcript);
             if let Some(entries) = transcript["entries"].as_array_mut() {
                 for (entry, item) in entries.iter_mut().zip(chat.transcript.items()) {
                     if entry["kind"] == "tool" {
@@ -4414,10 +2302,10 @@ impl Workspace {
                     }
                     // A test run's: how many images a message (or a look's row) carries, and of them how many are read
                     // (drawn as thumbnails); never their names.
-                    let images = item.entry.images();
+                    let images = pictures(item, captured.as_ref());
                     if test_run && (matches!(item.entry, Entry::User { .. }) || !images.is_empty()) {
                         entry["images"] = images.len().into();
-                        entry["images_read"] = self.message_shown(images, 0).0.len().into();
+                        entry["images_read"] = self.message_shown(&images, 0).0.len().into();
                     }
                 }
             }
@@ -4458,7 +2346,6 @@ impl Workspace {
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,
-                    "away": look.is_some_and(|look| look.away),
                     // That the ended agent left details, and whether they show: never what they say.
                     "details": self.drawer.details.contains_key(&subject),
                     "details_open": look.is_some_and(|look| look.details),
@@ -4471,8 +2358,6 @@ impl Workspace {
                     "handoff": subject.task().and_then(|id| Some((id, self.model.tasks.get(id)?.handoff.as_ref()?)))
                         .map(|(id, h)| serde_json::json!({ "runner": h.runner, "replaced": h.replaced, "open": self.model.handoffs_open.contains(&id),
                             "next": self.model.handoff_next(id).map(|runner| runner.spec().display) })),
-                    // How much of the transcript is selected, never its text; whether it has the keys.
-                    "selection": self.selection_snapshot(&subject),
                     "btw": crate::btw::snapshot(&self.model, &subject),
                     // What ottospace added to the run, by kind and count: never its words or paths.
                     // The first message's tags drawn as pills: a count, never the words.
@@ -4498,6 +2383,8 @@ pub enum NativeInput {
     Answers { ticket: u64, answers: Vec<ottospace_core::ask::Chosen> },
     Interrupt,
     SetModel(String),
+    ReadLimits,
+    SetPermission(agents::Permission),
 }
 
 impl Native {
@@ -4590,8 +2477,10 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Subtask { id, description } => Event::Subtask { id, description: text(&description) },
         Said::SubtaskEnded { id, status, summary } => Event::SubtaskEnded { id, status, summary: text(&summary) },
+        Said::Wakes { slot, at, reason } => Event::Wakes { slot, at, reason: text(&reason) },
+        Said::WakeOver { slot } => Event::WakeOver { slot },
         Said::Note { text: t } => Event::Note { text: text(&t) },
-        Said::Peer { name, text: t } => Event::Peer { name: text(&name), text: text(&t) },
+        Said::Peer { name, text: t, msg } => Event::Peer { name: text(&name), text: text(&t), msg },
         Said::DeniedBy { tool, by } => Event::DeniedBy { tool, by },
         Said::ModelFallback { from, to } => Event::ModelFallback { from, to },
         Said::AutoDenied { tool, label, reason, detail } => {
@@ -4602,6 +2491,7 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Compaction => Event::Compaction,
         Said::Limit { resets } => Event::Limit { resets },
+        Said::Windows { windows, whole } => Event::Windows { windows, whole },
         Said::TurnFinished { outcome } => Event::TurnFinished { outcome },
         Said::Error { kind, retrying } => Event::Error { kind, retrying },
         // A side question's: `sync_native` takes them aside; one started is nothing to show.
@@ -4635,11 +2525,16 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
 /// symlink (never followed, to read or to remove). `None`: none such.
 pub(crate) fn image_file(dir: &Path, image: &ottospace_core::tasks::Pasted) -> Option<std::path::PathBuf> {
     let image = ottospace_core::tasks::Pasted::new(image.id(), image.kind())?;
+    plain_file(dir, &image.file())
+}
+
+/// `name` in `dir`: a regular file in a folder, neither a symlink.
+fn plain_file(dir: &Path, name: &str) -> Option<std::path::PathBuf> {
     // The folder itself a folder, not a symlink to one elsewhere.
     if !std::fs::symlink_metadata(dir).ok()?.file_type().is_dir() {
         return None;
     }
-    let path = dir.join(image.file());
+    let path = dir.join(name);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     (path.parent() == Some(dir) && meta.file_type().is_file()).then_some(path)
 }
@@ -4699,21 +2594,43 @@ pub(crate) fn read_thumb(path: String, repo: Option<String>) -> Thumb {
 }
 
 /// A message's image's path, as its thumbnail is known by (`Drawer::thumbs`) and Quick Look shows it.
-pub(crate) fn message_image(dir: &Path, image: &Pasted) -> String {
-    dir.join(image.file()).to_string_lossy().into_owned()
+pub(crate) fn message_image(picture: &Picture) -> Option<String> {
+    let path = match picture {
+        Picture::Pasted(image) => crate::config::images_dir()?.join(image.file()),
+        Picture::Captured { dir, n } => crate::config::materials_dir()?.join(dir).join(format!("{n}.annotated.png")),
+    };
+    Some(path.to_string_lossy().into_owned())
 }
 
-/// Reads a message's image from the private images folder, off the main thread: checked as a
-/// send reads it (`image_file`), then as `read_thumb` reads one.
-pub(crate) fn read_message_image(image: Pasted) -> Thumb {
-    reading(move || picture(&image_file(&crate::config::images_dir()?, &image)?))
+/// The file `picture` is read from, checked: a pasted image as a send reads it (`image_file`); a
+/// capture with its marks, `<n>.annotated.png` or a bug report's, a regular file in a folder, no link.
+fn message_file(picture: &Picture) -> Option<std::path::PathBuf> {
+    match picture {
+        Picture::Pasted(image) => image_file(&crate::config::images_dir()?, image),
+        Picture::Captured { dir, n } => {
+            let dir = crate::config::materials_dir()?.join(dir);
+            plain_file(&dir, &format!("{n}.annotated.png")).or_else(|| plain_file(&dir, "report.annotated.png"))
+        }
+    }
+}
+
+/// `picture` read whole. A capture is not cut to a paste's size: a detailed window's is larger.
+fn message_picture(of: &Picture) -> Option<Arc<gpui::Image>> {
+    let most = if matches!(of, Picture::Captured { .. }) { ottospace_agents::MAX_IMAGE } else { MAX_THUMB };
+    picture_within(&message_file(of)?, most)
+}
+
+/// Reads a message's image, off the main thread: its file checked (`message_file`), then as
+/// `read_thumb` reads one.
+pub(crate) fn read_message_image(image: Picture) -> Thumb {
+    reading(move || message_picture(&image))
 }
 
 /// A message's image made small for the page, which re-sends a row whole (at most `PAGE_THUMB`, a PNG):
 /// as it is if already that small.
-pub(crate) fn read_page_thumb(image: Pasted) -> Thumb {
+pub(crate) fn read_page_thumb(image: Picture) -> Thumb {
     reading(move || {
-        let full = picture(&image_file(&crate::config::images_dir()?, &image)?)?;
+        let full = message_picture(&image)?;
         let read = image::load_from_memory(&full.bytes).ok()?;
         let (w, h) = PAGE_THUMB;
         if read.width() <= w && read.height() <= h {
@@ -4741,7 +2658,12 @@ fn reading(read: impl FnOnce() -> Option<Arc<gpui::Image>> + Send + 'static) -> 
 /// The picture at `path`: a regular file of at most `MAX_THUMB`, a PNG, JPEG, GIF or WebP by its
 /// first bytes.
 fn picture(path: &Path) -> Option<Arc<gpui::Image>> {
-    if std::fs::metadata(path).ok()?.len() > MAX_THUMB {
+    picture_within(path, MAX_THUMB)
+}
+
+/// The same, of at most `most` bytes.
+fn picture_within(path: &Path, most: u64) -> Option<Arc<gpui::Image>> {
+    if std::fs::metadata(path).ok()?.len() > most {
         return None;
     }
     let image = ottospace_agents::Image::load(path).ok()?;
@@ -4797,48 +2719,11 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// A message's images, a row of thumbnails under its words; one not read yet (or no longer
-    /// there) is its number. The user's click shows the read ones over the window from this one
-    /// (Quick Look, with no Open in Pane: a private file). `chat-image:<key>:<id>:<n>`, where each is drawn.
-    fn message_images(&self, key: &str, id: u64, images: &[Pasted], cx: &mut Context<Self>) -> AnyElement {
-        let Some(dir) = crate::config::images_dir() else { return div().into_any_element() };
-        let thumb = |n: usize, image: &Pasted| {
-            let control = format!("chat-image:{key}:{id}:{n}");
-            let Some(Thumb::Ready(read)) = self.drawer.thumbs.get(&message_image(&dir, image)) else {
-                let chip = crate::ui::chip(format!("Image {}", n + 1), None);
-                return chip.child(self.controls.mark(control)).into_any_element();
-            };
-            let (w, h) =
-                crate::picture::size(&read.bytes).map_or(crate::picture::THUMB, |(w, h)| crate::picture::thumb(w, h));
-            let images = images.to_vec();
-            div()
-                .id(ElementId::Name(control.clone().into()))
-                .flex_none()
-                .cursor_pointer()
-                .rounded_md()
-                .overflow_hidden()
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .hover(|s| s.opacity(0.85))
-                .child(img(ImageSource::Image(read.clone())).w(px(w)).h(px(h)))
-                .child(self.controls.mark(control))
-                .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Show it big".into()))))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.open_message_image(&images, n, window, cx);
-                }))
-                .into_any_element()
-        };
-        let row = images.iter().enumerate().map(|(n, image)| thumb(n, image));
-        div().flex().flex_wrap().gap_1p5().pt_1().children(row).into_any_element()
-    }
-
     /// Of a message's `images`, the paths of those read (drawn), and where the `n`th is among
     /// them, if it is: a repeated image is each place's own.
-    pub(crate) fn message_shown(&self, images: &[Pasted], n: usize) -> (Vec<String>, Option<usize>) {
-        let Some(dir) = crate::config::images_dir() else { return (Vec::new(), None) };
-        let read = |image: &Pasted| {
-            let path = message_image(&dir, image);
+    pub(crate) fn message_shown(&self, images: &[Picture], n: usize) -> (Vec<String>, Option<usize>) {
+        let read = |image: &Picture| {
+            let path = message_image(image)?;
             matches!(self.drawer.thumbs.get(&path), Some(Thumb::Ready(_))).then_some(path)
         };
         let paths: Vec<Option<String>> = images.iter().map(read).collect();
@@ -4846,8 +2731,14 @@ impl Workspace {
         (paths.into_iter().flatten().collect(), at)
     }
 
+    /// A task's captures were written in `dir` after its message may have been drawn: read again.
+    pub(crate) fn captures_written(&mut self, dir: &Path) {
+        self.drawer.thumbs.retain(|path, _| !Path::new(path).starts_with(dir));
+        self.drawer.page_thumbs.retain(|path, _| !Path::new(path).starts_with(dir));
+    }
+
     /// Image `n` of a message's `images`, as its click: Quick Look over the read ones, from it.
-    pub(crate) fn open_message_image(&mut self, images: &[Pasted], n: usize, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_message_image(&mut self, images: &[Picture], n: usize, window: &Window, cx: &mut Context<Self>) {
         let (pictures, at) = self.message_shown(images, n);
         if let Some(at) = at {
             self.dispatch(Action::QuickLookOpen { pictures, at, pane: false }, self.input, window, cx);
@@ -5053,6 +2944,8 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
         Notice::Error { kind, retrying: true } => format!("{kind}: trying again."),
         Notice::Error { kind, .. } => format!("The agent reported: {kind}."),
         Notice::Compacted => "The context was compacted.".into(),
+        Notice::NoWake { ended: false } => "The agent did not wake at its time. Tell it to go on.".into(),
+        Notice::NoWake { ended: true } => "The agent's wake-up was lost: its process ended.".into(),
         Notice::Allowed { tool, label, .. } => {
             format!("You allowed {}.", ottospace_core::chat_page::tool_line(tool, label))
         }
@@ -5085,6 +2978,7 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
             "Session resumed. Earlier turns are in its file: Terminal shows them.".into()
         }
         Notice::Paused => "Paused.".into(),
+        Notice::Move { to, stage } => ottospace_core::transcript::move_text(to, stage),
         Notice::MessageElsewhere => "A message, in the other terminal.".into(),
         Notice::MessageBefore => "A message. Its words are in the session's file: Terminal shows them.".into(),
         // Drawn as a row of its own (`uses_row`), never by these words.
@@ -5119,9 +3013,9 @@ fn code_font(d: Div) -> Div {
     d.font_family(crate::terminal::font_family()).text_xs()
 }
 
-/// A task item's box, ticked when done.
-fn task_box(done: bool) -> Div {
-    let tick = div().text_size(px(9.)).text_color(rgb(theme::BACKGROUND)).child("✓");
+/// A task item's box, ticked when done; a reviewed file's.
+pub(crate) fn task_box(done: bool) -> Div {
+    let tick = div().text_size(px(9.)).text_color(rgb(theme::ON_ACCENT)).child("✓");
     div()
         .flex_none()
         .mt(px(4.))
@@ -5373,5 +3267,5 @@ pub(crate) fn shelf_json(shelf: &ottospace_core::chat_page::BriefShelf) -> serde
         .iter()
         .map(|t| serde_json::json!({ "n": t.n, "before": t.before, "kind": t.kind, "failing": t.failing }))
         .collect();
-    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale })
+    serde_json::json!({ "tiles": tiles, "snippet": shelf.snippet.as_ref().map(|s| s.n), "stale": shelf.stale.len() })
 }

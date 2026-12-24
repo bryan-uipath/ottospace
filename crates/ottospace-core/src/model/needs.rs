@@ -122,6 +122,7 @@ impl Model {
         }
         let mut asks: Vec<TaskId> = self.drafts_pending().iter().map(|d| d.from).collect();
         asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
+        asks.extend(self.move_asks.pending.iter().map(|ask| ask.task));
         asks.retain(|task| self.foot_asks(*task));
         for task in self.tasks.all_mut() {
             task.asks = asks.contains(&task.id);
@@ -212,6 +213,10 @@ mod tests {
         assert_eq!(state(&m, host), Some(State::Running));
         events(&mut m, member, over());
         assert_eq!(state(&m, host), Some(State::NeedsYou));
+        // A member asleep until its own wake is not at work: the task stays the user's.
+        let wakes = Event::Wakes { slot: "wakeup".into(), at: 3_600_000, reason: Text::default() };
+        events(&mut m, member, [vec![Event::TurnStarted, wakes], over()].concat());
+        assert_eq!((state(&m, host), m.agents().working), (Some(State::NeedsYou), 0));
         // Done stops their agents too, and a member's news moves it nowhere.
         let effects = m.update(Action::TaskDone { id: host });
         for id in [host, member] {
@@ -362,6 +367,12 @@ mod tests {
         m.now = 1;
         m.update(Action::TaskSnooze { id: host, until: 9_000 });
         assert_eq!((state(&m, host), m.remote_cards().len()), (Some(State::NeedsYou), 1));
+        // Its member's question answered from a device: the task's snooze ends.
+        let run = cards[0].run;
+        let answer = Action::RemoteAnswer { task: member, ticket: 1, run, answers: vec![vec![0]] };
+        let grants = crate::model::remote::Grants { read: true, answer: true, ..Default::default() };
+        m.update(answer.sent_by(Origin::Remote(grants)));
+        assert_eq!(m.tasks.get(host).and_then(|t| t.snoozed_until()), None);
     }
 
     /// Two tasks waiting on a question, the second of higher priority; the user on a terminal.

@@ -9,19 +9,26 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Bounds, Context, CursorStyle, Div, EmptyView, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, rgb, svg,
+    Pixels, ScrollWheelEvent, Stateful, Window, canvas, div, prelude::*, px, svg,
 };
 use ottospace_core::agents::{self, Command, Start};
+use ottospace_core::model::call_rows::Go;
+use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
+use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::talk::{self, Subject};
 use ottospace_core::tasks::{Glyph, Group, Task, TaskId, TaskRow};
 use ottospace_core::{Action, Axis, Kind, Mode, Origin, theme};
 
+use crate::look::rgb;
 use crate::overlays::Kept;
 use crate::terminal::{self, Terminal};
 use crate::{Tooltip, Workspace, collect, home, ui};
+
+/// The conversation, tab, pane and list row the user is on, and whether the new-task box is open.
+type Standing = (Option<talk::Talk>, usize, Option<ottospace_core::PaneId>, Option<usize>, bool);
 
 /// A task's agent, running in a terminal of the drawer's or ended there.
 pub struct Agent {
@@ -54,6 +61,8 @@ pub struct Drawer {
     reading: Option<std::sync::mpsc::Receiver<Vec<agents::Started>>>,
     /// Reads of one session each under way, for resumes that wait on them (`SessionRead`).
     session_reads: Vec<(String, String, std::sync::mpsc::Receiver<Action>)>,
+    /// The session a message the user clicked is from or to, being read, and where they were. A newer click replaces it.
+    sought: Option<(Standing, std::sync::mpsc::Receiver<Option<Go>>)>,
     /// Native conversations' agents, and what the drawer keeps of each one's look (`conversation`).
     pub native: HashMap<Subject, crate::conversation::Native>,
     pub looks: HashMap<Subject, crate::conversation::Look>,
@@ -76,8 +85,6 @@ pub struct Drawer {
     pub details: HashMap<Subject, String>,
     /// The user's editor on a draft (⌃G), while it runs (`editor`).
     pub editor: Option<crate::editor::Editor>,
-    /// The texts of the transcript drawn last, for selecting in it (`chat_select`).
-    pub texts: crate::chat_select::Texts,
     /// What the conversation's page was sent and reported (`chat_page`).
     pub page: std::cell::RefCell<crate::chat_page::Sent>,
     /// The same for each other conversation pane on show, by pane (`chat_kept_sync`).
@@ -187,8 +194,11 @@ impl Workspace {
         }
         folder_there(cwd)?;
         let task = subject.task();
-        let brief =
-            brief.zip(task).and_then(|(dir, task)| collect::task_dir(task, dir)).map(|dir| dir.join("brief.md"));
+        // A call's member reads its task's.
+        let brief = brief
+            .zip(task)
+            .and_then(|(dir, task)| collect::task_dir(self.model.tasks.host(task), dir))
+            .map(|dir| dir.join("brief.md"));
         let brief = brief.as_ref().and_then(|path| path.to_str());
         // Drawn natively: the runner's structured mode, not its TUI.
         if self.model.talk_view(subject) == ottospace_core::transcript::View::Native {
@@ -206,26 +216,22 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model, effort } => {
+            Start::Resume { runner, session, model, effort, .. } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(task, dir)?;
                 }
+                let mut added = resumed(
+                    task.is_some(),
+                    task.and_then(|id| self.model.task_instructions(id)).as_deref(),
+                    *runner,
+                    server.as_ref(),
+                );
+                added.extend(start.mode_args());
                 (
-                    agents::resume(
-                        *runner,
-                        session,
-                        model.as_deref(),
-                        effort.as_deref(),
-                        resumed(
-                            task.is_some(),
-                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
-                            *runner,
-                            server.as_ref(),
-                        ),
-                    )
-                    .ok_or("no command for this session")?,
+                    agents::resume(*runner, session, model.as_deref(), effort.as_deref(), added)
+                        .ok_or("no command for this session")?,
                     None,
                     model.clone().unwrap_or_else(|| runner.name().to_string()),
                 )
@@ -260,15 +266,19 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
-            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder; a fix of the settings
+            // (`SettingsDispatch`), in theirs.
+            Some(task) => [crate::config::routines_dir(), crate::config::settings_dir()]
+                .into_iter()
+                .flatten()
+                .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());
@@ -323,6 +333,48 @@ impl Workspace {
             ottospace_mac::wake::post();
         });
         None
+    }
+
+    /// Reads, on a thread of its own, the session a message is from or to: `sync_sought` goes there.
+    pub(crate) fn seek_session(&mut self, go: Go) {
+        let (send, found) = std::sync::mpsc::channel();
+        self.drawer.sought = Some((self.standing(), found));
+        std::thread::spawn(move || {
+            let of = match go {
+                Go::Sender { name, msg } => crate::sessions::sender(&name, &msg),
+                Go::Session { runner, id, .. } => Some((runner, id)),
+                _ => None,
+            };
+            let _ = send.send(of.map(|(runner, id)| {
+                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                Go::Session { runner, id, found }
+            }));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// Where the user is: a session sought opens only if this is as it was at their click.
+    fn standing(&self) -> Standing {
+        let m = &self.model;
+        (m.talk.clone(), m.active, m.focused, m.list, m.compose.is_some())
+    }
+
+    /// The end of the user's click on a message: its other end's conversation, unless they went on meanwhile.
+    fn sync_sought(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use std::sync::mpsc::TryRecvError;
+        let Some((_, found)) = &self.drawer.sought else { return };
+        let go = match found.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+            Ok(go) => go,
+        };
+        let here = self.drawer.sought.take().is_some_and(|(at, _)| at == self.standing());
+        match go {
+            _ if !here => {}
+            Some(go) => drop(self.dispatch(Action::CallGo { go }, Origin::User, window, cx)),
+            None => self.error = Some("The session that sent this was not found".into()),
+        }
+        cx.notify();
     }
 
     /// An adopted session's agent is its task's now: its terminal goes on under the task.
@@ -404,6 +456,7 @@ impl Workspace {
         for action in read {
             self.dispatch(action, Origin::System, window, cx);
         }
+        self.sync_sought(window, cx);
         self.sync_native(window, cx);
         self.sync_editor(window, cx);
         if redraw {
@@ -439,8 +492,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`.
-        if matches!(kind, "chat-draft" | "chat-setting") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -458,15 +511,25 @@ impl Workspace {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
                     "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-file" => self.open_call_file(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
                         if let Some(row) = self.proof_row(subject, id) {
                             self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                         }
                     }
-                    "chat-file" => self.open_call_file(&subject.clone(), id, window, cx),
                     _ => self.toggle_group(subject, id, cx),
                 }
+            }
+            return true;
+        }
+        if kind == "chat-picture" {
+            let mut parts = name.rsplitn(3, ':');
+            let (n, id) = (parts.next().and_then(|n| n.parse().ok()), parts.next().and_then(|id| id.parse().ok()));
+            if let (Some(subject), Some(n), Some(id)) = (&shown, n, id)
+                && parts.next() == Some(self::key(subject).as_str())
+            {
+                self.reply_picture(subject, id, n, false, window, cx);
             }
             return true;
         }
@@ -485,6 +548,10 @@ impl Workspace {
             ("talk", "brief-refresh") => brief(ottospace_core::summary::Act::Refresh),
             ("talk", link) if let Some(n) = link.strip_prefix("suggest:") => {
                 n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Take(Some(n))))
+            }
+            // A piece of proof on the brief: beside, as its click.
+            ("talk", link) if let Some(n) = link.strip_prefix("proof:") => {
+                n.parse().ok().and_then(|n| brief(ottospace_core::summary::Act::Proof(n)))
             }
             ("talk", link) => link
                 .strip_prefix("brief-link:")
@@ -567,6 +634,10 @@ impl Workspace {
                 let Some(task) = task else { return true };
                 Action::EvidenceOpen { task, n }
             }
+            // A row of the page's `@` list, as its press.
+            ("talk", _, _) if let Some(index) = name.strip_prefix("mention:").and_then(|n| n.parse().ok()) => {
+                Action::TalkMention { act: ottospace_core::model::mention::Mention::Take { index } }
+            }
             // A question card's rows and buttons: `chat-ask:<question>:<row>`.
             ("talk", _, _) if name.starts_with("chat-ask") => {
                 let card = self.model.shown_chat().and_then(|chat| chat.transcript.cards.front());
@@ -579,13 +650,6 @@ impl Workspace {
                 let act = match name {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
-                    "chat-ask-show-all" => {
-                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown, tab) {
-                            self.toggle_ask_context(subject, ticket, q, cx);
-                        }
-                        return true;
-                    }
                     _ if let Some(tab) = tab => ottospace_core::ask::Act::Show { tab },
                     _ => match row {
                         Some(act) => act,
@@ -594,9 +658,8 @@ impl Workspace {
                 };
                 Action::TalkAsk { ticket, act }
             }
-            // The editor and the card under it: the keyboard goes there.
-            ("talk", "editor-terminal" | "editor-card", _) => {
-                self.editor_click(name == "editor-terminal", window, cx);
+            ("talk", "editor-terminal", _) => {
+                self.editor_click(window, cx);
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,
@@ -620,6 +683,16 @@ impl Workspace {
                 }
                 return true;
             }
+            ("talk", _, Some(id)) if let Some(pick) = StartPick::ALL.into_iter().find(|p| p.control() == name) => {
+                self.open_row_menu(MenuOf::Start(id, pick), true, window, cx);
+                return true;
+            }
+            ("talk", "talk-mode", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Permission(subject), true, window, cx);
+                }
+                return true;
+            }
             ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -631,7 +704,7 @@ impl Workspace {
             ("talk", "offer-restart", _) => Action::TalkRestart,
             ("talk", "offer-resume", _) => Action::TalkResume { on: true },
             ("talk", "offer-resume-cancel", _) => Action::TalkResume { on: false },
-            ("talk", "chat-btw", _) => Action::BtwOpen,
+            ("talk", "offer-wake", _) => Action::TalkWake,
             ("talk", "btw-close", _) => Action::BtwClose,
             ("talk", "btw-input", _) => Action::BtwKeys { on: true },
             ("talk", _, _) if let Some(id) = name.strip_prefix("btw-use:").and_then(|id| id.parse().ok()) => {
@@ -649,12 +722,23 @@ impl Workspace {
             // The box's "?" and its +.
             ("compose-sheet", _, _) => Action::ComposeSheet,
             ("compose-pen", _, _) => Action::ComposePen,
+            ("compose-switch", _, _) => Action::ComposeHere,
             ("compose-editor", _, _) => Action::EditorOpen,
             ("snapshot", n, _) => {
                 let Ok(material) = n.parse() else { return true };
                 Action::CaptureRemove { material }
             }
             // The file panel only for the user's letter: a client opens no panel over their work.
+            ("compose-attach", _, _) if self.box_page_shown() => Action::ComposePicker { mark: Some(ADD_MENU) },
+            // As its click: only the user points at a window.
+            ("compose-comment", _, _) => {
+                if self.input == Origin::User
+                    && let Err(why) = self.comment_start(Origin::User, false, window, cx)
+                {
+                    self.broke(why);
+                }
+                return true;
+            }
             ("compose-attach", _, _) => {
                 if self.input == Origin::User {
                     self.pick_files(window, cx);
@@ -681,6 +765,11 @@ impl Workspace {
             ("compose-folder-clear", _, _) => Action::ComposeFolderClear,
             ("quick-project-off", _, _) => Action::ComposePick { mark: '#', name: None },
             // The box's pickers: a list opens, as a click does; this checkout or a new worktree.
+            // "…": the pickers not drawn.
+            ("picker", _, _) if name.starts_with(MORE_MENU) => {
+                let drawn = |mark: &char| self.controls.bounds(&format!("picker:{mark}")).is_some();
+                Action::ComposeMore { marks: self.model.compose_pickers().into_iter().filter(|m| !drawn(m)).collect() }
+            }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             ("pick", "worktree", _) => Action::ComposeWorktree { new: None },
             // As its click: an open picker's list closes first, its row not taken.
@@ -737,7 +826,7 @@ impl Workspace {
         }
         // Where it works, as its rail row's badge (`task_glyph`).
         let (pr, glyph) = self.model.task_where(task);
-        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot.map(rgb), size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -753,23 +842,37 @@ impl Workspace {
 
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
+    /// The dot breathes at work (on the sweep's frames) and while a background task runs (on its own).
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
-        let state = task.group().map(theme::task);
-        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
+        // Snoozed for a time it has no dot: no frame for it.
+        let group = task.group();
+        let calm = crate::dial::calm() || group.is_none();
+        let (breath, next) = match row.waits {
+            true => self.breath.breath(calm),
+            false => self.sweep.now(calm || !row.shimmer).map(|(phase, next)| (crate::ui::breath(phase), next)),
+        }
+        .unzip();
+        let state = group.map(|group| {
+            let mut dot = rgb(theme::task(group));
+            dot.a = breath.unwrap_or(1.);
+            // Opaque: the badge's border does not show through.
+            rgb(theme::BACKGROUND).blend(dot)
+        });
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size).children(next)
     }
 }
 
 /// A badge: `mono` in a rounded square bordered in an identity colour, and a state's dot at
 /// its corner. A task's look in the drawer; the top row, its row and Repos draw where it works (`where_icon`).
-pub(crate) fn badge(mono: &str, colour: u32, state: Option<u32>, size: f32) -> Div {
+pub(crate) fn badge(mono: &str, colour: theme::Token, state: Option<theme::Token>, size: f32) -> Div {
     badge_in(mono, rgb(colour), state, size)
 }
 
 /// `badge`, its border any colour: a working one's breathes.
-fn badge_in(mono: &str, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_in(mono: &str, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
-    badge_with(text.into_any_element(), border, state, size)
+    badge_with(text.into_any_element(), border, state.map(rgb), size)
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
@@ -778,9 +881,9 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
     use ottospace_core::prs::Look;
     let (path, colour) = match (glyph, look) {
         (Glyph::Pr, Some(Look::Failing)) => ("icons/pull-request.svg", theme::ERROR),
-        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::SNEAK),
+        (Glyph::Pr, Some(Look::Pending)) => ("icons/pull-request.svg", theme::WARNING),
         (Glyph::Pr, Some(Look::Draft) | None) => ("icons/pull-request.svg", theme::MUTED),
-        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::PICK),
+        (Glyph::Pr, Some(Look::Ready | Look::Open)) => ("icons/pull-request.svg", theme::DONE),
         (Glyph::Branch, _) => ("icons/repos.svg", theme::TEXT),
         (Glyph::Routine, _) => ("icons/routines.svg", theme::TEXT),
         (Glyph::Folder, _) => ("icons/folder.svg", theme::MUTED),
@@ -789,7 +892,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<gpui::Rgba>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -811,7 +914,7 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<u32>, size:
             .right(at)
             .size(px(dot))
             .rounded_full()
-            .bg(rgb(state))
+            .bg(state)
             .border_1()
             .border_color(rgb(theme::BACKGROUND))
     }))
@@ -925,8 +1028,14 @@ impl Workspace {
     /// The drawer's foot: the agent's model and a mode that lets it act unasked. Muted; a mode
     /// that asks for nothing in the warning colour. Where it runs is the header's (`talk_where`).
     pub(crate) fn agent_foot(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
+        // Not started: what its start uses, each chip opening its menu.
+        if let Some(id) = subject.task()
+            && let Some(chips) = self.start_chip_row(id, cx)
+        {
+            return Some(chips.children(self.effort_button(subject, cx)));
+        }
         let line = self.agent_line(subject);
-        let color = if line.bypass { theme::SNEAK } else { theme::MUTED };
+        let color = if line.bypass { theme::WARNING } else { theme::MUTED };
         let dir = self.agent_dir(subject);
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
         let worktree = dir.as_deref().and_then(|dir| self.model.worktree_at(dir));
@@ -940,15 +1049,22 @@ impl Workspace {
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = self.model.talk_switch(subject);
+        let on = model.clone();
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
-            // No other model to switch to: the effort chip, if any, after the line.
-            if let Some(effort) = self.effort_button(subject, cx) {
+            // No other model to switch to: the effort and mode chips, if any, after the line.
+            let (effort, mode) = (self.effort_button(subject, cx), self.mode_button(subject, cx));
+            if effort.is_some() || mode.is_some() {
+                let rest = if mode.is_some() { on.unwrap_or_default() } else { rest };
                 let line = div().min_w_0().truncate().child(rest);
-                return Some(div().child(foot.flex().items_center().gap_1().child(line).child(effort)));
+                return Some(
+                    div().child(foot.flex().items_center().gap_1().child(line).children(effort).children(mode)),
+                );
             }
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
-        let after = rest[model.len()..].to_string();
+        // The mode is its chip's to say, where it has one.
+        let mode = self.mode_button(subject, cx);
+        let after = if mode.is_some() { String::new() } else { rest[model.len()..].to_string() };
         let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Model(_)));
         let of = subject.clone();
         let button =
@@ -971,32 +1087,73 @@ impl Workspace {
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button);
-        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
+        let row = row.children(self.effort_button(subject, cx)).children(mode).child(div().flex_none().child(after));
         Some(div().child(row))
     }
 
     /// The effort chip beside the model's (`effort_chip`): it opens the levels its model takes.
     fn effort_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let level = self.model.effort_chip(subject)?;
-        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Effort(_)));
-        let (of, now) = (subject.clone(), self.model.effort_now(subject));
+        let now = self.model.effort_now(subject);
         let tip = if now { "Change effort: it goes on at it now" } else { "Change effort: from its next start" };
-        Some(
+        Some(self.foot_chip("talk-effort", level, tip, MenuOf::Effort(subject.clone()), cx))
+    }
+
+    /// The permission mode's chip (`mode_chip`): it opens the modes.
+    fn mode_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let mode = self.model.mode_chip(subject)?;
+        Some(self.foot_chip("talk-mode", mode, "Change permission mode", MenuOf::Permission(subject.clone()), cx))
+    }
+
+    /// A chip beside the model's that opens `of`'s menu: `high ▾`.
+    fn foot_chip(
+        &self,
+        id: &'static str,
+        label: String,
+        tip: &'static str,
+        of: MenuOf,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == of);
+        div()
+            .id(id)
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(format!("{label} ▾"))
+            .child(self.controls.mark(format!("talk:{id}")))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+    }
+
+    /// The chips of a task not started (`Model::start_picks`).
+    fn start_chip_row(&self, id: TaskId, cx: &mut Context<Self>) -> Option<Div> {
+        let picks = self.model.start_picks(id);
+        let open = self.model.row_menu_of();
+        let chips = picks.iter().map(|(pick, label)| {
+            let (pick, of) = (*pick, MenuOf::Start(id, *pick));
             div()
-                .id("talk-effort")
-                .flex_none()
+                .id(pick.control())
+                .min_w_0()
                 .px_1()
                 .rounded_sm()
-                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+                .border_1()
+                .border_color(rgb(theme::BORDER_STRONG))
+                .cursor_pointer()
+                .when(open == Some(&of), |d| d.bg(rgb(theme::BORDER_STRONG)))
                 .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-                .child(format!("{level} ▾"))
-                .child(self.controls.mark("talk:talk-effort"))
+                .child(div().truncate().child(format!("{label} ▾")))
+                .child(self.controls.mark(format!("talk:{}", pick.control())))
+                // The press must not reach the drawer, which takes the keyboard on a press.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_row_menu(MenuOf::Effort(of.clone()), false, window, cx)
-                }))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
-        )
+                .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(pick.tip().into()))))
+        });
+        let row = div().flex_none().px_3().pb_1().w_full().flex().gap_2().text_xs().text_color(rgb(theme::MUTED));
+        (!picks.is_empty()).then(|| row.children(chips))
     }
 
     /// The listed checkout `subject`'s agent works in: a task's (`task_worktree`, also one it moved
@@ -1389,7 +1546,7 @@ impl Workspace {
         // Folded, still drawn while it slides back (`overlays::Kept`).
         let ghost = self.slides.ghost == Some(Kept::Talk);
         let talk = self.model.talk.as_ref().filter(|talk| talk.open || ghost)?;
-        // The page draws it (`chat_page_heads`): the native one only over it, until it painted.
+        // The page draws it (`chat_page_heads`), or its cover while it loads (`chat_cover`).
         let header = match self.chat_page_heads(&talk.task) {
             true => None,
             false => Some(self.talk_header(&talk.task, cx)?),
@@ -1444,9 +1601,8 @@ impl Workspace {
                     .map(|note| div().px_3().py_1().text_xs().text_color(rgb(theme::ERROR)).child(note)),
             )
             .child(body)
-            // The page's composer has the model and mode as chips (`chat_page`); until it shows, the
-            // native drawer over it draws this line (`chat_body`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_placed(&talk.task)))
+            // The page's composer has the model and mode as chips (`chat_page`).
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.is_native(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.
@@ -1464,7 +1620,8 @@ impl Workspace {
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The box centred over the panes: the drawer is drawn again once it leaves.
         // Nor while its ✎ marks up: the panes are what is marked.
-        if self.model.compose_centred() || self.model.pen_marking() {
+        // Nor while it is beside the side rail.
+        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
             return None;
         }
         let drawer = if self.model.editor_shown() && self.model.compose.is_some() {

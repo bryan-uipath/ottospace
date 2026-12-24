@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, EntityId, FontWeight, Hsla, Modifiers, Path, PathBuilder, Pixels, Point,
-    SharedString, Window, canvas, div, point, prelude::*, px, relative, rgb, svg,
+    SharedString, Window, canvas, div, point, prelude::*, px, relative, svg,
 };
 use ottospace_core::empty::{self, Surface};
 use ottospace_core::home::{HOME, Home, NEAR, View};
@@ -17,6 +17,7 @@ use ottospace_core::model::city::At;
 use ottospace_core::tasks::{Group, TaskId};
 use ottospace_core::{PaneId, Rect, theme};
 
+use crate::look::rgb;
 use crate::{HOME_ICON, Workspace, open_task, rect, task_tags_cell, task_title_cells};
 
 /// Where the new-task box starts, as a part of the height.
@@ -42,6 +43,8 @@ const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect 
 pub enum Floor {
     Main,
     Pane(PaneId),
+    /// The side rail's code backdrop.
+    Rail,
 }
 
 impl Floor {
@@ -49,7 +52,7 @@ impl Floor {
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Main => Surface::Tab,
+            Floor::Main | Floor::Rail => Surface::Tab,
         }
     }
 }
@@ -265,7 +268,7 @@ fn disc(radius: f32, color: Hsla) -> Div {
 }
 
 /// A node on a crossing of `view`: a soft glow, the body, a bright core. Nearer nodes are larger.
-fn node(view: &View, crossing: (i32, i32), color: u32) -> Div {
+fn node(view: &View, crossing: (i32, i32), color: theme::Token) -> Div {
     let (x, z) = (crossing.0 as f32, crossing.1 as f32);
     let (left, top) = view.project(x, z);
     // A far task is still a dot you can see.
@@ -283,7 +286,7 @@ fn node(view: &View, crossing: (i32, i32), color: u32) -> Div {
 }
 
 /// A coloured dot before a label.
-pub fn dot(color: u32) -> Div {
+pub fn dot(color: theme::Token) -> Div {
     div().size(px(8.)).flex_none().rounded_full().bg(rgb(color))
 }
 
@@ -330,7 +333,7 @@ impl Workspace {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
-            Floor::Main => ("home".to_string(), None),
+            Floor::Main | Floor::Rail => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
@@ -389,6 +392,7 @@ impl Workspace {
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
+            Floor::Rail => false,
         }
     }
 
@@ -624,6 +628,7 @@ impl Workspace {
                 .child(measure(drawn, view, |drawn, bounds| std::mem::replace(&mut drawn.legend, bounds) != bounds))
                 .child(item(Group::NeedsYou, counts.needs_you))
                 .child(item(Group::Running, counts.running))
+                .children((counts.sleeping > 0).then(|| item(Group::Sleeping, counts.sleeping)))
                 .child(item(Group::Captured, counts.captured))
                 .children((counts.on_hold > 0).then(|| item(Group::OnHold, counts.on_hold)))
                 .child(item(Group::Done, counts.done))

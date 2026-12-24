@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::PaneId;
-use crate::activity::{Pulse, Station};
+use crate::activity::{FileAct, Pulse, Station};
 use crate::city_shell;
 use crate::glance::{Glance, Words};
 use crate::layout::Axis;
@@ -34,6 +34,8 @@ pub struct Agent<'a> {
     pub who: Who<'a>,
     pub colour: Option<u8>,
     pub at: Option<&'a str>,
+    /// What its call does to that file (`Transcript::work`): the rows on its roof.
+    pub work: Option<crate::transcript::Work>,
     /// At no file: the checkout's paths its running shell line names (`city_shell::paths`), files
     /// or folders, relative to it; the shell takes the first that is in the city.
     pub near: Vec<String>,
@@ -42,8 +44,10 @@ pub struct Agent<'a> {
     /// The sub-agents it runs now (a chat's `Agent`/`Task` calls not ended; none known for a
     /// session read from its file).
     pub subagents: usize,
-    /// The station of the call it runs now: its glyph at the icon, as on the dial.
+    /// The station of the call it runs now: its icon at the agent's, as on the dial.
     pub station: Option<Station>,
+    /// What that call does, if on files (none: not known).
+    pub act: Option<FileAct>,
     /// That call as the sidebar says it (`talk::call_line` of a chat's `live_label`, a session's
     /// `Found::doing`): agent text, drawn only, never in the state.
     pub line: Option<String>,
@@ -70,10 +74,12 @@ impl<'a> Agent<'a> {
             who,
             colour,
             at,
+            work: None,
             near: Vec::new(),
             busy: false,
             subagents: 0,
             station: None,
+            act: None,
             line: None,
             followed: false,
             context: None,
@@ -177,6 +183,7 @@ fn glimpse(who: &str, colour: Option<u8>, glance: &Glance, dir: &str, from: &str
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
+    /// Its place among the file's changes (`Patch::hunks`).
     pub row: u32,
     pub base: String,
     pub head: String,
@@ -192,6 +199,14 @@ pub enum CameraStep {
         view: View,
         trail: Vec<(String, usize)>,
     },
+    /// An agent's request to frame `path` in a city not yet the agents' to guide: an offer on it,
+    /// which the user's `Tour` grants (the shell then plays it) and `Decline` ends.
+    Ask {
+        caller: Caller,
+        path: String,
+        trail: String,
+    },
+    Decline,
     Follow,
     Tracked {
         stamp: u64,
@@ -210,11 +225,11 @@ pub enum CameraStep {
         up: f32,
         lower: f32,
     },
-    /// Nearer by `factor` (under 1: in, keeping `about`, plan units from the city's middle; over
-    /// 1: out, back to that middle).
+    /// Nearer by `factor` (under 1: in, keeping `about`, a point in plan units from the city's middle,
+    /// its height second; over 1: out, back to that middle).
     Zoom {
         factor: f32,
-        about: [f32; 2],
+        about: [f32; 3],
     },
     /// A drag began: Esc puts the camera back to here (`Cancel`).
     Grab,
@@ -249,9 +264,38 @@ pub(crate) struct Cameras {
     places: BTreeMap<(At, String), View>,
     /// A drag in flight: its place and checkout, and both cameras before it (Esc puts both back).
     grab: Option<Grab>,
-    follow: Option<(At, Option<u64>)>,
+    follow: Option<Follow>,
     tour: Option<Tour>,
+    /// The offer on each city: the first asked for, until the user answers it.
+    asked: BTreeMap<At, Asked>,
+    /// Where the user said not now, and when.
+    declined: BTreeMap<At, u64>,
 }
+
+/// The city that follows a terminal, the terminal last followed (kept while a chat or a viewer has
+/// the keyboard), and where it was when last framed (the shell's stamp).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Follow {
+    at: At,
+    terminal: Option<PaneId>,
+    stamp: Option<u64>,
+}
+
+/// What an agent asked to show (`CameraStep::Ask`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub caller: Caller,
+    pub path: String,
+    pub trail: String,
+}
+
+/// The longest path and trail an agent may ask for, in bytes, and the most files of a trail.
+pub const TOUR_PATH: usize = 1024;
+pub const TOUR_TRAIL: usize = 4096;
+pub const TOUR_STOPS: usize = 8;
+
+/// How long a city makes no new offer once the user said not now, ms.
+const DECLINED: u64 = 10 * 60_000;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Tour {
@@ -269,11 +313,13 @@ struct Grab {
     folder_was: Option<View>,
 }
 
-/// An empty place on show: a tab with no pane (by its id), or an empty pane.
+/// An empty place on show: a tab with no pane (by its id), or an empty pane; or the side rail's code
+/// panel, whose city is the tab's on show, whatever that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum At {
     Tab(u32),
     Pane(PaneId),
+    Rail,
 }
 
 /// A session's call's station, as its reader names it (a quiet one running sub-agents: `agents`).
@@ -296,7 +342,13 @@ fn below(cwd: &str, dir: &str) -> String {
 /// A session's sub-agents as read (`Found::sub_files`): one at each file they are at.
 fn sub_files(s: &crate::sessions::Found) -> Vec<crate::transcript::SubAgent<'_>> {
     (s.sub_files.iter())
-        .map(|label| crate::transcript::SubAgent { id: label, station: Some(Station::Files), at: Some(label.as_str()) })
+        .map(|label| crate::transcript::SubAgent {
+            id: label,
+            station: Some(Station::Files),
+            act: None,
+            at: Some(label.as_str()),
+            work: None,
+        })
         .collect()
 }
 
@@ -305,13 +357,16 @@ fn file_of(s: &crate::sessions::Found) -> Option<&str> {
 }
 
 impl Model {
-    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes.
+    /// The empty places on show: the tab if it has no pane, else its empty panes and city panes; then the
+    /// side rail's code backdrop.
     pub fn empty_places(&self) -> Vec<At> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        match &self.layout {
+        let mut places: Vec<At> = match &self.layout {
             None => vec![At::Tab(tab.id)],
             Some(tree) => tree.leaves().into_iter().filter(|id| self.is_empty_pane(*id)).map(At::Pane).collect(),
-        }
+        };
+        places.extend(self.side_rail_code_frame().map(|_| At::Rail));
+        places
     }
 
     /// An empty pane, or a city pane: either draws its tab's folder's city.
@@ -354,10 +409,7 @@ impl Model {
     /// pane keeps none), its tab's (opened in a checkout, `open_repo`), its space's (a task's
     /// checkout, a workspace's default). Only a checkout listed in Repos. Home has none.
     pub fn empty_folder(&self, at: At) -> Option<&str> {
-        let tab_id = match at {
-            At::Tab(id) => id,
-            At::Pane(pane) => self.tab_of(pane)?,
-        };
+        let tab_id = self.tab_at(at)?;
         let tab = self.tabs.iter().find(|tab| tab.id == tab_id)?;
         let own = tab.folder.as_deref().filter(|path| self.repo_listed(path));
         own.or_else(|| match &tab.space {
@@ -375,6 +427,7 @@ impl Model {
         let empty = match at {
             At::Tab(id) => self.tabs.iter().position(|tab| tab.id == id).is_some_and(|i| self.tree_at(i).is_none()),
             At::Pane(id) => self.is_empty_pane(id),
+            At::Rail => self.side_rail_code_frame().is_some(),
         };
         if !empty {
             return None;
@@ -437,12 +490,7 @@ impl Model {
 
     pub(super) fn city_of(&self, at: At) -> Option<City<'_>> {
         let dir = self.empty_folder(at)?;
-        let space = match at {
-            At::Tab(id) => self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.space),
-            At::Pane(pane) => {
-                self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space)
-            }
-        };
+        let space = self.tab_at(at).and_then(|id| self.tabs.iter().find(|tab| tab.id == id)).map(|tab| &tab.space);
         let own: Option<TaskId> = match space {
             Some(Owner::Task { id }) => Some(*id),
             _ => None,
@@ -468,20 +516,26 @@ impl Model {
         let working = chats.iter().filter(|(.., transcript)| transcript.pulse() == Pulse::Running);
         let mut tasks: Vec<(TaskId, Agent)> = (working)
             .map(|(task, colour, transcript)| {
-                let subs = transcript.sub_agents();
-                let (at, shell, station) = if subs.is_empty() {
-                    (transcript.file_at(), transcript.shell_line(), transcript.calling_station())
+                let subs = transcript.sub_agents(now);
+                let (at, shell, station, act) = if subs.is_empty() {
+                    (
+                        transcript.file_at(),
+                        transcript.shell_line(),
+                        transcript.calling_station(),
+                        transcript.calling_act(),
+                    )
                 } else {
                     // Its sub-agents' calls are their own icons': it goes by its own alone.
                     let own = transcript.own_call();
                     let at = own.filter(|(station, ..)| *station == Station::Files).map(|(_, label, _)| label);
-                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station))
+                    (at, own.and_then(|(.., shell)| shell), own.map(|(station, ..)| station), transcript.own_act())
                 };
                 let near =
                     (shell.filter(|_| at.is_none())).map_or_else(Vec::new, |line| crate::city_shell::paths(line, dir));
                 // At no file and no path named: over the file it just left, a while (not while sub-agents run).
                 let held = transcript.file_held(now).filter(|_| near.is_empty() && subs.is_empty());
                 let at = at.or(held);
+                let work = at.and_then(|at| transcript.work(at, now, |by| subs.is_empty() || by.is_none()));
                 let (busy, subagents) = (transcript.calling(), subs.len());
                 let line = transcript.live_label().and_then(talk::call_line);
                 let who = Who::Task(*task);
@@ -492,10 +546,12 @@ impl Model {
                         who,
                         colour: *colour,
                         at,
+                        work,
                         near,
                         busy,
                         subagents,
                         station,
+                        act,
                         line,
                         followed,
                         context,
@@ -589,10 +645,12 @@ impl Model {
                 who: Who::Pane { pane: p.pane, runner: &p.runner },
                 colour: None,
                 at: None,
+                work: None,
                 near: Vec::new(),
                 busy: false,
                 subagents: 0,
                 station: None,
+                act: None,
                 line: None,
                 followed: false,
                 context: None,
@@ -652,7 +710,7 @@ impl Model {
     pub fn goto_over_city(&self) -> bool {
         let Some(folder) = self.goto_folder() else { return false };
         let behind = self.behind_tab().map(At::Tab);
-        let places = self.empty_places().into_iter().chain(behind);
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Rail).chain(behind);
         places.into_iter().any(|at| self.empty_folder(at) == Some(folder))
     }
 
@@ -686,10 +744,12 @@ impl Model {
                 who,
                 colour,
                 at,
+                work: None,
                 near: Vec::new(),
                 busy,
                 subagents,
                 station,
+                act: None,
                 line,
                 followed,
                 context,
@@ -719,10 +779,12 @@ impl Model {
             who,
             colour,
             at,
+            work: at.and_then(|at| t.work(at, self.now, |_| true)),
             near,
             busy,
             subagents,
             station,
+            act: t.calling_act(),
             line,
             followed: true,
             context,
@@ -873,20 +935,35 @@ impl Model {
     }
 
     pub fn can_visit(&self, at: At, caller: Caller) -> bool {
-        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.tour(at).is_some() && self.empty_places().contains(&at)
+        self.tour(at).is_some() && self.may_guide(at, caller)
+    }
+
+    /// `caller` may ask to guide the city at `at`: one on show that it reaches.
+    pub fn may_guide(&self, at: At, caller: Caller) -> bool {
+        matches!(at, At::Pane(pane) if self.zoom.is_none() && self.empty_places().contains(&at)
             && self.pane_access(pane, caller).is_ok() && self.dedicated_city(at))
     }
 
-    pub fn following_city(&self) -> Option<At> {
-        self.cameras.follow.map(|(at, _)| at)
+    /// The offer on the city at `at`, while its agent may still guide it.
+    pub fn tour_asked(&self, at: At) -> Option<&Asked> {
+        self.cameras.asked.get(&at).filter(|asked| self.may_guide(at, asked.caller))
     }
 
-    /// Observe only the focused terminal beside a visible, opted-in city.
-    pub fn city_terminal(&self) -> Option<(At, crate::PaneId, Option<u64>)> {
-        let (at, last) = self.cameras.follow?;
-        let terminal = self.focused?;
-        (self.pane(terminal)?.kind == crate::Kind::Terminal && self.empty_places().contains(&at))
-            .then_some((at, terminal, last))
+    /// The user said not now to an offer here, a moment ago.
+    pub fn tour_declined(&self, at: At) -> bool {
+        self.cameras.declined.get(&at).is_some_and(|when| self.now.saturating_sub(*when) < DECLINED)
+    }
+
+    pub fn following_city(&self) -> Option<At> {
+        self.cameras.follow.map(|follow| follow.at)
+    }
+
+    /// The terminal a visible, opted-in city follows: the focused one, else the last it followed.
+    pub fn city_terminal(&self) -> Option<(At, PaneId, Option<u64>)> {
+        let Follow { at, terminal, stamp } = self.cameras.follow?;
+        let is = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind == crate::Kind::Terminal);
+        let terminal = self.focused.filter(is).or(terminal.filter(is))?;
+        self.empty_places().contains(&at).then_some((at, terminal, stamp))
     }
 
     /// The checkout whose last camera a place starts from: its folder's.
@@ -936,7 +1013,7 @@ impl Model {
         }
         let Some(key) = self.camera_of(at).filter(|_| self.city_at(at).is_some()) else { return };
         if let CameraStep::Visit { caller, view, trail } = step {
-            if self.can_visit(at, caller) && view.sound() && trail.len() <= 8 {
+            if self.can_visit(at, caller) && view.sound() && trail.len() <= TOUR_STOPS {
                 if let Some(tour) = &mut self.cameras.tour {
                     tour.trail = trail;
                 }
@@ -944,7 +1021,27 @@ impl Model {
             }
             return;
         }
+        if let CameraStep::Ask { caller, path, trail } = step {
+            // One waiting stays: what the user reads is what their Show plays.
+            let open = self.tour(at).is_none() && self.tour_asked(at).is_none() && !self.tour_declined(at);
+            if open && self.may_guide(at, caller) && path.len() <= TOUR_PATH && trail.len() <= TOUR_TRAIL {
+                let panes: Vec<PaneId> = self.panes.iter().map(|pane| pane.id).collect();
+                self.cameras.asked.retain(|at, _| matches!(at, At::Pane(pane) if panes.contains(pane)));
+                self.cameras.asked.insert(at, Asked { caller, path, trail });
+            }
+            return;
+        }
+        if matches!(step, CameraStep::Tour | CameraStep::Decline) {
+            self.cameras.asked.remove(&at);
+        }
+        if step == CameraStep::Decline {
+            let now = self.now;
+            self.cameras.declined.retain(|_, when| now.saturating_sub(*when) < DECLINED);
+            self.cameras.declined.insert(at, now);
+            return;
+        }
         if step == CameraStep::Tour {
+            self.cameras.declined.remove(&at);
             if self.tour(at).is_some() {
                 if let Some(Tour { from, .. }) = self.cameras.tour.take() {
                     self.cameras.places.insert((at, key), from);
@@ -962,19 +1059,22 @@ impl Model {
         match step {
             CameraStep::Follow => {
                 if self.dedicated_city(at) {
-                    self.cameras.follow = (self.following_city() != Some(at)).then_some((at, None));
+                    self.cameras.follow =
+                        (self.following_city() != Some(at)).then_some(Follow { at, terminal: None, stamp: None });
                 }
                 return;
             }
             CameraStep::Tracked { stamp, view } => {
-                if self.city_terminal().is_some_and(|(place, ..)| place == at) {
-                    self.cameras.follow = Some((at, Some(stamp)));
+                if let Some((_, terminal, _)) = self.city_terminal().filter(|(place, ..)| *place == at) {
+                    self.cameras.follow = Some(Follow { at, terminal: Some(terminal), stamp: Some(stamp) });
                     if let Some(view) = view.filter(|v| v.sound()) {
                         self.cameras.places.insert((at, key), view);
                     }
                 }
                 return;
             }
+            // A press moves nothing yet: what it drags does.
+            CameraStep::Grab => {}
             _ if self.following_city() == Some(at) => self.cameras.follow = None,
             _ => {}
         }
@@ -992,6 +1092,8 @@ impl Model {
             }
             // Taken above.
             CameraStep::Tour
+            | CameraStep::Ask { .. }
+            | CameraStep::Decline
             | CameraStep::Visit { .. }
             | CameraStep::Let
             | CameraStep::Cancel
@@ -1010,6 +1112,7 @@ impl Model {
         self.cameras.places.retain(|(place, _), _| match place {
             At::Tab(id) => tabs.contains(id),
             At::Pane(id) => panes.contains(id),
+            At::Rail => true,
         });
         let behind = self.behind_tab().map(At::Tab);
         for other in self.empty_places().into_iter().chain(behind).filter(|other| *other != at) {
@@ -1048,6 +1151,7 @@ impl Model {
             At::Pane(pane) => Some(pane),
             At::Tab(tab) if self.tabs.get(self.active).is_some_and(|shown| shown.id == tab) => None,
             At::Tab(_) => return,
+            At::Rail => None,
         };
         if folder {
             if let Some(pane) = pane {
@@ -1055,7 +1159,13 @@ impl Model {
             }
             self.open_terminal_at(Axis::Right, Some(path), effects);
         } else {
-            self.open_file(path, Axis::Right, pane, false, lines, false, effects);
+            self.open_file(path.clone(), Axis::Right, pane, false, lines, false, effects);
+            // Gone to, not marked: the user knows what they chose.
+            let shown =
+                self.focused.filter(|id| self.pane(*id).is_some_and(|p| p.kind == crate::model::Kind::File { path }));
+            if let Some(view) = shown.and_then(|id| self.viewers.get_mut(&id)) {
+                view.marked = None;
+            }
         }
     }
 
@@ -1072,7 +1182,7 @@ impl Model {
     }
 
     /// The user's click on building `id` of `at`'s city (`review`): its diff from the checkout's
-    /// base, if it is in the change. Through a review list of the checkout on its tab (ticked, its
+    /// base, if it is in the change. Through a review list of the checkout on its tab (its
     /// viewer reused), else in the empty place the city is in.
     pub(crate) fn city_diff(&mut self, at: At, id: &str, hunk: Option<Hunk>, effects: &mut Vec<Effect>) {
         let id = id.strip_suffix('/').unwrap_or(id);
@@ -1083,14 +1193,14 @@ impl Model {
         if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
             return;
         }
-        let Some(base) = self.city_base(at, id) else { return };
+        let Some(base) = self.city_diff_base(at, id) else { return };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             self.review_pick(list, id, effects);
         } else {
             let pane = match at {
                 At::Pane(pane) => Some(pane),
-                At::Tab(_) => None,
+                At::Tab(_) | At::Rail => None,
             };
             self.open_diff(path.clone(), pane, Some(base), effects);
         }
@@ -1112,11 +1222,27 @@ impl Model {
     }
 
     pub fn city_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+        self.base_of(at, id).filter(|(status, _)| *status != crate::review::Status::Removed).map(|(_, base)| base)
+    }
+
+    /// Where the diff a click opens starts. A removed file's too from the rail's list: it has a row there,
+    /// no building.
+    pub fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+        if at == At::Rail { self.base_of(at, id).map(|(_, base)| base) } else { self.city_base(at, id) }
+    }
+
+    /// The change `at`'s city shows, however far it is read.
+    pub fn city_change(&self, at: At) -> Option<&crate::review::Change> {
+        self.changes.get(self.empty_folder(at)?).map(|change| &**change)
+    }
+
+    fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
         let dir = self.empty_folder(at)?;
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
-        let file = files.iter().find(|f| f.path == id && f.status != crate::review::Status::Removed)?;
-        Some(crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None })
+        let file = files.iter().find(|f| f.path == id)?;
+        let base = crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None };
+        Some((file.status, base))
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
@@ -1127,10 +1253,11 @@ impl Model {
     }
 
     /// The tab place `at` is on.
-    fn tab_at(&self, at: At) -> Option<u32> {
+    pub(super) fn tab_at(&self, at: At) -> Option<u32> {
         match at {
             At::Tab(tab) => Some(tab),
             At::Pane(pane) => self.tab_of(pane),
+            At::Rail => self.tabs.get(self.active).map(|tab| tab.id),
         }
     }
 
@@ -1468,10 +1595,12 @@ mod tests {
                 who,
                 colour: None,
                 at: Some("src/main.rs"),
+                work: None,
                 near,
                 busy: true,
                 subagents: 0,
                 station: Some(Station::Files),
+                act: None,
                 line: Some("files · src/main.rs".into()),
                 followed: false,
                 context: None,
@@ -2031,6 +2160,13 @@ mod tests {
         // Their calls are theirs: the agent is at no file, by its own call (no shell beam of b's).
         let own = city(&m).map(|c| (c.agents[0].at.clone(), c.agents[0].station));
         assert_eq!(own, Some((None, Some(Station::Agents))));
+        // What each file call does is its own: a search that ended leaves the read that runs.
+        let acts = |m: &Model| city(m).map(|c| c.agents[0].subs.iter().map(|s| s.act).collect::<Vec<_>>());
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
+        events(&mut m, vec![start("a2", Some("a"), "Grep", Station::Files, "src/x.rs")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Search), None]));
+        events(&mut m, vec![end("a2")]);
+        assert_eq!(acts(&m), Some(vec![Some(FileAct::Read), None]));
         // b's call ends, then b itself: gone.
         events(&mut m, vec![end("b1"), end("b")]);
         assert_eq!(subs(&m).map(|s| s.len()), Some(1));
@@ -2234,7 +2370,8 @@ src/main.rs:9:loop
             assert_eq!(open(&mut m, at, bad, false, Origin::User), None, "{bad}");
         }
         assert_eq!(open(&mut m, at, "src/a.rs", false, Origin::User), file("/code/app/src/a.rs"));
-        assert_eq!(m.viewer(m.focused.unwrap()).unwrap().marked, crate::viewer::Lines::new(5, 8));
+        let view = m.viewer(m.focused.unwrap()).unwrap();
+        assert_eq!((view.top, view.marked), (1, None), "at line 5, nothing marked");
         // The viewer covers the floor: no city there now, so no second open.
         assert_eq!(open(&mut m, at, "src/b.rs", false, Origin::User), None);
         // A district: a terminal in its folder. A file that shares a folder's name (`a/`) is the file.
@@ -2292,7 +2429,7 @@ src/main.rs:9:loop
         assert_eq!(step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 0. }, Origin::Socket), Some(View::default()));
         let turned = step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 90. }, Origin::User).unwrap();
         assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
-        let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0., 0.] }, Origin::User).unwrap();
+        let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0.; 3] }, Origin::User).unwrap();
         assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
         let moved =
             step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
@@ -2483,6 +2620,77 @@ src/main.rs:9:loop
         m.update(stop(Caller::Anyone));
         assert!(m.tour(at).is_none());
         assert_eq!(m.city_view(at), View::default());
+    }
+
+    /// An agent's request puts one offer on its city; Show grants the tour, × keeps the city quiet
+    /// a while. Only an agent that reaches the city asks, and only the user answers.
+    #[test]
+    fn a_tour_is_offered_only_when_an_agent_asks() {
+        let mut m = task_in_app();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let at = At::Pane(m.focused.unwrap());
+        let step = |step| Action::CityCamera { at, step };
+        let ask =
+            |caller| step(CameraStep::Ask { caller, path: "src".into(), trail: String::new() }).sent_by(Origin::Socket);
+        assert_eq!(m.tour_asked(at), None);
+        m.update(ask(Caller::Unknown));
+        assert_eq!(m.tour_asked(at), None, "a pass no agent holds");
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at).map(|asked| asked.path.as_str()), Some("src"));
+        assert!(m.tour(at).is_none() && !m.can_visit(at, Caller::Anyone), "asked is not granted");
+        m.update(step(CameraStep::Decline).sent_by(Origin::Socket));
+        assert!(m.tour_asked(at).is_some(), "a client answers none");
+        m.update(step(CameraStep::Decline).sent_by(Origin::User));
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "quiet once declined");
+        m.now += DECLINED;
+        m.update(ask(Caller::Anyone));
+        m.update(step(CameraStep::Tour).sent_by(Origin::User));
+        assert!(m.can_visit(at, Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "answered");
+        m.update(ask(Caller::Anyone));
+        assert_eq!(m.tour_asked(at), None, "none while one runs");
+        // Two cities, an offer each; a second for one waits for its first to be answered.
+        m.update(step(CameraStep::Tour).sent_by(Origin::User));
+        m.update(Action::CityPane { axis: Axis::Down });
+        let other = At::Pane(m.focused.unwrap());
+        let ask = |at, path: &str| {
+            let step = CameraStep::Ask { caller: Caller::Anyone, path: path.into(), trail: String::new() };
+            Action::CityCamera { at, step }.sent_by(Origin::Socket)
+        };
+        [(at, "a"), (other, "b"), (at, "c")].into_iter().for_each(|(at, path)| drop(m.update(ask(at, path))));
+        let paths = [at, other].map(|at| m.tour_asked(at).map(|asked| asked.path.clone()));
+        assert_eq!(paths, [Some("a".into()), Some("b".into())]);
+    }
+
+    /// A follow goes on with its last terminal while a pane of another kind has the keyboard, and a
+    /// press that moves nothing keeps it.
+    #[test]
+    fn a_follow_outlives_a_focus_elsewhere_and_a_still_press() {
+        let mut m = task_in_app();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let terminal = m.focused.unwrap();
+        m.update(Action::CityPane { axis: Axis::Right });
+        let city = m.focused.unwrap();
+        let at = At::Pane(city);
+        let user = |step| Action::CityCamera { at, step }.sent_by(Origin::User);
+        m.update(user(CameraStep::Follow));
+        assert_eq!(m.city_terminal(), None, "none focused yet");
+        m.update(Action::Focus { pane: terminal }.sent_by(Origin::User));
+        let tracked = CameraStep::Tracked { stamp: 1, view: None };
+        m.update(Action::CityCamera { at, step: tracked }.sent_by(Origin::System));
+        m.update(Action::Focus { pane: city }.sent_by(Origin::User));
+        assert_eq!(m.city_terminal(), Some((at, terminal, Some(1))));
+        m.update(user(CameraStep::Grab));
+        m.update(user(CameraStep::Let));
+        assert_eq!(m.following_city(), Some(at), "a still press");
+        m.update(user(CameraStep::Grab));
+        m.update(user(CameraStep::Orbit { yaw: 9., pitch: 0. }));
+        assert_eq!(m.following_city(), None, "a drag");
+        m.update(user(CameraStep::Let));
+        m.update(user(CameraStep::Follow));
+        m.update(Action::Close { pane: Some(terminal) }.sent_by(Origin::User));
+        assert_eq!(m.city_terminal(), None, "its terminal closed");
     }
 
     #[test]
@@ -2771,6 +2979,7 @@ src/main.rs:9:loop
             added: 3,
             removed: 1,
             commits: 0,
+            seen: String::new(),
             binary: false,
         };
         let files = vec![
@@ -2819,7 +3028,7 @@ src/main.rs:9:loop
     }
 
     /// The user's click on a changed building opens its diff from the base, in the empty place;
-    /// with a review list of the checkout on the tab, through it (ticked, its viewer). An unchanged
+    /// with a review list of the checkout on the tab, through it (its viewer). An unchanged
     /// or removed file, or a client's click, opens nothing.
     #[test]
     fn a_click_on_a_changed_building_opens_its_diff() {
@@ -2828,7 +3037,7 @@ src/main.rs:9:loop
                 Action::CityDiff {
                     at,
                     id: id.into(),
-                    hunk: Some(super::Hunk { row: 12, head: "b".repeat(40), base: "a".repeat(40) }),
+                    hunk: Some(super::Hunk { row: 1, head: "b".repeat(40), base: "a".repeat(40) }),
                 }
                 .sent_by(by),
             );
@@ -2847,9 +3056,19 @@ src/main.rs:9:loop
         m.viewer_read(
             pane,
             "/code/app/src/a.rs",
-            crate::viewer::Read::Diff { rows: 20, hunks: vec![0, 12], added: 2, removed: 1, cut: false },
+            crate::viewer::Read::Diff {
+                rows: 20,
+                hunks: vec![0, 12, 18],
+                ends: vec![],
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+                moved: vec![],
+            },
         );
-        assert_eq!(m.viewer(pane).unwrap().top, 12);
+        assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.
         let mut m = with_change();
         m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
@@ -2858,13 +3077,33 @@ src/main.rs:9:loop
         let list = m.reviews.keys().next().copied().unwrap_or_default();
         assert_eq!(diff(&mut m, at, "src/new.rs", Origin::User), file("/code/app/src/new.rs"));
         let review = m.review(list).cloned().unwrap_or_default();
-        assert!(review.read.contains("src/new.rs"));
         assert_eq!(review.selected, Some(crate::review::Pick::File("src/new.rs".into())));
         assert!(m.city_changed(at, "src/a.rs") && !m.city_changed(at, "old.rs") && !m.city_changed(at, "src/b.rs"));
         // A folded generated file: its rows open, so the list's cursor is on it.
         diff(&mut m, at, "Cargo.lock", Origin::User);
         let review = m.review(list).cloned().unwrap_or_default();
         assert!(review.open && review.selected_at(&review.rows()).is_some(), "{review:?}");
+    }
+
+    /// The side rail's list has a row for a removed file: its click opens its diff, the city's opens none.
+    #[test]
+    fn a_removed_files_row_on_the_side_rail_opens_its_diff() {
+        use crate::model::displays::Display;
+        use crate::model::side_rail::Act;
+        let mut m = with_change();
+        let display = |uid: &str, x| {
+            let frame = crate::ax::Frame::new(x, 0., 1920., 1080.);
+            Display { uid: uid.into(), frame, scale: 2., visible: None }
+        };
+        let displays = vec![display("a", -1920.), display("b", 0.)];
+        m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        let tab = m.empty_places()[0];
+        assert!(m.city_diff_base(At::Rail, "old.rs").is_some() && m.city_diff_base(tab, "old.rs").is_none());
+        assert!(!m.city_changed(At::Rail, "old.rs"), "no building");
+        m.update(Action::CityDiff { at: At::Rail, id: "old.rs".into(), hunk: None }.sent_by(Origin::User));
+        let shown = m.focused.and_then(|p| m.pane(p)).map(|p| p.kind.clone());
+        assert_eq!(shown, Some(Kind::File { path: "/code/app/old.rs".into() }));
     }
 
     /// ⌘P over a checkout's city: its best matches lit, the highlighted one brighter,

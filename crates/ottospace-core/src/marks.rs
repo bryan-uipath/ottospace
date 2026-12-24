@@ -25,6 +25,9 @@ pub const VERSION: u32 = 1;
 /// Why a socket client's request is refused while a mark waits for a letter or a name.
 pub const INPUT_ON: &str = "a mark is waiting for a letter or a name";
 
+/// Why a go not the user's to a closed tab's mark is refused: its web page would open again.
+pub(crate) const PAGES_USERS: &str = "only the user's go opens a marked tab's web page again";
+
 /// What `marks.json` says once when it holds a `command`: no mark types anything into a shell.
 pub const NO_COMMANDS: &str = "marks.json: commands are not supported; ignored";
 
@@ -423,6 +426,12 @@ pub(crate) fn plain(text: &str, most: usize) -> bool {
 }
 
 impl PaneRecord {
+    /// The agent mode level the user picked for it, if one is kept.
+    pub(crate) fn kept_level(&self) -> Option<crate::agent_mode::Level> {
+        let kept = self.extra.get(crate::agent_mode::KEY)?;
+        serde_json::from_value::<crate::agent_mode::Kept>(kept.clone()).ok().map(|kept| kept.level)
+    }
+
     /// That web page's profile (`web_profile`), a name `model::web::profile_name` takes.
     pub(crate) fn web_profile(&self) -> Option<String> {
         self.extra.get("web_profile")?.as_str().and_then(crate::model::web::profile_name)
@@ -1001,6 +1010,8 @@ impl Model {
             Kind::Slot { name, bundle } => {
                 RecordKind::App { bundle: bundle.clone(), name: name.clone(), title: String::new(), extra }
             }
+            // No file's: read again from its list.
+            Kind::File { .. } if self.viewer(pane.id).is_some_and(crate::viewer::Viewer::is_brief) => RecordKind::Empty,
             Kind::File { path } => {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
@@ -1205,6 +1216,14 @@ impl Model {
         self.mark_pane(mark).is_some() || self.mark_tab(mark).is_some() || self.marks.unavailable(mark).is_none()
     }
 
+    /// Going to the mark would open its closed tab with a web page in it (`PaneRecord::web`).
+    pub(crate) fn mark_opens_page(&self, mark: &MarkRef) -> bool {
+        let Some(mark) = self.marks.find(mark).and_then(|id| self.marks.get(id)) else { return false };
+        let Target::Tab(record) = &mark.target else { return false };
+        let closed = self.mark_tab(mark).is_none() && self.marks.unavailable(mark).is_none();
+        closed && record.held().iter().any(|pane| pane.web().is_some())
+    }
+
     /// Goes to a mark. Open now: its tab comes forward and its pane takes focus (an app pane is
     /// focused, not entered); panes of its tab that are still empty are tried again. Else it is
     /// opened: a terminal in the recorded directory, an app's window (the shell hosts it), or
@@ -1222,7 +1241,8 @@ impl Model {
             self.select_tab(index, effects);
             return self.retry_unfilled(effects);
         }
-        if self.marks.unavailable(&mark).is_some() {
+        // A page opens by the user's act: a client's go, key or ↵ reopens no tab holding one.
+        if self.marks.unavailable(&mark).is_some() || (!self.by_user && self.mark_opens_page(&MarkRef::Id(id))) {
             return;
         }
         match &mark.target {
@@ -1334,6 +1354,7 @@ impl Model {
                         (opened.kind, opened.cwd) = (Kind::Terminal, empty.record.cwd.clone());
                         effects.push(Effect::Opened(pane));
                     }
+                    self.terminal_kept(pane, &empty.record);
                 }
                 // A slot on show names its app: its first look comes first, so this pane does not
                 // take the window the slot is for (`Window::slot`).
@@ -1368,6 +1389,7 @@ impl Model {
                     {
                         let profile = empty.record.web_profile();
                         open.kind = Kind::Web { url, profile };
+                        effects.push(Effect::Opened(pane));
                     }
                 }
             }
@@ -1628,6 +1650,59 @@ mod tests {
         assert_eq!(level(&m), None);
         go(&mut m, "trip");
         assert_eq!(level(&m), Some(Level::Act));
+    }
+
+    /// A go not the user's to a closed tab's mark opens no web page, by any route: `MarkGo` (refused,
+    /// with the reason), its letter after the prefix, or ↵ on its row. The user's brings it back.
+    #[test]
+    fn only_the_users_go_opens_a_marked_tabs_page_again() {
+        let closed = || {
+            let mut m = Model::default();
+            m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+            m.update(Action::LinkOpen { url: "https://example.com/a".into(), pane: None, browser: false });
+            m.update(Action::MarkAdd {
+                of: MarkOf::Tab(Some(m.tabs[m.active].id)),
+                name: Some("trip".into()),
+                key: Some('t'),
+                uid: uid(),
+                cwds: Vec::new(),
+            });
+            m.update(Action::CloseTab { index: Some(m.active) });
+            m
+        };
+        let mut m = closed();
+        let pages = |m: &Model| m.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })).count();
+        let go = Action::MarkGo { mark: MarkRef::Name("trip".into()), axis: Right };
+        // Each route, sent by `origin`: the jump's prefix and the list's opening are the user's.
+        let route = |m: &mut Model, n: usize, origin: Origin| match n {
+            0 => drop(m.update(go.clone().sent_by(origin))),
+            1 => {
+                m.update(Action::MarkPrefix);
+                m.update(Action::MarkType { text: "t".into() }.sent_by(origin));
+            }
+            _ => {
+                if m.selected_mark().is_none() {
+                    m.update(Action::ToggleSection { section: crate::Section::Marks });
+                }
+                assert_eq!(
+                    m.selected_mark().and_then(|id| m.marks.get(id)).map(|mark| mark.name.as_str()),
+                    Some("trip")
+                );
+                m.update(Action::ListChoose { axis: Right }.sent_by(origin));
+            }
+        };
+        assert_eq!(m.refusal(&go, Origin::Socket), Some(PAGES_USERS));
+        for n in 0..3 {
+            for origin in [Origin::Socket, Origin::System] {
+                route(&mut m, n, origin);
+                assert_eq!((n, pages(&m), m.tabs.len()), (n, 0, 1), "{origin:?}");
+            }
+        }
+        for n in 0..3 {
+            let mut m = closed();
+            route(&mut m, n, Origin::User);
+            assert_eq!((n, pages(&m)), (n, 1));
+        }
     }
 
     fn mark(m: &mut Model, of: MarkOf, cwds: &[(PaneId, &str)]) {
@@ -2503,6 +2578,8 @@ mod tests {
     fn a_tab_mark_builds_what_it_can_and_says_which_panes_are_empty_and_tries_them_again() {
         let mut m = Model::default();
         let (left, _, below) = nested(&mut m);
+        let off = crate::agent_mode::Level::Off;
+        m.update(Action::AgentLevel { pane: Some(below), level: off });
         let cwds = vec![(left, "/work/app".into()), (below, "/gone/notes".into())];
         m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: Some("work".into()), key: None, uid: uid(), cwds });
         m.update(Action::CloseTab { index: None });
@@ -2529,6 +2606,10 @@ mod tests {
         );
         let row = m.mark_rows().remove(0);
         assert_eq!((row.open, row.reason.as_deref()), (true, Some("2 of 3 panes empty: Slack is not installed")));
+        // The level the user picked waits with the shell that could not start, over a restart too.
+        let kept = m.layout_file(&[], &[], 0);
+        let mut kept = kept.tabs.iter().flat_map(|saved| &saved.tab.panes);
+        assert!(kept.any(|pane| pane.extra.contains_key(crate::agent_mode::KEY)));
         // Both are there now. Going to the open tab tries its empty panes again, from wherever.
         m.update(Action::MarksChecked { missing: Vec::new() }.sent_by(Origin::System));
         m.update(Action::NewTab);
@@ -2544,6 +2625,7 @@ mod tests {
         };
         assert_eq!((effects, m.active), (vec![Effect::Opened(c), host], 0));
         assert_eq!(m.pane(c).map(|p| (&p.kind, p.cwd.as_deref())), Some((&Kind::Terminal, Some("/gone/notes"))));
+        assert_eq!(m.agent.level(c), off);
         // The shell could not host the window: the pane says why, until it is filled or closed.
         m.update(Action::Unfilled { pane: b, why: "Slack has no window yet".into() }.sent_by(Origin::System));
         assert_eq!(empty(&m), [(b, "Slack has no window yet".to_string())]);

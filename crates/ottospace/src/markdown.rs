@@ -29,11 +29,16 @@ pub struct Caps {
     /// How long its fences' grammars may take, all together (`syntax::fence`): a reply's are
     /// coloured on the main thread, a file's on its read thread.
     pub colour: Duration,
+    /// Its `<!-- comments -->` are drawn: a pull request's description is not to show them.
+    pub comments: bool,
 }
 
-pub const CHAT: Caps = Caps { blocks: MAX_BLOCKS, code_lines: MAX_CODE_LINES, colour: crate::syntax::MAIN_TOTAL };
+pub const CHAT: Caps =
+    Caps { blocks: MAX_BLOCKS, code_lines: MAX_CODE_LINES, colour: crate::syntax::MAIN_TOTAL, comments: true };
 /// A file the viewer reads is at most 5 MB: this draws all of most, and stops before a stall.
-pub const FILE: Caps = Caps { blocks: 20_000, code_lines: 20_000, colour: crate::syntax::BUDGET };
+pub const FILE: Caps = Caps { blocks: 20_000, code_lines: 20_000, colour: crate::syntax::BUDGET, comments: true };
+/// A pull request's description, as GitHub draws it.
+pub const BRIEF: Caps = Caps { comments: false, ..FILE };
 /// Containers nested deeper than this are drawn flat.
 const MAX_DEPTH: usize = 12;
 /// The image files a thumbnail is drawn for.
@@ -232,6 +237,8 @@ struct Builder<'a> {
     pictures: Vec<(String, String)>,
     blocks: usize,
     cut: usize,
+    /// In a comment not drawn (`Caps::comments`), opened on a line before.
+    comment: bool,
     /// Characters on the drawn line so far (`budget`).
     line: usize,
     /// Each heading slug given, and each base's last suffix: the next alike is `-1`, `-2` (GitHub's).
@@ -274,6 +281,21 @@ pub fn parse_with(text: &str, repo: Option<&str>, caps: Caps) -> Vec<Block> {
     build(text, repo, None, caps)
 }
 
+/// `html` without its comments; `inside`: one opened in a piece before is not closed yet.
+fn uncommented(html: &str, inside: &mut bool) -> String {
+    let (mut said, mut rest) = (String::new(), html);
+    loop {
+        let (before, after) = rest.split_once(if *inside { "-->" } else { "<!--" }).unwrap_or((rest, ""));
+        if !*inside {
+            said.push_str(before);
+        }
+        if before.len() == rest.len() {
+            return said;
+        }
+        (*inside, rest) = (!*inside, after);
+    }
+}
+
 fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Vec<Block> {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -291,6 +313,7 @@ fn build(text: &str, repo: Option<&str>, shared: Option<&str>, caps: Caps) -> Ve
         pictures: Vec::new(),
         blocks: 0,
         cut: 0,
+        comment: false,
         line: 0,
         slugs: HashSet::new(),
         suffixes: HashMap::new(),
@@ -394,6 +417,12 @@ impl Builder<'_> {
                 if matches!(self.frames.last(), Some(Frame::Html(spans)) if !spans.is_empty())
                     && !self.room_but_one() => {}
             // Raw HTML is the text it is: never a tag, nor an address or a mention.
+            Event::Html(text) | Event::InlineHtml(text) if !self.caps.comments => {
+                let text = uncommented(&text, &mut self.comment);
+                if !text.is_empty() {
+                    self.span(clean(&text), self.style)
+                }
+            }
             Event::Html(text) | Event::InlineHtml(text) => self.span(clean(&text), self.style),
             Event::SoftBreak => self.text(" "),
             Event::HardBreak => self.text("\n"),
@@ -1336,6 +1365,17 @@ mod tests {
         assert!(links_of(&parse_with(&opens, None, FILE)).is_empty());
         // `é` across the window's edge cuts it at a character.
         assert_eq!(mention(&format!("<@U{}é>", "A".repeat(MAX_MENTION - 4))), None);
+    }
+
+    /// A description's comments are not drawn, over lines too; one in code is code.
+    #[test]
+    fn a_briefs_comments_are_left_out_but_not_its_code() {
+        let text =
+            "# t\n\n<!-- why?\n\nhow? -->Ten.\n\nA <!-- b --> c `<!-- x -->`\n\n```\n<!-- y -->\n```\n\n<!-- end -->";
+        let said = plain(&parse_with(text, None, BRIEF));
+        assert!(["why", "how", " b ", "end"].iter().all(|word| !said.contains(word)), "{said}");
+        assert!(["Ten.", "<!-- x -->", "<!-- y -->"].iter().all(|word| said.contains(word)), "{said}");
+        assert!(plain(&parse_with(text, None, FILE)).contains("why?"), "a file's are");
     }
 
     #[test]

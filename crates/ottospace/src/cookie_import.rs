@@ -12,12 +12,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Window, div};
-use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px, rgb};
+use gpui::{StatefulInteractiveElement, prelude::FluentBuilder, px};
 use ottospace_core::cookie_import::{Browser, CHROME, Dialog, Failure, Row, SameSite, SourceProfile, Stage, Write};
 use ottospace_core::{Action, Kind, Origin, theme};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
+use crate::look::rgb;
 use crate::web::CookieOut;
 use crate::{Workspace, ui};
 
@@ -352,8 +353,6 @@ fn unseal(sealed: &[u8], host: &str, key: &[u8; 16], schema: i64) -> Option<Stri
 
 /// Whether a request could send cookies `a` and `b` (name, domain as kept, path) together: one's
 /// domain covers the other's host, and one's path is the other's or above it.
-// Used by Chromium's side, a build with `--features web`, alone.
-#[cfg_attr(not(feature = "web"), allow(dead_code))]
 pub(crate) fn overlap(a: &(String, String, String), b: &(String, String, String)) -> bool {
     // `.github.com` covers github.com and its subdomains; a host-only `github.com` itself alone.
     let covers = |domain: &str, host: &str| match domain.strip_prefix('.') {

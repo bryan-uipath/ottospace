@@ -273,7 +273,8 @@ impl Run {
             Step::Type { text, replace, .. } => {
                 Some(WebAct::Type { node: node.reference?, text: text.clone(), replace: *replace, shown: true })
             }
-            _ => Some(WebAct::Click(node.reference?)),
+            Step::Click { button, .. } => Some(WebAct::Click(node.reference?, *button)),
+            _ => None,
         };
         match step {
             Step::Wait { target, gone: true, .. } => match find(&page.root, target).is_empty() {
@@ -306,8 +307,12 @@ impl Run {
                     return Err(Miss::again("its target is disabled"));
                 }
                 let act = act(node).ok_or_else(|| Miss::again("its target has no ref"))?;
-                self.act(this, cx, step.used(), act, until).await?;
-                Ok(named(node))
+                let note = self.act(this, cx, step.used(), act, until).await?;
+                let mut said = named(node);
+                if let Some(note) = note {
+                    said["note"] = note.into();
+                }
+                Ok(said)
             }
             Step::Key { .. } | Step::Snapshot | Step::Requests { .. } => Err(Miss::never("no target")),
         }
@@ -322,7 +327,7 @@ impl Run {
         what: AppUse,
         act: WebAct,
         until: Instant,
-    ) -> Result<(), Miss> {
+    ) -> Result<Option<&'static str>, Miss> {
         let (mut sent, typed) = (None, act.text());
         let may = |this: &Workspace| {
             this.step_may(self, what)?;
@@ -335,9 +340,9 @@ impl Run {
             ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), (what, typed), sent, (ok, ended)).await;
         })
         .detach();
-        acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;
+        let note = acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;
         cx.background_executor().timer(SETTLE).await;
-        Ok(())
+        Ok(note)
     }
 
     /// The page's picture, kept as `app_look`'s (`at`: its row).

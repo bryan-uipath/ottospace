@@ -67,6 +67,10 @@ pub struct Finishing {
     pub(crate) fell_back: Vec<(TaskId, Vec<crate::workbook::WorkbookId>)>,
     /// Done tasks opened again whose worktree git adds back: their session goes on once it is.
     pub(crate) resume: Vec<TaskId>,
+    /// The calls whose members' worktrees were asked to go before the mediator starts (`rounds`).
+    pub(crate) cleaned: Vec<TaskId>,
+    /// The members Done stopped: each one's worktree goes once its agent has, never under it.
+    pub(crate) leaving: Vec<TaskId>,
 }
 
 /// A task the user snoozed. `worked`: its agent has worked since; `mark`: the first item of its
@@ -90,6 +94,8 @@ pub struct DoneOffer {
     pub until: u64,
     /// Why its own worktree was kept: "Kept the worktree: 3 uncommitted changes".
     pub kept: Option<String>,
+    /// Its call's members' that were kept, and why: "Kept bob's worktree: 3 uncommitted changes".
+    pub(crate) members: Vec<String>,
     /// Its own workspace left the row with it (`Some`: whether it was on show): Undo brings it back.
     pub(crate) hid: Option<bool>,
     /// That workspace's entry in Workspaces, deleted with it (its file too): Undo adds it back.
@@ -141,11 +147,23 @@ impl Model {
         }
     }
 
-    /// A native turn runs, or a background task it started does: it goes on when that ends.
+    /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
+    /// took it up again, so it is under Running, not Later.
+    pub(super) fn end_snooze(&mut self, subject: &Subject) {
+        // A member's is the snooze of the task it shows as.
+        let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
+        if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
+            self.bring_back(id);
+            // One held too is back as its agent is: at work, not needing them.
+            self.chat_state(&Subject::Task(id));
+        }
+    }
+
+    /// A native turn runs, a background task it started does, or it wakes itself later: it goes on.
     fn native_turn(&self, subject: &Subject) -> bool {
         self.chat(subject).is_some_and(|chat| {
             let t = &chat.transcript;
-            t.live && (t.turn.is_some() || t.waits_on_subtasks())
+            t.live && (t.turn.is_some() || t.goes_on())
         })
     }
 
@@ -203,11 +221,41 @@ impl Model {
     /// "Done · <task>" while its Undo is offered.
     pub fn done_notice(&self) -> Option<Notice> {
         let offer = self.finish.offer.as_ref()?;
-        let text = match &offer.kept {
-            Some(kept) => format!("Done · {} · {kept}", offer.title),
-            None => format!("Done · {}", offer.title),
+        let kept = offer.kept.iter().chain(&offer.members).map(|kept| format!(" · {kept}")).collect::<String>();
+        Some(Notice { kind: notice::Kind::Undo, text: format!("Done · {}{kept}", offer.title) })
+    }
+
+    /// The task of conversation pane `pane`, if done, whoever said so: with its conversation not
+    /// shown, the pane says so and offers Undo.
+    pub fn done_pane(&self, pane: super::PaneId) -> Option<TaskId> {
+        match self.pane(pane).map(|p| &p.kind) {
+            Some(super::Kind::Conversation { subject }) => {
+                subject.task().filter(|id| self.tasks.live(*id).is_some_and(|t| t.state == State::Done))
+            }
+            _ => None,
+        }
+    }
+
+    /// Which saying of `card` this is, of those the core times: an Undo's end, when the editor's note came.
+    pub fn notice_which(&self, card: &Notice) -> u64 {
+        let until = match card.kind {
+            notice::Kind::Editor => self.editor_note.as_ref().map(|(_, at)| *at),
+            _ if self.done_notice().as_ref() == Some(card) => self.finish.offer.as_ref().map(|offer| offer.until),
+            _ => self.workbooks.offer_until(),
         };
-        Some(Notice { kind: notice::Kind::Undo, text })
+        until.unwrap_or_default()
+    }
+
+    /// How much of the time of the Undo `card` offers is left at `now`, 1 to 0. None: it offers none.
+    pub fn undo_left(&self, card: &Notice, now: u64) -> Option<f32> {
+        let (until, lasts) = if self.done_notice().as_ref() == Some(card) {
+            (self.finish.offer.as_ref()?.until, DONE_MS)
+        } else if self.workbooks.notice().as_ref() == Some(card) {
+            (self.workbooks.offer_until()?, crate::tasks::NOTICE_MS)
+        } else {
+            return None;
+        };
+        Some((until.saturating_sub(now) as f32 / lasts as f32).min(1.))
     }
 
     pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -225,9 +273,10 @@ impl Model {
                 // Its workspace first: a terminal of it in the worktree has closed by then.
                 let (hid, book) = self.close_done_space(id, effects).unzip();
                 let kept = self.remove_worktree(id, effects);
+                let members = self.members_clean(id, true, effects);
                 let until = self.now.saturating_add(DONE_MS);
                 let book = book.flatten();
-                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, hid, book });
+                self.finish.offer = Some(DoneOffer { task: id, title, before, until, kept, members, hid, book });
                 // Its workspace gone from view: what needs the user next is on show instead, as ⌘J
                 // would. The seal plays over what is on show now, closed or not.
                 let closed = hid == Some(true);
@@ -267,36 +316,50 @@ impl Model {
             }
             Action::DoneUndo => {
                 let Some(offer) = self.finish.offer.take() else { return };
-                if self.tasks.live(offer.task).is_none_or(|t| t.state != State::Done) {
-                    return;
+                if self.tasks.live(offer.task).is_some_and(|t| t.state == State::Done) {
+                    self.undo_done(offer.task, Some(offer), effects);
                 }
-                // Done mid-turn stopped its agent: the turn is over, the task needs the user.
-                let before = if offer.before == State::Running { State::NeedsYou } else { offer.before };
-                self.tasks.set_state(offer.task, before);
-                self.finish.away.retain(|id| *id != offer.task);
-                if let Some(book) = offer.book {
-                    self.workbooks.add(book);
-                }
-                self.readd_worktree(offer.task, effects);
-                match offer.hid {
-                    Some(true) => self.open_space(Owner::Task { id: offer.task }, effects),
-                    Some(false) => self.add_space(&Owner::Task { id: offer.task }),
-                    None => {}
-                }
-                self.set_front(offer.task);
-                // Back where it was: the drawer on it, if its workspace is the one on show.
-                if self.task_space(offer.task) == *self.space() {
-                    if let Some(talk) = &mut self.talk {
-                        talk.open = true;
-                    }
-                    self.drawer_open = true;
-                }
+            }
+            Action::DoneBack { pane } => {
+                let Some(id) = self.done_pane(pane) else { return };
+                // Another task's offer stays on the toast.
+                let offer = self.finish.offer.take_if(|offer| offer.task == id);
+                self.undo_done(id, offer, effects);
+                self.act(Action::Focus { pane }, effects);
             }
             Action::WorktreeRemoved { task: Some(task), path, kept, changes } => {
                 self.worktree_removed(task, &path, kept, changes, effects)
             }
             Action::WorktreeRemoved { task: None, path, kept, .. } => self.worktree_deleted(&path, kept, effects),
             _ => {}
+        }
+    }
+
+    /// Done task `id` back as it was before, as `offer` kept it; its offer over, it needs the user.
+    fn undo_done(&mut self, id: TaskId, offer: Option<DoneOffer>, effects: &mut Vec<Effect>) {
+        let (before, hid, book) = offer.map_or((State::NeedsYou, None, None), |o| (o.before, o.hid, o.book));
+        // Done mid-turn stopped its agent: the turn is over, the task needs the user.
+        let before = if before == State::Running { State::NeedsYou } else { before };
+        self.tasks.set_state(id, before);
+        self.finish.away.retain(|task| *task != id);
+        let tasks = &self.tasks;
+        self.finish.leaving.retain(|task| tasks.host(*task) != id);
+        if let Some(book) = book {
+            self.workbooks.add(book);
+        }
+        self.readd_worktree(id, effects);
+        match hid {
+            Some(true) => self.open_space(Owner::Task { id }, effects),
+            Some(false) => self.add_space(&Owner::Task { id }),
+            None => {}
+        }
+        self.set_front(id);
+        // Back where it was: the drawer on it, if its workspace is the one on show.
+        if self.task_space(id) == *self.space() {
+            if let Some(talk) = &mut self.talk {
+                talk.open = true;
+            }
+            self.drawer_open = true;
         }
     }
 
@@ -487,17 +550,23 @@ impl Model {
     /// a dirty one: `WorktreeRemoved` says), unless another task works there or a terminal is in
     /// it, which keeps it. The repository's own checkout and a worktree it did not make are never
     /// touched. `Some`: why it was kept.
-    fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
+    pub(super) fn remove_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) -> Option<String> {
         let (made, kept) = self.done_worktree(id)?;
         if let Some(why) = kept {
             return Some(why.said().into());
         }
-        // The user's delete of it is at git already.
-        if self.deleting.iter().any(|d| d.path == made.path) {
+        // The user's delete of it is at git already, or this removal.
+        if self.deleting.iter().any(|d| d.path == made.path) || self.removing(&made.path).is_some() {
             return None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force: None });
+        effects.push(Effect::RemoveWorktree {
+            task: Some(id),
+            repo: made.repo,
+            path: made.path,
+            branch: Some(made.branch),
+            force: false,
+        });
         None
     }
 
@@ -523,8 +592,8 @@ impl Model {
             offer.kept = None;
         }
         self.finish.removing.push((id, made.path.clone()));
-        let force = Some(made.branch);
-        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, force });
+        let branch = Some(made.branch);
+        effects.push(Effect::RemoveWorktree { task: Some(id), repo: made.repo, path: made.path, branch, force: true });
     }
 
     /// The task's own worktree Done would remove, still listed on its branch, and why Done would
@@ -538,7 +607,9 @@ impl Model {
             return None;
         }
         let inside = |dir: &str| crate::sessions::below(dir, &made.path);
-        let working = |t: &&crate::tasks::Task| t.id != id && !t.dismissed && t.state != State::Done;
+        // Its own members with no worktree of theirs have its place, and never start there.
+        let working =
+            |t: &&crate::tasks::Task| t.id != id && t.member_of != Some(id) && !t.dismissed && t.state != State::Done;
         let others = self.tasks.all().filter(working).any(|t| self.task_worktree(t.id).is_some_and(inside));
         let kept = if others {
             Some(Kept::Task)
@@ -592,6 +663,9 @@ impl Model {
         let Some(made) = self.tasks.get(id).and_then(|t| t.made.clone()).filter(|made| made.path == path) else {
             return;
         };
+        if self.tasks.host(id) != id {
+            return self.member_removed(id, made, kept, effects);
+        }
         // Kept: the Done line says why. Its line gone (an Undo, its time up): git's answer is no
         // act of the user's, so no notice.
         if let Some(why) = kept {
@@ -620,8 +694,39 @@ impl Model {
         }
     }
 
+    /// What git did with a member's: gone, or kept, which its task's Done line says. No question: its
+    /// changes are the mediator's to have read, and its tab's to look at.
+    fn member_removed(
+        &mut self,
+        id: TaskId,
+        made: crate::tasks::Made,
+        kept: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let host = self.tasks.host(id);
+        if let Some(why) = kept {
+            let said = self.member_kept(id, &why);
+            if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == host) {
+                offer.members.push(said);
+            }
+            return;
+        }
+        self.workbooks.default_gone(&made.path, &made.repo);
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.made = Some(crate::tasks::Made { removed: true, ..made });
+        }
+        effects.push(Effect::ReadRepos);
+    }
+
     /// The task's own worktree made after its Done (git was still at it): removed as Done would.
     pub(super) fn late_worktree(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        // A member's, its call over meanwhile: nothing was made in it.
+        if self.tasks.host(id) != id {
+            if !self.call_waits(self.tasks.host(id)) {
+                self.remove_worktree(id, effects);
+            }
+            return;
+        }
         if self.put_away(id) && self.tasks.get(id).is_some_and(|t| t.state == State::Done) {
             let kept = self.remove_worktree(id, effects);
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == id) {
@@ -922,6 +1027,54 @@ mod tests {
         assert_eq!((m.put_away(1), rail(&m), m.needs_you()), (false, vec![RailItem::Task { id: 1 }], 1));
     }
 
+    /// Task 587: the user's message to a task snoozed for a time takes it up again: Running, not
+    /// Later. Opening it, or its agent's own turn, does not.
+    #[test]
+    fn the_users_message_ends_a_snooze() {
+        use crate::tasks::Heading;
+        let heading = |m: &Model| m.task_places().first().map(|p| p.heading);
+        let until = 9_000_000;
+        for (header, working) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut m = idle();
+            m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+            if working {
+                events(&mut m, vec![Event::TurnStarted]);
+            }
+            m.update(match header {
+                true => Action::TaskAwait { id: 1, until: Some(until) },
+                false => Action::RowSnooze { id: 1, until },
+            });
+            m.update(Action::TaskTalk { id: 1 });
+            assert_eq!(heading(&m), Some(Heading::Later), "a preview: header {header}, working {working}");
+            let edit = crate::edit::Edit::Replace { range: None, text: "carry on".into() };
+            m.update(Action::FieldEdit { edit });
+            m.update(Action::TalkSend);
+            assert_eq!(heading(&m), Some(Heading::Running), "header {header}, working {working}");
+            assert_eq!((m.put_away(1), rail(&m)), (false, vec![RailItem::Task { id: 1 }]));
+        }
+        // Held, then snoozed, mid-turn: at work once written to, not needing the user.
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        events(&mut m, vec![Event::TurnStarted]);
+        m.update(Action::TaskHold { id: 1 });
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TaskTalk { id: 1 });
+        let edit = crate::edit::Edit::Replace { range: None, text: "carry on".into() };
+        m.update(Action::FieldEdit { edit });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Running), "held");
+        // Snoozed again, its message still queued: an empty ↵ sends nothing, so it stays snoozed.
+        m.update(Action::RowSnooze { id: 1, until });
+        m.update(Action::TalkSend);
+        assert_eq!(heading(&m), Some(Heading::Later), "nothing sent");
+        // Its agent's own turn (a background task's news) leaves it snoozed.
+        let mut m = idle();
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskAwait { id: 1, until: Some(until) });
+        events(&mut m, vec![Event::TurnStarted]);
+        assert_eq!(heading(&m), Some(Heading::Later));
+    }
+
     /// A row's snooze and a header's both: the task is back at the later, and says so.
     #[test]
     fn a_rows_and_a_headers_snooze_say_the_later_time() {
@@ -1143,6 +1296,18 @@ mod tests {
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "it needs the user now");
     }
 
+    /// So does a member of its call that proposes one (prop seed 209: a step late, by any action).
+    #[test]
+    fn a_snoozed_call_whose_member_proposes_a_setting_comes_back() {
+        let mut m = idle();
+        let member = crate::tasks::Task { id: 9, member_of: Some(1), ..m.tasks.list[0].clone() };
+        m.tasks.members.push(member);
+        m.update(Action::TaskAwait { id: 1, until: None });
+        assert!(m.put_away(1) && m.snoozed(1));
+        propose(&mut m, 9);
+        assert!(!m.put_away(1) && !m.snoozed(1));
+    }
+
     /// Done with its own row still waiting: ⌘J's step never comes back to it.
     #[test]
     fn done_on_the_only_task_that_asks_goes_elsewhere() {
@@ -1173,6 +1338,7 @@ mod tests {
                 Action::TaskDone { id: 1 },
                 Action::TaskAwait { id: 1, until: None },
                 Action::DoneUndo,
+                Action::DoneBack { pane: 1 },
                 Action::TalkInterrupt,
             ] {
                 assert!(m.refusal(&action, origin).is_some(), "{action:?} from {origin:?}");
@@ -1215,6 +1381,57 @@ mod tests {
         m.update(Action::ListChoose { axis: crate::Axis::Right });
         assert_eq!((m.put_away(1), m.snoozed(1), m.front(m.space())), (false, true, Some(1)));
         assert!(m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE));
+    }
+
+    /// Undo in its pane works long after the toast's went, and leaves another task's on the toast.
+    #[test]
+    fn undo_in_a_done_tasks_pane_brings_it_back_however_late() {
+        let mut m = idle();
+        m.update(Action::OpenCompose { text: "two".into() });
+        m.update(Action::ComposeWorktree { new: Some(false) });
+        started(&mut m, Action::ComposeSubmit { open: true });
+        m.update(Action::TaskTalk { id: 1 });
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        assert_eq!(m.done_pane(pane), None, "not done");
+        m.update(Action::Tick { now: 10_000 }.sent_by(Origin::System));
+        m.update(Action::TaskDone { id: 1 });
+        assert_eq!(m.done_pane(pane), Some(1));
+        m.update(Action::Tick { now: 10_000 + DONE_MS }.sent_by(Origin::System));
+        assert_eq!((m.done_notice(), m.done_pane(pane)), (None, Some(1)));
+        m.update(Action::TaskDone { id: 2 });
+        let other = m.done_notice();
+        assert!(other.is_some());
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 2), m.done_notice()), (Some(State::Done), other));
+        assert_eq!((state(&m, 1), m.put_away(1), m.done_pane(pane)), (Some(State::NeedsYou), false, None));
+        let shown = m.talk.as_ref().is_some_and(|talk| talk.open && talk.task == ONE);
+        assert_eq!((shown, m.focused), (true, Some(pane)));
+        // In time: its state before, as the toast's.
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 1), m.done_notice()), (Some(State::NeedsYou), None));
+        assert_eq!(m.focused, Some(pane));
+    }
+
+    /// The pane's Undo takes the keyboard as a click on the pane does: from the new-task box, whose
+    /// line is put aside, and from the task list.
+    #[test]
+    fn undo_in_a_done_tasks_pane_takes_the_keyboard_as_a_click_does() {
+        let mut m = idle();
+        let pane = m.talk_pane(&ONE).expect("its pane");
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::OpenCompose { text: "fix login".into() });
+        assert_eq!(m.mode(), crate::Mode::Compose);
+        m.update(Action::DoneBack { pane });
+        assert_eq!((state(&m, 1), m.focused), (Some(State::NeedsYou), Some(pane)));
+        assert_ne!(m.mode(), crate::Mode::Compose);
+        m.update(Action::TaskDone { id: 1 });
+        m.update(Action::FocusList);
+        assert_eq!(m.mode(), crate::Mode::List);
+        m.update(Action::DoneBack { pane });
+        assert_ne!(m.mode(), crate::Mode::List);
     }
 
     /// A click in a done task's pane, still open: while its agent stops it moves nothing; after, its
@@ -1330,7 +1547,8 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: None,
+            branch: Some("swift-robin".into()),
+            force: false,
         })
     }
 
@@ -1595,7 +1813,8 @@ mod tests {
             task: Some(1),
             repo: "/code/app".into(),
             path: WORKTREE.into(),
-            force: Some("swift-robin".into()),
+            branch: Some("swift-robin".into()),
+            force: true,
         };
         assert!(effects.contains(&force), "{effects:?}");
         assert_eq!((m.confirm.is_none(), m.done_notice().map(|n| n.text)), (true, Some("Done · fix login".into())));
@@ -2175,8 +2394,13 @@ mod tests {
         assert!(no.update(Action::QuitCancel).is_empty() && no.confirm.is_none());
         // Yes: git removes the linked worktree, with no `--force` (`RemoveWorktree`); no branch is deleted.
         let effects = m.update(Action::QuitConfirm);
-        let remove =
-            Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: WORKTREE.into(), force: None };
+        let remove = Effect::RemoveWorktree {
+            task: None,
+            repo: "/code/app".into(),
+            path: WORKTREE.into(),
+            branch: None,
+            force: false,
+        };
         assert_eq!((effects, m.confirm.is_none()), (vec![remove], true));
         // Removed: said, and the list read again. Asked again meanwhile: no second removal.
         assert!(m.update(Action::WorktreeDelete { path: WORKTREE.into() }).is_empty() && m.confirm.is_none());
@@ -2209,7 +2433,7 @@ mod tests {
             m.update(Action::ToggleSection { section: crate::model::Section::Repos });
         }
         m.update(Action::RowMenu { row: crate::list::ListRow::Repo(WORKTREE.into()).into(), dots: None, keys: true });
-        assert_eq!(m.row_menu_why(0), Some(crate::repos::TASK_IN));
+        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::TASK_IN));
         let effects = m.update(Action::RowMenuChoose { index: None });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::TASK_IN.into() }], true));
         // A terminal is in it.
@@ -2242,7 +2466,7 @@ mod tests {
     #[test]
     fn a_locked_worktree_is_not_asked_about_and_the_item_says_why() {
         let mut m = locked_menu(true);
-        assert_eq!(m.row_menu_why(0), Some(crate::repos::LOCKED));
+        assert_eq!(m.row_menu_why(0).as_deref(), Some(crate::repos::LOCKED));
         let effects = m.update(Action::RowMenuChoose { index: Some(0) });
         assert_eq!((effects, m.confirm.is_none()), (vec![Effect::Notice { text: crate::repos::LOCKED.into() }], true));
     }
@@ -2322,7 +2546,13 @@ mod tests {
         m.update(Action::SetRepos { repos: app(&[WORKTREE, BY_HAND]) }.sent_by(Origin::System));
         m.update(Action::WorktreeDelete { path: BY_HAND.into() });
         assert_eq!(m.confirm.as_ref().and_then(|c| c.delete.as_deref()), Some(BY_HAND));
-        let remove = Effect::RemoveWorktree { task: None, repo: "/code/app".into(), path: BY_HAND.into(), force: None };
+        let remove = Effect::RemoveWorktree {
+            task: None,
+            repo: "/code/app".into(),
+            path: BY_HAND.into(),
+            branch: None,
+            force: false,
+        };
         assert_eq!(m.update(Action::QuitConfirm), [remove]);
     }
 

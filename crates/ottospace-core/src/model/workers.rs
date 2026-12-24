@@ -17,7 +17,7 @@ impl Model {
     }
 
     /// A worker's, or the user's, action on the list or a task's machine.
-    pub(super) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
+    pub(crate) fn worker_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::WorkerPaired { worker } => self.add_worker(worker),
             Action::WorkersRestore { workers, jobs } => {
@@ -189,26 +189,35 @@ impl Model {
             }
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
-            Action::WorkerRemove { worker } => self.remove_worker(worker, effects),
             Action::WorkerSaid { worker, said } => {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } => {
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        w.offline_limit = offline_limit;
+                        (w.offline_limit, w.moves, w.limits) = (offline_limit, moves, limits);
                         (w.link, w.vitals) = (Link::Up, None);
+                        let there = |t: &crate::tasks::Task| t.machine == Some(worker);
+                        for chat in &mut self.chats {
+                            if chat.subject.task().and_then(|id| self.tasks.get(id)).is_some_and(there) {
+                                chat.transcript.limits.relinked();
+                            }
+                        }
                     }
                     // A disk of no size is none said; never more free than its size.
                     Said::Vitals(vitals) => {
                         let disk =
                             vitals.disk.filter(|(_, total)| *total > 0).map(|(free, total)| (free.min(total), total));
-                        w.vitals = Some(workers::Vitals { disk, ..vitals });
+                        // Memory likewise: never more used than there is.
+                        let ram =
+                            vitals.ram.filter(|(_, total)| *total > 0).map(|(used, total)| (used.min(total), total));
+                        let cores = vitals.cores.iter().take(crate::load::MAX_CORES).map(|c| *c.min(&100)).collect();
+                        w.vitals = Some(workers::Vitals { disk, ram, cores, ..vitals });
                     }
                 }
             }
@@ -217,18 +226,27 @@ impl Model {
                     w.link = Link::Lost { since: at };
                 }
             }
-            Action::TaskJob { task, job } => self.keep_job(task, job),
+            Action::TaskJob { task, job } => {
+                self.move_landed(task, job.as_ref(), effects);
+                self.keep_job(task, job);
+            }
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
             Action::RunHere { task } if self.run_here(task) => {
                 self.tasks.set_machine(task, None);
+                // It never ran there: not started, so what its start uses is the user's to change again.
+                if let Some(task) = self.tasks.get_mut(task).filter(|t| t.session.is_none() && t.work.is_empty()) {
+                    task.started_at = None;
+                }
                 effects.push(Effect::WorkerJobDrop(task));
                 match self.agent_runs(&Subject::Task(task)) {
                     true => self.runs_here.push(task),
-                    false => self.start_now(task, effects),
+                    false => self.start_back(task, effects),
                 }
             }
             Action::RunHere { .. } => {}
+            Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
+            Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
@@ -304,7 +322,7 @@ impl Model {
         if self.leaving(w.id) {
             return Err(format!("{} is being deleted", w.name));
         }
-        let alias = repo.map(|name| self.repo_of(name).unwrap_or(name));
+        let alias = repo.map(|name| self.alias_there(w, name));
         let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
         workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
     }
@@ -322,8 +340,12 @@ impl Model {
         }
     }
 
-    /// A task starts now: taken from its worker to this Mac, or its kept job taken up again.
+    /// A task starts now: taken from its worker to this Mac (its new worktree made first, if one
+    /// was chosen), or its kept job taken up again.
     pub(super) fn start_now(&mut self, task: TaskId, effects: &mut Vec<Effect>) {
+        if self.chosen_worktree(task, effects) {
+            return;
+        }
         let subject = Subject::Task(task);
         let brief = self.tasks.get(task).and_then(|t| t.materials_dir().map(str::to_string));
         if let Some(start) = self.agent_start(&subject) {
@@ -365,6 +387,7 @@ impl Model {
         let disk = |d: Option<(u64, u64)>| {
             d.filter(|(_, total)| *total > 0).map(|(free, total)| Disk { free: free.min(total), total })
         };
+        let ram = |(used, total): (u64, u64)| workers::Ram { used, total };
         let runs_here = |t: &&crate::tasks::Task| t.machine.is_none() && self.agent_runs(&Subject::Task(t.id));
         let mine: Vec<ListedTask> =
             self.tasks.list.iter().filter(|t| t.undone()).filter(runs_here).map(listed).collect();
@@ -379,7 +402,9 @@ impl Model {
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
+            cores: Some(here.cores.len()).filter(|n| *n > 0),
             memory: here.memory,
+            ram: here.ram.map(ram),
             disk: disk(here.disk),
             lease_left: None,
         };
@@ -387,7 +412,7 @@ impl Model {
         let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
         let worker = |(at, w): (usize, &Worker)| {
             // Its load while up only: the last reading is stale once its link is lost.
-            let up = w.vitals.filter(|_| w.link == Link::Up);
+            let up = w.vitals.as_ref().filter(|_| w.link == Link::Up);
             let started = self.worker_tasks(w.id).into_iter().filter(running);
             Listed {
                 id: Some(at + 1),
@@ -400,7 +425,9 @@ impl Model {
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
+                cores: up.map(|v| v.cores.len()).filter(|n| *n > 0),
                 memory: up.map(|v| v.memory),
+                ram: up.and_then(|v| v.ram).map(ram),
                 disk: disk(up.and_then(|v| v.disk)),
                 lease_left: w.lease_left(now),
             }
@@ -450,6 +477,7 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
+            HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
         }
     }
 
@@ -474,6 +502,16 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
+            HostAsk::Remove(worker) => self.remove_worker(worker, effects),
+        }
+    }
+
+    /// A question ends with its section, Remove's with its worker too: never answered later.
+    pub(super) fn settle_asked(&mut self) {
+        let Some(ask) = &self.hosts.asked else { return };
+        let gone = matches!(ask, HostAsk::Remove(id) if !self.workers.iter().any(|w| w.id == *id));
+        if gone || self.sidebar() != Some(super::Section::Machines) {
+            self.hosts.asked = None;
         }
     }
 
@@ -519,7 +557,7 @@ impl Model {
         // A call's members too: what they do there would be lost.
         let tasks: Vec<_> = self.tasks.all().filter(|t| t.machine == Some(w.id) && t.undone()).collect();
         let runs = || tasks.iter().any(|t| job(t) || self.agent_runs(&Subject::Task(t.id)));
-        tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.is_some_and(|v| v.jobs > 0) || runs()))
+        tasks.iter().any(|t| unsent(t)) || (!over && (w.vitals.as_ref().is_some_and(|v| v.jobs > 0) || runs()))
     }
 
     fn ask_signed(&mut self, host: HostId, effects: &mut Vec<Effect>) {
@@ -661,7 +699,7 @@ impl Model {
     }
 
     /// A task on a worker (`workers` flag): it runs there, drawn here from its events.
-    pub(crate) fn on_worker(&self, subject: &Subject) -> bool {
+    pub fn on_worker(&self, subject: &Subject) -> bool {
         let on = self.features.on(crate::features::Feature::Workers);
         on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
     }
@@ -678,7 +716,7 @@ impl Model {
     /// Mac does not have.
     pub(crate) fn worker_alias(&self, name: &str) -> bool {
         let on = self.features.on(crate::features::Feature::Workers);
-        on && self.workers.iter().any(|w| w.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+        on && self.workers.iter().any(|w| w.shares(name))
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -694,7 +732,9 @@ impl Model {
         let workers: Vec<Worker> = staying.cloned().collect();
         let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
         // A worktree's `>name` asks for its repository: a worker grants a repository by its name.
-        let alias = draft.repo.as_deref().map(|name| self.repo_of(name).unwrap_or(name));
+        let tagged = self.box_machine(draft);
+        let there = |name| tagged.map_or_else(|| self.repo_of(name).unwrap_or(name), |w| self.alias_there(w, name));
+        let alias = draft.repo.as_deref().map(there);
         // The newest task of the repository (a worker's: of its alias) says where it last ran: this Mac too.
         let of_repo = |t: &&crate::tasks::Task| match (&path, alias) {
             (Some(path), _) => t.repo.as_deref() == Some(path.as_str()),
@@ -715,6 +755,103 @@ impl Model {
         workers::suggest(&workers, &ask)
     }
 
+    /// Whether the new-task box offers a machine: one is paired (flag on).
+    pub(super) fn machines_offered(&self) -> bool {
+        self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty()
+    }
+
+    /// Each paired worker as the box lists it: its name, its state and how many folders it shares.
+    pub(super) fn machine_rows(&self) -> impl Iterator<Item = (&str, String)> {
+        self.workers.iter().filter(|_| self.machines_offered()).map(|w| {
+            let folders = match w.folders {
+                // Not heard from since the app started: not known.
+                0 if w.link != Link::Up => String::new(),
+                1 => " · 1 folder".to_string(),
+                n => format!(" · {n} folders"),
+            };
+            (w.name.as_str(), format!("{}{folders}", w.state(self.now).word()))
+        })
+    }
+
+    /// The worker `draft` names.
+    pub(super) fn box_machine(&self, draft: &Draft) -> Option<&Worker> {
+        draft.machine.as_deref().and_then(|name| self.worker_named(name))
+    }
+
+    /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none.
+    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+        // Not `compose_folder`: that asks for this very folder.
+        if self.taken_named().is_some() {
+            return None;
+        }
+        let at = self.box_shared_place().0;
+        let of = |r: &&crate::repos::Repo| super::worktrees::paths(r).any(|path| Some(path) == at.as_deref());
+        let here = self.repos.iter().find(of).map(|r| r.name.as_str());
+        let same = here.and_then(|name| worker.aliases.iter().find(|a| a.eq_ignore_ascii_case(name)));
+        let only = worker.aliases.first().filter(|_| worker.folders == 1);
+        same.or(only).cloned()
+    }
+
+    /// Whether the open box's line may name a machine: not a routine's or an agent's.
+    pub(super) fn box_machines(&self) -> bool {
+        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+    }
+
+    /// Whether the box's line names a machine: one still paired, or picked and removed since.
+    pub(super) fn box_sends(&self) -> bool {
+        self.compose_draft().is_some_and(|draft| draft.machine.is_some())
+    }
+
+    /// `name` (a `>` tag's) as `worker` grants it: its own alias first, else a worktree's repository.
+    pub(super) fn alias_there<'a>(&'a self, worker: &Worker, name: &'a str) -> &'a str {
+        if worker.shares(name) { name } else { self.repo_of(name).unwrap_or(name) }
+    }
+
+    /// Why the box's line cannot run on the machine it names, and what to do: said at ↵, as it never runs
+    /// here instead. `None`: it can, or it names none.
+    pub(super) fn box_refused(&self) -> Option<String> {
+        let draft = self.compose_draft()?;
+        let name = draft.machine.as_ref()?;
+        // A client's words, or its ↵: only the user's own line goes to another machine.
+        if !self.by_user || self.compose_theirs {
+            return Some(format!("only a line you wrote runs on {name}: write it again, or pick this Mac"));
+        }
+        if self.compose_picked.theirs {
+            return Some(format!("an agent changed its folder, agent or effort: pick {name} again to clear them"));
+        }
+        let Some(worker) = self.box_machine(&draft) else {
+            return Some(format!("{name} is no longer paired: pick another machine"));
+        };
+        let name = &worker.name;
+        if self.leaving(worker.id) {
+            return Some(format!("{name} is being deleted: pick another machine"));
+        }
+        if worker.link != Link::Up && worker.runners.is_empty() {
+            return Some(format!("{name} has not connected yet: try again once it is online"));
+        }
+        let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
+        let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
+        let why = workers::unfit(worker, &ask)?;
+        // Its folder is there: what is missing is the agent.
+        if alias.is_some_and(|alias| worker.shares(alias)) {
+            return Some(format!("{name} {why}: pick another agent or machine"));
+        }
+        if worker.folders == 0 {
+            return Some(format!("{name} shares no folder yet: clone or share one in Machines"));
+        }
+        if worker.aliases.is_empty() {
+            return Some(format!("{name} shares no folder a > tag can name: rename one there"));
+        }
+        let some: Vec<String> = worker.aliases.iter().take(3).map(|alias| format!(">{alias}")).collect();
+        let more = if worker.aliases.len() > 3 { ", …" } else { "" };
+        let picks = some.join(", ");
+        Some(match &draft.repo {
+            Some(repo) => format!("{name} has no {repo}: pick {picks}{more}"),
+            None => format!("{name}: pick its folder: {picks}{more}"),
+        })
+    }
+
     /// The machine a task filed from the user's own line takes: its `%` tag's, if that worker
     /// can take it. Nothing else moves a task off this Mac by itself (plan rule 7).
     pub(super) fn tagged_machine(&self, draft: &Draft) -> Option<WorkerId> {
@@ -723,15 +860,16 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::features::{Feature, Features};
     use crate::model::Origin;
+    use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
     use crate::workers::{Os, RECONNECTING, State, Vitals};
 
-    fn atlas() -> Worker {
+    pub(in crate::model) fn atlas() -> Worker {
         Worker {
             id: WorkerId(9),
             name: "atlas".into(),
@@ -744,8 +882,24 @@ mod tests {
             policy_rev: 1,
             vitals: None,
             offline_limit: 0,
+            moves: true,
+            limits: false,
             host: None,
         }
+    }
+
+    fn show_machines(m: &mut Model) {
+        if m.sidebar() != Some(crate::model::Section::Machines) {
+            m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        }
+    }
+
+    /// The user's Remove… and its yes: the yes's effects.
+    fn remove(m: &mut Model, worker: WorkerId) -> Vec<Effect> {
+        show_machines(m);
+        let ask = HostAsk::Remove(worker);
+        m.update(Action::HostAsk { ask: Some(ask.clone()) });
+        m.update(Action::HostDo { ask })
     }
 
     fn paired() -> Model {
@@ -759,7 +913,16 @@ mod tests {
     #[test]
     fn machines_lists_this_mac_then_each_worker_with_its_load_and_tasks() {
         let mut m = paired();
-        let vitals = Vitals { cpu: 12, memory: 50, disk: Some((40, 100)), on_battery: false, jobs: 1, at: 5 };
+        let vitals = Vitals {
+            cpu: 12,
+            cores: vec![4, 255],
+            memory: 50,
+            ram: Some((9, 8)),
+            disk: Some((40, 100)),
+            on_battery: false,
+            jobs: 1,
+            at: 5,
+        };
         m.update(
             Action::WorkerSaid { worker: WorkerId(9), said: Said::Vitals(vitals) }.sent_by(Origin::Worker(WorkerId(9))),
         );
@@ -776,7 +939,14 @@ mod tests {
         m.update(Action::TaskJob { task: refused, job: kept(crate::workers::JobState::Gone) }.sent_by(Origin::System));
         // A worker's arch is its own text: a sentence or an address is not passed on.
         m.workers[0].arch = "10.0.0.7".into();
-        let here = crate::status_bar::Usage { cpu: Some(3), gpu: None, memory: Some(70), disk: Some((9, 10)) };
+        let here = crate::status_bar::Usage {
+            cpu: Some(3),
+            cores: vec![3; 10],
+            memory: Some(70),
+            ram: Some((7, 10)),
+            disk: Some((9, 10)),
+            ..Default::default()
+        };
         let listed = m.machines_listed(6, &here).expect("the flag is on");
         let json = serde_json::to_value(&listed).unwrap_or_default();
         let mac = &json[0];
@@ -808,6 +978,10 @@ mod tests {
             (&atlas["cpu"], &atlas["memory"], &atlas["disk"]),
             (&serde_json::json!(12), &serde_json::json!(50), &serde_json::json!({"free": 40, "total": 100}))
         );
+        let (ten, two) = (serde_json::json!(10), serde_json::json!(2));
+        assert_eq!((&mac["cores"], &mac["ram"]), (&ten, &serde_json::json!({"used": 7, "total": 10})));
+        assert_eq!((&atlas["cores"], &atlas["ram"]), (&two, &serde_json::json!({"used": 8, "total": 8})), "held to it");
+        assert_eq!(m.workers[0].vitals.as_ref().map(|v| v.cores.clone()), Some(vec![4, 100]));
         // Lost with a job running: no load, a lease.
         m.workers[0].offline_limit = 60_000;
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
@@ -956,6 +1130,8 @@ mod tests {
             policy_rev: 1,
             effort: None,
             told: None,
+            work: None,
+            branch: None,
             stage: state,
             stopped: false,
         })
@@ -1099,17 +1275,18 @@ mod tests {
             );
         }
         assert_eq!(m.workers.len(), 1, "a name no `%` tag can name");
-        let vitals = Vitals { cpu: 12, memory: 50, disk: None, on_battery: true, jobs: 1, at: 5 };
+        let vitals =
+            Vitals { cpu: 12, cores: Vec::new(), memory: 50, ram: None, disk: None, on_battery: true, jobs: 1, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said };
-        m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+        m.update(said(Said::Vitals(vitals.clone())).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!(m.workers[0].state(5), State::Busy);
         // A disk of no size is none said; more free than its size, its size.
-        let disk = |m: &Model| m.workers[0].vitals.and_then(|v| v.disk);
+        let disk = |m: &Model| m.workers[0].vitals.as_ref().and_then(|v| v.disk);
         for (said_disk, kept) in
             [(Some((0, 0)), None), (Some((u64::MAX, 7)), Some((7, 7))), (Some((3, 9)), Some((3, 9)))]
         {
-            let vitals = Vitals { disk: said_disk, ..vitals };
-            m.update(said(Said::Vitals(vitals)).sent_by(Origin::Worker(WorkerId(9))));
+            let vitals = Vitals { disk: said_disk, ..vitals.clone() };
+            m.update(said(Said::Vitals(vitals.clone())).sent_by(Origin::Worker(WorkerId(9))));
             assert_eq!(disk(&m), kept, "{said_disk:?}");
         }
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
@@ -1121,14 +1298,15 @@ mod tests {
             aliases: Vec::new(),
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
+            limits: false,
         };
         // Another worker's word for it is refused, whole.
         assert!(m.update(said(hello.clone()).sent_by(Origin::Worker(WorkerId(3)))).is_empty());
         assert_eq!(m.workers[0].link, Link::Lost { since: 100 });
         m.update(said(hello).sent_by(Origin::Worker(WorkerId(9))));
         assert_eq!((m.workers[0].link, m.workers[0].policy_rev, m.workers[0].arch.as_str()), (Link::Up, 2, "aarch64"));
-        assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::Worker(WorkerId(9)))).is_empty());
-        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        remove(&mut m, WorkerId(9));
         assert!(m.workers.is_empty());
     }
 
@@ -1199,11 +1377,8 @@ mod tests {
     #[test]
     fn removing_a_worker_forgets_its_pin_and_restore_keeps_tags_apart() {
         let mut m = paired();
-        assert_eq!(
-            m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)),
-            [Effect::WorkerForget(WorkerId(9))]
-        );
-        assert!(m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User)).is_empty());
+        assert_eq!(remove(&mut m, WorkerId(9)), [Effect::WorkerForget(WorkerId(9))]);
+        assert!(remove(&mut m, WorkerId(9)).is_empty());
         let twin = Worker { id: WorkerId(10), name: "ATLAS".into(), ..atlas() };
         assert!(
             m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::User))
@@ -1237,7 +1412,7 @@ mod tests {
         assert!(m.machines_open.is_empty(), "{:?}", m.workers);
         m.update(Action::WorkersRestore { workers: vec![atlas()], jobs: Vec::new() }.sent_by(Origin::System));
         m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
-        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        remove(&mut m, WorkerId(9));
         assert!(m.machines_open.is_empty());
     }
 
@@ -1249,6 +1424,7 @@ mod tests {
         let at = |id: &str| HostId { provider: "lab".into(), id: id.into() };
         let host = |id: &str, ready| Host { id: at(id), name: id.into(), os: Os::Linux, ready, status: "x".into() };
         let mut m = Model::default();
+        show_machines(&mut m);
         let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
         let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
         let connect = |id: &str| Action::HostDo { ask: HostAsk::Connect(at(id)) };
@@ -1286,7 +1462,8 @@ mod tests {
         shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
         assert_eq!((m.workers.len(), m.hosts.connecting.clone()), (1, None));
         // Busy: setting it up again would end its task.
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
         m.workers[0].vitals = Some(busy);
         user(&mut m, ask("up"));
         assert_eq!(m.hosts.asked, None);
@@ -1302,7 +1479,7 @@ mod tests {
         // Removed while it is set up again: gone for good.
         user(&mut m, ask("up"));
         user(&mut m, connect("up"));
-        user(&mut m, Action::WorkerRemove { worker: worker.id });
+        remove(&mut m, worker.id);
         assert_eq!(m.hosts.connecting, None);
         shell(&mut m, step("up", Step::Joined { worker: worker.clone() }));
         assert!(m.workers.is_empty());
@@ -1334,6 +1511,7 @@ mod tests {
     fn a_providers_machine_is_made_and_deleted_on_the_users_yes() {
         use crate::hosts::Host;
         let mut m = Model::default();
+        show_machines(&mut m);
         let user = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::User));
         let shell = |m: &mut Model, a: Action| m.update(a.sent_by(Origin::System));
         let id = HostId { provider: "lab".into(), id: "up".into() };
@@ -1388,7 +1566,8 @@ mod tests {
         shell(&mut m, said(&[here.clone()]));
         // Its worker in use, it stays: by its last word, the link up or lost until the lease ends; by a job
         // sent; under another provider's name.
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
         m.workers.push(Worker { host: Some(id.clone()), vitals: Some(busy), offline_limit: 50, ..atlas() });
         m.now = 100;
         let may = |m: &Model| m.host_may(&delete);
@@ -1604,8 +1783,10 @@ mod tests {
 
     #[test]
     fn a_lost_workers_lease_counts_down_only_with_jobs_and_a_limit() {
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 1, at: 0 };
-        let w = Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy), offline_limit: 60_000, ..atlas() };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let w =
+            Worker { link: Link::Lost { since: 1_000 }, vitals: Some(busy.clone()), offline_limit: 60_000, ..atlas() };
         assert_eq!(w.lease_left(31_000), Some(30_000));
         assert_eq!(w.lease_left(90_000), Some(0), "past it: stopped");
         assert_eq!(Worker { offline_limit: 0, ..w.clone() }.lease_left(2_000), None, "no limit said");
@@ -1697,6 +1878,256 @@ mod tests {
         assert_eq!(m.machine_for(&m.draft("build the .exe >app")).machine, None);
     }
 
+    fn repo(name: &str) -> crate::repos::Repo {
+        crate::repos::Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: Vec::new() }
+    }
+
+    /// The owner's case: `%atlas` alone, with no folder it shares to run in, started on this Mac and said nothing.
+    #[test]
+    fn a_line_for_a_machine_that_cannot_take_it_is_kept_and_says_why() {
+        let mut m = paired();
+        m.workers[0].aliases = vec!["spike".into(), "hello".into()];
+        m.workers[0].folders = 2;
+        m.repos = vec![repo("app"), repo("hello")];
+        m.known.names.agents = vec!["claude".into(), "codex".into()];
+        let submit = |m: &mut Model, text: &str| {
+            m.update(Action::OpenCompose { text: text.into() });
+            m.update(Action::ComposeSubmit { open: true });
+            let line = m.compose_line().map(|l| l.to_string());
+            let said = (m.tasks.list.len(), m.compose_note().map(String::from), line);
+            if said.2.is_some() {
+                m.update(Action::CloseCompose);
+            }
+            said
+        };
+        let kept = |why: &str, line: &str| (0, Some(why.to_string()), Some(line.to_string()));
+        let line = "what is here %atlas";
+        assert_eq!(submit(&mut m, line), kept("atlas: pick its folder: >spike, >hello", line));
+        let line = "what is here %atlas >app";
+        assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
+        let line = "what is here %atlas >hello @codex";
+        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        m.workers[0].aliases.clear();
+        m.workers[0].folders = 0;
+        let line = "what is here %atlas";
+        assert_eq!(submit(&mut m, line), kept("atlas shares no folder yet: clone or share one in Machines", line));
+        // Not heard from since the app started: what it has is not known.
+        let up = m.workers[0].clone();
+        (m.workers[0].link, m.workers[0].runners) = (Link::New { since: 0 }, Vec::new());
+        assert_eq!(submit(&mut m, line), kept("atlas has not connected yet: try again once it is online", line));
+        m.workers[0] = up;
+        // The only folder it shares needs no naming.
+        (m.workers[0].aliases, m.workers[0].folders) = (vec!["hello".into()], 1);
+        assert_eq!(submit(&mut m, "what is here %atlas"), (1, None, None));
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("hello")));
+    }
+
+    #[test]
+    fn the_box_offers_each_machine_and_the_folders_it_shares() {
+        let mut m = Model::default();
+        m.repos = vec![repo("app"), repo("hello")];
+        m.update(Action::OpenCompose { text: "tidy %at".into() });
+        assert!(!m.compose_pickers().contains(&'%') && m.dropdown().is_none(), "none paired: a % is text");
+        m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
+        m.workers[0].aliases = vec!["hello".into(), "spike".into()];
+        m.workers[0].folders = 2;
+        m.update(Action::OpenCompose { text: "tidy".into() });
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+        let names = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|r| r.name).collect::<Vec<_>>();
+        assert_eq!(names(&m, '%'), ["this Mac", "atlas"]);
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        let choices = m.compose_choices().expect("open");
+        assert_eq!((choices.machine.as_deref(), choices.place), (Some("atlas"), None), "app is not on it");
+        assert_eq!(names(&m, '>'), ["hello", "spike"]);
+        assert_eq!(m.compose_where(), None, "no worktree of this Mac's");
+        m.update(Action::ComposePick { mark: '>', name: Some("spike".into()) });
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().cloned().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("spike")));
+        // Typed, its name is completed; this Mac picked takes the tag out.
+        m.update(Action::OpenCompose { text: "tidy %at".into() });
+        assert_eq!(m.dropdown().map(|menu| menu.mark), Some('%'));
+        m.update(Action::CloseCompose);
+        m.update(Action::OpenCompose { text: "tidy %atlas".into() });
+        m.update(Action::ComposePick { mark: '%', name: None });
+        assert_eq!(m.compose_line().map(|l| l.trim().to_string()).as_deref(), Some("tidy"));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+    }
+
+    /// The row as drawn on another machine: its name, and its folder alone, filled in or still to pick.
+    #[test]
+    fn the_boxs_row_says_the_machine_and_its_folder() {
+        let mut m = paired();
+        let row = |m: &Model, mark| m.compose_shown().into_iter().find(|s| s.mark == mark).map(|s| (s.label, s.set));
+        m.update(Action::OpenCompose { text: "build it".into() });
+        assert_eq!(row(&m, '%'), Some(("this Mac".into(), false)));
+        m.workers[0].aliases = vec!["app".into()];
+        m.workers[0].folders = 1;
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!((row(&m, '%'), row(&m, '>')), (Some(("on atlas".into(), true)), Some(("app".into(), false))));
+        m.workers[0].folders = 2;
+        assert_eq!(row(&m, '>'), Some(("pick a folder".into(), false)));
+    }
+
+    /// A client neither picks the machine nor sends a line there, and what names one never runs here instead.
+    #[test]
+    fn only_the_user_sends_a_line_to_a_machine() {
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.update(Action::OpenCompose { text: "tidy >app".into() });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("this Mac"));
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        m.update(Action::ComposePick { mark: '@', name: Some("claude-haiku-5-5".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_picked.agent, None, "nor what it is there");
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
+        let said = "only a line you wrote runs on atlas: write it again, or pick this Mac";
+        assert!(m.tasks.list.is_empty() && m.compose.is_some(), "its ↵");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.machine), Some(WorkerId(9)), "the user's");
+        // What it picked before the user named the machine goes when the user picks it.
+        let mut m = paired();
+        m.known.names.agents = vec!["claude".into(), "codex".into()];
+        m.update(Action::OpenCompose { text: "tidy %atlas".into() });
+        m.compose_picked.agent = Some("codex".into());
+        m.compose_picked.theirs = true;
+        m.update(Action::ComposeSubmit { open: true });
+        assert!(m.compose_note().is_some_and(|why| why.starts_with("an agent changed")), "{:?}", m.compose_note());
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!((m.compose_picked.agent.as_ref(), m.compose_picked.theirs), (None, false));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposePick { mark: '!', name: Some("high".into()) }.sent_by(Origin::Socket));
+        assert!(m.compose_picked.theirs, "a client's pick is kept as its own");
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.update(Action::OpenCompose { text: "tidy %atlas >app".into() }.sent_by(Origin::Socket));
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some(said)), "its words");
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
+    }
+
+    /// ⋯ on a machine's row is a menu as every row's: Remove… and Delete… ask, and only their yes does it.
+    #[test]
+    fn a_machines_menu_asks_before_it_removes_or_deletes() {
+        let mut m = paired();
+        let menu = |m: &mut Model, row: &MenuOf, by| {
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(by));
+            m.row_menu().map(|(_, items)| items.to_vec())
+        };
+        let of = MenuOf::Machine(WorkerId(9));
+        assert_eq!(menu(&mut m, &of, Origin::User), None, "Machines is not on show");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(menu(&mut m, &of, Origin::Socket), None, "the user's alone");
+        assert_eq!(menu(&mut m, &of, Origin::User), Some(vec![Item::RemoveMachine]));
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        let asked = Some(HostAsk::Remove(WorkerId(9)));
+        assert_eq!((&m.hosts.asked, m.workers.len()), (&asked, 1), "asked");
+        assert_eq!(menu(&mut m, &of, Origin::User), None, "its question shows: no menu over it");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        assert_eq!(m.hosts.asked, None, "its question went with the section");
+        m.update(Action::ToggleSection { section: crate::model::Section::Machines });
+        m.update(Action::HostAsk { ask: asked.clone() });
+        m.update(Action::HostDo { ask: HostAsk::Remove(WorkerId(9)) }.sent_by(Origin::Socket));
+        assert_eq!(m.workers.len(), 1, "a client's yes is none");
+        m.update(Action::HostDo { ask: HostAsk::Remove(WorkerId(9)) });
+        assert!(m.workers.is_empty() && m.hosts.asked.is_none());
+    }
+
+    /// A folder taken for this Mac, a `>` nobody has, or more folders than have a tag: asked for, never guessed.
+    #[test]
+    fn a_machines_folder_is_guessed_only_when_nothing_else_was_asked() {
+        let mut m = paired();
+        m.repos = vec![repo("app")];
+        m.workers[0].aliases = vec!["hello".into()];
+        // Its `./` folder is the repository's this Mac has: the box asks for it as it reads the machine's.
+        m.update(Action::OpenCompose { text: "read ./docs/ ".into() });
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        let taken = super::super::Taken { typed: "./docs/".into(), place: "/code/app/docs".into(), repo: None };
+        m.compose_folder = Some(taken);
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None);
+        assert_eq!(
+            m.box_refused(),
+            Some("only a line you wrote runs on atlas: write it again, or pick this Mac".into())
+        );
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.compose_note(), Some("atlas: pick its folder: >hello"));
+        let said = |m: &mut Model, text: &str| {
+            m.update(Action::CloseCompose);
+            m.update(Action::OpenCompose { text: text.into() });
+            m.update(Action::ComposeSubmit { open: true });
+            m.compose_note().map(str::to_string)
+        };
+        assert_eq!(said(&mut m, "fix it %atlas >web").as_deref(), Some("atlas: pick its folder: >hello"));
+        m.workers[0].folders = 2;
+        assert_eq!(said(&mut m, "fix it %atlas").as_deref(), Some("atlas: pick its folder: >hello"));
+        m.workers[0].aliases.clear();
+        let none = "atlas shares no folder a > tag can name: rename one there";
+        assert_eq!(said(&mut m, "fix it %atlas").as_deref(), Some(none));
+        assert!(m.tasks.list.is_empty());
+    }
+
+    /// Picked, then removed in Machines: said, never this Mac by itself.
+    #[test]
+    fn a_picked_machine_that_was_removed_is_not_this_mac() {
+        let mut m = paired();
+        m.update(Action::OpenCompose { text: "replace %s and %PATH%".into() });
+        m.update(Action::ComposePick { mark: '%', name: Some("atlas".into()) });
+        assert_eq!(m.compose_line().map(String::as_str), Some("replace %s and %PATH%"), "the user's words stay");
+        remove(&mut m, WorkerId(9));
+        assert_eq!(m.compose_choices().and_then(|c| c.machine).as_deref(), Some("atlas"));
+        m.update(Action::ComposeSubmit { open: true });
+        let said = Some("atlas is no longer paired: pick another machine");
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, said));
+        m.update(Action::ComposePick { mark: '%', name: None });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None));
+        assert!(!m.tag_keys().any(|(key, _)| key == "%"), "none paired");
+    }
+
+    /// The quick note's ⌘↵ starts it, so it says why too; a routine's line is written here, whatever it names.
+    #[test]
+    fn the_other_boxes_never_send_or_start_a_machines_line_by_mistake() {
+        let mut m = paired();
+        m.workers[0].aliases.push("spike".into());
+        m.workers[0].folders = 2;
+        m.update(Action::QuickOpen { now: 600_000, word: "10:00".into(), transcript: None });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix it %atlas ".into()) });
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some("atlas: pick its folder: >app, >spike")));
+        let mut m = paired();
+        m.update(Action::OpenCompose { text: "check it %atlas".into() });
+        m.compose_routine = true;
+        assert!(m.compose_draft().is_some_and(|d| d.machine.is_none() && d.repo.is_none()));
+        assert!(!m.box_sends() && !m.compose_pickers().contains(&'%'));
+    }
+
+    /// A folder of the worker's named as a worktree here is that folder; its task gets a workspace of its own.
+    #[test]
+    fn a_workers_own_folder_name_wins_over_a_worktree_here() {
+        let mut m = paired();
+        let mut app = repo("app");
+        app.worktrees.push(crate::repos::Worktree {
+            name: "staging".into(),
+            path: "/code/.wt/staging".into(),
+            branch: None,
+            locked: false,
+        });
+        m.repos = vec![app];
+        m.workers[0].aliases.push("staging".into());
+        m.workers[0].folders = 2;
+        m.repo_dirs.worktrees = Some("/code/.wt".into());
+        m.update(Action::OpenCompose { text: "tidy %atlas >staging".into() });
+        assert!(m.compose_joined().is_none() && m.box_worktree().is_none());
+        m.update(Action::ComposeSubmit { open: true });
+        let task = m.tasks.list.last().expect("filed");
+        assert_eq!((task.machine, task.alias.as_deref()), (Some(WorkerId(9)), Some("staging")));
+    }
+
     /// A repository only the worker has (`>winapp`, no such one here): the tag routes it there,
     /// and the task keeps the alias.
     #[test]
@@ -1738,7 +2169,7 @@ mod tests {
         };
         m.repos.push(app);
         assert_eq!(m.machine_for(&m.draft("fix it %atlas >brisk-otter")).reason, "→ atlas · tagged");
-        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        remove(&mut m, WorkerId(9));
         let task = m.tasks.get(task.id).cloned().expect("kept");
         assert_eq!((task.machine, task.alias.as_deref()), (None, Some("winapp")));
     }
@@ -1797,7 +2228,8 @@ mod tests {
     #[test]
     fn a_reconnect_drops_old_vitals_and_bad_aliases() {
         let mut m = paired();
-        let busy = Vitals { cpu: 1, memory: 1, disk: None, on_battery: false, jobs: 2, at: 5 };
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 2, at: 5 };
         let said = |said| Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)));
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
@@ -1808,9 +2240,11 @@ mod tests {
             aliases,
             policy_rev: 2,
             offline_limit: 0,
+            moves: true,
+            limits: false,
         };
         m.update(said(hello));
-        assert_eq!((m.workers[0].vitals, m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
+        assert_eq!((m.workers[0].vitals.clone(), m.workers[0].aliases.clone()), (None, vec!["app".to_string()]));
         assert_eq!(m.workers[0].folders, 4, "each listed: a folder shared, if not taggable");
         assert_eq!(m.workers[0].state(6), State::Online);
     }
@@ -1826,7 +2260,7 @@ mod tests {
             m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         }
         m.tasks.started(ran, Some(1_000));
-        m.update(Action::WorkerRemove { worker: WorkerId(9) }.sent_by(Origin::User));
+        remove(&mut m, WorkerId(9));
         assert_eq!(m.tasks.get(waiting).and_then(|t| t.machine), None);
         assert_eq!(m.tasks.get(ran).and_then(|t| t.machine), Some(WorkerId(9)), "a started task is never re-routed");
     }
@@ -1844,6 +2278,9 @@ mod tests {
             root: "/code".into(),
             seed: 0,
             refused: Vec::new(),
+            from: None,
+            tail: String::new(),
+            why: None,
         };
         m.making.push(making);
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));

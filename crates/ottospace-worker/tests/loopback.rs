@@ -13,9 +13,11 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker};
+use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
@@ -178,12 +180,15 @@ impl World {
         let path = format!("{}:/usr/bin:/bin", fakes.display());
         #[cfg(unix)]
         c.args(args).env_clear().env("PATH", path).env("HOME", self.dir.0.join("nohome"));
-        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role.
+        // Windows: `SystemRoot` too, which Winsock needs; the fake by its role; git's folder, for a move.
         #[cfg(windows)]
         {
             let _ = fakes;
             let root = std::env::var("SystemRoot").unwrap();
-            let path = format!(r"{};{root}\System32", self.dir.0.join("bin").display());
+            let paths = std::env::var_os("PATH").unwrap_or_default();
+            let git = std::env::split_paths(&paths).find(|d| d.join("git.exe").is_file());
+            let git = git.map(|d| format!("{};", d.display())).unwrap_or_default();
+            let path = format!(r"{};{git}{root}\System32", self.dir.0.join("bin").display());
             c.args(args).env_clear().env("PATH", path).env("SystemRoot", root).env("FAKE_ROLE", "claude");
             c.env("USERPROFILE", self.dir.0.join("nohome")).env("LOCALAPPDATA", self.dir.0.join("nohome"));
         }
@@ -403,6 +408,7 @@ impl World {
             policy_rev: 1,
             effort: Some("high".into()),
             told: Some("--Be brief.".into()),
+            work: None,
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -649,6 +655,7 @@ fn pairing_a_job_reconnect_and_resume() {
         policy_rev: 1,
         effort: None,
         told: None,
+        work: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -680,6 +687,38 @@ fn pairing_a_job_reconnect_and_resume() {
     }
 }
 
+/// The runner's usage limits: said only to a main that asked on this connection (an older one would
+/// end the session at them), and never replayed.
+#[test]
+fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
+    let (mut w, mut conn) = World::started("limits", 3_600_000, false);
+    let fx = w.dir.0.join("fixtures");
+    let usage = r#"{"type":"control_response","response":{"subtype":"success","request_id":"{ID}","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":43},"seven_day":{"utilization":5}}}}}"#;
+    std::fs::write(fx.join("usage.jsonl"), format!("{usage}\n")).unwrap();
+    let turn = std::fs::read_to_string(fx.join("turn1.jsonl")).unwrap();
+    let said = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.44}}}}"#;
+    std::fs::write(fx.join("turn1.jsonl"), turn.replacen('\n', &format!("\n{said}\n"), 1)).unwrap();
+    let job = JobId("j1".into());
+    w.start(&mut conn, "j1");
+    let limits = |m: &ToMain| matches!(m, ToMain::Limits { .. });
+    let seen = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    assert!(!seen.iter().any(limits), "its turn said them, but no one asked: {seen:#?}");
+    let whole = |m: &ToMain| matches!(m, ToMain::Limits { whole: true, .. });
+    let ask = |conn: &mut Conn| {
+        conn.send(&ToWorker::ReadLimits { job: job.clone() });
+        conn.until(whole, 10)
+    };
+    let window = |mins, used| msg::Window { mins, used, resets: None };
+    let want = ToMain::Limits { job: job.clone(), windows: vec![window(300, 43), window(10_080, 5)], whole: true };
+    let kept = |windows| ToMain::Limits { job: job.clone(), windows, whole: false };
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 44)]), want.clone()], "what its turn said first");
+    drop(conn);
+    let mut conn = w.accept();
+    let again = conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    assert!(!again.iter().any(limits), "not replayed: {again:#?}");
+    assert_eq!(ask(&mut conn), [kept(vec![window(300, 43), window(10_080, 5)]), want]);
+}
+
 #[test]
 fn a_start_outside_the_policy_is_rejected() {
     let (w, mut conn) = World::started("reject", 3_600_000, false);
@@ -693,6 +732,7 @@ fn a_start_outside_the_policy_is_rejected() {
         policy_rev: rev,
         effort: None,
         told: None,
+        work: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
@@ -1152,4 +1192,137 @@ fn no_join_while_a_job_runs() {
     let out = child.wait_with_output().unwrap();
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(!out.status.success() && why.contains("a task runs there"), "{why}");
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(["-c", "user.name=t", "-c", "user.email=t@example.com"]).args(args);
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The pack of `commit` past `base`, as the main makes it.
+fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(["pack-objects", "--revs", "--thin", "--stdout", "-q"]);
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(format!("{commit}\n^{base}\n").as_bytes()).unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+/// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
+/// with the changes not committed there either. The shared checkout stays as it was.
+#[test]
+fn a_moved_tasks_work_lands_in_its_own_worktree() {
+    let mut w = World::new("move");
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    // The worker's git reads no user config: Windows' system one would check out CRLF, which ours sees changed.
+    git(&w.work, &["config", "core.autocrlf", "false"]);
+    std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
+    git(&w.work, &["add", "a.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    let base = git(&w.work, &["rev-parse", "HEAD"]);
+    // The Mac's checkout: a commit the worker has not, then a change and a new file in one more.
+    let mac = w.dir.0.join("mac");
+    git(&w.dir.0, &["clone", "-q", w.work.to_str().unwrap(), "mac"]);
+    std::fs::write(mac.join("b.txt"), "two\n").unwrap();
+    git(&mac, &["add", "b.txt"]);
+    git(&mac, &["commit", "-q", "-m", "mine"]);
+    let head = git(&mac, &["rev-parse", "HEAD"]);
+    std::fs::write(mac.join("a.txt"), "changed\n").unwrap();
+    std::fs::write(mac.join("new.txt"), "new\n").unwrap();
+    git(&mac, &["add", "-A"]);
+    git(&mac, &["commit", "-q", "-m", "as it is"]);
+    let commit = git(&mac, &["rev-parse", "HEAD"]);
+
+    w.pair();
+    w.grant(60_000);
+    w.run();
+    let mut conn = w.accept();
+    let job = JobId("move-0001".into());
+    let offer = |alias: &str, commits: Vec<String>| ToWorker::Offer {
+        job: job.clone(),
+        alias: alias.into(),
+        policy_rev: 1,
+        commits,
+    };
+    let start = |work: Option<Work>| ToWorker::Start {
+        job: job.clone(),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work,
+    };
+    let work = Work { name: "Fix: the thing".into(), commit: commit.clone(), head: head.clone() };
+    let refused = |m: &ToMain| matches!(m, ToMain::Rejected { reason: Rejection::Work { .. }, .. });
+    // Its work never sent: nothing starts without it.
+    conn.send(&start(Some(work.clone())));
+    conn.until(refused, 10);
+    conn.send(&offer("other", vec![base.clone()]));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    conn.send(&offer("app", vec!["--all".into()]));
+    conn.until(refused, 10);
+
+    conn.send(&offer("app", vec![commit.clone(), head.clone(), base.clone()]));
+    conn.until(|m| matches!(m, ToMain::Has { commits, .. } if *commits == [base.clone()]), 10);
+    let bytes = pack(&mac, &commit, &base);
+    let (first, second) = bytes.split_at(bytes.len() / 2);
+    for (n, (data, last)) in [(first, false), (second, true)].into_iter().enumerate() {
+        let n = n as u32;
+        conn.send(&ToWorker::Part { job: job.clone(), n, data: STANDARD.encode(data), last });
+        conn.until(|m| matches!(m, ToMain::Took { n: took, .. } if *took == n), 10);
+    }
+    conn.send(&start(Some(work.clone())));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 20);
+    conn.until(|m| matches!(m, ToMain::Landed { branch, .. } if branch == "ottospace/fix-the-thing"), 10);
+
+    let made = w.work.join(".ottospace/worktrees/fix-the-thing");
+    assert_eq!(git(&made, &["rev-parse", "HEAD"]), head, "its changes are not committed there");
+    assert_eq!(git(&made, &["status", "--porcelain"]), "M a.txt\n?? new.txt");
+    assert_eq!(git(&w.work, &["rev-parse", "HEAD"]), base, "the shared checkout is where it was");
+    let seen = git(&w.work, &["status", "--porcelain"]);
+    assert!(!seen.contains(".ottospace"), "{seen}");
+    // The same `Start` again is the same job.
+    conn.send(&start(Some(work)));
+    conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
+
+    // Back: only once its agent has ended, and only to a main that has some of its commits.
+    let fetch = |commits: &[&String]| ToWorker::Fetch {
+        job: job.clone(),
+        ask: 7,
+        commits: commits.iter().map(|commit| commit.to_string()).collect(),
+    };
+    let kept = |conn: &mut Conn, said: &str| {
+        conn.until(|m| matches!(m, ToMain::Kept { ask: 7, why, .. } if why.contains(said)), 20);
+    };
+    conn.send(&fetch(&[&head]));
+    kept(&mut conn, "still runs");
+    conn.send(&ToWorker::Stop { job: job.clone() });
+    conn.until(|m| matches!(m, ToMain::Exited { .. }), 20);
+    git(&made, &["commit", "-q", "-a", "-m", "theirs"]);
+    let theirs = git(&made, &["rev-parse", "HEAD"]);
+    conn.send(&fetch(&[&"0".repeat(40)]));
+    kept(&mut conn, "none of its commits");
+    conn.send(&fetch(&[&head]));
+    let seen = conn.until(|m| matches!(m, ToMain::Part { n: 0, last: true, .. }), 20);
+    let [.., ToMain::Work { ask: 7, commit, head: at, commits: 1, files: 1, .. }, ToMain::Part { data, .. }] =
+        &seen[..]
+    else {
+        panic!("{seen:?}")
+    };
+    assert_eq!(*at, theirs);
+    conn.send(&ToWorker::Got { job: job.clone(), n: 0 });
+    let mut index = Command::new("git");
+    index.arg("-C").arg(&mac).args(["index-pack", "--stdin", "--fix-thin", "--strict"]);
+    let mut index = index.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    index.stdin.take().unwrap().write_all(&STANDARD.decode(data).unwrap()).unwrap();
+    assert!(index.wait().unwrap().success());
+    assert_eq!(git(&mac, &["diff", "--name-only", &theirs, commit]), "new.txt");
+    assert_eq!(git(&made, &["status", "--porcelain"]), "?? new.txt", "it stays there as it was");
 }

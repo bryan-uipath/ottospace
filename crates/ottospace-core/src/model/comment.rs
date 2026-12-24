@@ -115,6 +115,8 @@ impl Model {
             return;
         }
         match action {
+            // Under the Curtain nothing on screen is shown or picked.
+            Action::CommentStart { .. } if self.curtain.is_some() => {}
             Action::CommentStart { chat: true, .. } if self.comment.is_some() || self.bar_draft().is_some() => {}
             // Its picture is the comment: none while pictures are not kept (`capture.keep_images`).
             Action::CommentStart { images: false, chat: true, .. } => {
@@ -214,9 +216,8 @@ impl Model {
             // The window's title names a listed repository (a GitHub tab's `UiPath/app`): the box's
             // repository, unless one is chosen already.
             let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
-            // Only a box that shows its repository: a quick note's has none to see or clear.
-            if !chosen && self.compose_pickers().contains(&'>') && guess.is_some() && self.compose_picked.repo != guess
-            {
+            // Only a box that shows its repository: a new agent's has none to see or clear.
+            if !chosen && self.compose_agent.is_none() && guess.is_some() && self.compose_picked.repo != guess {
                 // Paths read for the line were of the old place: read again there, as a pick does.
                 self.compose_picked.repo = guess;
                 (self.known.paths, self.known_line) = (Vec::new(), None);
@@ -270,9 +271,10 @@ impl Model {
         effects.push(Effect::CommentRead { window, pid, read: comment.read });
     }
 
-    /// With a draft in the bar, there is no comment mode.
+    /// With a draft in the bar, or under the Curtain (whose covers may go below the mode's
+    /// overlay while macOS asks), there is no comment mode.
     pub(super) fn settle_comment(&mut self, effects: &mut Vec<Effect>) {
-        if self.bar_draft().is_some() && self.comment.take().is_some() {
+        if (self.bar_draft().is_some() || self.curtain.is_some()) && self.comment.take().is_some() {
             effects.push(Effect::CommentOverlay { on: false });
         }
     }
@@ -334,6 +336,21 @@ mod tests {
     fn outlined(m: &Model) -> Option<(u32, String, Frame)> {
         let outline = m.comment.as_ref()?.outline.as_ref()?;
         Some((outline.window, outline.role.clone(), outline.frame))
+    }
+
+    #[test]
+    fn the_curtain_ends_the_mode_and_none_starts_under_it() {
+        let start = |chat| Action::CommentStart { draft: "d".into(), word: "w".into(), images: true, chat };
+        let mut m = Model::default();
+        m.update(start(false).sent_by(Origin::User));
+        assert!(m.comment.is_some());
+        let drawn = m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        assert!(m.curtain.is_some() && m.comment.is_none(), "ended");
+        assert!(drawn.contains(&Effect::CommentOverlay { on: false }), "{drawn:?}");
+        for chat in [false, true] {
+            let under = m.update(start(chat).sent_by(Origin::User));
+            assert!(m.comment.is_none() && !under.contains(&Effect::CommentOverlay { on: true }), "{under:?}");
+        }
     }
 
     #[test]

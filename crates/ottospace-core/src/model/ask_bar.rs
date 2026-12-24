@@ -1922,7 +1922,7 @@ mod tests {
     fn known_words_move_windows_at_once_even_the_one_the_user_is_in() {
         let mut m = model();
         let effects = submit(&mut m, "tile slack and zoom");
-        assert!(matches!(&effects[..], [Effect::MoveWindows { moves }] if moves.len() == 2), "{effects:?}");
+        assert!(matches!(&effects[..], [Effect::MoveWindows { moves, .. }] if moves.len() == 2), "{effects:?}");
         assert_eq!(m.ask_bar.as_ref().and_then(|bar| bar.said.as_deref()), Some("Tiled Slack and Zoom"));
         assert!(matches!(&submit(&mut m, "undo")[..], [Effect::MoveWindows { .. }]));
         // The user's ask: the app comes to the front, not behind the window they are in.

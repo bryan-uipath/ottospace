@@ -141,6 +141,7 @@ impl Model {
                 self.viewer_comment(id, line, effects);
                 return;
             }
+            Command::Crumbs => return self.crumbs_ask(id, effects),
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);

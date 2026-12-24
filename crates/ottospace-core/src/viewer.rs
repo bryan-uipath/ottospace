@@ -4,6 +4,7 @@
 
 use crate::insets::Insets;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::model::PaneId;
 use crate::vim::Keys;
@@ -223,9 +224,25 @@ pub enum Read {
     /// The file is there but could not be read (its permissions).
     Unreadable,
     /// A diff view's change since the last commit (`review`): its rows (a hunk's start or a
-    /// line), the row each hunk starts at, the lines added and removed, and whether it was cut
-    /// (`review::MAX_ROWS`).
-    Diff { rows: u32, hunks: Vec<u32>, added: u32, removed: u32, cut: bool },
+    /// line), the row each hunk starts at and (`ends`) ends at, the lines added and removed, and whether it was cut
+    /// (`review::MAX_ROWS`); `gone`, the file is removed; `folds`, its unchanged stretches
+    /// (`review::Patch::stretches`); `moved`, the code in it that only moved, its names never in
+    /// the state.
+    Diff {
+        rows: u32,
+        hunks: Vec<u32>,
+        #[serde(default, skip_serializing)]
+        ends: Vec<u32>,
+        added: u32,
+        removed: u32,
+        cut: bool,
+        #[serde(default, skip_serializing)]
+        gone: bool,
+        #[serde(default, skip_serializing)]
+        folds: Vec<[u32; 2]>,
+        #[serde(skip)]
+        moved: Vec<crate::moves::Moved>,
+    },
     /// A diff view of a file with no change since the last commit, or none git could read.
     NoChange,
 }
@@ -259,12 +276,37 @@ pub struct Viewer {
     pub playing: Option<bool>,
     /// Shows the file's change since the last commit, not the file (`review`): `top` is a row.
     pub diff: bool,
+    /// The change picked in the city it opens at, by its place among them; else the first.
     #[serde(skip)]
     pub start_hunk: Option<u32>,
+    /// It opens at its last change: `[c` came from the file after.
+    #[serde(skip)]
+    pub start_last: bool,
+    /// The first row of the change `]c` or `[c` went to, drawn marked: until a move, or a read without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<u32>,
+    /// `]c` (`true`) or `[c` past the last change that way: again, it goes on to the next file.
+    #[serde(skip)]
+    pub past: Option<bool>,
+    /// A diff's page is the file as it was, else as it is; the other side's lines lie under it (`gb`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub before: bool,
+    /// The parts of its file by its rows: as it is, and (a diff's) as it was. Never in the state.
+    #[serde(skip)]
+    pub outline: std::sync::Arc<[crate::outline::Outline; 2]>,
+    /// The page the user turned to: else a removed file's is what it was.
+    #[serde(skip)]
+    pub side: Option<bool>,
     /// A diff from a review list's base (`review::Base`), not from the last commit. Never in the
     /// state: its branch's name.
     #[serde(skip)]
     pub base: Option<crate::review::Base>,
+    /// A diff its review list opened: the file's record there (`review::File::seen`), whose change it
+    /// shows. `again`: asked to be read again for another, not read yet.
+    #[serde(skip)]
+    pub(crate) record: Option<String>,
+    #[serde(skip)]
+    pub(crate) again: bool,
     /// `]` or `[` typed, waiting for `c` (next or previous hunk): `true` for `]`.
     #[serde(skip)]
     pub bracket: Option<bool>,
@@ -299,6 +341,18 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub folded: BTreeSet<usize>,
+    /// Which of a diff's moved blocks are folded, by place: at first those that left from there.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub moved_folded: BTreeSet<usize>,
+    /// The half of a move it opens at (`go` from the other): its line, and whether it left there.
+    #[serde(skip)]
+    pub(crate) start_move: Option<(u32, bool)>,
+    /// The row that stays where it is as they fold or open, if not `here`.
+    #[serde(skip)]
+    pub(crate) hold: Option<u32>,
     /// The thread in focus (`model::threads`), and the caret's place then: moved, it is no more.
     #[serde(serialize_with = "thread", skip_serializing_if = "Option::is_none")]
     pub(crate) thread: Option<(u32, usize)>,
@@ -379,6 +433,21 @@ impl Viewer {
         Viewer { shows, opener, diff: true, base, ..Viewer::default() }
     }
 
+    /// The page of a review's brief: drawn markdown, of no file.
+    pub fn brief(opener: PaneId, base: crate::review::Base) -> Self {
+        Viewer { shows: Shows::Markdown, opener: Some(opener), base: Some(base), ..Viewer::default() }
+    }
+
+    /// Whether it shows a review's brief: its pane's path is no file's.
+    pub fn is_brief(&self) -> bool {
+        self.base.as_ref().is_some_and(crate::review::Base::is_brief)
+    }
+
+    /// Whether a review list may have opened it as a page: `]f` goes on to the next.
+    pub fn is_page(&self) -> bool {
+        self.diff || self.is_brief()
+    }
+
     /// The rows it can scroll through: a file's lines, a diff's rows.
     pub fn rows(&self) -> u32 {
         match &self.read {
@@ -386,6 +455,66 @@ impl Viewer {
             Read::Diff { rows, .. } => *rows,
             _ => 0,
         }
+    }
+
+    /// A diff's unchanged stretches, first and last row.
+    pub fn stretches(&self) -> &[[u32; 2]] {
+        match &self.read {
+            Read::Diff { folds, .. } => folds,
+            _ => &[],
+        }
+    }
+
+    /// A diff's code that only moved, by its rows.
+    pub fn moved(&self) -> &[crate::moves::Moved] {
+        match &self.read {
+            Read::Diff { moved, .. } => moved,
+            _ => &[],
+        }
+    }
+
+    /// The moved block row `at` is in; else, at a change `]c` went to, the next one of that change.
+    pub(crate) fn moved_at(&self, at: u32) -> Option<usize> {
+        let hunks: &[u32] = if let Read::Diff { hunks, .. } = &self.read { hunks } else { &[] };
+        let next = hunks.iter().copied().find(|hunk| *hunk > at).unwrap_or(u32::MAX);
+        let end = if self.change_shown().is_some() { next } else { at + 1 };
+        self.moved().iter().position(|half| at <= half.rows[1] && half.rows[0] < end)
+    }
+
+    /// `moved_at`, else the first one on show from there.
+    pub(crate) fn moved_near(&self, at: u32) -> Option<usize> {
+        let below = self.insets.row(self.top.saturating_add(self.page));
+        self.moved_at(at).or_else(|| self.moved().iter().position(|half| (at..below).contains(&half.rows[0])))
+    }
+
+    /// It folds any of them.
+    pub fn folds_any(&self) -> bool {
+        !(self.folded.is_empty() && self.moved_folded.is_empty())
+    }
+
+    /// The rows it folds into one each: unchanged stretches and moved blocks, in order.
+    pub(crate) fn folds_asked(&self) -> Vec<[u32; 2]> {
+        let stretches = self.folded.iter().filter_map(|n| self.stretches().get(*n).copied());
+        let moved = self.moved_folded.iter().filter_map(|n| self.moved().get(*n).map(|half| half.rows));
+        let mut all: Vec<_> = stretches.chain(moved).collect();
+        all.sort_unstable();
+        all
+    }
+
+    /// Its moved blocks as they are at first: those that left from there folded.
+    pub(crate) fn moved_at_first(&self) -> BTreeSet<usize> {
+        self.moved().iter().enumerate().filter(|(_, half)| half.away).map(|(n, _)| n).collect()
+    }
+
+    /// Every unchanged stretch of its diff is folded.
+    pub fn only_changes(&self) -> bool {
+        !self.stretches().is_empty() && self.folded.len() == self.stretches().len()
+    }
+
+    /// A diff's changes, first and last row.
+    pub fn changes(&self) -> Vec<[u32; 2]> {
+        let Read::Diff { hunks, ends, .. } = &self.read else { return Vec::new() };
+        hunks.iter().zip(ends).map(|(first, last)| [*first, *last]).collect()
     }
 
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.
@@ -406,6 +535,17 @@ impl Viewer {
         }
         view.mark(at);
         view
+    }
+
+    /// The change `]c` went to, while its first row is on show.
+    pub(crate) fn change_shown(&self) -> Option<u32> {
+        let on = |at: &u32| (self.top..=self.top.saturating_add(self.page)).contains(&self.insets.shown(*at));
+        self.change.filter(on)
+    }
+
+    /// The row a diff's keys start from: the change gone to, else the first on show.
+    pub(crate) fn here(&self) -> u32 {
+        self.change_shown().unwrap_or(self.insets.row(self.top))
     }
 
     /// `at` marked and put in view, `CONTEXT` lines below the top, fewer when the lines would not
@@ -442,6 +582,19 @@ impl Viewer {
     /// Rows on show clear of the foot.
     pub(crate) fn clear(&self) -> u32 {
         self.page.saturating_sub(FOOT_ROWS).max(1)
+    }
+
+    /// At the change that starts at `row`: marked, and led to (`lead`).
+    pub(crate) fn change_at(&mut self, row: u32) -> Option<u32> {
+        (self.change, self.past) = (Some(row), None);
+        self.lead(row)
+    }
+
+    /// `row` put `CONTEXT` rows under the top, as far as the view goes. `Some`: its new top.
+    pub(crate) fn lead(&mut self, row: u32) -> Option<u32> {
+        let top = self.insets.shown(row).saturating_sub(CONTEXT);
+        let top = self.most.map_or(top, |most| top.min(most));
+        (std::mem::replace(&mut self.top, top) != top).then_some(top)
     }
 
     /// Drops what is typed of a command.

@@ -4,6 +4,7 @@
 
 use crate::runner::{EffortArg, Instructions, Introduced, McpAttach, RunnerId, SessionId};
 use crate::settings::AgentModels;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// An agent's `icon:` as kept: one character as a person sees it (`🦊`, `É`); none for anything else.
@@ -139,6 +140,55 @@ fn split_by(tag: &str, level_ok: fn(&str) -> bool) -> (&str, Option<&str>) {
         Some((name, level)) if !name.is_empty() && level_ok(level) => (name, Some(level)),
         _ => (tag, None),
     }
+}
+
+/// A permission mode the user may pick for an agent (`structured.set_mode`), by the CLI's name for
+/// it. Never the one that asks nothing (`bypassPermissions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Permission {
+    #[serde(rename = "manual")]
+    Manual,
+    #[serde(rename = "acceptEdits")]
+    AcceptEdits,
+    #[serde(rename = "plan")]
+    Plan,
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+impl Permission {
+    /// In the order the pickers list them.
+    pub const ALL: [Permission; 4] = [Permission::Manual, Permission::AcceptEdits, Permission::Plan, Permission::Auto];
+
+    /// As the CLI takes it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Permission::Manual => "manual",
+            Permission::AcceptEdits => "acceptEdits",
+            Permission::Plan => "plan",
+            Permission::Auto => "auto",
+        }
+    }
+
+    /// As the pickers name it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Permission::AcceptEdits => "accept edits",
+            mode => mode.id(),
+        }
+    }
+
+    /// The mode the CLI reports as `mode`: `default` is manual.
+    pub fn named(mode: &str) -> Option<Permission> {
+        let mode = if mode == "default" { "manual" } else { mode };
+        Self::ALL.into_iter().find(|known| known.id() == mode)
+    }
+}
+
+/// The arguments that start `runner` in `mode`: `--permission-mode plan`. None for a runner that takes none.
+pub fn permission_args(runner: RunnerId, mode: Option<Permission>) -> Vec<String> {
+    let flag = runner.spec().terminal.mode_flag.zip(mode);
+    flag.map(|(flag, mode)| vec![flag.to_string(), mode.id().to_string()]).unwrap_or_default()
 }
 
 /// The arguments that run `runner` at `effort` (`RunnerSpec::effort`): `--effort high`, `-c
@@ -464,6 +514,8 @@ pub struct Launch {
     pub instructions: Option<String>,
     /// Its effort level (`effort`): `None`, the CLI's own.
     pub effort: Option<String>,
+    /// Its permission mode, the user's pick: `None`, the CLI's own.
+    pub permission: Option<Permission>,
 }
 
 /// How a task's agent comes up in its conversation.
@@ -472,8 +524,14 @@ pub enum Start {
     /// A new session, asked the task.
     New(Launch),
     /// The session the task already has, gone on with; on `model` if the user picked one, at
-    /// `effort` as it started.
-    Resume { runner: RunnerId, session: String, model: Option<String>, effort: Option<String> },
+    /// `effort` as it started, in the permission mode picked, if one was.
+    Resume {
+        runner: RunnerId,
+        session: String,
+        model: Option<String>,
+        effort: Option<String>,
+        permission: Option<Permission>,
+    },
 }
 
 /// Why a client's `AgentDraft` is refused.
@@ -555,6 +613,7 @@ pub fn launch(tag: Option<&str>, default: &str, models: &Models, saved: &[Saved]
         bypass: false,
         instructions,
         effort: None,
+        permission: None,
     })
 }
 
@@ -565,10 +624,12 @@ pub fn is_uuid(id: &str) -> bool {
 }
 
 impl Launch {
-    /// Its runner's flags for a run that asks nothing, if it is one.
+    /// Its runner's flags for a run that asks nothing, if it is one, else for its permission mode.
     pub fn mode_args(&self) -> Vec<String> {
-        let bypass = self.runner.spec().terminal.bypass.iter().filter(|_| self.bypass);
-        bypass.map(|arg| arg.to_string()).collect()
+        if self.bypass {
+            return self.runner.spec().terminal.bypass.iter().map(|arg| arg.to_string()).collect();
+        }
+        permission_args(self.runner, self.permission)
     }
 
     /// What to run: `claude --model <id> --session-id <uuid> -- <prompt>`. The prompt (see
@@ -667,6 +728,7 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.comment_reply.approval_mode")),
                 // Its row's Send is the user's word on it: not asked twice.
                 format!(r#"{}="approve""#, key("tools.session_send.approval_mode")),
+                format!(r#"{}="approve""#, key("tools.task_move.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
                 format!(r#"{}="approve""#, key("tools.task_rename.approval_mode")),
             ];
@@ -694,6 +756,14 @@ impl Start {
         match self {
             Start::New(launch) => launch.runner,
             Start::Resume { runner, .. } => *runner,
+        }
+    }
+
+    /// Its mode's arguments: `Launch::mode_args`, or the one a resume goes on in.
+    pub fn mode_args(&self) -> Vec<String> {
+        match self {
+            Start::New(launch) => launch.mode_args(),
+            Start::Resume { runner, permission, .. } => permission_args(*runner, *permission),
         }
     }
 
@@ -929,11 +999,11 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
     served && runner.spec().mcp.is_some()
 }
 
-/// The tools `ottospace mcp` serves, read-only but `settings_propose` (a card, nothing written),
+/// The tools `ottospace mcp` serves, read-only but `settings_propose` and `task_move` (cards: the user acts),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 31] = [
+pub const MCP_TOOLS: [&str; 32] = [
     "workspace",
     "windows",
     "displays",
@@ -964,12 +1034,13 @@ pub const MCP_TOOLS: [&str; 31] = [
     "calendar",
     "settings",
     "settings_propose",
+    "task_move",
     "guide",
 ];
 
-/// Tools acting on an app or a web page or moving a city camera are served, never let run unasked,
+/// Tools acting on an app, a web page or a terminal, or moving a city camera, are served, never let run unasked,
 /// so the runner asks the user before each, as its own permission mode says.
-pub const MCP_ACTS: [&str; 16] = [
+pub const MCP_ACTS: [&str; 18] = [
     "city_focus",
     "app_press",
     "app_set",
@@ -986,6 +1057,8 @@ pub const MCP_ACTS: [&str; 16] = [
     "window_tile",
     "layout_undo",
     "app_open",
+    "terminal_open",
+    "terminal_type",
 ];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
@@ -1285,6 +1358,7 @@ mod tests {
             bypass: false,
             instructions: None,
             effort: None,
+            permission: None,
         };
         for id in ["", "--resume", "8f14e45f-ceea-467f-a8d3-0242ac13000", "8f14e45f-ceea-467f-a8d3-0242ac13000g"] {
             assert_eq!(
@@ -1298,6 +1372,15 @@ mod tests {
         let args = |launch: &Launch| launch.command(uuid, None, None).map(|c| c.args).unwrap_or_default();
         let has = |args: &[String], flag: &str| args.iter().any(|arg| arg == flag);
         assert!(!has(&args(&ask), "bypassPermissions") && ask.mode_args().is_empty());
+        // A picked permission mode; a run that asks nothing keeps to its own; Codex takes none.
+        let plan = Launch { permission: Some(Permission::Plan), ..ask.clone() };
+        assert_eq!(plan.mode_args(), ["--permission-mode", "plan"]);
+        assert_eq!(Launch { bypass: true, ..plan.clone() }.mode_args(), ["--permission-mode", "bypassPermissions"]);
+        assert_eq!(Launch { runner: RunnerId::Codex, ..plan }.mode_args(), [""; 0]);
+        assert_eq!(
+            (Permission::named("default"), Permission::named("bypassPermissions")),
+            (Some(Permission::Manual), None)
+        );
         let free = Launch { bypass: true, ..ask.clone() };
         assert!(has(&args(&free), "bypassPermissions"), "{:?}", args(&free));
         let codex = Launch { runner: RunnerId::Codex, bypass: true, ..ask };
@@ -1483,6 +1566,7 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.agent_memory.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.session_send.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.task_move.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_SOCKET="/tmp/a\"b/ottospace.sock""#,
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,

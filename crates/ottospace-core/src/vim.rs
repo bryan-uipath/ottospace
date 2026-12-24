@@ -89,6 +89,11 @@ impl Keys {
         Press::Move { motion, count }
     }
 
+    /// `g` typed, with no count: its second key comes next.
+    pub fn after_g(&self) -> bool {
+        self.g && self.count.is_none()
+    }
+
     /// True if `key` is one of these: it waits, clears or moves. Else it is the caller's (a
     /// shortcut, say), and drops what was typed.
     pub fn takes(&self, key: &str) -> bool {

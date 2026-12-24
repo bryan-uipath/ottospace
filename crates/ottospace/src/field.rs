@@ -11,13 +11,14 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, GlobalElementId, InspectorElementId, IntoElement, KeyDownEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ShapedLine, SharedString, Style, TextRun,
-    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, rgb, size,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px, relative, size,
 };
 use ottospace_core::clip::Verb;
 use ottospace_core::edit::{self, Edit, Key};
 use ottospace_core::{Action, theme};
 
 use crate::Workspace;
+use crate::look::rgb;
 
 /// The caret shows for this long, then hides for as long.
 const BLINK: Duration = Duration::from_millis(530);
@@ -26,7 +27,7 @@ const PLACEHOLDER_GAP: f32 = 4.;
 
 /// The caret at `x` on a row `top`..`top + height`: 2 points wide, rounded, as tall as the
 /// letters rather than the row (a 24-point row: an 18-point caret).
-fn caret_quad(x: Pixels, top: Pixels, height: Pixels, color: u32) -> gpui::PaintQuad {
+fn caret_quad(x: Pixels, top: Pixels, height: Pixels, color: theme::Token) -> gpui::PaintQuad {
     let inset = height * 0.125;
     fill(Bounds::new(point(x, top + inset), size(px(2.), height - inset * 2.)), rgb(color)).corner_radii(px(1.))
 }
@@ -58,7 +59,7 @@ pub struct Drawn {
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
     first: usize,
-    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, u32)>, Pixels)>,
+    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels)>,
     line_height: Pixels,
     pointer_y: Pixels,
     /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
@@ -336,16 +337,6 @@ impl Workspace {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        self.render_field_with(of, placeholder.into(), cx)
-    }
-
-    /// `render_field_of` with a placeholder made at the time: a suggested reply's ghost text.
-    pub fn render_field_with(
-        &self,
-        of: &'static str,
-        placeholder: SharedString,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
         // The new-task line shows which of its tags are understood.
         let spans = if of == "compose" { self.model.compose_spans() } else { Vec::new() };
@@ -381,11 +372,11 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder,
+                placeholder: placeholder.into(),
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
-                    "talk" | "btw" => ROWS,
+                    "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" if self.model.bar_draft().is_none() => ROWS,
                     _ => 1,
@@ -598,7 +589,7 @@ fn wrapped(
 struct FieldElement {
     workspace: Entity<Workspace>,
     /// Tags to draw in their colour, by their bytes in the text.
-    spans: Vec<(Range<usize>, u32)>,
+    spans: Vec<(Range<usize>, theme::Token)>,
     /// The field has the keyboard: not under the key reference or the quit question.
     active: bool,
     focus: FocusHandle,
@@ -608,7 +599,7 @@ struct FieldElement {
     cursor: usize,
     marked: Option<Range<usize>>,
     placeholder: SharedString,
-    accent: u32,
+    accent: theme::Token,
     /// The most rows it shows: 1, one line that scrolls sideways; more, each line wrapped.
     rows: usize,
 }
@@ -904,21 +895,22 @@ impl FieldElement {
             }
             if event.pressed_button == Some(MouseButton::Left) {
                 shared.borrow_mut().pointer_y = event.position.y;
+                workspace.update(cx, |this, cx| this.field_drag(event.position.x, window, cx));
             }
-            workspace.update(cx, |this, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.field_drag(event.position.x, window, cx);
-                }
-                // With ⌥ held over the workspace, the new-task box shows what a click would reference.
-                this.compose_hover(event.position, event.modifiers.alt, cx);
-            });
         });
         let shared = self.drawn.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| shared.borrow_mut().selecting = false);
-        // ⌥ let go, or pressed, with the pointer still: the outline follows the key.
-        let workspace = self.workspace.clone();
-        window.on_modifiers_changed(move |event: &gpui::ModifiersChangedEvent, _, cx| {
-            workspace.update(cx, |this, cx| this.compose_hover(this.hover_at, event.modifiers.alt, cx));
-        });
+        listen_pointing(&self.workspace, window);
     }
+}
+
+/// With ⌥ held over the workspace, the new-task box, drawn natively or by its page, outlines what a
+/// click would reference. ⌥ alone, the pointer still: the root's `on_modifiers_changed`.
+pub(crate) fn listen_pointing(workspace: &Entity<Workspace>, window: &mut Window) {
+    let of = workspace.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase == DispatchPhase::Bubble {
+            of.update(cx, |this, cx| this.compose_hover(event.position, event.modifiers.alt, cx));
+        }
+    });
 }

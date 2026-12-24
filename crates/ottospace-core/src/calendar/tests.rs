@@ -355,7 +355,7 @@ fn colours_by_kind_and_by_rule_and_strength_by_status_and_stage() {
     // (what, event, stage, colour, name, strength)
     let focus = titled("Focus time", block(3, NINE, 30));
     let lit = |show: Show| Event { show, ..focus.clone() };
-    let table: [(&str, Event, Stage, u32, &str, f32); 16] = [
+    let table: [(&str, Event, Stage, theme::Token, &str, f32); 16] = [
         ("a call", call.clone(), Stage::Running, theme::MEETING, "meeting", 1.),
         ("a block", block(1, NINE, 30), Stage::Running, theme::MEETING_BLOCK, "block", 1.),
         ("away", away.clone(), Stage::Running, theme::MEETING_AWAY, "away", 1.),
@@ -534,12 +534,18 @@ fn a_meeting_that_starts_in_another_call_alerts_once_and_twice_at_most() {
     let mut short = calendar(vec![event(1, NINE - 5 * M, 5), event(2, NINE, 30)]);
     short.call_seen(Some(true), NINE - 4 * M);
     assert_eq!(short.tick(NINE).len(), 1);
-    // In that call, the banner stays only for the alert window: a switch unseen reads as one call.
+    // That call may be this meeting's, joined early: the banner stays only for the alert window.
     assert!(short.banner(NINE + ALERT_WINDOW - 1).is_some());
     assert!(short.banner(NINE + ALERT_WINDOW).is_none());
     let mut before = calendar(vec![event(3, NINE, 30)]);
     before.call_seen(Some(true), NINE - JOINED_EARLY);
     assert_eq!(before.tick(NINE).len(), 1);
+    // Surely an earlier call: the banner stays until the meeting ends, or its own call starts.
+    assert!(before.banner(NINE + 30 * M - 1).is_some());
+    assert!(before.banner(NINE + 30 * M).is_none());
+    before.call_seen(Some(false), NINE + 20 * M);
+    before.call_seen(Some(true), NINE + 21 * M);
+    assert!(before.banner(NINE + 21 * M).is_none());
     // Not known for a while: the call's start is forgotten, so it counts as this meeting's.
     let mut unknown = calendar(vec![event(3, NINE, 30)]);
     unknown.call_seen(Some(true), NINE - H);

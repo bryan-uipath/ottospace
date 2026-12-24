@@ -51,17 +51,28 @@ impl Model {
     /// that task's.
     pub fn draft_target(&self, from: TaskId, to: Subject) -> Subject {
         let Subject::Session { runner, id } = &to else { return to };
-        // Its link, one its agents ran before, or one its agent says it is before the link is found.
-        let has = |task: &crate::tasks::Task| {
-            let of = Subject::Task(task.id);
-            task.work.iter().any(|w| w.runner == *runner && w.session == *id)
-                || self.chat(&of).is_some_and(|chat| chat.transcript.session.as_ref() == Some(id))
-                    && self.runner_of(&of).is_some_and(|of| of.name() == runner)
-        };
+        let has = |task: &crate::tasks::Task| self.ran(task, runner, id);
         let own = self.tasks.get(from).filter(|task| has(task));
         let linked = || self.tasks.adopter(runner, id).filter(|task| task.id == from || task.undone());
         let earlier = || self.tasks.all().find(|task| task.undone() && has(task));
         own.or_else(linked).or_else(earlier).map(|task| Subject::Task(task.id)).unwrap_or(to)
+    }
+
+    /// `task` had session `id` besides its link: one its agents ran before, or one its agent says it
+    /// is before the link is found.
+    fn ran(&self, task: &crate::tasks::Task, runner: &str, id: &str) -> bool {
+        let of = Subject::Task(task.id);
+        task.work.iter().any(|w| w.runner == runner && w.session == id)
+            || self.chat(&of).is_some_and(|chat| chat.transcript.session.as_deref() == Some(id))
+                && self.runner_of(&of).is_some_and(|of| of.name() == runner)
+    }
+
+    /// The task, not dismissed, whose session `id` is or was.
+    pub fn session_task(&self, runner: &str, id: &str) -> Option<TaskId> {
+        let there = |task: &&crate::tasks::Task| self.tasks.there(task.id).is_some();
+        let linked = self.tasks.adopter(runner, id).filter(there);
+        let ran = || self.tasks.all().filter(there).find(|task| self.ran(task, runner, id));
+        linked.or_else(ran).map(|task| task.id)
     }
 
     /// Why task `from`'s agent may not draft `given` now, or `None`. `given.to` is as `draft_target`
@@ -190,10 +201,11 @@ impl Model {
             && !self.editor_shown()
     }
 
-    /// Task `task` has a message or a setting the user can answer now. One that can only be
+    /// Task `task` has a message, a setting or a move the user can answer now. One that can only be
     /// declined waits for its recipient, not for the user.
     pub(crate) fn foot_asks(&self, task: TaskId) -> bool {
         self.setting_asks.of(task).is_some()
+            || self.move_ask(task).is_some_and(|(_, _, fits)| fits.is_ok())
             || self.drafts_pending().iter().any(|d| d.from == task && self.draft_asks(d).is_some_and(|a| a.ready))
     }
 
@@ -295,8 +307,9 @@ impl Model {
                         // Written at once if it is idle: delivered then.
                         self.send_queued(to, effects);
                     }
-                    _ => {}
+                    _ => return,
                 }
+                self.end_snooze(&Subject::Task(draft.from));
             }
             _ => {}
         }
@@ -437,7 +450,12 @@ mod tests {
             }
         }
         assert_eq!(status(&m, 1), Some(Status::Pending));
+        // Answered: its sender's snooze ends, never the recipient's.
+        for id in [a, b] {
+            m.update(Action::RowSnooze { id, until: u64::MAX });
+        }
         let sent = sends(&m.update(Action::SessionSendDecide { draft: 1, act: RowAct::Send }));
+        assert_eq!([a, b].map(|id| m.tasks.get(id).unwrap().snoozed_until()), [None, Some(u64::MAX)]);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, Subject::Task(b));
         assert!(sent[0].1.starts_with(&format!("The agent of task {a} sent you")), "{}", sent[0].1);
@@ -925,7 +943,7 @@ mod tests {
         assert_eq!(m.exchanges(b).next().unwrap().0, "other-agent");
         // Another session's own `SendMessage`, mid-reply: its card, and never the user's words.
         let words = crate::transcript::Text::new;
-        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>") });
+        events(&mut m, b, Event::Peer { name: words("bright-beacon"), text: words("add <set-arguments>"), msg: None });
         let peer = rows(&m, b).pop().unwrap();
         assert_eq!((peer.who.as_str(), peer.status), ("From another session “bright-beacon”", None));
         assert_eq!(peer.text, "add <set-arguments>");

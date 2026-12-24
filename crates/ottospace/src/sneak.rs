@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, FontWeight, Hsla, IntoElement, KeyDownEvent, Keystroke, Pixels,
-    Window, black, canvas, div, point, prelude::*, px, rgb,
+    Window, black, canvas, div, point, prelude::*, px,
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::Ask;
@@ -23,6 +23,7 @@ use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
+use crate::look::rgb;
 use crate::{SECTIONS, SPLITS, Workspace, control};
 
 /// The mode's own shortcuts: ⌘; on the home row, and ⌘⌃G. Not ⌃G alone: that is BEL in a
@@ -61,7 +62,7 @@ pub fn chip() -> Div {
         .rounded_sm()
         .whitespace_nowrap()
         .bg(rgb(theme::SNEAK))
-        .text_color(rgb(theme::BACKGROUND))
+        .text_color(rgb(theme::ON_ACCENT))
         .text_xs()
         // The raised-panel shadow, scaled down for a chip.
         .shadow(vec![BoxShadow {
@@ -371,6 +372,7 @@ impl Workspace {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
             }
+            ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
@@ -378,6 +380,11 @@ impl Workspace {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
+            ("city", read) if read.starts_with("read:") => {
+                let pane = read.trim_start_matches("read:").parse().ok();
+                return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
             ("machines", "pair") => Some(Action::MachinesPairConfirm),
@@ -401,18 +408,26 @@ impl Workspace {
                 let on = !self.model.workers_reach.interfaces.contains(&interface);
                 Some(Action::MachinesReach { interface, on })
             }
-            // ⋯ as its click: the user's alone (Keep, anyone's: it removes nothing).
-            ("machine-more", _) if self.input != ottospace_core::Origin::User => return,
-            ("machine-more" | "machine-keep", _) => {
+            // ⋯ as its click: its menu, the keys on its first item.
+            ("machine-more", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
-                self.workers.removing = worker.filter(|_| kind == "machine-more");
-                return cx.notify();
+                if let Some(id) = worker {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Machine(id), true, window, cx);
+                }
+                None
+            }
+            ("host-more", _) => {
+                let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
+                if let Some(id) = host {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Host(id), true, window, cx);
+                }
+                None
             }
             ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    _ => Action::WorkerRemove { worker },
+                    _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
             ("host-list" | "host-new" | "host-create", _) => {
@@ -423,13 +438,12 @@ impl Workspace {
                     _ => Action::HostDo { ask: Ask::Create(provider) },
                 })
             }
-            ("host-cancel" | "host-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-more" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+            ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.hosts.all().nth(at as usize)).map(|h| h.id.clone());
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
-                        "host-more" => Action::HostAsk { ask: Some(Ask::Delete(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
@@ -451,13 +465,14 @@ impl Workspace {
                     Action::TaskCard { id, ticket: ticket.filter(|_| at < ottospace_core::tasks::PENDING_LINES) }
                 })
             }
-            // A toast card's ×, its offer and Done's New task here, `<n>:close`: the core takes each from the user alone.
+            // A toast card's ×, its offer, a settings problem's Dispatch and Done's New task here, `<n>:close`: the core takes each from the user alone.
             ("toast", _) => {
                 let (at, what) = name.split_once(':').unwrap_or((name, ""));
                 let card = at.parse::<usize>().ok().and_then(|at| self.notice_stack().0.into_iter().nth(at));
                 match (card, what) {
                     (Some(card), "close") => self.dismiss_card(&card, window, cx),
                     (Some(card), "new-task") if self.offers_new_task(&card) => self.new_task_here(window, cx),
+                    (Some(card), "dispatch") => self.dispatch_settings(&card, window, cx),
                     (Some(card), "offer") => {
                         if let Some((offer, _)) = self.notice_offer(&card) {
                             self.take_notice_offer(&card, offer, window, cx);
@@ -584,6 +599,11 @@ impl Workspace {
                     self.open_row_menu(row, true, window, cx);
                 }
                 None
+            }
+            // Its `diff`, by its row's place: what changed since armed.
+            ("routine-diff", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().map(|name| Action::RoutineDiff { name })
             }
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
@@ -727,7 +747,24 @@ impl Workspace {
                 }
                 None
             }
+            ("chromium-relaunch", _) => {
+                self.relaunch(window, cx);
+                None
+            }
             ("viewer-browser", _) => number.map(|pane| Action::WebPopOut { pane }),
+            // A breadcrumb's list (`crumb:3:1`), the keys in it.
+            ("crumb", _) => {
+                if let Some((pane, at)) =
+                    name.split_once(':').and_then(|(p, at)| Some((p.parse().ok()?, at.parse().ok()?)))
+                {
+                    self.open_row_menu(ottospace_core::row_menu::MenuOf::Crumb(pane, at), true, window, cx);
+                }
+                None
+            }
+            // A moved block's label in a diff (`diff-moved:3:12`).
+            ("diff-moved", _) => name
+                .split_once(':')
+                .and_then(|(pane, at)| Some(Action::DiffMoved { pane: pane.parse().ok()?, at: at.parse().ok()? })),
             // A review list's row (`review-row:3:2`).
             ("review-row", _) => name
                 .split_once(':')

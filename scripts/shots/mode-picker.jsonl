@@ -1,0 +1,9 @@
+{"env":{"OTTOSPACE_MODELS":"{ROOT}/models"}}
+# The new-task box's permission mode picker after the effort's, its list open: the CLI's own, then the modes.
+{"cmd":"split","kind":"empty"}
+{"cmd":"compose","text":"add a cache @claude-opus-5-6 "}
+{"until":"compose_rects.picker:?","exists":true}
+{"click":{"rect":"compose_rects.picker:?"}}
+{"until":"compose_rects.picker-list","exists":true}
+{"settle":800}
+{"shot":"picker"}

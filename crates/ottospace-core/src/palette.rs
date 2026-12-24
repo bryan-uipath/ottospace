@@ -1,37 +1,32 @@
 //! Terminal colours as `0xRRGGBB`, matched to the future-dark UI theme.
 
-pub const FOREGROUND: u32 = crate::theme::TEXT;
-pub const BACKGROUND: u32 = crate::theme::BACKGROUND;
+use crate::theme::{self, Theme};
 
-/// The 16 ANSI colours: black, red, green, yellow, blue, magenta, cyan, white, then bright.
-const ANSI: [u32; 16] = [
-    0x3f3f46, 0xff6467, 0x00d492, 0xffb900, 0x51a2ff, 0xc27aff, 0x00d3f2, 0xd4d4d8, //
-    0x71717b, 0xff8484, 0x5ee9b5, 0xffd230, 0x8ec5ff, 0xdab2ff, 0x53eafd, 0xfafafa,
-];
-
-/// xterm 256-colour index → colour. 0-15 ANSI, 16-231 a 6×6×6 cube, 232-255 a grey ramp.
-pub fn xterm(index: u8) -> u32 {
-    match index {
-        0..=15 => ANSI[index as usize],
-        16..=231 => {
-            let i = index as u32 - 16;
-            let level = |n: u32| if n == 0 { 0 } else { 55 + 40 * n };
-            level(i / 36) << 16 | level(i / 6 % 6) << 8 | level(i % 6)
-        }
-        232..=255 => {
-            let grey = 8 + 10 * (index as u32 - 232);
-            grey << 16 | grey << 8 | grey
+impl Theme {
+    /// xterm 256-colour index → colour. 0-15 the theme's, 16-231 a 6×6×6 cube, 232-255 a grey ramp.
+    pub fn xterm(&self, index: u8) -> u32 {
+        match index {
+            0..=15 => self.ansi[index as usize],
+            16..=231 => {
+                let i = index as u32 - 16;
+                let level = |n: u32| if n == 0 { 0 } else { 55 + 40 * n };
+                level(i / 36) << 16 | level(i / 6 % 6) << 8 | level(i % 6)
+            }
+            232..=255 => {
+                let grey = 8 + 10 * (index as u32 - 232);
+                grey << 16 | grey << 8 | grey
+            }
         }
     }
-}
 
-/// The colour a program's query names (OSC 4 an index 0-255, OSC 10, 11 and 12 the text, the
-/// background and the cursor: 256, 257, 258), as `0xRRGGBB`. Others (dim names) are the text's.
-pub fn queried(index: usize) -> u32 {
-    match u8::try_from(index) {
-        Ok(index) => xterm(index),
-        Err(_) if index == 257 => BACKGROUND,
-        Err(_) => FOREGROUND,
+    /// The colour a program's query names (OSC 4 an index 0-255, OSC 10, 11 and 12 the text, the
+    /// background and the cursor: 256, 257, 258), as `0xRRGGBB`. Others (dim names) are the text's.
+    pub fn queried(&self, index: usize) -> u32 {
+        match u8::try_from(index) {
+            Ok(index) => self.xterm(index),
+            Err(_) if index == 257 => self.hex(theme::BACKGROUND),
+            Err(_) => self.hex(theme::TEXT),
+        }
     }
 }
 
@@ -44,12 +39,16 @@ pub fn dim(fg: u32, bg: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{BACKGROUND, FOREGROUND, dim, queried, xterm};
+    use super::dim;
+    use crate::theme::{BACKGROUND, TEXT, Theme};
 
     #[test]
     fn a_query_is_answered_with_the_colours_drawn() {
-        assert_eq!((queried(1), queried(196)), (xterm(1), 0xff0000));
-        assert_eq!((queried(256), queried(257), queried(258)), (FOREGROUND, BACKGROUND, FOREGROUND));
+        let mut theme = Theme::DARK;
+        theme.ansi = [0x123456; 16];
+        assert_eq!((theme.queried(1), theme.queried(196)), (0x123456, 0xff0000));
+        let [text, ground] = [TEXT, BACKGROUND].map(|token| theme.hex(token));
+        assert_eq!((theme.queried(256), theme.queried(257), theme.queried(258)), (text, ground, text));
     }
 
     #[test]
@@ -61,11 +60,11 @@ mod tests {
 
     #[test]
     fn cube_and_grey_ramp_match_xterm() {
-        assert_eq!(xterm(16), 0x000000);
-        assert_eq!(xterm(196), 0xff0000); // pure red corner
-        assert_eq!(xterm(110), 0x87afd7);
-        assert_eq!(xterm(231), 0xffffff);
-        assert_eq!(xterm(232), 0x080808);
-        assert_eq!(xterm(255), 0xeeeeee);
+        assert_eq!(Theme::DARK.xterm(16), 0x000000);
+        assert_eq!(Theme::DARK.xterm(196), 0xff0000); // pure red corner
+        assert_eq!(Theme::DARK.xterm(110), 0x87afd7);
+        assert_eq!(Theme::DARK.xterm(231), 0xffffff);
+        assert_eq!(Theme::DARK.xterm(232), 0x080808);
+        assert_eq!(Theme::DARK.xterm(255), 0xeeeeee);
     }
 }

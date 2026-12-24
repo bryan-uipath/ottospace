@@ -175,7 +175,7 @@ fn line(now: i64, offset: i64, event: &str, fields: Value) -> String {
 fn fields_of(event: &str) -> &'static [&'static str] {
     match event {
         "start" => &["pid", "version", "commit", "hosting", "displays"],
-        "quit" => &["hosted"],
+        "quit" => &["hosted", "relaunch"],
         // An app's accessibility mode written on: its main window's nodes before and at the watch's end.
         "ax_mode_fill" => &["filled", "before", "after", "ms"],
         // Comment mode's read of the window under the pointer: how many nodes, how long.
@@ -199,6 +199,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "main_stalled" | "main_resumed" => &["ms", "n"],
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
+        // What writing the tasks cost the main thread (`task_times`): each hour, and a slow one.
+        "tasks_stored" => &["calls", "tasks", "ms", "max_ms", "over_100", "saves", "save_ms", "save_max_ms"],
+        "tasks_store_slow" => &["ms", "tasks", "saves", "save_ms", "save_max_ms"],
         "host_failed" | "give_back_failed" => &["window"],
         // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
         "window_move_failed" => &["window", "why"],
@@ -477,21 +480,8 @@ mod tests {
     /// that is not (a Curtain's ask once did).
     #[test]
     fn every_event_the_shell_writes_is_on_the_list_with_its_fields() {
-        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in fs::read_dir(dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("event_log.rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let mut paths = Vec::new();
-        files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut paths);
         let mut seen = 0;
-        for path in paths {
-            let text = fs::read_to_string(&path).unwrap();
+        for (file, text) in crate::scratch::sources().into_iter().filter(|(file, _)| file != "event_log.rs") {
             for (at, _) in text.match_indices("event(\"") {
                 let rest = &text[at + 7..];
                 let Some(name) = rest.split('"').next() else { continue };
@@ -512,7 +502,7 @@ mod tests {
                         .windows(2)
                         .filter_map(|w| w[1].trim_start().starts_with(':').then_some(w[0]))
                     {
-                        assert!(listed.contains(&key), "{}: {name}: field {key:?} is not on its list", path.display());
+                        assert!(listed.contains(&key), "{}: {name}: field {key:?} is not on its list", file);
                     }
                 }
             }
@@ -568,7 +558,7 @@ mod tests {
             ("app_open_failed", json!({ "by": "-a" })),
             ("remote_listening", json!({ "addresses": 2, "port": 7878, "control": false, "missing": 0 })),
             ("remote_failed", json!({ "error": "AddrInUse" })),
-            ("quit", json!({ "hosted": 1 })),
+            ("quit", json!({ "hosted": 1, "relaunch": false })),
             ("overlay_opened", json!({ "side": "sidebar", "by": "Socket" })),
             (
                 "key",
