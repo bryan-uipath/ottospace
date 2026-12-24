@@ -175,7 +175,7 @@ its question as the placeholder; inside its field one row: + (a file, a snapshot
 anything in any window: below), what it will point at (a folder taken from a path's dropdown, snapshots,
 the quick note's pills), and Start ↵. Two of those show; "+2" opens the list of all, each with × to
 leave it out. Under the field, the pickers, each saying what ↵ will use: where ("app, new worktree"),
-who (a dot in its colour; `worker` is the default agent), effort, when, the machine (once a worker is paired:
+who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Until its page is
 drawn, or where Chromium cannot start, a plainer box of ottospace's own.) A click on one, or Tab with no tag to
@@ -776,6 +776,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   agent's `effort:`, else `default_effort` (only on the worker's runner), else none: the CLI's own.
   In a conversation the chip beside the model's changes it: an idle agent on its session goes on at
   it at once, a running one from its next start.
+- **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
+  the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
+  changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. Codex and a worker's task (`%`) have none.
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
@@ -1354,7 +1357,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   found" with the path when it is gone, and the file again when it is back.
 - It reloads when the file changes on disk (looked at twice a second, read once the change has
   held for 0.2 s), at the same line.
-- Keys, in a diff, drawn markdown or with vim's: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space or ⌃F/⌃B a page, `gg`/`G` the top and
+- Keys, in a diff, drawn markdown or with vim's: `j`/`k` or ↓/↑ a line, ⌃D/⌃U half a page, Space (not in a Review's diff) or ⌃F/⌃B a page, `gg`/`G` the top and
   the end. A count before a move repeats it (`10j`) or names a line (`3G`, `3gg`); the status bar
   shows it while typed, Esc takes it back, another key drops it.
 - At lines: `src/main.rs:12` or `src/main.rs:12-14` ⌘-clicked in a terminal, or `open_file` with
@@ -1501,7 +1504,11 @@ says so.
   name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
   diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
   tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
-  Opening a file ticks nothing, and one that changes again is no longer done. `]f` and
+  Opening a file ticks nothing, and one that changes again is no longer done. In a diff it opened, Space
+  ticks the file and turns to the next one not ticked (on a ticked one it only goes on; ⌃F still pages), and
+  the header has the file's box and a mark for each change (up to 20, where there is room), lit once all of it was on show for a moment; a
+  click goes to one. The bar over the list has a piece for each file (one bar for all where they have no room), wider the more it changes, filled as
+  its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths). Local objects only: a partial clone fetches nothing. Read when opened, again once
   the pull request's base is known, and again when Review is chosen with the list on show. The state has its rows' kinds and counts, never a
@@ -1739,7 +1746,9 @@ click between two cards goes to the app.
   third card.
 - **One line**: text too long is cut with an ellipsis; point at the card and it shows all of it,
   wrapped (at most eight lines), growing upward, the cards over it moving up meanwhile. A settings
-  problem offers **Open settings**; a meeting with a link, **Join**; a workspace closed,
+  problem offers **Open settings** and **Dispatch to worker** (a task, in a workspace of its own, whose
+  agent is told every problem and fixes the file; only your click starts it, and while one runs it is told
+  what is new instead; not on a card under 320 points); a meeting with a link, **Join**; a workspace closed,
   **Undo** (only your click takes it back).
 - **Dismiss**: × on a card, or Esc (the first card, nearest the status bar) when no mode and no terminal takes it. Only you dismiss a
   notice: a socket client cannot, and its failure never takes the place of what your own step
@@ -2085,7 +2094,8 @@ client's click, ↵ or label runs nothing.
 
 A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
 armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
-fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. Arming records the whole file's SHA-256 in
+fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. While one
+has changed, the left rail's Routines icon has the amber dot, whichever section is open. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
 (see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs

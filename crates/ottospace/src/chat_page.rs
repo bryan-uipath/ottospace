@@ -1064,6 +1064,7 @@ impl Workspace {
         let line = self.agent_line(subject);
         let fact = |name: &str| line.facts.iter().find(|(of, _)| *of == name).map(|(_, value)| value.clone());
         let mode = fact("Mode").and_then(|mode| ottospace_core::talk::unasked(&mode)).map(str::to_string);
+        let switch_mode = self.model.mode_chip(subject).filter(|_| talk);
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
@@ -1095,7 +1096,8 @@ impl Workspace {
             switch: talk && self.model.talk_switch(subject),
             effort: self.model.effort_chip(subject).filter(|_| talk),
             picks: self.start_chips(subject).into_iter().filter(|_| talk).collect(),
-            mode,
+            mode: switch_mode.clone().or(mode),
+            mode_switch: switch_mode.is_some(),
             bypass: line.bypass,
             mic: self.dictate_mic_state(crate::dictate::Spot::Reply).filter(|_| talk),
             comment: self.composer_comments(subject),
@@ -2171,6 +2173,7 @@ impl Workspace {
                     self.open_row_menu(MenuOf::Start(id, pick), false, window, cx);
                 }
             }
+            Ask::Mode => self.open_row_menu(MenuOf::Permission(subject.clone()), false, window, cx),
             Ask::Start => drop(self.dispatch(Action::TalkStart, Origin::User, window, cx)),
             Ask::Offer("offer-restart") => drop(self.dispatch(Action::TalkRestart, Origin::User, window, cx)),
             Ask::Offer("offer-resume") => {

@@ -283,6 +283,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// "Dispatch to worker" on `drawn`, a settings problem still there: a task whose agent fixes the file.
+    pub(crate) fn dispatch_settings(&mut self, drawn: &Notice, window: &Window, cx: &mut Context<Self>) {
+        if drawn.kind != Kind::SettingsProblem || !self.card_there(drawn) {
+            return;
+        }
+        if let Some(dir) = crate::config::settings_dir() {
+            let file = dir.join("settings.json").to_string_lossy().into_owned();
+            self.dispatch(Action::SettingsDispatch { file }, self.input, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Whether the toast must be drawn again: a notice came, went, or says something else.
     pub(crate) fn notice_changed(&self) -> bool {
         let stack = self.notice_stack();
@@ -341,6 +353,18 @@ impl Workspace {
                     .children(label(format!("toast:{at}:new-task")))
                     .on_click(self.card_click(panel, open, cx))
             });
+            // Not on a card too narrow for both buttons and ×.
+            let wide = self.toast.at.get().is_none_or(|[.., room]| toast::width(room) >= toast::TWO);
+            let send = (notice.kind == Kind::SettingsProblem && wide).then(|| {
+                let drawn = notice.clone();
+                let send = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.dispatch_settings(&drawn, window, cx)
+                };
+                toast::button(("toast-dispatch", at), ui::Button::Secondary("Dispatch to worker".into()))
+                    .child(mark(marks, Mark::ToastDispatch(at)))
+                    .children(label(format!("toast:{at}:dispatch")))
+                    .on_click(self.card_click(panel, send, cx))
+            });
             let drawn = notice.clone();
             let dismiss = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                 this.dismiss_card(&drawn, window, cx)
@@ -368,7 +392,8 @@ impl Workspace {
                 open: self.toast.hover.as_ref().is_some_and(|hover| same(hover, &notice)),
                 on_hover: Rc::new(on_hover),
                 bar: self.bar(&notice),
-                actions: offer.into_iter().chain(new_task).collect(),
+                over: send.is_some(),
+                actions: offer.into_iter().chain(new_task).chain(send).collect(),
                 close,
                 marks: vec![mark(marks, Mark::ToastCard(at)).into_any_element()],
             }
@@ -489,7 +514,11 @@ impl Workspace {
             return self.marks.borrow().get(&mark).copied().map(crate::rect);
         }
         let at = match mark {
-            Mark::ToastCard(at) | Mark::ToastClose(at) | Mark::ToastOffer(at) | Mark::ToastNewTask(at) => at,
+            Mark::ToastCard(at)
+            | Mark::ToastClose(at)
+            | Mark::ToastOffer(at)
+            | Mark::ToastNewTask(at)
+            | Mark::ToastDispatch(at) => at,
             _ => {
                 let all = around(self.toast.panel_at.iter().map(|place| place.map(f64::from)))?;
                 return Some(all.map(|v| v as f32));
@@ -524,6 +553,8 @@ impl Workspace {
                     "close": drawn(Mark::ToastClose(at)),
                     // "Done · <task>"'s New task here (⌘N): where, or null.
                     "new_task": drawn(Mark::ToastNewTask(at)).filter(|_| self.offers_new_task(notice)),
+                    // A settings problem's Dispatch to worker: where, or null.
+                    "dispatch": drawn(Mark::ToastDispatch(at)).filter(|_| notice.kind == Kind::SettingsProblem),
                     "rect": drawn(Mark::ToastCard(at)),
                     // How much of its time is left, 1 to 0, as its bar shows; null: it stays.
                     "left": self.bar(notice),

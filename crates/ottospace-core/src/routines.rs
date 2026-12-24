@@ -636,6 +636,12 @@ impl Routines {
         }
     }
 
+    /// Whether a cron routine's file changed since it was armed (its row's ◐): it fires nothing
+    /// until the user arms it again.
+    pub fn any_changed(&self) -> bool {
+        self.listed.iter().any(|r| matches!(r.trigger, Trigger::Cron { .. }) && self.armed(r) == Armed::Changed)
+    }
+
     /// The routine `name`'s file and its hash as armed, if it changed since.
     pub(crate) fn changed(&self, name: &str) -> Option<(String, String)> {
         let routine = self.listed.iter().find(|r| r.name == name)?;
@@ -1291,6 +1297,29 @@ mod tests {
             file: None,
         }]);
         assert_eq!(routines.armed(&routines.listed[0]), Armed::On);
+    }
+
+    /// A changed routine showed only in its own section.
+    #[test]
+    fn the_routines_cell_is_marked_while_an_armed_cron_routine_has_changed() {
+        use crate::model::{Model, Section};
+        let mut m = Model::default();
+        let marked = |m: &Model| m.section_marked(Section::Routines);
+        m.routines.set(vec![cron("ci", None), event("e")], Vec::new());
+        assert!(!marked(&m), "not armed");
+        m.routines.arm("ci", true, 0);
+        assert!(!marked(&m), "as armed");
+        let edited = |r: Routine| Routine { hash: "h2".into(), ..r };
+        m.routines.set(vec![edited(cron("ci", None)), event("e")], Vec::new());
+        for open in [Some(Section::Routines), Some(Section::Repos), None] {
+            m.set_sidebar(open);
+            assert!(marked(&m), "{open:?}");
+        }
+        m.routines.arm("ci", true, 1);
+        assert!(!marked(&m), "armed again");
+        // Now an event trigger: its row has no ◐ to act on.
+        m.routines.set(vec![edited(event("ci"))], Vec::new());
+        assert!(!marked(&m));
     }
 
     #[test]

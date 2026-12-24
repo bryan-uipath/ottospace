@@ -67,6 +67,9 @@ impl Model {
                 || (scrolls(key) && view.pending.takes(key))
                 || (key == "escape" && (view.marked.is_some() || view.select.is_some()));
         }
+        if self.viewer_reads(key) {
+            return true;
+        }
         view.is_some_and(|view| {
             key == "ctrl-g"
                 || (key == "tab" && view.routine.is_some())
@@ -83,6 +86,12 @@ impl Model {
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
                 || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
+    }
+
+    /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
+    /// review list opened.
+    pub fn viewer_reads(&self, key: &str) -> bool {
+        matches!(key, "space" | " ") && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some())
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -446,6 +455,10 @@ impl Model {
         if self.thread_key(id, key, effects) {
             return;
         }
+        if self.viewer_reads(key) {
+            self.viewers.entry(id).and_modify(Viewer::drop_typed);
+            return self.review_read(id, effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
@@ -607,8 +620,7 @@ impl Model {
             None => crate::review::step(hunks, view.insets.row(view.top), false),
         };
         if let Some(at) = at {
-            (view.change, view.past) = (Some(at), None);
-            effects.extend(view.lead(at).map(|top| Effect::ViewerScroll { pane: id, top }));
+            effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
             return;
         }
         let again = view.past == Some(forward);
@@ -627,6 +639,14 @@ impl Model {
         if let Some(view) = self.focused.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
             view.start_last = !forward;
         }
+    }
+
+    /// Diff `id` at its change `n`, from 0: a click on its mark.
+    pub(super) fn diff_change(&mut self, id: PaneId, n: usize, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let Read::Diff { hunks, .. } = &view.read else { return };
+        let Some(at) = hunks.get(n).copied() else { return };
+        effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
     }
 
     /// The review list that opened diff `id`, its cursor on the file shown.
@@ -834,6 +854,8 @@ impl Model {
                 view.change = None;
             }
             view.before = matches!(view.read, Read::Diff { gone, .. } if view.side.unwrap_or(gone));
+            view.again = false;
+            self.review_reseen(pane);
         }
     }
 
@@ -1483,6 +1505,7 @@ mod tests {
         let diff = |gone| Read::Diff {
             rows: 9,
             hunks: vec![1],
+            ends: vec![],
             added: 0,
             removed: 8,
             cut: true,
@@ -1525,6 +1548,7 @@ mod tests {
         let read = Read::Diff {
             rows: 9,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1558,6 +1582,7 @@ mod tests {
         let diff = Read::Diff {
             rows: 90,
             hunks: vec![40, 44, 88],
+            ends: vec![],
             added: 9,
             removed: 4,
             cut: false,
@@ -1584,6 +1609,7 @@ mod tests {
             let read = Read::Diff {
                 rows: 94,
                 hunks: hunks.to_vec(),
+                ends: vec![],
                 added: 9,
                 removed: 4,
                 cut: false,
@@ -1617,6 +1643,7 @@ mod tests {
         let read = Read::Diff {
             rows: 60,
             hunks: vec![13, 45],
+            ends: vec![],
             added: 2,
             removed: 0,
             cut: false,
@@ -1719,6 +1746,7 @@ mod tests {
         let diff = Read::Diff {
             rows: 60,
             hunks: vec![0, 20, 45],
+            ends: vec![],
             added: 9,
             removed: 4,
             cut: false,
@@ -1755,6 +1783,7 @@ mod tests {
             Read::Diff {
                 rows: 60,
                 hunks: vec![0, 20, 45],
+                ends: vec![],
                 added: 9,
                 removed: 4,
                 cut: false,
@@ -1799,7 +1828,17 @@ mod tests {
     /// `path`'s diff read: 60 rows, changed at 10 and 40, with `moved`.
     fn moved_read(m: &mut Model, pane: PaneId, path: &str, moved: Vec<crate::moves::Moved>) {
         let hunks = vec![10, 40];
-        let read = Read::Diff { rows: 60, hunks, added: 5, removed: 5, cut: false, gone: false, folds: vec![], moved };
+        let read = Read::Diff {
+            rows: 60,
+            hunks,
+            ends: vec![],
+            added: 5,
+            removed: 5,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved,
+        };
         m.update(Action::ViewerRead { pane, path: path.into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 7, most: 45, page: 15 }.sent_by(Origin::System));
     }

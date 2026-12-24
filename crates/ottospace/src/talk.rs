@@ -216,26 +216,22 @@ impl Workspace {
                 let model = launch.model.clone().unwrap_or_else(|| launch.runner.name().to_string());
                 (command, launch.runner.spec().chooses_session().then_some((launch.runner, session)), model)
             }
-            Start::Resume { runner, session, model, effort } => {
+            Start::Resume { runner, session, model, effort, .. } => {
                 // Where the session started: the core checked its words, this checks where it leads.
                 let own = task.and_then(|id| self.model.tasks.get(id)).and_then(|task| task.repo.as_deref());
                 if let Some(dir) = cwd.filter(|dir| Some(*dir) != own) {
                     self.resumes_in(task, dir)?;
                 }
+                let mut added = resumed(
+                    task.is_some(),
+                    task.and_then(|id| self.model.task_instructions(id)).as_deref(),
+                    *runner,
+                    server.as_ref(),
+                );
+                added.extend(start.mode_args());
                 (
-                    agents::resume(
-                        *runner,
-                        session,
-                        model.as_deref(),
-                        effort.as_deref(),
-                        resumed(
-                            task.is_some(),
-                            task.and_then(|id| self.model.task_instructions(id)).as_deref(),
-                            *runner,
-                            server.as_ref(),
-                        ),
-                    )
-                    .ok_or("no command for this session")?,
+                    agents::resume(*runner, session, model.as_deref(), effort.as_deref(), added)
+                        .ok_or("no command for this session")?,
                     None,
                     model.clone().unwrap_or_else(|| runner.name().to_string()),
                 )
@@ -270,15 +266,19 @@ impl Workspace {
     }
 
     /// Where a session may go on: `dir` in a listed checkout (`in_checkout`), or, for a routine's
-    /// run, a talk about one or an agent's draft, the routines or agents folder it started in (both resolved).
+    /// run, a talk about one, an agent's draft or a fix of the settings, the ottospace folder it started in (both resolved).
     pub(crate) fn resumes_in(&self, task: Option<TaskId>, dir: &str) -> Result<(), String> {
         // A run, or a routine's draft: both work in the routines folder; an agent's draft in the agents'.
         let task = task.and_then(|id| self.model.tasks.get(id));
         let home = match task {
             Some(task) if task.routine.is_some() || task.routine_draft => crate::config::routines_dir(),
             Some(task) if task.agent_draft.is_some() => crate::tags::agents_dir(),
-            // A talk about a run (`RoutineDiscuss`), filed in the routines folder.
-            Some(task) => crate::config::routines_dir().filter(|dir| task.folder.as_deref() == dir.to_str()),
+            // A talk about a run (`RoutineDiscuss`), filed in the routines folder; a fix of the settings
+            // (`SettingsDispatch`), in theirs.
+            Some(task) => [crate::config::routines_dir(), crate::config::settings_dir()]
+                .into_iter()
+                .flatten()
+                .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
         let home = home.and_then(|home| std::fs::canonicalize(home).ok());
@@ -687,6 +687,12 @@ impl Workspace {
                 self.open_row_menu(MenuOf::Start(id, pick), true, window, cx);
                 return true;
             }
+            ("talk", "talk-mode", _) => {
+                if let Some(subject) = shown {
+                    self.open_row_menu(MenuOf::Permission(subject), true, window, cx);
+                }
+                return true;
+            }
             ("talk", "talk-done", Some(id)) => {
                 self.done(id, window, cx);
                 return true;
@@ -1043,15 +1049,22 @@ impl Workspace {
         // The model opens a menu of its runner's others while one can be switched to (`talk_models`).
         let model = line.facts.iter().find(|(name, _)| *name == "Model").map(|(_, model)| model.clone());
         let switch = self.model.talk_switch(subject);
+        let on = model.clone();
         let Some(model) = model.filter(|model| switch && rest.starts_with(model.as_str())) else {
-            // No other model to switch to: the effort chip, if any, after the line.
-            if let Some(effort) = self.effort_button(subject, cx) {
+            // No other model to switch to: the effort and mode chips, if any, after the line.
+            let (effort, mode) = (self.effort_button(subject, cx), self.mode_button(subject, cx));
+            if effort.is_some() || mode.is_some() {
+                let rest = if mode.is_some() { on.unwrap_or_default() } else { rest };
                 let line = div().min_w_0().truncate().child(rest);
-                return Some(div().child(foot.flex().items_center().gap_1().child(line).child(effort)));
+                return Some(
+                    div().child(foot.flex().items_center().gap_1().child(line).children(effort).children(mode)),
+                );
             }
             return (!rest.is_empty()).then(|| div().child(foot.truncate().child(rest)));
         };
-        let after = rest[model.len()..].to_string();
+        // The mode is its chip's to say, where it has one.
+        let mode = self.mode_button(subject, cx);
+        let after = if mode.is_some() { String::new() } else { rest[model.len()..].to_string() };
         let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Model(_)));
         let of = subject.clone();
         let button =
@@ -1074,32 +1087,46 @@ impl Workspace {
                 }))
                 .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Change model: from the next turn".into()))));
         let row = foot.flex().items_center().child(button);
-        let row = row.children(self.effort_button(subject, cx)).child(div().flex_none().child(after));
+        let row = row.children(self.effort_button(subject, cx)).children(mode).child(div().flex_none().child(after));
         Some(div().child(row))
     }
 
     /// The effort chip beside the model's (`effort_chip`): it opens the levels its model takes.
     fn effort_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let level = self.model.effort_chip(subject)?;
-        let open = self.model.row_menu().is_some_and(|(menu, _)| matches!(menu.row, MenuOf::Effort(_)));
-        let (of, now) = (subject.clone(), self.model.effort_now(subject));
+        let now = self.model.effort_now(subject);
         let tip = if now { "Change effort: it goes on at it now" } else { "Change effort: from its next start" };
-        Some(
-            div()
-                .id("talk-effort")
-                .flex_none()
-                .px_1()
-                .rounded_sm()
-                .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
-                .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
-                .child(format!("{level} ▾"))
-                .child(self.controls.mark("talk:talk-effort"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_row_menu(MenuOf::Effort(of.clone()), false, window, cx)
-                }))
-                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into())))),
-        )
+        Some(self.foot_chip("talk-effort", level, tip, MenuOf::Effort(subject.clone()), cx))
+    }
+
+    /// The permission mode's chip (`mode_chip`): it opens the modes.
+    fn mode_button(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let mode = self.model.mode_chip(subject)?;
+        Some(self.foot_chip("talk-mode", mode, "Change permission mode", MenuOf::Permission(subject.clone()), cx))
+    }
+
+    /// A chip beside the model's that opens `of`'s menu: `high ▾`.
+    fn foot_chip(
+        &self,
+        id: &'static str,
+        label: String,
+        tip: &'static str,
+        of: MenuOf,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let open = self.model.row_menu().is_some_and(|(menu, _)| menu.row == of);
+        div()
+            .id(id)
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .when(open, |d| d.bg(rgb(theme::BORDER_STRONG)))
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(format!("{label} ▾"))
+            .child(self.controls.mark(format!("talk:{id}")))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.open_row_menu(of.clone(), false, window, cx)))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
     }
 
     /// The chips of a task not started (`Model::start_picks`).

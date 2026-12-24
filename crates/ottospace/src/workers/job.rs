@@ -374,7 +374,15 @@ impl Jobs {
             | M::Survivors { job, .. }
             | M::Limits { job, .. }
             | M::Landed { job, .. } => job.clone(),
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => return Vec::new(),
+            M::Hello(_)
+            | M::Vitals(_)
+            | M::Artifacts { .. }
+            | M::Has { .. }
+            | M::Took { .. }
+            // Asked for by no main yet.
+            | M::Work { .. }
+            | M::Part { .. }
+            | M::Kept { .. } => return Vec::new(),
         };
         let Some(j) = self.jobs.get_mut(&job).filter(|j| j.worker == worker) else { return Vec::new() };
         let say = |j: &Job, event: Event| drop(j.tx.send(event));
@@ -439,7 +447,15 @@ impl Jobs {
                 self.end(&job, Some((code, signal)));
                 return vec![ack];
             }
-            M::Hello(_) | M::Vitals(_) | M::Artifacts { .. } | M::Has { .. } | M::Took { .. } => {}
+            M::Hello(_)
+            | M::Vitals(_)
+            | M::Artifacts { .. }
+            | M::Has { .. }
+            | M::Took { .. }
+            // Asked for by no main yet.
+            | M::Work { .. }
+            | M::Part { .. }
+            | M::Kept { .. } => {}
         }
         Vec::new()
     }

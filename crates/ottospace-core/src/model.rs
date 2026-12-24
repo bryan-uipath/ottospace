@@ -437,6 +437,8 @@ pub(crate) struct Picked {
     pub(crate) agent: Option<String>,
     /// The effort's picker's level: `None`, the agent's own.
     pub(crate) effort: Option<String>,
+    /// The permission mode's picker's: `None`, the CLI's own.
+    pub(crate) permission: Option<agents::Permission>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -747,7 +749,7 @@ impl Left {
 }
 
 /// A category on the left rail. Its list shows in the secondary bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
     Tasks,
@@ -2368,6 +2370,11 @@ pub enum Action {
     /// Open Settings: a tab titled "Settings" whose terminal runs the user's editor on
     /// `settings.json`, or the one opened so that is still there. Only the user's.
     EditSettings,
+    /// The toast's "Dispatch to worker": a new task, in a space of its own, whose agent (the default one)
+    /// fixes what is wrong in `file` (`settings.json`, absolute), told each problem. Only the user's.
+    SettingsDispatch {
+        file: String,
+    },
     /// The file at `path` (absolute) in a viewer: in `beside` (default: the focused pane) if it
     /// is empty, else split from it along `axis`. `reuse`: the viewer `beside` opened before, in
     /// its tab, shows it instead, and the keyboard stays on `beside` (`docs/ai/file-viewer.md`).
@@ -2412,6 +2419,16 @@ pub enum Action {
         top: u32,
         most: u32,
         page: u32,
+    },
+    /// The view was still for a moment, its window on show: what it shows was seen (a review's
+    /// meter). The shell's alone.
+    ViewerRested {
+        pane: PaneId,
+    },
+    /// A diff at its change `n`, from 0.
+    DiffChange {
+        pane: PaneId,
+        n: usize,
     },
     /// A diff's unchanged lines, or moved code, at row `at` folded into one, or open again; none: every
     /// stretch of unchanged ones.
@@ -3002,6 +3019,11 @@ pub enum Action {
     /// mid-turn, from its next start. Only the user's.
     TalkEffort {
         effort: Option<String>,
+    },
+    /// The shown conversation's agent goes on in permission mode `mode`, at once, also mid-turn
+    /// (`structured.set_mode`); a resume keeps it. Only the user's.
+    TalkPermission {
+        mode: agents::Permission,
     },
     /// The shown conversation in the other view: its agent ends and its session goes on there.
     /// Not while a turn runs or a card waits. Only the user's.
@@ -4141,6 +4163,7 @@ impl Action {
                 | Action::RoutineRun { .. }
                 | Action::RoutineRunOpen { .. }
                 | Action::RoutineDiscuss { .. }
+                | Action::SettingsDispatch { .. }
                 | Action::RoutineReport { .. }
                 | Action::PageOpen { .. }
                 | Action::ViewerEdit { .. }
@@ -4665,6 +4688,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -4743,6 +4767,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
             | Action::RoutineArm { .. }
@@ -4750,9 +4775,11 @@ impl Action {
             | Action::RoutineStop { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5393,6 +5420,7 @@ impl Action {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -5464,9 +5492,11 @@ impl Action {
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::DiffFold { .. }
+            | Action::DiffChange { .. }
             | Action::DiffMoved { .. }
             | Action::DiffSide { .. }
             | Action::ViewerRead { .. }
@@ -5498,6 +5528,7 @@ impl Action {
             | Action::RoutineRun { .. }
             | Action::RoutineRunOpen { .. }
             | Action::RoutineDiscuss { .. }
+            | Action::SettingsDispatch { .. }
             | Action::RoutineNew
             | Action::RoutineReport { .. }
             | Action::PageOpen { .. }
@@ -6501,6 +6532,11 @@ pub enum Effect {
     AgentReadLimits {
         task: Subject,
     },
+    /// A native agent goes on in permission mode `mode`, from now.
+    AgentSetPermission {
+        task: Subject,
+        mode: agents::Permission,
+    },
     /// The user's editor on `text`, in the drawer: write it to a private file, run the editor on
     /// it, and answer `EditorDone` once it exits.
     OpenEditor {
@@ -7301,6 +7337,9 @@ pub struct Model {
     /// The model the user last picked for a session no task owns (`TalkModel`): its resume runs on it.
     #[serde(skip)]
     session_models: Vec<(Subject, String)>,
+    /// As `session_models`, the permission mode picked (`TalkPermission`).
+    #[serde(skip)]
+    session_permissions: Vec<(Subject, agents::Permission)>,
     /// Conversations whose agent was asked to stop and has not ended yet: nothing starts on
     /// its session until its process is gone (the shell says `AgentExited` only then).
     #[serde(skip)]
@@ -7395,6 +7434,9 @@ pub struct Model {
     /// The pane Open Settings opened (or a restore opened again), while it may still be there.
     #[serde(skip)]
     pub(crate) settings_pane: Option<PaneId>,
+    /// The task sent to fix `settings.json` (`SettingsDispatch`) and the toast's line then, until its agent runs.
+    #[serde(skip)]
+    settings_sent: Option<(TaskId, String)>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
     /// Each file's text the shell read and what editing it keeps, by its real path
@@ -7745,6 +7787,7 @@ impl Default for Model {
             conversation_view: crate::settings::DEFAULT_VIEW,
             switching: Vec::new(),
             session_models: Vec::new(),
+            session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
             divider: None,
@@ -7792,6 +7835,7 @@ impl Default for Model {
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
+            settings_sent: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
@@ -8045,6 +8089,7 @@ impl Model {
             // A tick is what the user has read.
             Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
             Action::ReviewKey { key } if key == "space" => Some(crate::changes::DONE_USERS),
+            Action::ViewerKey { key } if self.viewer_reads(key) => Some(crate::changes::DONE_USERS),
             // What the user's keys are used for is theirs: no client adds to it or clears it.
             Action::KeyUsed { .. } | Action::ResetKeyUse => Some(key_use::USERS_ALONE),
             // What a CLI offers only the shell reads: no client lists a model.
@@ -8090,6 +8135,7 @@ impl Model {
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. }
             | Action::ViewerScrolled { .. }
+            | Action::ViewerRested { .. }
             | Action::ViewerInsets { .. }
             | Action::ViewerOutline { .. }
             | Action::ViewerText { .. }
@@ -8309,7 +8355,7 @@ impl Model {
                 Some(crate::layout_file::USERS_ALONE)
             }
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
-            Action::EditSettings => Some(SETTINGS_USERS),
+            Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
             Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                 Some("only ottospace reads settings.json")
@@ -8343,13 +8389,14 @@ impl Model {
                 row:
                     crate::row_menu::MenuOf::Model(_)
                     | crate::row_menu::MenuOf::Effort(_)
+                    | crate::row_menu::MenuOf::Permission(_)
                     | crate::row_menu::MenuOf::Start(..),
                 ..
             } => Some(chat::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| {
                     use crate::row_menu::MenuOf;
-                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Start(..))
+                    matches!(menu.row, MenuOf::Model(_) | MenuOf::Effort(_) | MenuOf::Permission(_) | MenuOf::Start(..))
                 }) =>
             {
                 Some(chat::USERS_ALONE)
@@ -8718,6 +8765,7 @@ impl Model {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkView { .. }
             | Action::TalkRestart
             | Action::TalkResume { .. }
@@ -9065,7 +9113,8 @@ impl Model {
             | Action::Enter { .. }
             // The toast's "Open settings": the keyboard goes to the editor's tab.
             | Action::EditSettings
-            | Action::HostSignIn { .. } => Some(true),
+            | Action::HostSignIn { .. }
+            | Action::SettingsDispatch { .. } => Some(true),
             _ => None,
         }
     }
@@ -9146,8 +9195,7 @@ impl Model {
                 _ => {}
             }
             if !kind.held() {
-                self.notice_hidden.retain(|hidden| hidden.kind != *kind);
-                self.notice_hidden.push(crate::notice::Notice { kind: *kind, text: text.clone() });
+                self.hide_notice(*kind, text.clone());
             }
             // A closed workspace whose offer ended goes at the next `Tick`: only time ends one.
             return vec![Effect::NoticeDismissed { kind: *kind }];
@@ -10543,6 +10591,7 @@ impl Model {
                 }
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
+                let permission = self.chosen_permission();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -10554,6 +10603,7 @@ impl Model {
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
                     }
+                    self.tasks.set_permission(id, permission);
                     self.compose = None;
                     self.compose_reset();
                     self.capture_keep(id, effects);
@@ -11664,6 +11714,7 @@ impl Model {
                 effects.push(Effect::ForgetLayout);
             }
             Action::EditSettings => self.edit_settings(effects),
+            Action::SettingsDispatch { file } => self.settings_dispatch(&file, effects),
             Action::OpenFile { path, axis, beside, at, owner: Some(owner), tab, .. } => {
                 self.open_file_owned(path, axis, beside, at, owner, tab, effects)
             }
@@ -11675,6 +11726,8 @@ impl Model {
             Action::ViewerKey { key } => self.viewer_key(&key, effects),
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
+            Action::ViewerRested { pane } => self.viewer_rested(pane),
+            Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
             Action::DiffMoved { pane, at } => self.moved_go(pane, at, effects),
             Action::DiffSide { pane, before } => self.diff_side(pane, before),
@@ -11715,7 +11768,7 @@ impl Model {
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
-                self.review_listed(root, asked, base, files, cut, head)
+                self.review_listed(root, asked, base, files, cut, head, effects)
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
@@ -11889,6 +11942,7 @@ impl Model {
             | Action::TalkModel { .. }
             | Action::TalkMention { .. }
             | Action::TalkEffort { .. }
+            | Action::TalkPermission { .. }
             | Action::TalkDrill { .. }
             | Action::TalkBack
             | Action::TalkFaces { .. }
@@ -11978,6 +12032,7 @@ impl Model {
                     self.agents.push(subject.clone());
                     if let Some(task) = subject.task() {
                         self.move_started(task);
+                        self.settings_taken(task);
                     }
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
@@ -12620,7 +12675,10 @@ impl Model {
             Subject::Session { runner, id } => {
                 let session = self.facts(runner, id).flatten().filter(|s| !self.in_use(s));
                 let session = session.filter(|_| !self.tasks.adopted(runner, id))?;
-                Some((resume(runner, id, self.picked_model(subject), None)?, Some(self.resume_dir(session)?)))
+                Some((
+                    resume(runner, id, self.picked_model(subject), None, self.picked_permission(subject))?,
+                    Some(self.resume_dir(session)?),
+                ))
             }
             // Its worktree is being made: it starts there once it is (`worktree_made`).
             Subject::Task(id) if self.making.iter().any(|making| making.task == *id) => None,
@@ -12662,7 +12720,8 @@ impl Model {
                         // Its effort, on the runner it was tagged for.
                         let (runner, effort) = self.task_effort(task);
                         let effort = effort.filter(|_| runner == RunnerId::named(&link.runner));
-                        resume(&link.runner, &link.id, self.picked_model(subject), effort).map(|r| (r, cwd))
+                        let (model, mode) = (self.picked_model(subject), self.picked_permission(subject));
+                        resume(&link.runner, &link.id, model, effort, mode).map(|r| (r, cwd))
                     }
                     None => {
                         let default = self.default_agent();
@@ -12706,7 +12765,8 @@ impl Model {
                         let launch = launch.map(|launch| {
                             let saved = launch.instructions.clone().or(persona.map(str::to_string));
                             let instructions = joined(authoring, saved);
-                            agents::Launch { skills, body, images, bypass, instructions, effort, ..launch }
+                            let permission = task.permission;
+                            agents::Launch { skills, body, images, bypass, instructions, effort, permission, ..launch }
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
@@ -12737,17 +12797,23 @@ impl Model {
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
-    fn resume_start(runner: &str, id: &str, model: Option<String>, effort: Option<String>) -> Option<agents::Start> {
+    fn resume_start(
+        runner: &str,
+        id: &str,
+        model: Option<String>,
+        effort: Option<String>,
+        permission: Option<agents::Permission>,
+    ) -> Option<agents::Start> {
         let runner = RunnerId::named(runner).filter(|_| agents::is_uuid(id))?;
         let takes = runner.spec().attach.take_over_when_idle == Support::Yes;
-        takes.then(|| agents::Start::Resume { runner, session: id.into(), model, effort })
+        takes.then(|| agents::Start::Resume { runner, session: id.into(), model, effort, permission })
     }
 
     /// A session's conversation not listed (the Tasks section is closed) nor read yet: a resume
     /// reads it first (`ReadSession`), then goes on with it if it can.
     fn session_unread(&self, subject: &Subject) -> bool {
         let Subject::Session { runner, id } = subject else { return false };
-        let can = Self::resume_start(runner, id, None, None).is_some() && !self.tasks.adopted(runner, id);
+        let can = Self::resume_start(runner, id, None, None, None).is_some() && !self.tasks.adopted(runner, id);
         can && self.facts(runner, id).is_none()
     }
 
@@ -13729,7 +13795,7 @@ impl Model {
     /// The picker of `mark` chooses `name` (one its list offers), or nothing; the line's tags of
     /// that mark go. Another repository: what was read for the line is read again for it.
     fn compose_pick(&mut self, mark: char, name: Option<String>) {
-        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '~') || !self.compose_pickers().contains(&mark) {
+        if !matches!(mark, '#' | '>' | '%' | '@' | '!' | '?' | '~') || !self.compose_pickers().contains(&mark) {
             return;
         }
         // Only the user sends work to another machine, and says which folder, agent and effort it has there.
@@ -13750,6 +13816,14 @@ impl Model {
         if mark == '~' {
             let clock = crate::later::CLOCKS.into_iter().find(|clock| name.as_deref() == Some(clock.name()));
             self.compose_picked.when = clock.unwrap_or_default();
+            return;
+        }
+        // Nor the permission mode's, and what an agent may do unasked is the user's alone.
+        if mark == '?' {
+            if self.by_user {
+                let mode = agents::Permission::ALL.into_iter().find(|mode| name.as_deref() == Some(mode.label()));
+                self.compose_picked.permission = mode;
+            }
             return;
         }
         self.compose_picked.theirs |= !self.by_user;
@@ -14834,9 +14908,14 @@ impl Model {
     }
 
     /// A left rail cell's needs-you dot: Tasks while a task needs the user, whichever section is
-    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way.
+    /// open, or the sidebar collapsed. The drawer's rail dots its tasks the same way. Routines
+    /// while one changed since armed: it fires nothing until the user arms it again.
     pub fn section_marked(&self, section: Section) -> bool {
-        section == Section::Tasks && self.needs_you() > 0
+        match section {
+            Section::Tasks => self.needs_you() > 0,
+            Section::Routines => self.routines.any_changed(),
+            _ => false,
+        }
     }
 
     /// The section ⌘⇧L toggles (`ToggleSection`): the open one, which closes
@@ -16725,6 +16804,57 @@ impl Model {
         id
     }
 
+    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it. One fixer at a time: while
+    /// one runs (also from before a restart) it is told what is new; one whose agent never started starts.
+    /// The toast's line is put aside, as dismissed, once an agent has it. Nothing wrong: no task.
+    fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
+        const TITLE: &str = "Fix settings.json";
+        let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
+        let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
+        let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
+        let running = self.running_tasks();
+        // One stopped only to start again (`TalkRestart`, a switch of view) is still it.
+        let runs = |id: TaskId| running.contains(&id) || self.switching.contains(&Subject::Task(id));
+        let runs = fixes().find(|task| runs(task.id)).map(|task| (task.id, task.body.clone()));
+        let unstarted = fixes().find(|task| task.state == State::Captured).map(|task| task.id);
+        let id = runs.as_ref().map(|(id, _)| *id).or(unstarted).unwrap_or_else(|| {
+            let id = self.file(TITLE.into(), 3, State::Captured);
+            self.tasks.set_folder(id, folder.clone());
+            self.assign(id, Assign::default());
+            id
+        });
+        let subject = Subject::Task(id);
+        // Told already while it is still at it; one that finished is told again, the same mistake too.
+        let idle = self.chat(&subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.busy());
+        if runs.is_some_and(|(_, told)| idle || told.as_ref() != Some(&body)) {
+            // One in a terminal is not typed into: it opens, and the problem stays said.
+            if self.talk_view(&subject) != crate::transcript::View::Native || !self.queue_room(&subject, &body) {
+                return self.talk_to(subject, true, effects);
+            }
+            self.send_or_queue(&subject, body.clone(), effects);
+        }
+        self.tasks.set_body(id, Some(body));
+        self.talk_to(subject.clone(), true, effects);
+        self.settings_sent = Some((id, line));
+        if self.agents.contains(&subject) {
+            self.settings_taken(id);
+        }
+    }
+
+    /// Task `id`'s agent runs: the settings' line it was sent for is put aside, if it still says that.
+    fn settings_taken(&mut self, id: TaskId) {
+        let Some((_, line)) = self.settings_sent.take_if(|(sent, _)| *sent == id) else { return };
+        if self.settings_line().as_ref() == Some(&line) {
+            self.hide_notice(self.settings_kind(), line);
+        }
+    }
+
+    /// A notice that stays until fixed is not shown while it says `text`: one of a kind.
+    fn hide_notice(&mut self, kind: crate::notice::Kind, text: String) {
+        self.notice_hidden.retain(|hidden| hidden.kind != kind);
+        self.notice_hidden.push(crate::notice::Notice { kind, text });
+    }
+
     /// `settings.json` read again: right, what applies as the app runs is told again; wrong,
     /// the last good settings stay. The toast says which (`settings_line`).
     fn settings_read(&mut self, text: &str, written: bool, effects: &mut Vec<Effect>) {
@@ -18054,6 +18184,8 @@ mod tests {
         Action::OpenPage { .. },
         Action::ViewerKey { .. },
         Action::ViewerScrolled { .. },
+        Action::ViewerRested { .. },
+        Action::DiffChange { .. },
         Action::ViewerInsets { .. },
         Action::ViewerOutline { .. },
         Action::DiffFold { .. },
@@ -18178,6 +18310,7 @@ mod tests {
         Action::RoutineRun { .. },
         Action::RoutineRunOpen { .. },
         Action::RoutineDiscuss { .. },
+        Action::SettingsDispatch { .. },
         Action::RoutineNew,
         Action::AgentDraft { .. },
         Action::RoutineReport { .. },
@@ -18300,6 +18433,7 @@ mod tests {
         Action::TalkModel { .. },
         Action::TalkMention { .. },
         Action::TalkEffort { .. },
+        Action::TalkPermission { .. },
         Action::TalkView { .. },
         Action::TalkRestart,
         Action::TalkResume { .. },
@@ -18746,6 +18880,7 @@ mod tests {
             },
             Action::StartFresh,
             Action::EditSettings,
+            Action::SettingsDispatch { file: "/o/settings.json".into() },
             Action::OpenFile {
                 path: "/w/a.md".into(),
                 axis: Axis::Right,
@@ -18759,6 +18894,8 @@ mod tests {
             Action::OpenPage { path: "/w/a.html".into(), beside: None, owner: None, tab: false },
             Action::ViewerKey { key: "j".into() },
             Action::ViewerScrolled { pane: 1, top: 0, most: 0, page: 0 },
+            Action::ViewerRested { pane: 1 },
+            Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
@@ -19054,6 +19191,7 @@ mod tests {
             Action::TalkModel { model: "claude-haiku-5-5".into() },
             Action::TalkMention { act: mention::Mention::Close },
             Action::TalkEffort { effort: Some("high".into()) },
+            Action::TalkPermission { mode: agents::Permission::Plan },
             Action::TalkView { shows: View::Terminal },
             Action::TalkRestart,
             Action::TalkResume { on: true },
@@ -19196,6 +19334,7 @@ mod tests {
                 | Action::TalkModel { .. }
                 | Action::TalkMention { .. }
                 | Action::TalkEffort { .. }
+                | Action::TalkPermission { .. }
                 | Action::TalkView { .. }
                 | Action::TalkRestart
                 | Action::TalkResume { .. }
@@ -19911,7 +20050,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings => Some(SETTINGS_USERS),
+                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads settings.json")
                     }
@@ -19942,6 +20081,7 @@ mod tests {
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }
@@ -20666,6 +20806,113 @@ mod tests {
         m.update(Action::Close { pane: Some(2) }.sent_by(Origin::System));
         let effects = m.update(Action::EditSettings);
         assert_eq!(effects, [Effect::Opened(3), Effect::EditSettings { pane: 3 }]);
+    }
+
+    #[test]
+    fn a_settings_problem_dispatched_starts_one_task_told_every_problem() {
+        let read = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        let dispatch = || Action::SettingsDispatch { file: "/o/settings.json".into() };
+        let mut m = Model::default();
+        // Nothing wrong: nothing to dispatch.
+        read(&mut m, "{}");
+        assert_eq!((m.update(dispatch()), m.tasks.list.len()), (vec![], 0));
+        read(&mut m, r#"{"made_up": {"vim": true}, "opacity": "high", "workers": "made-up-secret"}"#);
+        // An agent starts only by the user's hand.
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(m.refusal(&dispatch(), origin), Some(SETTINGS_USERS));
+            assert_eq!((m.update(dispatch().sent_by(origin)), m.tasks.list.len()), (vec![], 0));
+        }
+        let effects = m.update(dispatch());
+        let task = m.tasks.list.last().cloned().expect("a task");
+        assert_eq!((task.title.as_str(), m.space()), ("Fix settings.json", &Owner::Task { id: task.id }));
+        let told = effects.iter().find_map(|e| match e {
+            Effect::StartAgent { start: agents::Start::New(launch), cwd, .. } => {
+                Some((launch.body.clone()?, cwd.clone()))
+            }
+            _ => None,
+        });
+        let (body, cwd) = told.expect("its agent starts");
+        assert_eq!(cwd.as_deref(), Some("/o"));
+        for said in ["/o/settings.json", "made_up: no such setting", "opacity: "] {
+            assert!(body.contains(said), "{said}: {body}");
+        }
+        // A private value a problem quotes is not in the task.
+        assert!(body.contains("workers: ") && !body.contains("made-up-secret"), "{body}");
+        // Its agent may still fail to start: the line goes once it runs, until it says something else.
+        assert!(m.notice_hidden.is_empty());
+        let ran = || Action::AgentStarted { task: Subject::Task(task.id), session: None, at: 1 };
+        m.update(ran().sent_by(Origin::System));
+        let line = m.settings_line().expect("still wrong");
+        let said = crate::notice::Notice { kind: crate::notice::Kind::SettingsProblem, text: line };
+        assert_eq!(m.notice_hidden, [said]);
+        read(&mut m, r#"{"opacity": "high"}"#);
+        assert!(m.notice_hidden.is_empty());
+        // Its agent still there: the same task, not a second on the same file, told what is wrong now, once.
+        for _ in 0..2 {
+            m.update(dispatch());
+            assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 1));
+            let queued = m.queue_of(&Subject::Task(task.id));
+            assert_eq!(queued.len(), 1, "{queued:?}");
+            assert!(queued.iter().all(|q| q.text.contains("opacity: ") && !q.text.contains("made_up")), "{queued:?}");
+        }
+        // Finished with both, and the same mistake made again: told again.
+        let finished = || crate::transcript::Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let done = || Action::AgentEvents { task: Subject::Task(task.id), events: vec![finished()], at: 5 };
+        m.update(done().sent_by(Origin::System));
+        m.update(done().sent_by(Origin::System));
+        assert!(m.queue_of(&Subject::Task(task.id)).is_empty());
+        read(&mut m, "{}");
+        read(&mut m, r#"{"opacity": "high"}"#);
+        let sends = |e: &Effect| matches!(e, Effect::AgentSend { text, .. } if text.contains("opacity: "));
+        assert!(m.update(dispatch()).iter().any(sends));
+        // Ended, and still wrong: another.
+        m.update(Action::AgentExited { task: Subject::Task(task.id) }.sent_by(Origin::System));
+        m.update(dispatch());
+        assert_eq!(m.tasks.list.len(), 2);
+    }
+
+    #[test]
+    fn a_settings_problem_whose_dispatch_starts_no_agent_stays_said() {
+        let mut m = Model::default();
+        m.update(
+            Action::SettingsRead { text: r#"{"default_agent": "nobody"}"#.into(), written: false }
+                .sent_by(Origin::System),
+        );
+        m.update(Action::SettingsRead { text: "{,}".into(), written: false }.sent_by(Origin::System));
+        let effects = m.update(Action::SettingsDispatch { file: "/o/settings.json".into() });
+        assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+        assert!(m.notice_hidden.is_empty());
+        // Again: the same task, never one more.
+        m.update(Action::SettingsDispatch { file: "/o/settings.json".into() });
+        assert_eq!(m.tasks.list.len(), 1);
+    }
+
+    #[test]
+    fn a_settings_problem_whose_agent_fails_to_start_stays_said_and_a_terminals_is_not_typed_into() {
+        let dispatch = || Action::SettingsDispatch { file: "/o/settings.json".into() };
+        let read = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        let starts = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }));
+        let mut m = Model::default();
+        read(&mut m, r#"{"opacity": "high"}"#);
+        assert!(starts(&m.update(dispatch())));
+        let id = m.tasks.list.last().map(|task| task.id).expect("a task");
+        // The shell could not start it.
+        m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(m.notice_hidden.is_empty());
+        // Again: the same task, started.
+        assert!(starts(&m.update(dispatch())) && m.tasks.list.len() == 1);
+        m.views.push((Subject::Task(id), crate::transcript::View::Terminal));
+        m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
+        assert_eq!(m.notice_hidden.len(), 1);
+        // Another mistake: its terminal opens, nothing is typed, and the problem stays said.
+        read(&mut m, r#"{"made_up": 1}"#);
+        m.update(dispatch());
+        assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 0));
+        assert!(m.queue_of(&Subject::Task(id)).is_empty());
     }
 
     #[test]
@@ -25355,7 +25602,7 @@ mod tests {
         let choices = |m: &Model| m.compose_choices().expect("pickers");
         let c = choices(&m);
         assert_eq!((c.project, c.place, c.agent.as_str(), c.default), (None, None, "claude", true));
-        assert_eq!(m.compose_pickers(), ['>', '@', '!', '~', '#']);
+        assert_eq!(m.compose_pickers(), ['>', '@', '!', '?', '~', '#']);
         // A typed tag fills its picker, and the picker's list opens on it.
         keys(&mut m, "fix zoom >app #canvas ");
         let c = choices(&m);
@@ -25411,6 +25658,43 @@ mod tests {
         assert_eq!((m.quick.is_some(), m.picker_menu()), (true, None));
         m.update(Action::CloseCompose);
         assert_eq!(m.compose_choices(), None);
+    }
+
+    /// The box's permission mode: the user's pick starts the task in it; Codex has none, a client picks none.
+    #[test]
+    fn the_boxs_permission_mode_starts_the_task_in_it() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("mode"));
+        m.update(Action::ComposePicker { mark: Some('?') });
+        let rows: Vec<String> = m.picker_menu().expect("open").rows.into_iter().map(|row| row.name).collect();
+        assert_eq!(rows, ["default mode", "manual", "accept edits", "plan", "auto"]);
+        let pick = |name: &str| Action::ComposePick { mark: '?', name: Some(name.into()) };
+        m.update(pick("auto").sent_by(Origin::Socket));
+        m.update(pick("bypass"));
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("mode"));
+        m.update(pick("plan"));
+        assert_eq!(m.compose_choices().and_then(|c| c.permission).as_deref(), Some("plan"));
+        assert_eq!(line(&m), "fix zoom");
+        let started = |effects: Vec<Effect>| match effects.into_iter().next() {
+            Some(Effect::StartAgent { start: agents::Start::New(launch), .. }) => launch,
+            other => panic!("{other:?}"),
+        };
+        let launch = started(m.update(Action::ComposeEnter));
+        assert_eq!(launch.permission, Some(agents::Permission::Plan));
+        assert_eq!(m.tasks.list.last().and_then(|t| t.permission), Some(agents::Permission::Plan));
+        // Picked by the user, sent by a client: not in it.
+        let mut m = composing();
+        m.update(pick("auto"));
+        m.update(Action::FieldEdit { edit: Edit::Insert("theirs".into()) }.sent_by(Origin::Socket));
+        m.update(Action::ComposeEnter.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.permission)), Some(("theirs", None)));
+        // Picked, then Codex tagged: no picker, and no mode kept for it.
+        let mut m = composing();
+        m.update(pick("plan"));
+        keys(&mut m, "fix zoom @codex");
+        assert!(!m.compose_pickers().contains(&'?'));
+        assert_eq!(started(m.update(Action::ComposeEnter)).permission, None);
     }
 
     /// The owner: `@claude-opus-5-6@high`, as ottobot's `runner/model@effort`; or the effort's picker
@@ -25470,7 +25754,7 @@ mod tests {
         m.update(Action::ComposeEnter);
         assert_eq!((line(&m), open(&m), m.tasks.list.len()), ("fix zoom", None, 4), "taken, nothing filed");
         // To the agent's: ⇧Tab from the line goes to the last, and back from there.
-        for mark in ['#', '~', '!', '@'] {
+        for mark in ['#', '~', '?', '!', '@'] {
             m.update(Action::ComposePickerStep { delta: -1 });
             assert_eq!(open(&m), Some(mark));
         }
@@ -25592,12 +25876,12 @@ mod tests {
     #[test]
     fn what_has_no_room_is_in_the_more_menu() {
         let mut m = composing();
-        m.update(Action::ComposeMore { marks: vec!['~', '!', '/'] });
+        m.update(Action::ComposeMore { marks: vec!['~', '?', '!', '/'] });
         let menu = m.picker_menu().expect("its list");
         let rows: Vec<(&str, &str)> = menu.rows.iter().map(|r| (r.name.as_str(), r.detail.as_str())).collect();
-        assert_eq!((menu.mark, rows), ('…', vec![("Effort", "default"), ("When", "now")]));
+        assert_eq!((menu.mark, rows), ('…', vec![("Effort", "default"), ("Mode", "default"), ("When", "now")]));
         assert_eq!(m.compose_tip().as_deref(), Some("↵ opens it · Esc closes the list"));
-        m.update(Action::ComposeAccept { index: 1 });
+        m.update(Action::ComposeAccept { index: 2 });
         assert_eq!(m.picker_menu().map(|menu| menu.mark), Some('~'));
         // Again: a click on it closes it; with everything in the row there is none.
         m.update(Action::ComposeMore { marks: vec!['~'] });
@@ -26427,6 +26711,7 @@ mod tests {
             session: id.into(),
             model: None,
             effort: None,
+            permission: None,
         };
         Effect::StartAgent { task: subject, start, cwd: Some(cwd.into()), brief: None, command: None }
     }
@@ -28558,6 +28843,7 @@ mod tests {
                 bypass: false,
                 instructions: None,
                 effort: None,
+                permission: None,
             })
         };
         let asked = |task, start, cwd: Option<&str>| Effect::StartAgent {
@@ -28611,8 +28897,13 @@ mod tests {
         assert_eq!(m.followed_sessions(), [("claude".to_string(), UUID.to_string())]);
         // Its terminal gone, a click goes on with that session: nothing of the task is sent again.
         system(&mut m, Action::AgentExited { task: Subject::Task(2) });
-        let resume =
-            agents::Start::Resume { runner: RunnerId::Claude, session: UUID.into(), model: None, effort: None };
+        let resume = agents::Start::Resume {
+            runner: RunnerId::Claude,
+            session: UUID.into(),
+            model: None,
+            effort: None,
+            permission: None,
+        };
         let read = Effect::ReadSession { runner: "claude".into(), id: UUID.into(), past: false };
         assert_eq!(started(&mut m, Action::TaskTalk { id: 2 }), [read]);
         let none = Action::SessionRead { runner: "claude".into(), id: UUID.into(), found: None, past: Vec::new() };
@@ -28643,6 +28934,7 @@ mod tests {
             bypass: false,
             instructions: Some("Be Ana.".into()),
             effort: None,
+            permission: None,
         });
         assert_eq!(started(&mut m, Action::TaskTalk { id: 3 }), [asked(3, told, None)]);
         system(&mut m, Action::AgentExited { task: Subject::Task(3) });
@@ -28959,6 +29251,7 @@ mod tests {
             bypass: false,
             instructions: None,
             effort: None,
+            permission: None,
         };
         let start = agents::Start::New(launch);
         let agent = Effect::StartAgent {
@@ -30860,7 +31153,7 @@ mod tests {
                     Action::CopyAnswer { .. } => Some(copy_ask::USERS_ALONE),
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
-                    Action::EditSettings => Some(SETTINGS_USERS),
+                    Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
                     Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
                         Some("only ottospace reads settings.json")
                     }
@@ -30891,6 +31184,7 @@ mod tests {
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
+                    | Action::ViewerRested { .. }
                     | Action::ViewerInsets { .. }
                     | Action::ViewerOutline { .. }
                     | Action::ViewerText { .. }

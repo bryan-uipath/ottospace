@@ -218,6 +218,7 @@ mod tests {
         let read = Read::Diff {
             rows: 60,
             hunks: vec![13, 45],
+            ends: vec![],
             added: 2,
             removed: 0,
             cut: false,
@@ -328,6 +329,7 @@ mod tests {
         let read = Read::Diff {
             rows: 60,
             hunks: vec![13, 28],
+            ends: vec![],
             added: 2,
             removed: 13,
             cut: false,

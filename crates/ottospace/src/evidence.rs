@@ -11,7 +11,6 @@ use gpui::{Context, Window};
 use ottospace_core::evidence::{self, Kind, Proof, Role};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Origin};
-use ottospace_moves::take::Whose;
 use serde_json::{Value, json};
 
 use crate::{Workspace, child, collect, config, control, now_ms};
@@ -450,7 +449,7 @@ fn commit(checkout: &Path) -> (Option<String>, bool) {
 /// The tree `git commit -a` would make now: the same files give the same tree, committed or not (verified,
 /// then committed: still current). `None`: no commit, or git cannot say.
 pub(crate) fn tree(checkout: &Path) -> Option<String> {
-    ottospace_moves::take::tree(checkout, Whose::User, "--update", std::time::Duration::from_secs(30))
+    ottospace_moves::take::tree(checkout, "--update", std::time::Duration::from_secs(30))
 }
 
 /// Where piece `n` of task `task`'s kept copy is.

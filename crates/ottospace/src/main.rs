@@ -934,8 +934,8 @@ enum Mark {
     /// The left column's title strip, and the open section's header.
     Strip,
     BarHeader,
-    /// The Tasks rail cell's needs-you dot.
-    TasksDot,
+    /// A section's rail cell's needs-you dot.
+    SectionDot(Section),
     /// The meeting timeline's band, its workday marks (0 start, 1 end), now's tick, its n-th block,
     /// and the marker of blocks before (0) or after (1) it.
     Band,
@@ -970,6 +970,7 @@ enum Mark {
     ToastClose(usize),
     ToastOffer(usize),
     ToastNewTask(usize),
+    ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
@@ -3041,6 +3042,9 @@ impl Workspace {
                 Effect::AgentReadLimits { task } => drop(self.native_input(task, NativeInput::ReadLimits)),
                 Effect::AgentSetModel { task, model } => {
                     drop(self.native_input(task, NativeInput::SetModel(model.clone())))
+                }
+                Effect::AgentSetPermission { task, mode } => {
+                    drop(self.native_input(task, NativeInput::SetPermission(*mode)))
                 }
                 Effect::AgentSideQuestion { task, id, question, history } => {
                     agents.extend(self.side_question(task, *id, question, history))
@@ -6282,7 +6286,9 @@ impl Workspace {
                 self.zooming.tiles.borrow().iter().map(|(id, b)| (id.to_string(), rect(*b))).collect::<BTreeMap<_, _>>()
             }),
             // The Tasks rail cell's needs-you dot (null: not drawn).
-            "tasks_dot": marks.get(&Mark::TasksDot).copied().map(rect),
+            "tasks_dot": marks.get(&Mark::SectionDot(Section::Tasks)).copied().map(rect),
+            // The Routines rail cell's, while one changed since armed (null: not drawn).
+            "routines_dot": marks.get(&Mark::SectionDot(Section::Routines)).copied().map(rect),
             // While a pane is dragged: the pane a drop would land on and the zone of it, both
             // null over anything else. Null with no drag.
             "drag": cx.has_active_drag().then(|| serde_json::json!({
@@ -6611,6 +6617,7 @@ impl Workspace {
                     "picker:%",
                     "picker:@",
                     "picker:!",
+                    "picker:?",
                     "picker:~",
                     "picker:&",
                     "picker:…",
@@ -8852,8 +8859,8 @@ impl Workspace {
                 self.model
                     .sections()
                     .into_iter()
-                    .any(|s| s.tool() && self.model.section_marked(s))
-                    .then(|| self.needs_you_dot()),
+                    .find(|s| s.tool() && self.model.section_marked(*s))
+                    .map(|s| self.needs_you_dot(s)),
             )
             .child(self.controls.mark("rail:more"))
             .on_click(cx.listener(|this, _, window, cx| this.open_row_menu(MenuOf::RailTools, false, window, cx)))
@@ -8891,20 +8898,21 @@ impl Workspace {
             .children((section == Section::Calendar).then(|| self.calendar_rail_mark()).flatten())
             .children((section == Section::Routines).then(|| self.routines_rail_mark()).flatten())
             .children((section == Section::Changes).then(|| self.changes_rail_mark()).flatten())
-            .children(self.model.section_marked(section).then(|| self.needs_you_dot()))
+            .children(self.model.section_marked(section).then(|| self.needs_you_dot(section)))
             .child(self.controls.mark(rail_id(label)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ToggleSection { section }, this.input, window, cx);
             }))
     }
 
-    /// The Tasks cell's dot while a task needs the user: at the icon's corner, as a badge's state dot.
-    fn needs_you_dot(&self) -> Div {
+    /// A section's cell's dot while it needs the user (`section_marked`): at the icon's corner, as a
+    /// badge's state dot.
+    fn needs_you_dot(&self, section: Section) -> Div {
         // A 7-point dot centred on the 20-point icon's top right corner.
         let (top, right) = ((RAIL_CELL - 20.) / 2. - 3.5, (RAIL - 20.) / 2. - 3.5);
         let dot = div().absolute().top(px(top)).right(px(right)).size(px(7.)).rounded_full();
         let dot = dot.bg(rgb(theme::task(Group::NeedsYou))).border_1().border_color(rgb(theme::BACKGROUND));
-        dot.child(mark(&self.marks, Mark::TasksDot))
+        dot.child(mark(&self.marks, Mark::SectionDot(section)))
     }
 
     /// The strip over the rail and the section list: the traffic lights, and room to drag the
@@ -10414,7 +10422,7 @@ impl Workspace {
         self.header_under(pane, HEADER_NARROW)
     }
 
-    fn header_under(&self, pane: PaneId, least: f32) -> bool {
+    pub(crate) fn header_under(&self, pane: PaneId, least: f32) -> bool {
         let width = self.frames.get(&pane).map_or(0., |frame| f32::from(frame.get().size.width));
         width > 1. && width < least
     }
@@ -10455,7 +10463,10 @@ impl Workspace {
             true => 150.,
             false => 80.,
         };
-        let mut room = width - buttons - wide(&title);
+        // A review's box and marks.
+        let (marks, each) = self.meter_marks(id);
+        let meter = if self.model.review_page(id).is_some() { 60. + marks as f32 * each } else { 0. };
+        let mut room = width - buttons - meter - wide(&title);
         let name = self.header_title(id, title, cx);
         let mut fits = |wide: f32| {
             room -= wide;
@@ -10572,6 +10583,8 @@ impl Workspace {
                 };
                 div().flex().flex_none().gap(px(6.)).child(side("Before", true)).child(side("After", false))
             });
+        // A review's: whether its file is read, and which of its changes were seen.
+        let meter = self.review_meter(id, cx);
         // A diff's unchanged lines folded, all of them, or open again. None in a narrow header: Edit and × stay in.
         let diff = self.model.viewer(id).filter(|view| !view.stretches().is_empty() && !self.header_narrow(id));
         let folds = diff.map(|view| if view.only_changes() { "Whole file" } else { "Only changes" }).map(|word| {
@@ -10704,6 +10717,7 @@ impl Workspace {
                     .children(flag)
                     .children(hint)
                     .children(word)
+                    .children(meter)
                     .children(sides)
                     .children(folds)
                     .children(edit)
@@ -11957,7 +11971,13 @@ Open the conversation (⌘⇧R)"
             Some(path) => format!("go: {}", viewer::name_and_dir(path).0),
             None => format!("go: line {line}"),
         });
-        let pending = self.model.viewer_pending().or(past).or(moved).or_else(|| self.model.explorer_pending());
+        let pending = self
+            .model
+            .viewer_pending()
+            .or(past)
+            .or(moved)
+            .or_else(|| self.model.explorer_pending())
+            .or_else(|| self.review_hint());
         // What the middle keeps whole (the hint is cut): the room left is the segments'.
         let listening = self.dictate_status_text();
         let kept = [back.as_deref(), clip.as_deref(), pending.as_deref(), listening.as_deref()];
@@ -13114,12 +13134,13 @@ impl Render for Workspace {
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
-                    | Mark::TasksDot
+                    | Mark::SectionDot(_)
                     | Mark::Tab(_)
                     | Mark::ToastCard(_)
                     | Mark::ToastClose(_)
                     | Mark::ToastOffer(_)
                     | Mark::ToastNewTask(_)
+                    | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
                     | Mark::Heading(..)
