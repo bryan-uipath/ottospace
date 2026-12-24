@@ -2306,6 +2306,8 @@ impl Workspace {
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
+        // An older build's drafts a crash left are deleted, not restored.
+        editor::sweep();
         // Open Settings' editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
         // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
@@ -2892,11 +2894,14 @@ impl Workspace {
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
+        let rewrapped = matches!(action, Action::ViewerWraps { .. });
         let mut effects = self.model.update(action.sent_by(origin));
         self.sync_draft();
         // A message's long lines broken again as it is typed, before they are drawn.
-        if let Some(wraps) = self.draft_wraps(cx) {
-            effects.extend(self.model.update(wraps.sent_by(Origin::System)));
+        let again = self.draft_wraps(cx);
+        if again.is_some() || rewrapped {
+            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
+            self.draft_wrapped(&effects);
         }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
@@ -6263,6 +6268,12 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // The editor on a message is of no pane.
+        if std::env::var_os("OTTOSPACE_E2E").is_none()
+            && let Some(viewers) = model.get_mut("viewers").and_then(serde_json::Value::as_object_mut)
+        {
+            viewers.remove(&ottospace_core::model::editor::DRAFT.to_string());
+        }
         // What the user types in Go to may be an address with a token (`Model::field_hidden`).
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
             model["palette"]["query"] = "".into();

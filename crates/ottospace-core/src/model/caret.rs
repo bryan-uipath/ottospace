@@ -43,7 +43,9 @@ impl Model {
         let typing = matches!(&self.mark_input, Some(crate::marks::MarkInput::Comment { pane, .. }) if *pane == id);
         let review = self.posting.is_some() || self.review_drafts().is_some();
         let tray = review || !self.space_comments().is_empty() || self.space_discarded().is_some();
+        // A message takes no comment.
         !typing
+            && id != super::editor::DRAFT
             && self
                 .viewer(id)
                 .is_some_and(|view| view.selectable() && ((view.select.is_some() && view.thread.is_none()) || tray))
@@ -85,8 +87,13 @@ impl Model {
             // In Visual every move grows the selection.
             // A wrapped line's rows are gone through one by one.
             Some((to @ (caret::Move::Up | caret::Move::Down), extend))
-                if let Some((head, goal)) =
-                    view.wraps.stepped(buffer, was.head, was.goal, to == caret::Move::Down, 1) =>
+                if let Some((head, goal)) = view.wraps.stepped(
+                    buffer,
+                    was.head,
+                    was.goal,
+                    if to == caret::Move::Down { 1 } else { -1 },
+                    buffer.lines() - 1,
+                ) =>
             {
                 Caret::span(if extend || visual { was.anchor } else { head }, head, Some(goal))
             }

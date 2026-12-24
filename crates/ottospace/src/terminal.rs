@@ -99,8 +99,6 @@ struct Shared {
     /// How often the user scrolled the history: the scrollbar shows on a change.
     scrolls: AtomicU32,
     input: OnceLock<EventLoopSender>,
-    /// How the program ended: its exit code, or `None` for a signal. Set before `exited`.
-    status: OnceLock<Option<i32>>,
     /// The text area's width and height in points as drawn, for a program that asks (CSI 14 t).
     area: std::sync::Mutex<Option<[f32; 2]>>,
     /// The text the program last asked to put on the clipboard (OSC 52), for the core to hold.
@@ -158,7 +156,6 @@ impl Shared {
     }
 
     fn set_exited(&self) {
-        // Release: whoever sees `exited` sees the status.
         self.exited.store(true, Release);
         ottospace_mac::wake::post();
     }
@@ -206,11 +203,7 @@ impl EventListener for Listener {
                 *self.0.copy.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
                 self.0.set_dirty()
             }
-            Event::ChildExit(status) => {
-                let _ = self.0.status.set(status.code());
-                self.0.set_exited()
-            }
-            Event::Exit => self.0.set_exited(),
+            Event::ChildExit(_) | Event::Exit => self.0.set_exited(),
             _ => {}
         }
     }

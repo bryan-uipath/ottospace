@@ -1687,7 +1687,7 @@ To undo it: `hidutil property --set '{"UserKeyMapping":[]}'`.
 
 ⌃G in a conversation's composer or the new-task box opens its text in the [viewer's editor](#file-viewer), in
 the drawer: no file, no `$EDITOR`. Its text is coloured as markdown. A long line wraps at the drawer's
-width: ↑ ↓ go by the rows you see, vim's `j` `k` by lines and `gj` `gk` by rows. No comments there. ⌃G or
+width: ↑ ↓ (and vim's `gj` `gk`) go by the rows you see, `j` `k` by lines. In a file, whose lines do not wrap, `gj` `gk` are `j` `k`. No comments there. ⌃G or
 ⌘S puts the text back; a restart while it is open leaves the draft as it was given.
 Up to 100000 characters come back (the new-task line: its own limit); more, the first part is kept
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab

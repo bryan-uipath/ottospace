@@ -35,7 +35,7 @@ use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
 use ottospace_core::vim_edit::Mode;
 use ottospace_core::wraps::{Wrap, Wraps};
-use ottospace_core::{Action, Axis, Origin, PaneId, theme};
+use ottospace_core::{Action, Axis, Effect, Origin, PaneId, theme};
 
 use crate::Workspace;
 use crate::conversation::Links;
@@ -187,8 +187,10 @@ pub struct FileView {
     /// What its insets said when last measured: one that closes is drawn from it. `None`: never
     /// measured, so those a file opens with are there at once.
     said: Option<Vec<Said>>,
-    /// The width and the text's version the editor on a message last had its lines broken at.
-    wrapped: Option<(f32, u64)>,
+    /// The room, the height and the text's version the editor on a message last had its lines broken at.
+    wrapped: Option<(f32, f32, u64)>,
+    /// Its next scroll is at once: it was wrapped again.
+    snaps: bool,
 }
 
 /// The window's text system, font and size its rows were last shaped with: the caret's line shaped
@@ -477,6 +479,7 @@ impl FileView {
             numbers: RefCell::default(),
             said: None,
             wrapped: None,
+            snaps: false,
             caret_at: Rc::default(),
             motion: Rc::default(),
         }
@@ -1229,28 +1232,49 @@ impl Workspace {
         }
     }
 
-    /// Where the editor on a message breaks its long lines at its width, if not as the core has it: after a
-    /// key, in the same frame; and each tick, for a new width.
+    /// How far the editor on a message scrolls with `next` rows past its lines' first, in points: said by its
+    /// text, which may be newer than what was last laid out.
+    fn draft_max(&self, next: u32) -> f32 {
+        let lines = self.model.viewer_buffer(DRAFT).map_or(0, |buffer| buffer.lines());
+        let height = self.viewers.get(&DRAFT).map_or(0., |view| f32::from(view.handle().bounds().size.height));
+        ((lines + END_ROWS + next as usize) as f32 * LINE - height).max(0.)
+    }
+
+    /// Where the editor on a message breaks its long lines, once its text or its size is another: after a
+    /// key, in the same frame; and each tick, for a new size.
     pub(crate) fn draft_wraps(&mut self, cx: &gpui::App) -> Option<Action> {
-        let view = self.viewers.get_mut(&DRAFT)?;
-        let (core, buffer) = (self.model.viewer(DRAFT)?, self.model.viewer_buffer(DRAFT)?);
+        let (view, buffer) = (self.viewers.get(&DRAFT)?, self.model.viewer_buffer(DRAFT)?);
         let gutter = gutter(&self.model, DRAFT, &view.body)?;
-        let width = f32::from(view.handle().bounds().size.width);
-        let room = width - 2. * SIDE - gutter.text - BLOCK_W;
-        if width <= 0. || view.wrapped == Some((room, buffer.version())) {
+        let size = view.handle().bounds().size;
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        let now = (width - 2. * SIDE - gutter.text - BLOCK_W, height, buffer.version());
+        if width <= 0. || height <= 0. || view.wrapped == Some(now) {
             return None;
         }
-        view.wrapped = Some((room, buffer.version()));
         // Its text's size: `text_xs`.
-        let (font, size) = (gpui::font(crate::terminal::font_family()), px(12.));
-        let mut wrapper = cx.text_system().line_wrapper(font, size);
-        let broken = (0..buffer.lines()).map(|line| {
-            let text = [gpui::LineFragment::text(buffer.line(line))];
-            let starts = wrapper.wrap_line(&text, px(room.max(4. * BLOCK_W))).map(|at| at.ix as u32).collect();
+        let font = gpui::font(crate::terminal::font_family());
+        let mut wrapper = cx.text_system().line_wrapper(font, px(12.));
+        let wraps = (0..buffer.lines()).map(|line| {
+            let (text, start) = ([gpui::LineFragment::text(buffer.line(line))], buffer.line_start(line));
+            // Never within a character of several (an emoji and its skin tone).
+            let whole = |at: usize| (buffer.snap(start + at) - start) as u32;
+            let starts = wrapper.wrap_line(&text, px(now.0.max(4. * BLOCK_W))).map(|at| whole(at.ix)).collect();
             Wrap { line: line as u32, starts }
         });
-        let wraps: Vec<_> = broken.filter(|wrap| !wrap.starts.is_empty()).collect();
-        (Wraps::new(wraps.clone()) != core.wraps).then_some(Action::ViewerWraps { pane: DRAFT, wraps })
+        let wraps: Vec<_> = wraps.filter(|wrap| !wrap.starts.is_empty()).collect();
+        let next = Wraps::new(wraps.clone()).insets().iter().map(|inset| inset.rows).sum();
+        let (most, page) = ((self.draft_max(next) / LINE).ceil() as u32, (height / LINE).floor() as u32);
+        let view = self.viewers.get_mut(&DRAFT)?;
+        let edited = view.wrapped.replace(now).is_some_and(|(.., version)| version != now.2);
+        Some(Action::ViewerWraps { wraps, most, page, edited })
+    }
+
+    /// The editor on a message was wrapped again: where `effects` scroll it, it is at once.
+    pub(crate) fn draft_wrapped(&mut self, effects: &[Effect]) {
+        let scrolls = effects.iter().any(|effect| matches!(effect, Effect::ViewerScroll { pane: DRAFT, .. }));
+        if let Some(view) = self.viewers.get_mut(&DRAFT) {
+            view.snaps = scrolls;
+        }
     }
 
     /// Each tick: a view for each viewer pane, the files read handed to the core, changes on
@@ -1457,6 +1481,7 @@ impl Workspace {
             held.insert(DRAFT);
             cx.notify();
         }
+        let draft = self.model.viewer(DRAFT).map(|view| self.draft_max(view.insets.rows()));
         for id in drawn {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
@@ -1469,16 +1494,13 @@ impl Workspace {
                 continue;
             }
             let handle = view.handle();
-            let (height, max) = (f32::from(handle.bounds().size.height), f32::from(handle.max_offset().height));
+            let height = f32::from(handle.bounds().size.height);
+            let max = draft.filter(|_| id == DRAFT).unwrap_or(f32::from(handle.max_offset().height));
             if height <= 0. {
                 continue;
             }
             // Its comments' openings, at this width: the line at the top stays where it is.
-            let mut said = if id == DRAFT {
-                Vec::new()
-            } else {
-                measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window)
-            };
+            let mut said = measured(&self.model, id, &view.body, f32::from(handle.bounds().size.width), window);
             // Under a line now gone, none: as the core has it, or the two would never agree.
             said.retain(|said| said.inset.after < core.rows());
             let insets: Vec<Inset> = said.iter().map(|said| said.inset).collect();
@@ -1625,10 +1647,13 @@ impl Workspace {
     /// under Reduce Motion, and for an edit's follow (typing snaps).
     pub(crate) fn viewer_scroll(&mut self, pane: PaneId, top: u32, cx: &mut Context<Self>) {
         let edited = self.model.viewer_buffer(pane).map(Buffer::version);
-        let still = crate::dial::calm();
+        let next = self.model.viewer(pane).map_or(0, |view| view.insets.rows());
+        let draft = (pane == DRAFT).then(|| self.draft_max(next));
         if let Some(view) = self.viewers.get_mut(&pane) {
+            let still = crate::dial::calm() || std::mem::take(&mut view.snaps);
             let (handle, m) = (view.handle(), &view.motion);
-            let (max, height) = (f32::from(handle.max_offset().height), f32::from(handle.bounds().size.height));
+            let height = f32::from(handle.bounds().size.height);
+            let max = draft.unwrap_or(f32::from(handle.max_offset().height));
             let to = (top as f32 * LINE).min(max.max(0.));
             let drawn = -f32::from(handle.offset().y);
             let edited = m.aimed.get().is_some_and(|(_, version)| Some(version) != edited);
@@ -1714,8 +1739,9 @@ impl Workspace {
             let line = buffer.line_of(caret.head);
             m.line.set(line as u32);
             if !remeasure {
-                let row = self.model.viewer(id).map_or(0, |v| v.wraps.row(line, caret.head - buffer.line_start(line)));
-                let row = self.model.viewer(id).map_or(0..0, |v| v.wraps.span(buffer, line, row));
+                let row = self.model.viewer(id).map_or(0..0, |v| {
+                    v.wraps.span(buffer, line, v.wraps.row(line, caret.head - buffer.line_start(line)))
+                });
                 m.x.set(caret_x(&buffer.text()[row.clone()], caret.head - row.start, m.shaper.borrow().as_ref(), cx));
             }
         }

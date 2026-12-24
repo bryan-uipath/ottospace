@@ -8,16 +8,31 @@ use ottospace_core::{Action, theme};
 use crate::look::rgb;
 use crate::{Workspace, ui};
 
+/// At start: a draft a crash of an older build left for `$EDITOR` in `<home>/drafts` is deleted, its
+/// ottospace gone. A running one's is left alone.
+pub fn sweep() {
+    let Some(dir) = crate::config::get().home.as_ref().map(|home| home.join("drafts")) else { return };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|name| name.split('-').next()).and_then(|pid| pid.parse::<i32>().ok());
+        // SAFETY: a signal 0 only asks whether the process is there.
+        let alive = pid.is_some_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0);
+        if !alive && entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl Workspace {
     /// The drawer's body while the editor is open: what it edits and its Back, its text (a click
     /// gives it the keyboard), and a line while a request waits.
     pub(crate) fn editor_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let chat = match self.model.editing.as_ref().map(|editing| &editing.target) {
-            Some(Target::Chat(subject)) => self.model.chat(subject),
-            _ => None,
+        let (what, chat) = match self.model.editing.as_ref().map(|editing| &editing.target) {
+            Some(Target::Compose) => ("Editing the new task", None),
+            Some(Target::Chat(subject)) => ("Editing message", self.model.chat(subject)),
+            None => ("Editing message", None),
         };
-        let compose = self.model.editing.as_ref().is_some_and(|editing| editing.target == Target::Compose);
-        let what = if compose { "Editing the new task" } else { "Editing message" };
         let done = ui::button("editor-done", ui::Button::Secondary("Back  ⌃G".into()), ui::State::Rest)
             .child(self.controls.mark("talk:editor-done".to_string()))
             .on_click(cx.listener(|this, _, window, cx| {

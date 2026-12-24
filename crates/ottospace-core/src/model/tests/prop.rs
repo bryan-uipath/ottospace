@@ -2610,7 +2610,8 @@ const MAKERS: &[Make] = &[
     |g| {
         let mut one = |line| crate::wraps::Wrap { line, starts: (0..3).map(|_| g.rng.below(12) as u32).collect() };
         let wraps = (0..3).map(&mut one).collect();
-        Action::ViewerWraps { pane: if g.rng.one_in(5) { g.file_pane() } else { editor::DRAFT }, wraps }
+        let [most, page] = [g.rng.below(9), g.rng.below(6)].map(|n| n as u32);
+        Action::ViewerWraps { wraps, most, page, edited: g.rng.coin() }
     },
     |g| {
         let mut one = crate::outline::Outline::default();
@@ -6070,7 +6071,7 @@ fn check_viewers(m: &Model) -> Result<(), String> {
     for (id, view) in &m.viewers {
         let file = m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
         // Or the editor on a message, while it is open.
-        ensure!(file || (*id == editor::DRAFT && m.editing.is_some()), "a view for pane {id}, no viewer");
+        ensure!(file || *id == editor::DRAFT, "a view for pane {id}, no viewer");
         ensure!(view.most.is_none_or(|most| view.top <= most), "viewer {id} at {} past {:?}", view.top, view.most);
         ensure!(view.opener.is_none_or(|o| o != *id && m.pane(o).is_some()), "viewer {id} opened by {:?}", view.opener);
         if let Some(at) = view.marked {

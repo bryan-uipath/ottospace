@@ -26153,8 +26153,7 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     otto.user_key(&long);
     let view = |o: &Otto| state(o)["viewers"][DRAFT].clone();
     let caret = otto.wait_for("the wrapped line's end", |o| {
-        let view = view(o);
-        let rows = view["insets"][0]["rows"].as_u64()?;
+        let (rows, view) = (state(o)["state"]["viewers"][DRAFT]["insets"][0]["rows"].as_u64()?, view(o));
         let (caret, lines) = (rect_opt(&view["caret_rect"])?, rect_opt(&view["lines_rect"])?);
         (rows >= 2 && caret[0] < lines[0] + lines[2] && caret[1] >= lines[1] + 18. * (rows as f64 + 1.))
             .then_some(caret)
@@ -26166,6 +26165,18 @@ fn ctrl_g_edits_the_new_task_line_in_the_editor() {
     assert_eq!((&back["editor"], &back["state"]["compose"]), (&Value::Null, &json!("zoom\nthe city")));
     assert_eq!(back["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "nothing filed");
     assert_eq!(back["field"]["of"], "compose");
+
+    // Longer than the view: it opens at its end, the caret on show.
+    otto.user_key("ctrl-g");
+    otto.user_key(&("A".to_string() + &" enter x".repeat(50) + " escape"));
+    otto.user_key("cmd-s");
+    otto.user_key("ctrl-g");
+    otto.wait_for("the caret at the end, on show", |o| {
+        let view = view(o);
+        let (caret, lines) = (rect_opt(&view["caret_rect"])?, rect_opt(&view["lines_rect"])?);
+        let top = state(o)["state"]["viewers"][DRAFT]["top"].as_u64()?;
+        (top > 0 && caret[1] >= lines[1] && caret[1] + caret[3] <= lines[1] + lines[3]).then_some(())
+    });
 }
 
 /// The check the native view passed to be the default again (2026-11-14): the real `claude`, on

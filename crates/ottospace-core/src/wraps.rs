@@ -69,25 +69,25 @@ impl Wraps {
         span.start + text.grapheme_indices(true).nth(want).map_or(last, |(at, _)| at.min(last))
     }
 
-    /// The caret at `head` moved `times` rows as shown, and the column it keeps (`goal`). `None`: no
-    /// row that way.
+    /// The caret at `head` moved `by` rows as shown (up: less than 0), no further than line `last`, and
+    /// the column it keeps (`goal`). `None`: no row that way.
     pub fn stepped(
         &self,
         buffer: &Buffer,
         head: usize,
         goal: Option<usize>,
-        down: bool,
-        times: u32,
+        by: i64,
+        last: usize,
     ) -> Option<(usize, usize)> {
         let mut line = buffer.line_of(head);
         let mut row = self.row(line, head - buffer.line_start(line));
         let from = self.span(buffer, line, row).start.min(head);
         let want = goal.unwrap_or_else(|| buffer.text()[from..head].graphemes(true).count());
         let was = (line, row);
-        for _ in 0..times {
-            match down {
+        for _ in 0..by.unsigned_abs() {
+            match by > 0 {
                 true if (row as usize) < self.starts(line).len() => row += 1,
-                true if line + 1 < buffer.lines() => (line, row) = (line + 1, 0),
+                true if line < last => (line, row) = (line + 1, 0),
                 false if row > 0 => row -= 1,
                 false if line > 0 => (line, row) = (line - 1, self.starts(line - 1).len() as u32),
                 _ => break,
@@ -119,13 +119,14 @@ mod tests {
     #[test]
     fn a_step_goes_by_rows_as_shown_and_keeps_its_column() {
         let (b, w) = text();
-        let step = |at, goal, down| w.stepped(&b, at, goal, down, 1);
+        let step = |at, goal, down| w.stepped(&b, at, goal, if down { 1 } else { -1 }, 2);
         // `w` of two, down: `e` of three; four's end; `ab`'s end; back up.
         assert_eq!(step(5, None, true), Some((13, 5)), "the row's last character, not the next row");
         assert_eq!(step(13, Some(5), true), Some((18, 5)));
         assert_eq!(step(18, Some(5), true), Some((21, 5)));
         assert_eq!(step(21, Some(5), false), Some((18, 5)));
-        assert_eq!(w.stepped(&b, 0, None, true, 99), Some((22 + 6, 0)), "as far as there are rows");
+        assert_eq!(w.stepped(&b, 0, None, 99, 2), Some((22 + 6, 0)), "as far as there are rows");
+        assert_eq!(w.stepped(&b, 0, None, 99, 1), Some((19, 0)), "no further than asked");
         assert_eq!((step(3, None, false), step(b.text().len(), None, true)), (None, None));
     }
 

@@ -110,17 +110,18 @@ impl Model {
                 let text = "your editor is open on another message: finish it there first".into();
                 return effects.push(Effect::Notice { text });
             }
-            return self.editor_keys_to(effects);
+            if self.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_))) {
+                self.talk_keys(true, effects);
+            }
+            return;
         }
         let Some(target) = self.editor_target() else { return };
-        let given = match &target {
-            Target::Compose => self.compose_line().cloned().unwrap_or_default(),
-            Target::Chat(subject) => self.chat(subject).map(|chat| chat.draft.text().to_string()).unwrap_or_default(),
-        };
         let chat = matches!(target, Target::Chat(_));
-        let untrusted = match &target {
-            Target::Chat(subject) => self.chat(subject).is_some_and(|chat| chat.untrusted),
-            Target::Compose => self.compose_theirs,
+        let (given, untrusted) = match &target {
+            Target::Compose => (self.compose_line().cloned().unwrap_or_default(), self.compose_theirs),
+            Target::Chat(subject) => {
+                self.chat(subject).map(|chat| (chat.draft.text().to_string(), chat.untrusted)).unwrap_or_default()
+            }
         };
         self.editor_view(&given);
         self.editing = Some(Editing { target, given, untrusted });
@@ -142,17 +143,6 @@ impl Model {
         };
         self.viewers.insert(DRAFT, view);
         self.buffers.insert(DRAFT_FILE.into(), doc);
-    }
-
-    /// The keyboard to the editor, in the drawer.
-    fn editor_keys_to(&mut self, effects: &mut Vec<Effect>) {
-        if !self.editor_shown() {
-            return;
-        }
-        let chat = self.editing.as_ref().is_some_and(|editing| matches!(editing.target, Target::Chat(_)));
-        if chat {
-            self.talk_keys(true, effects);
-        }
     }
 
     /// The editor closes: its text replaces the draft it was opened on, never sent; the same text
@@ -348,6 +338,30 @@ mod tests {
         assert_eq!((m.unsaved_texts().count(), m.settled_texts().count()), (0, 0));
         ["g", "m"].into_iter().for_each(|k| drop(key(&mut m, k)));
         assert!(m.mark_input.is_none() && m.editor_keys(), "no comment on a message");
+        // Nor the bar of those waiting on files.
+        m.diff_comments.push(crate::model::diff_comments::DiffComment {
+            id: 1,
+            space: m.space().clone(),
+            path: "/w/a.rs".into(),
+            shown: "a.rs".into(),
+            diff: false,
+            base: None,
+            rows: [0, 0],
+            said: vec!["why?".into()],
+            sent: 0,
+            agents: vec![],
+            asked: None,
+            to: crate::model::threads::Audience::Agent,
+            folded: false,
+            quote: vec!["fn a() {}".into()],
+            lines: Some([1, 1]),
+            outdated: false,
+            tour: false,
+            github: None,
+            spot: None,
+        });
+        assert_eq!((m.space_comments().len(), m.viewer_foot(DRAFT)), (1, false));
+        m.diff_comments.clear();
         // Undo is its own, and stops at the draft as given.
         ["u", "u"].into_iter().for_each(|k| drop(key(&mut m, k)));
         assert_eq!(shown(&m), "one two");
@@ -363,13 +377,14 @@ mod tests {
         typed(&mut m, "draft");
         m.update(Action::EditorOpen);
         written(&mut m, "one two three four\nab");
-        let wraps = |m: &mut Model, starts: Vec<u32>| {
-            let wraps = if starts.is_empty() { vec![] } else { vec![crate::wraps::Wrap { line: 0, starts }] };
-            m.update(Action::ViewerWraps { pane: DRAFT, wraps }.sent_by(Origin::System))
+        let wraps = |m: &mut Model, starts: Vec<u32>, edited| {
+            let (most, wraps) = (starts.len() as u32, vec![crate::wraps::Wrap { line: 0, starts }]);
+            m.update(Action::ViewerWraps { wraps, most, page: 2, edited }.sent_by(Origin::System))
         };
-        let scrolled = |pane, top, most, page| Action::ViewerScrolled { pane, top, most, page }.sent_by(Origin::System);
-        wraps(&mut m, vec![8, 14]);
-        m.update(scrolled(DRAFT, 0, 2, 2));
+        let top = |m: &Model| m.viewer(DRAFT).map(|v| v.top);
+        // Just opened, its caret at the end: there, though it was never on show.
+        let scrolled = wraps(&mut m, vec![8, 14], false);
+        assert_eq!((top(&m), scrolled), (Some(2), vec![Effect::ViewerScroll { pane: DRAFT, top: 2 }]));
         let at = |m: &Model| m.viewer(DRAFT).and_then(|v| v.caret.as_ref()).map(|c| c.head);
         key(&mut m, "cmd-up");
         for (press, head, top) in [("down", 8, 0), ("down", 14, 1), ("down", 19, 2), ("up", 14, 2), ("up", 8, 1)] {
@@ -378,15 +393,22 @@ mod tests {
         }
         key(&mut m, "shift-down");
         assert_eq!(m.viewer_copy(), Some((DRAFT, "three ")));
-        // Narrower: the caret, on show, stays so.
-        wraps(&mut m, vec![4, 8, 14]);
+        // Narrower: the caret, on show, stays so, and the shell is told where the view went.
+        let scrolled = wraps(&mut m, vec![4, 8, 14], false);
+        assert_eq!(scrolled, vec![Effect::ViewerScroll { pane: DRAFT, top: top(&m).unwrap_or_default() }]);
         assert_eq!(m.viewer(DRAFT).map(|v| v.caret_row(m.viewer_buffer(DRAFT).unwrap(), 14)), Some(3));
         assert!(m.viewer(DRAFT).is_some_and(|v| (v.top..v.top + 2).contains(&3)), "{:?}", m.viewer(DRAFT));
 
-        // Vim: `j` a line, `gj` a row.
+        // Scrolled away, a new width leaves the view; typed, the caret comes on show.
+        m.update(Action::ViewerScrolled { pane: DRAFT, top: 0, most: 3, page: 2 }.sent_by(Origin::System));
+        assert_eq!((wraps(&mut m, vec![4, 8, 14], false), top(&m)), (vec![], Some(0)));
+        wraps(&mut m, vec![4, 8, 14], true);
+        assert_eq!(top(&m), Some(2));
+
+        // Vim: `j` a line, `gj` and ↓ a row.
         m.vim = true;
         key(&mut m, "escape");
-        for (keys, head) in [("g g", 0), ("g j", 4), ("2 g j", 14), ("g k", 8), ("j", 19)] {
+        for (keys, head) in [("g g", 0), ("g j", 4), ("2 g j", 14), ("g k", 8), ("down", 14), ("up", 8), ("j", 19)] {
             keys.split(' ').for_each(|k| drop(key(&mut m, k)));
             assert_eq!(at(&m), Some(head), "{keys}");
         }

@@ -232,6 +232,12 @@ impl Serialize for Vim {
 }
 
 impl Vim {
+    /// `up` or `down` by the rows shown, as `gj`: not after an operator, nor as what `f` looks for.
+    pub fn press_row(&mut self, key: &str) -> Command {
+        self.g |= self.pending().is_none_or(|typed| typed.parse::<u32>().is_ok()) && self.typing.is_none();
+        self.press(key)
+    }
+
     /// A key in Normal or Visual mode, named as the shell names it (`j`, `G`, `$`, `escape`).
     pub fn press(&mut self, key: &str) -> Command {
         // Alone after its operator, or with a count: no `g`, `f` or search is being typed.
@@ -612,14 +618,12 @@ pub fn moved(
             let after = buffer.text()[at..start + buffer.line(line).len()].grapheme_indices(true).nth(times);
             after.map_or(start + buffer.line(line).len(), |(i, _)| at + i)
         }
-        // `gj`, `gk` are the view's (`Wraps::stepped`); here, by lines.
-        Motion::Down | Motion::Up | Motion::RowDown | Motion::RowUp => {
+        // The view's (`Wraps::stepped`).
+        Motion::RowDown | Motion::RowUp => return (at, goal),
+        Motion::Down | Motion::Up => {
             let want = goal.unwrap_or(column);
-            let to = if matches!(motion, Motion::Down | Motion::RowDown) {
-                (line + times).min(last.max(line))
-            } else {
-                line.saturating_sub(times)
-            };
+            let to =
+                if motion == Motion::Down { (line + times).min(last.max(line)) } else { line.saturating_sub(times) };
             let text = buffer.line(to);
             let at = text.grapheme_indices(true).nth(want).map_or(text.len(), |(i, _)| i);
             return (normal_at(buffer, buffer.line_start(to) + at), Some(want));

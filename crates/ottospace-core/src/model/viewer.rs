@@ -606,13 +606,11 @@ impl Model {
                     // Wrapped, by its lines' rows.
                     if !view.wraps.is_empty() {
                         let buffer = &doc.buffer;
-                        let was_at = view.caret_row(buffer, caret.head) as i64;
-                        let (by, end) = (top as i64 - was as i64, view.caret_row(buffer, buffer.text().len()) as i64);
-                        let (first, last) =
-                            (top as i64, (top as i64 + page.max(1) as i64 - 1).min(end).max(top as i64));
-                        let to = (was_at + by).clamp(first, last) - was_at;
-                        let moved =
-                            view.wraps.stepped(buffer, caret.head, caret.goal, to > 0, to.unsigned_abs() as u32);
+                        let at = view.caret_row(buffer, caret.head) as i64;
+                        let end = view.caret_row(buffer, buffer.text().len());
+                        let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
+                        let by = (at + top as i64 - was as i64).clamp(top as i64, last as i64) - at;
+                        let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, buffer.lines() - 1);
                         if let Some((head, goal)) = moved {
                             let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
                             let anchor = if visual { caret.anchor } else { head };
@@ -825,23 +823,33 @@ impl Model {
         }
     }
 
-    /// Viewer `pane`'s lines too long for its width, as the shell broke them: the caret, on show, stays so.
-    pub(super) fn viewer_wraps(&mut self, pane: PaneId, wraps: Vec<Wrap>, effects: &mut Vec<Effect>) {
-        // Wrapped, a line's rows are its insets: a pane's are its comments'.
-        if pane != super::editor::DRAFT {
-            return;
-        }
+    /// The lines too long for the editor on a message, as the shell broke them, and its rows on show. The
+    /// caret stays on show where it was, or comes there: the text was edited, or the view just opened.
+    pub(super) fn viewer_wraps(
+        &mut self,
+        wraps: Vec<Wrap>,
+        [most, page]: [u32; 2],
+        edited: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let pane = super::editor::DRAFT;
         let clear = self.viewer_clear(pane);
-        let row = |view: &Viewer, doc: &super::editing::Doc| {
-            view.caret.as_ref().map(|caret| view.caret_row(&doc.buffer, caret.head))
-        };
         let Some((view, doc)) = self.view_doc(pane) else { return };
-        let on = row(view, doc).is_some_and(|row| (view.top..view.top.saturating_add(view.page.max(1))).contains(&row));
+        let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
+        let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
+        let follows = on || edited || view.page == 0;
         view.wraps = Wraps::new(wraps);
+        // Wrapped, a line's next rows are held as an inset under it.
         let insets = view.wraps.insets();
         self.viewer_insets(pane, insets);
-        let Some((view, doc)) = self.view_doc(pane).filter(|_| on) else { return };
-        effects.extend(view.follow_caret(&doc.buffer, clear).map(|top| Effect::ViewerScroll { pane, top }));
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
+        if follows {
+            view.follow_caret(&doc.buffer, clear);
+        }
+        if view.top != was {
+            effects.push(Effect::ViewerScroll { pane, top: view.top });
+        }
     }
 
     /// A comment's field was typed in: on show again, had the view been scrolled off it.
