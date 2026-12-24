@@ -2635,6 +2635,8 @@ pub enum Action {
         threads: Vec<crate::pr_threads::Thread>,
         /// The user opened it.
         mine: bool,
+        /// Its title and description.
+        brief: String,
     },
     /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
     PrThreadsPlaced {
@@ -7486,10 +7488,10 @@ pub struct Model {
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
-    /// The threads of each pull request a viewer shows, as last read. Other people's text: never
+    /// The threads and description of each pull request a viewer or a review list shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
-    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>, bool)>,
+    pub(crate) pr_threads: Vec<pr_comments::Read>,
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
@@ -9322,6 +9324,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;
@@ -11812,7 +11815,9 @@ impl Model {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
-            Action::SetPrThreads { of, threads, mine } => self.set_pr_threads(of, threads, mine, effects),
+            Action::SetPrThreads { of, threads, mine, brief } => {
+                self.set_pr_threads(pr_comments::Read::new(of, threads, mine, brief), effects)
+            }
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
@@ -18984,6 +18989,7 @@ mod tests {
                 of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
                 threads: Vec::new(),
                 mine: true,
+                brief: text(),
             },
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
