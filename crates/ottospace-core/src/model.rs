@@ -9085,6 +9085,13 @@ impl Model {
         if self.visual.is_some() && !named_close && (for_panes || picker) {
             return Some("visual mode is on");
         }
+        // The past notices open from the menu bar too: under what covers the window they would take its keys.
+        let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
+        let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
+        let covered = covered || self.cookie_import.is_some();
+        if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
+            return Some("something else has the keyboard");
+        }
         // The new-task box has the keyboard, as the picker does: what is behind it waits, and
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
@@ -20052,6 +20059,11 @@ mod tests {
         }
         open(&mut m, Origin::Socket);
         assert!(m.row_menu().is_none(), "a client's");
+        // From the menu bar with the palette open: not under it, taking its ↵.
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        open(&mut m, Origin::User);
+        assert!(m.row_menu().is_none() && m.palette.is_some(), "under the palette");
+        m.update(Action::ClosePalette.sent_by(Origin::User));
         open(&mut m, Origin::User);
         let (_, items) = m.row_menu().expect("the menu");
         let lines: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
