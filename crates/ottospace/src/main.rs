@@ -9202,7 +9202,7 @@ impl Workspace {
                 }
                 // Taken: the core asks for the next pair, unsaid; past its tries it says why.
                 Err(why) => {
-                    if !(taken && self.model.retries_worktree(&asked)) {
+                    if !(taken && self.model.retries_worktree(&asked, &repos)) {
                         self.error = Some(why);
                     }
                     self.dispatch(Action::WorktreeFailed { asked, fresh, taken, repos }, Origin::System, window, cx);

@@ -11436,6 +11436,40 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A new worktree's name was taken and its repository gone from the list by then: another was asked for there
+/// (seed 231, with the ghost cursor's makers).
+#[test]
+fn a_taken_worktree_is_not_asked_again_of_a_repository_gone() {
+    let repo = |name: &str| Repo { name: name.into(), path: format!("/code/{name}"), branch: None, worktrees: vec![] };
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    let made = "/w/app/steady-badger-codex";
+    let own = Worktree { name: "app".into(), path: made.into(), branch: None, locked: false };
+    let asked = "/w/app/swift-robin".to_string();
+    replay(&[
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: made.into(),
+            asked: made.into(),
+            fresh: true,
+            repos: vec![Repo { worktrees: vec![own], ..repo("app") }],
+        }
+        .sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart {
+            pane: None,
+            draft: "d1".into(),
+            word: "k3f9a2c41b7d".into(),
+            facts: vec![],
+            images: true,
+        }
+        .sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::WorktreeFailed { asked, fresh: true, taken: true, repos: vec![repo("other")] }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
 /// A message's ended session opened: History took it in the order of the sessions at work, not newest
 /// first (seed 93, with `ViewerRested`'s maker).
 #[test]
