@@ -24,7 +24,7 @@ impl Commits {
         Self { jobs, reads, asked: HashSet::new(), held: HashMap::new() }
     }
 
-    /// Asks for the commits of each of `dirs` (its files on show), once, and again when it is in `again`.
+    /// Asks for the commits of each of `dirs` (its files on show), as it comes and when it is in `again`.
     pub(crate) fn ask<'a>(&mut self, dirs: impl Iterator<Item = &'a String>, again: &[String], roots: &[String]) {
         let dirs: HashSet<String> = dirs.cloned().collect();
         for dir in &dirs {
@@ -32,8 +32,16 @@ impl Commits {
                 let _ = self.jobs.send((dir.clone(), roots.to_vec()));
             }
         }
-        self.held.retain(|dir, _| dirs.contains(dir));
+        // A city left keeps its own a while: back again, its picture is the one made already.
+        if self.held.len() > KEPT {
+            self.held.retain(|dir, _| dirs.contains(dir));
+        }
         self.asked = dirs;
+    }
+
+    /// The layer is off: on again, each is asked anew.
+    pub(crate) fn rest(&mut self) {
+        self.asked.clear();
     }
 
     /// Takes the reads that came: whether one changed what is drawn.
@@ -84,8 +92,10 @@ fn read(dir: &Path, roots: &[String], known: &mut Known) -> Option<Ranges> {
     let whole = |args: &[&str]| crate::child::run(git(args), LIMIT, LOG_BYTES).ok().filter(|s| s.ok).map(|s| s.out);
     let prefix = whole(&["rev-parse", "--show-prefix"])?;
     let most = COMMITS.to_string();
-    let list = ["log", "--since=12.months", "-n", &most, "--no-show-signature", "--format=%H %ct", "HEAD"];
-    let list = whole(&[&list[..], &["--", "."]].concat())?;
+    let list = ["log", "--since=12.months", "-n", &most, "--no-merges", "--no-show-signature", "--format=%H %ct"];
+    // A folder of a larger repository: the commits that touch it. A whole one: all, empty ones too.
+    let within: &[&str] = if prefix.trim().is_empty() { &["HEAD"] } else { &["HEAD", "--", "."] };
+    let list = whole(&[&list[..], within].concat())?;
     let list: Vec<(String, u64)> = (list.lines())
         .filter_map(|line| line.split_once(' ').and_then(|(hash, at)| Some((hash.to_string(), at.parse().ok()?))))
         .collect();
@@ -145,14 +155,14 @@ impl Workspace {
     }
 }
 
-/// The front bar under `pointer`, whatever stands before it.
-pub(super) fn bar_under(made: &Made, pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<usize> {
+/// The bar under `pointer`, whatever stands before it.
+pub(super) fn bar_under(made: &Made, pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<ranges::At> {
     let (ranges, wall) = made.scene.ranges.as_ref()?;
     let [x, y] = shares(bounds, pointer);
     ranges.bar_at(wall.at(&made.scene.camera?, x, y)?)
 }
 
-/// The front bar under `pointer`, lit, with its time, commits and lines beside it: its number.
+/// The bar under `pointer`, lit, with its time, commits and lines beside it.
 pub(super) fn name_bar(
     made: &Made,
     pointer: Point<Pixels>,
@@ -161,22 +171,26 @@ pub(super) fn name_bar(
     window: &mut Window,
     cx: &mut gpui::App,
     shape: &dyn Fn(&str, Hsla, f32, &mut Window) -> gpui::ShapedLine,
-) -> Option<usize> {
+) -> Option<ranges::At> {
     let ((ranges, wall), camera) = (made.scene.ranges.as_ref()?, made.scene.camera?);
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let i = bar_under(made, pointer, bounds)?;
-    let bar = ranges.lines[i];
+    let hit = bar_under(made, pointer, bounds)?;
+    let bar = ranges.bar(hit);
+    let (i, bars) = match hit {
+        ranges::At::Lines(i) => (i, ranges.lines.len()),
+        ranges::At::Commits(i) => (i, ranges.commits.len()),
+    };
     let at = |along: f32, up: f32| {
         let (x, y) = camera.project(wall.point(along, up))?;
         Some(bounds.origin + point(px(x * w), px(y * h)))
     };
-    let step = 1. / ranges.lines.len() as f32;
+    let step = 1. / bars as f32;
     let (left, right) = (at(i as f32 * step, bar.height)?, at((i + 1) as f32 * step, 0.)?);
     window.paint_quad(fill(
         Bounds::from_corners(left, right),
         Hsla::from(rgb(crate::city_gpu::tone(bar.tone()))).opacity(0.4),
     ));
-    let (from, to) = ranges.time(i);
+    let (from, to) = ranges.time(hit);
     let line = format!("{}  {}", when(from, to), said(bar.commits, bar.added, bar.removed));
     let line = shape(&line, rgb(theme::TEXT).into(), theme::TEXT_XS, window);
     let size = gpui::size(line.width + px(12.), px(20.));
@@ -188,7 +202,7 @@ pub(super) fn name_bar(
     let label = Bounds { origin: point(x, y), size };
     window.paint_quad(fill(label, Hsla::from(rgb(theme::BACKGROUND)).opacity(0.85)).corner_radii(px(theme::RADIUS_MD)));
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(16.), window, cx);
-    Some(i)
+    Some(hit)
 }
 
 /// `3 commits  +120 −8`; no lines for none.
@@ -209,10 +223,62 @@ fn when(from: u64, to: u64) -> String {
         format!("{} {day}", MONTHS[(month as usize).clamp(1, 12) - 1])
     };
     let hour = |at: u64| format!("{:02}:{:02}", at / 3600 % 24, at / 60 % 60);
+    // Before the clocks' change: set back, a bar may end at an earlier hour than it began.
+    let long = to.saturating_sub(from);
     let (from, to) = (local(from), local(to));
     match (day(from), day(to)) {
-        (a, _) if to - from < 86_400 => format!("{a}, {}–{}", hour(from), hour(to)),
+        (a, _) if long < 86_400 => format!("{a}, {}–{}", hour(from), hour(to)),
         (a, b) if a == b => a,
         (a, b) => format!("{a} – {b}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A test's folder, gone when it ends.
+    struct Folder(PathBuf);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_bar_across_the_clocks_change_has_a_label() {
+        // Half an hour from each half hour of two years: some zone's changes are among them.
+        for half in 0..35_040 {
+            let from = 1_735_689_600 + half * 1800;
+            assert!(when(from, from + 1800).contains('–'));
+        }
+    }
+
+    #[test]
+    fn a_repositorys_empty_commit_counts_and_a_layer_off_forgets_what_it_asked() {
+        let dir = std::env::temp_dir().join(format!("ottospace-ranges-{}", std::process::id()));
+        let _folder = Folder(dir.clone());
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"];
+            let ran = std::process::Command::new("git").arg("-C").arg(&dir).args(who).args(args).output().unwrap();
+            assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("sub/a"), "1\n2\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "one"]);
+        git(&["commit", "-qm", "two", "--allow-empty"]);
+        let roots = [dir.to_string_lossy().into_owned(), dir.canonicalize().unwrap().to_string_lossy().into_owned()];
+        let count = |dir: &Path| {
+            read(dir, &roots, &mut Known::default()).map(|r| r.lines.iter().map(|b| (b.commits, b.added)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)))
+        };
+        assert_eq!(count(&dir), Some((2, 2)));
+
+        let mut commits = Commits::new();
+        commits.ask([roots[0].clone()].iter(), &[], &roots);
+        assert!(commits.asked.contains(&roots[0]));
+        commits.rest();
+        assert!(commits.asked.is_empty());
     }
 }

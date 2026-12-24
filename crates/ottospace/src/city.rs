@@ -854,7 +854,7 @@ struct Place {
     pointer: Option<Point<Pixels>>,
     beacon: Option<Beacon>,
     /// The front bar of its commits under the pointer.
-    bar: Option<usize>,
+    bar: Option<ottospace_core::ranges::At>,
     /// The box whose beam fades in, and since when.
     fading: Option<(usize, Instant)>,
     /// The lit buildings' beams the last paint drew: foot and end.
@@ -1936,10 +1936,15 @@ impl Workspace {
         let exclude = Rules::live(self.model.city_layers.ground);
         let mut on_show: HashMap<String, Asked> = HashMap::new();
         let mut floors = HashSet::new();
+        // The folders whose commits stand behind them: on show, and not only behind a tab's panes.
+        let mut ranged = HashSet::new();
         for at in self.city_places() {
             let Some(city) = self.city_for(at) else { continue };
             let floor = self.floor_of(at);
             floors.insert(floor);
+            if self.city_ranged(at) {
+                ranged.insert(city.dir.to_string());
+            }
             // Read only for a place a frame laid out large enough for a city; a place not laid
             // out yet (a tab that became a pane) keeps its folder's read, not asked again.
             let drawn = self.city_drawn.borrow();
@@ -1982,8 +1987,10 @@ impl Workspace {
         let mut redraw = !read.is_empty();
         // The commits behind each city on show, once its files are: they never hold it up.
         if self.model.city_layers.commits {
-            let seen = on_screen.iter().filter(|dir| self.city.held.contains_key(*dir));
+            let seen = on_screen.iter().filter(|dir| ranged.contains(*dir) && self.city.held.contains_key(*dir));
             self.city.commits.ask(seen, &read, &self.model.checkout_roots());
+        } else {
+            self.city.commits.rest();
         }
         redraw |= self.city.commits.take();
         let hints = self.home.clone();
@@ -2285,7 +2292,7 @@ impl Workspace {
         let worked = own.chain(subs).map(|(at, colour, work)| (at, crate::look::hex(colour), scene::row_kinds(work)));
         let worked: Vec<(String, u32, [RowOf; scene::ROWS])> = worked.collect();
         // None behind panes, as no names are.
-        let ranges = self.city.commits.of(city.dir).filter(|_| self.model.city_layers.commits && !behind);
+        let ranges = self.city.commits.of(city.dir).filter(|_| self.city_ranged(at));
         let ranges = ranges.cloned().map(|all| ranges::Ranged(all, floating.iter().all(|a| a.at.is_some())));
         let surface = floor.surface(&self.model);
         let (dir, drawn, jobs) = (city.dir.to_string(), self.city_drawn.clone(), self.city_painter.jobs.clone());
@@ -3538,6 +3545,11 @@ impl Workspace {
         places.extend(self.city_under.map(|(pane, _)| At::Pane(pane)).filter(|at| !places.contains(at)));
         places.extend(self.model.behind_tab().map(At::Tab));
         places
+    }
+
+    /// Whether the commits stand behind the city at `at`: not one behind panes.
+    fn city_ranged(&self, at: At) -> bool {
+        self.model.city_layers.commits && !matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab))
     }
 
     /// The city `at` draws: an empty place's, or the one under a test run's pane.

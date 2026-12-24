@@ -25,6 +25,13 @@ pub struct Bar {
     pub height: f32,
 }
 
+/// A bar of the front row, or of the back one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    Lines(usize),
+    Commits(usize),
+}
+
 /// What a bar's lines say: more added, more removed, or about as many of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -78,10 +85,21 @@ pub fn ranges(commits: &[Commit]) -> Option<Ranges> {
 }
 
 impl Ranges {
-    /// When front bar `i` begins and ends.
-    pub fn time(&self, i: usize) -> (u64, u64) {
-        let at = |i: usize| self.span.0 + ((self.span.1 - self.span.0) as u128 * i as u128 / BARS as u128) as u64;
+    /// When a bar begins and ends.
+    pub fn time(&self, at: At) -> (u64, u64) {
+        let (i, bars) = match at {
+            At::Lines(i) => (i, self.lines.len()),
+            At::Commits(i) => (i, self.commits.len()),
+        };
+        let at = |i: usize| self.span.0 + ((self.span.1 - self.span.0) as u128 * i as u128 / bars as u128) as u64;
         (at(i), at(i + 1))
+    }
+
+    pub fn bar(&self, at: At) -> Bar {
+        match at {
+            At::Lines(i) => self.lines[i],
+            At::Commits(i) => self.commits[i],
+        }
     }
 }
 
@@ -156,12 +174,20 @@ impl Wall {
 }
 
 impl Ranges {
-    /// The front bar at `[along, up]` its wall, if the point is on it (or on the sky just over a low one).
-    pub fn bar_at(&self, [along, up]: [f32; 2]) -> Option<usize> {
-        let i = (along * BARS as f32).floor();
-        let on = (0. ..BARS as f32).contains(&i) && up >= 0.;
-        let i = i as usize;
-        (on && up <= self.lines[i].height.max(0.25)).then_some(i)
+    /// The bar seen at `[along, up]` its wall: the front one, the back one over it, or a low front one
+    /// the point is just over.
+    pub fn bar_at(&self, [along, up]: [f32; 2]) -> Option<At> {
+        if !(0. ..1.).contains(&along) || up < 0. {
+            return None;
+        }
+        let front = (along * self.lines.len() as f32) as usize;
+        let back = (along * self.commits.len() as f32) as usize;
+        let line = self.lines[front];
+        match () {
+            _ if up <= line.height => Some(At::Lines(front)),
+            _ if up <= self.commits[back].height => Some(At::Commits(back)),
+            _ => (up <= 0.25 && line.commits > 0).then_some(At::Lines(front)),
+        }
     }
 }
 
@@ -221,7 +247,8 @@ mod tests {
         assert_eq!((first.commits, first.added, first.removed), (2, 3, 4));
         assert_eq!((r.lines[84].added, r.lines[BARS - 1].added), (5, 9), "the last commit is in the last bar");
         assert_eq!(r.commits.iter().map(|b| b.commits).sum::<u32>(), 4);
-        assert_eq!((r.time(0), r.time(BARS - 1).1), ((0, 10), 1680));
+        let time = |i| r.time(At::Lines(i));
+        assert_eq!((time(0), time(BARS - 1).1, r.time(At::Commits(1))), ((0, 10), 1680, (20, 40)));
     }
 
     #[test]
@@ -281,9 +308,11 @@ mod tests {
         let mut all = vec![commit(0, 1, 0), commit(840, 900, 0), commit(1680, 20, 0)];
         all.extend((0..168).map(|i| commit(i * 10, 0, 0)));
         let r = ranges(&all).unwrap();
-        assert_eq!(r.bar_at([84.5 / 168., 0.9]), Some(84));
-        assert_eq!((r.bar_at([60.5 / 168., 0.9]), r.bar_at([60.5 / 168., 0.1])), (None, Some(60)), "over a low bar");
-        assert_eq!((r.bar_at([-0.01, 0.1]), r.bar_at([1., 0.1]), r.bar_at([0.5, -0.1])), (None, None, None));
+        let at = |bar: f32, up: f32| r.bar_at([(bar + 0.5) / 168., up]);
+        assert_eq!(at(84., 0.9), Some(At::Lines(84)));
+        // No lines there: its commits, behind, are what is seen.
+        assert_eq!((at(60., 0.5), at(60., 1.1)), (Some(At::Commits(30)), None));
+        assert_eq!((at(-1., 0.1), at(168., 0.1), at(84., -0.1)), (None, None, None));
     }
 
     #[test]
