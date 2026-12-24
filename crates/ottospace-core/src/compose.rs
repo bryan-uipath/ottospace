@@ -179,7 +179,7 @@ pub(crate) fn clause_end(c: char) -> bool {
 }
 
 /// A tag's name: starts with a letter, so `#123` (an issue), `> 3` and `$5` stay in the title.
-fn name(word: &str, mark: char) -> Option<&str> {
+pub(crate) fn name(word: &str, mark: char) -> Option<&str> {
     let name = word.strip_prefix(mark)?.trim_end_matches(clause_end);
     name.chars().next().filter(|c| c.is_alphabetic()).map(|_| name)
 }

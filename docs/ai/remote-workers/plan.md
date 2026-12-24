@@ -162,6 +162,19 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
+| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+
+**Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
+in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
+the journal, a log or a message to a main; a listing says names alone. The agent can read them all, and could print one:
+its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
+Not readable: the job does not start and says why, never without them.
+
+**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
+menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
+older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's

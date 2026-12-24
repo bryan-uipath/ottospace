@@ -564,10 +564,6 @@ impl Workspace {
             return true;
         }
         let action = match (kind, name, task) {
-            ("drawer", "new_task", _) => {
-                self.new_task(window, cx);
-                return true;
-            }
             ("talk", "talk-start", _) => Action::TalkStart,
             ("talk", "talk-refile", _) => match shown.as_ref().and_then(|subject| self.refile_line(subject)) {
                 Some(text) => Action::OpenCompose { text },
@@ -713,7 +709,6 @@ impl Workspace {
             ("talk", "view-chat", _) => Action::TalkView { shows: ottospace_core::transcript::View::Native },
             ("talk", "view-terminal", _) => Action::TalkView { shows: ottospace_core::transcript::View::Terminal },
             ("talk", "", _) => Action::TalkKeys { on: true },
-            ("drawer", "close", _) => Action::CloseCompose,
             ("home", "open_app", _) => {
                 self.open_picker(Axis::Right, false, window, cx);
                 return true;
@@ -721,15 +716,12 @@ impl Workspace {
             ("home", "terminal", _) => Action::Split { axis: Axis::Right, kind: Kind::Terminal },
             // The box's "?" and its +.
             ("compose-sheet", _, _) => Action::ComposeSheet,
-            ("compose-pen", _, _) => Action::ComposePen,
             ("compose-switch", _, _) => Action::ComposeHere,
-            ("compose-editor", _, _) => Action::EditorOpen,
             ("snapshot", n, _) => {
                 let Ok(material) = n.parse() else { return true };
                 Action::CaptureRemove { material }
             }
-            // The file panel only for the user's letter: a client opens no panel over their work.
-            ("compose-attach", _, _) if self.box_page_shown() => Action::ComposePicker { mark: Some(ADD_MENU) },
+            ("compose-attach", _, _) => Action::ComposePicker { mark: Some(ADD_MENU) },
             // As its click: only the user points at a window.
             ("compose-comment", _, _) => {
                 if self.input == Origin::User
@@ -739,18 +731,12 @@ impl Workspace {
                 }
                 return true;
             }
-            ("compose-attach", _, _) => {
-                if self.input == Origin::User {
-                    self.pick_files(window, cx);
-                }
-                return true;
-            }
             // A tag's cap types its mark, as its click; `p1` has no label.
             ("compose", _, _) if let Some(mark) = name.strip_prefix("tag:").and_then(|key| key.chars().next()) => {
                 Action::ComposeTag { mark }
             }
             // The ×s of what the line points at, as their clicks: a quick note's pill, a pasted image,
-            // the folder its agent runs in, the quick note's project.
+            // the folder its agent runs in.
             ("pill", _, _) => {
                 let pills = self.model.quick_pills().unwrap_or_default();
                 let named = pills.iter().map(|pill| pill.kind()).find(|kind| serde_json::json!(kind) == name);
@@ -763,15 +749,13 @@ impl Workspace {
                 Action::ImageRemove { id: image.id().into() }
             }
             ("compose-folder-clear", _, _) => Action::ComposeFolderClear,
-            ("quick-project-off", _, _) => Action::ComposePick { mark: '#', name: None },
-            // The box's pickers: a list opens, as a click does; this checkout or a new worktree.
+            // The box's pickers: a list opens, as a click does.
             // "…": the pickers not drawn.
             ("picker", _, _) if name.starts_with(MORE_MENU) => {
                 let drawn = |mark: &char| self.controls.bounds(&format!("picker:{mark}")).is_some();
                 Action::ComposeMore { marks: self.model.compose_pickers().into_iter().filter(|m| !drawn(m)).collect() }
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
-            ("pick", "worktree", _) => Action::ComposeWorktree { new: None },
             // As its click: an open picker's list closes first, its row not taken.
             ("compose-start", _, _) => {
                 if self.model.picker_menu().is_some() {
@@ -1610,26 +1594,15 @@ impl Workspace {
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())
     }
 
-    /// The drawer, if it shows: the new task being written (or, with nothing open yet, the one
-    /// to write), else the conversation. Its left edge
-    /// drags to set its width.
+    /// The drawer, if it shows: the conversation. Its left edge drags to set its width.
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The box centred over the panes: the drawer is drawn again once it leaves.
-        // Nor while its ✎ marks up: the panes are what is marked.
-        // Nor while it is beside the side rail.
-        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
+        // The new-task box open: the drawer is drawn again once it leaves. With tabs in panes it is
+        // drawn in its pane.
+        let in_pane = self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some());
+        if self.model.compose.is_some() || in_pane {
             return None;
         }
-        let drawer = if self.model.editor_shown() && self.model.compose.is_some() {
-            self.render_compose_editor(width, cx)
-        } else if self.model.compose.is_some() || self.model.welcome_shown() {
-            self.render_new_task(width, cx).into_any_element()
-        } else if self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some()) {
-            // With tabs in panes it is drawn in its pane.
-            return None;
-        } else {
-            self.render_talk(Some(width), cx)?
-        };
+        let drawer = self.render_talk(Some(width), cx)?;
         let edge = div().id("drawer-edge").absolute().top_0().bottom_0().left(px(-3.)).w(px(6.));
         let edge = edge.cursor(CursorStyle::ResizeLeftRight).on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| EmptyView));
         // Pulled out, its edge is not dragged: the width it goes back to stays as it was.
@@ -1745,7 +1718,7 @@ impl Workspace {
             "page": page,
             // The other conversation panes' pages, each with its pane. No word.
             "kept_pages": self.chat_kept_snapshot(),
-            // The new-task box's page (`chat_page::task_box`), and whether it shows in the native box's place.
+            // The new-task box's page (`chat_page::task_box`), and whether it shows.
             "task_box_page": self.box_page_snapshot(),
             // The shown conversation's foot, header folder and title hover (`talk::agent_line`).
             "line": self.model.talk.as_ref().map(|talk| self.agent_line(&talk.task)),

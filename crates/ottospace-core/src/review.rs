@@ -671,10 +671,16 @@ pub struct Review {
     pub open: bool,
     /// `]` or `[` typed, waiting for `f`: `true` for `]`.
     pub bracket: Option<bool>,
+    /// `g` typed, waiting for `t`.
+    pub after_g: bool,
     /// By path, what was on show of each file's changes.
     pub seen: std::collections::BTreeMap<String, Seen>,
     /// Its checkout has a pull request: its description is the first row.
     pub brief: bool,
+    /// The user moved its cursor, opened a row or marked one: the cursor is theirs.
+    pub touched: bool,
+    /// Its agent's tour of the change, if any.
+    pub tour: crate::model::tour::Tour,
 }
 
 impl Review {

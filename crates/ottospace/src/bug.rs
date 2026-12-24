@@ -98,7 +98,8 @@ impl Workspace {
         let word = collect::new_word().ok_or("bug report: the system's random source could not be read")?;
         let word_kept = word.clone();
         // At the key: by Send, the comment typed, they would be too old.
-        let motion = crate::motion::recent();
+        self.log_notices();
+        let (motion, at) = (crate::motion::recent(), crate::now_ms());
         let start = move |picture| Action::BugStart {
             word: word.clone(),
             size: points,
@@ -106,6 +107,7 @@ impl Workspace {
             panes: panes.clone(),
             picture,
             motion: motion.clone(),
+            at,
         };
         if let Some(why) = self.model.refusal(&start(false), origin) {
             return Err(why.into());

@@ -692,6 +692,7 @@ impl Workspace {
                             arch: hello.arch,
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
+                            full: hello.full,
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
@@ -1343,6 +1344,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
+                Ask::Access(..) => "access",
                 Ask::Remove(_) => "remove",
             }),
             "deleting": h.deleting.is_some(),
@@ -1375,6 +1377,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         moves: false,
         limits: false,
         gives: false,
+        full: false,
         host: p.host.clone(),
     }
 }

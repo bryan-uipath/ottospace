@@ -132,7 +132,10 @@ impl Model {
     /// alone, as each goes to the agent under their name.
     pub(super) fn thread_keyed(&self, key: &str) -> bool {
         self.keyboard_viewer().is_some_and(|id| {
-            let on = |view: &Viewer| view.delete || (view.select.is_some() && (view.bracket.is_none() || !view.diff));
+            let on = |view: &Viewer| {
+                let picked = view.select.is_some() || view.change_rows().is_some();
+                view.delete || (picked && (view.bracket.is_none() || !view.diff))
+            };
             let comments = key == "c" && self.viewers.get(&id).is_some_and(on);
             comments || (key != "escape" && self.thread_takes(id, key))
         })
@@ -172,6 +175,11 @@ impl Model {
             _ => {
                 if let Some(view) = self.viewers.get_mut(&pane) {
                     (view.thread, view.select) = (None, None);
+                }
+                if self.tour_stop(id).is_some()
+                    && let Some((list, _)) = self.diff_tour(pane)
+                {
+                    self.tour_end(list);
                 }
             }
         }

@@ -87,8 +87,8 @@ pub enum Why {
     Gone,
 }
 
-/// The word an enum of this module is written as (`city_rise`).
-fn word(value: impl Serialize) -> String {
+/// The word an enum is written as in the state (`city_rise`).
+pub(crate) fn word(value: impl Serialize) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 

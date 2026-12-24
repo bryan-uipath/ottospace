@@ -24,20 +24,13 @@ fn control(item: RailItem) -> String {
 
 impl Workspace {
     /// Right of the panes: the drawer's place, `width` wide with its rail at the right edge, always
-    /// shown. In the place, what the core says is there: the inspector, a capture's draft, the
-    /// transcript, the new-task box, the conversation or a brief. Nothing: the drawer is collapsed,
+    /// shown. In the place, what the core says is there: the conversation or a
+    /// brief. Nothing: the drawer is collapsed,
     /// the rail alone. With the width drawn, and the body to draw over the panes as an overlay.
     pub(crate) fn render_right(&self, width: f32, cx: &mut Context<Self>) -> (AnyElement, f32, Option<AnyElement>) {
-        let body = self.drawer_body((width - self.drawer_rail_width()).max(0.), cx);
+        let body = self.render_drawer((width - self.drawer_rail_width()).max(0.), cx);
         // No rail: the body alone, over the panes.
         (div().into_any_element(), 0., body)
-    }
-
-    /// What the core says is in the drawer's place, `inner` wide: none while it is collapsed.
-    pub(crate) fn drawer_body(&self, inner: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The inspector is in its pane (`Kind::Inspector`), the transcript over the left rail
-        // (`overlays_drawn`): not here.
-        self.render_draft(cx).or_else(|| self.render_drawer(inner, cx))
     }
 
     /// The drawer rail's width: none.

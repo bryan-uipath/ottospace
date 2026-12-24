@@ -1162,6 +1162,59 @@
       }
     },
     {
+      "name": "review_tour",
+      "description": "The tour of a review the user asked for: the changes that matter most, in reading order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkout": {
+            "type": "string",
+            "description": "the checkout reviewed, its full path"
+          },
+          "stops": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "required": [
+                "file",
+                "line",
+                "title",
+                "text"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "description": "from the checkout's top"
+                },
+                "line": {
+                  "type": "integer",
+                  "description": "after the change"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string",
+                  "description": "what, why, what could go wrong"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "checkout",
+          "stops"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_evidence",
       "description": "Attach proof: before/after shots, test log, HTML diagram; none lists.",
       "inputSchema": {

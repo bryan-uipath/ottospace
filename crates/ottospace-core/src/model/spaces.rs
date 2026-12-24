@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Confirm, Effect, Envelope, Host, Kind, Model, Origin, PaneId, Running, Tab};
+use super::{Action, Confirm, Effect, Envelope, Kind, Model, Origin, PaneId, Running, Tab};
 use crate::talk::{Subject, Talk};
 use crate::tasks::{Group, Task, TaskId};
 use crate::workbook::WorkbookId;
@@ -929,7 +929,7 @@ impl Model {
             return;
         }
         // The box at an empty place's foot is the place's: it opens no drawer.
-        let open = self.drawer_open || (self.compose_host() == Some(Host::Drawer) && !self.compose_placed());
+        let open = self.drawer_open || (self.compose.is_some() && !self.compose_placed());
         // The box stays over it, pinned where it was opened (`compose_space`): a change of space takes no line.
         // Not under an app, the list, visual mode or a picture being drawn on.
         let free = self.live.is_none() && self.list.is_none() && self.visual.is_none() && self.annotated().is_none();
@@ -939,7 +939,7 @@ impl Model {
             && free
             && origin == Origin::User
             && self.talk_live(&subject)
-            && self.compose_host() != Some(Host::Drawer);
+            && self.compose.is_none();
         self.talk = Some(Talk { task: subject.clone(), open, keys });
         self.drawer_open = open;
         self.opened.retain(|seen| *seen != subject);
@@ -952,8 +952,7 @@ impl Model {
     /// The space the box's ↵ starts its task in: the one it was opened in (or switched to),
     /// followed by a tab of it through renames. None while nothing pins it.
     pub fn compose_space(&self) -> Option<Owner> {
-        // A capture's draft in the bar is no box of the drawer: its task goes where the user is.
-        let (tab, of) = self.compose_to.as_ref().filter(|_| self.bar_draft().is_none())?;
+        let (tab, of) = self.compose_to.as_ref()?;
         let by_tab = self.tabs.iter().find(|t| t.id == *tab).map(|t| t.space.clone());
         let of = by_tab.unwrap_or_else(|| of.clone());
         // Closed or hidden: it pins nothing.
@@ -967,7 +966,7 @@ impl Model {
 
     /// The box in the drawer goes to another space than the one on show: it says so, and offers Switch.
     pub fn compose_elsewhere(&self) -> bool {
-        self.compose_host() == Some(Host::Drawer) && self.compose_space().is_some_and(|of| of != *self.space())
+        self.compose.is_some() && self.compose_space().is_some_and(|of| of != *self.space())
     }
 
     /// The box now goes to the space on show; the user's choice of where it works stays.
@@ -993,7 +992,7 @@ impl Model {
             if let Some((_, was)) = &mut self.compose_to {
                 *was = of;
             }
-        } else if self.bar_draft().is_none() {
+        } else {
             self.compose_here();
         }
     }

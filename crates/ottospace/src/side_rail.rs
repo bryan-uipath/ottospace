@@ -267,6 +267,10 @@ impl Workspace {
                 self.side_rail_open(app, Some(&path), window, cx);
             }
         }
+        // Its box's page too: ottospace's window, covered, draws no frame that would (`box_page_sync`).
+        if self.model.side_rail_box() {
+            self.box_page_sync(cx);
+        }
         self.side_rail_apps_seen(cx);
         self.side_rail_icons(cx);
         if test_run() {
@@ -597,7 +601,7 @@ impl Workspace {
         let boxed = self.model.side_rail_box().then(|| {
             let down = f32::from(window.viewport_size().height) * 0.4;
             let place = div().absolute().inset_0().flex().justify_center().items_start().pt(px(down));
-            place.child(div().w(px(fly::WIDTH)).child(self.native_task_centred(cx)))
+            place.child(div().w(px(fly::WIDTH)).child(self.box_page(cx)))
         });
         let mut floats = Vec::new();
         for (frame, menu) in [(self.model.side_rail_grid_frame(), false), (self.model.side_rail_menu_frame(), true)] {
@@ -853,7 +857,7 @@ impl Workspace {
         );
         let margin = px(BOX_MARGIN);
         let root = root.child(clicks.absolute().size_0());
-        Some(root.px(margin).pt(margin).child(self.native_task_centred(cx)).into_any_element())
+        Some(root.px(margin).pt(margin).child(self.box_page(cx)).into_any_element())
     }
 
     /// What a drag carries: what a drop here does.

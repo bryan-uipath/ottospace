@@ -125,7 +125,7 @@ impl Model {
         self.folded = Some(match () {
             // The drawer's own transcript: one over the left rail is a section's peer, not the drawer's.
             _ if self.listen.shown => rail::Folded::Transcript,
-            _ if self.welcome() || self.compose_host() == Some(super::Host::Drawer) => rail::Folded::Box,
+            _ if self.welcome() || self.compose.is_some() => rail::Folded::Box,
             _ => rail::Folded::Rest,
         });
         self.listen.shown = false;
@@ -134,7 +134,7 @@ impl Model {
             talk.open = false;
         }
         (self.inspector, self.drawer_open) = (None, false);
-        if self.compose_host() == Some(super::Host::Drawer) {
+        if self.compose.is_some() {
             self.put_compose_aside();
         }
     }
@@ -482,7 +482,7 @@ mod tests {
         assert!(m.empty_place().is_some() && m.compose_centred() && !m.compose_placed(), "{:?}", m.empty_place());
         let mut m = Model::default();
         m.update(Action::SetFeatures { features });
-        assert!(m.welcome() && !m.welcome_shown() && m.drawer_collapsed());
+        assert!(m.welcome() && m.drawer_collapsed());
         m.update(Action::OpenCompose { text: String::new() });
         assert!(m.compose_centred());
     }
