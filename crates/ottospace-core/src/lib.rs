@@ -136,6 +136,7 @@ pub mod vim_edit;
 pub mod vim_object;
 pub mod vim_op;
 pub mod web_steps;
+pub mod window_layout;
 pub mod workbook;
 pub mod workers;
 pub mod working;
