@@ -2187,7 +2187,7 @@ impl Model {
                 }
             }
             Action::TalkAnswer { card, allow } => {
-                let now = self.now;
+                let (now, needed) = (self.now, self.waiting_on_user());
                 let Some(chat) = self.carded_mut(&card) else { return };
                 let words = chat.note.text().trim().to_string();
                 let message = (!allow && chat.deny && !words.is_empty()).then_some(words);
@@ -2198,6 +2198,7 @@ impl Model {
                 effects.push(Effect::AgentAnswer { task: subject.clone(), ticket: card.ticket, allow, message });
                 self.end_snooze(&subject);
                 self.chat_state(&subject);
+                self.answered(&subject, needed);
             }
             Action::TalkExpand { card } => {
                 if let Some(chat) = self.carded_mut(&card) {
@@ -2384,6 +2385,8 @@ impl Model {
     /// pick, ↵ (the answers go) or Esc (declined).
     pub(super) fn ask_act(&mut self, subject: &Subject, ticket: u64, act: Act, effects: &mut Vec<Effect>) {
         let now = self.now;
+        // A move or a pick answers nothing.
+        let needed = if matches!(act, Act::Submit | Act::Decline) { self.waiting_on_user() } else { 0 };
         let waits = |chat: &&mut Chat| chat.transcript.live && chat.front_is(ticket) && !chat.deny;
         let Some(chat) = self.chat_mut(subject).filter(waits) else { return };
         match act {
@@ -2422,6 +2425,7 @@ impl Model {
         }
         self.end_snooze(subject);
         self.chat_state(subject);
+        self.answered(subject, needed);
     }
 
     /// The task follows its native agent: running while a turn runs or it goes on by itself (a
@@ -4439,6 +4443,58 @@ pub(in crate::model) mod tests {
             claim: Text::default(),
             questions,
         }
+    }
+
+    /// Each answer of the user's marks its row, further into the run; a task that asks more counts
+    /// none; the last one clears all, once, and the next starts a run.
+    #[test]
+    fn answers_in_a_row_count_what_they_clear_and_the_last_clears_all() {
+        let mut m = two_live();
+        let one = first(&m);
+        let two = m.tasks.all().map(|t| Subject::Task(t.id)).find(|s| *s != one).unwrap();
+        for (task, tickets) in [(&one, vec![1, 2]), (&two, vec![3])] {
+            events(&mut m, task, vec![Event::TurnStarted]);
+            for ticket in tickets {
+                events(&mut m, task, vec![card(ticket, false)]);
+            }
+        }
+        assert_eq!(m.needs_you(), 2);
+        let answer = |m: &mut Model, subject: &Subject, ticket| {
+            if let Some(id) = subject.task() {
+                m.update(Action::TaskTalk { id });
+            }
+            m.update(Action::TalkAnswer { card: m.card_id(subject, ticket), allow: true }.sent_by(Origin::Socket));
+            let was = m.wins.clone();
+            assert!(!m.update(Action::TalkAnswer { card: m.card_id(subject, ticket), allow: true }).is_empty());
+            assert_ne!(was, m.wins, "a client's answer marks nothing");
+            let win = m.wins.last.clone().unwrap();
+            assert_eq!(Some(win.item), m.chat(subject).and_then(|c| c.transcript.items().last()).map(|i| i.id));
+            (win.nth, win.count, m.wins.clears)
+        };
+        assert_eq!(answer(&mut m, &one, 1), (1, None, 0), "its task asks more");
+        assert_eq!(answer(&mut m, &one, 2), (2, Some((1, 2)), 0));
+        assert_eq!(answer(&mut m, &two, 3), (3, Some((2, 2)), 1), "all clear");
+        // Alone: a run of its own, no count, clear again.
+        events(&mut m, &one, vec![card(4, false)]);
+        assert_eq!(answer(&mut m, &one, 4), (1, None, 2));
+        // Snoozed, not answered: nothing clears.
+        events(&mut m, &one, vec![card(5, false)]);
+        m.update(Action::TaskSnooze { id: one.task().unwrap(), until: 900_000 });
+        assert_eq!((m.needs_you(), m.wins.clears), (0, 2));
+        // A question declined is an answer; a session's card, which no list counts, still waits.
+        events(&mut m, &two, vec![ask(6)]);
+        let session = Subject::Session { runner: "claude".into(), id: "s".into() };
+        let mut chat = super::Chat::new(session.clone());
+        chat.transcript.started(false);
+        chat.transcript.fold(card(7, false), 5);
+        m.chats.push(chat);
+        assert_eq!((m.needs_you(), m.waiting_on_user()), (1, 2));
+        m.update(Action::TaskTalk { id: two.task().unwrap() });
+        m.update(Action::TalkAsk { card: m.card_id(&two, 6), act: crate::ask::Act::Decline });
+        assert_eq!(m.wins.last.as_ref().map(|win| (win.nth, win.count)), Some((1, Some((1, 2)))));
+        assert_eq!((m.needs_you(), m.wins.clears), (0, 2), "not all clear");
+        let row = m.chat(&two).and_then(|chat| chat.transcript.items().last()).map(|item| item.id);
+        assert_eq!(m.wins.last.as_ref().map(|win| win.item), row);
     }
 
     /// The user picks, types under "Other…" and sends with ↵: one answer per question, by index
