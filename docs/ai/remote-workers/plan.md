@@ -339,7 +339,7 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
 
-**Bring back** (the worker's half built, the app's next):
+**Bring back** (built):
 
 - **Who:** the user alone. The agent there is asked for a handoff as its last reply (it has none of our tools),
   then stopped: one writer at a time.
@@ -357,6 +357,9 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
 - **One connection:** what was asked on a connection now gone is dropped, unless asked again on this one.
 - **There:** nothing is removed or changed, whatever comes of it; a try that fails is asked again.
 - **Here:** a new branch and worktree, never over the checkout it left; then an agent here goes on from the handoff.
+  Not by itself where the changes reach what a runner loads unasked: its settings, hooks, MCP servers or
+  instructions changed, or settings of theirs are there and anything changed (a script they run may be it). The user starts it then.
+  Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
 - **An older worker** (`Hello.version` under 5): not offered.
 
 ## Tests

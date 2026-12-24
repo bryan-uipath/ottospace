@@ -564,7 +564,8 @@ impl Gen<'_> {
 
     fn job(&mut self) -> crate::workers::Job {
         use crate::workers::JobState;
-        let stage = self.rng.pick(&[JobState::Unsent, JobState::Sent, JobState::Running, JobState::Gone]);
+        let stage =
+            self.rng.pick(&[JobState::Unsent, JobState::Sent, JobState::Running, JobState::Ended, JobState::Gone]);
         let id = format!("j{}", self.rng.below(3));
         crate::workers::Job {
             id,
@@ -595,7 +596,17 @@ impl Gen<'_> {
             let (os, arch, policy_rev) = (self.os(), self.name(&["x86_64", "aarch64"]), self.rng.below(3) as u64);
             let offline_limit = self.rng.pick(&[0, 1_000, 3_600_000]);
             let moves = self.rng.coin();
-            WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits: self.rng.coin() }
+            WorkerSays::Hello {
+                os,
+                arch,
+                runners,
+                aliases,
+                policy_rev,
+                offline_limit,
+                moves,
+                gives: self.rng.coin(),
+                limits: self.rng.coin(),
+            }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
             let on_battery = self.rng.coin();
@@ -675,13 +686,15 @@ impl Gen<'_> {
             limits: false,
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
+            gives: true,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } = self.said()
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits } =
+            self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            worker.limits = limits;
+            (worker.gives, worker.limits) = (gives, limits);
         }
         worker
     }
@@ -1177,6 +1190,8 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            loads: self.rng.one_in(8),
+            said: self.rng.one_in(8).then(|| "done there".into()),
             refs: Vec::new(),
             title_generated: self.rng.one_in(4),
             name: self.rng.one_in(4).then(|| self.name(WORDS)),
@@ -2163,6 +2178,18 @@ const MAKERS: &[Make] = &[
         let moved = crate::workers::Moved { job: "j".into(), work, commits: g.rng.below(3), files: g.rng.below(3) };
         Action::WorkSent { task: g.task(), sent: if g.rng.coin() { Ok(moved) } else { Err("gone".into()) } }
     },
+    |g| Action::TaskBack { task: g.task() },
+    |g| {
+        let back = crate::workers::Back {
+            path: "/trees/app/fix".into(),
+            branch: "fix".into(),
+            root: "/trees".into(),
+            commits: g.rng.below(3),
+            files: g.rng.below(3),
+            loads: if g.rng.coin() { vec![".mcp.json".into()] } else { Vec::new() },
+        };
+        Action::WorkBack { task: g.task(), back: if g.rng.coin() { Ok(back) } else { Err("gone".into()) } }
+    },
     |g| {
         let named: Vec<Option<String>> = g.m.tasks.list.iter().map(|t| t.project.clone()).collect();
         let project =
@@ -2876,6 +2903,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
             ThreadAct::Tall,
+            ThreadAct::WriteUp,
         ]);
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },
@@ -7839,7 +7867,10 @@ impl Run {
         let off = !m.features.on(Feature::Workers);
         let started_here =
             |id: TaskId| off && matches!(&action, Action::AgentStarted { task, .. } if task.task() == Some(id));
-        let moves = matches!(action, Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. });
+        let moves = matches!(
+            action,
+            Action::RestoreTasks { .. } | Action::RunHere { .. } | Action::WorkSent { .. } | Action::WorkBack { .. }
+        );
         for (id, machine) in started.iter().filter(|(id, _)| !moves && !started_here(*id)) {
             let now = m.tasks.list.iter().find(|t| t.id == *id).map(|t| t.machine);
             ensure!(now.is_none_or(|now| now == *machine), "{origin:?}'s {action:?} moved started task {id}'s machine");
@@ -8351,6 +8382,14 @@ impl Run {
                     );
                     let ended = ended && origin == Origin::System;
                     ensure!((user && removed) || ended, "{origin:?}'s {action:?} forgot {worker:?}");
+                }
+                // And comes back only from its worker, once no agent there writes to it.
+                Effect::WorkFetch { task, worker, .. } => {
+                    let there = m.tasks.get(*task).is_some_and(|t| t.machine == Some(*worker));
+                    ensure!(
+                        there && !m.agents.contains(&Subject::Task(*task)),
+                        "{origin:?}'s {action:?} took task {task}'s work with its agent at it"
+                    );
                 }
                 // A task's work goes only from here, once no agent writes to it.
                 Effect::WorkSend { task, .. } => {
@@ -10793,8 +10832,8 @@ fn code(sent: &Envelope) -> String {
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
                 out += &format!("crate::model::call_rows::Opened::{token}")
             }
-            // `Moved` alone is another type here.
-            _ if matches!(token.as_str(), "Moved" | "Work") && text.get(end + 1) == Some(&'{') => {
+            // `Moved` and `Back` alone are other types here.
+            _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
             // A worker's id: a tuple struct, never a variant.
