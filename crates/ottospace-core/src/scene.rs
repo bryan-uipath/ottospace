@@ -818,7 +818,21 @@ impl Camera {
     }
 }
 
+/// From how near a camera shows an agent's building for its card: the city round it still seen.
+const BESIDE_ZOOM: f32 = 0.5;
+
 impl Scene {
+    /// `view` moved so box `i` stands at `at` (shares of the picture), near enough to tell it from its
+    /// neighbours: room beside it for its agent's card.
+    pub fn beside_view(&self, i: usize, view: View, at: [f32; 2]) -> Option<View> {
+        let (fit, [x, _, z]) = (self.fit?, self.blocks.get(i)?.top());
+        let pan = [x - fit.target[0], z - fit.target[2]];
+        let to = View { elevation: 0., pan, zoom: view.zoom.min(BESIDE_ZOOM), ..view }.clamped();
+        // The camera moves with the ground under it: what is at `at` now is as far off after.
+        let [gx, gz] = fit.camera(&to, self.camera?.aspect).ground(at[0], at[1])?;
+        Some(View { pan: [pan[0] + x - gx, pan[1] + z - gz], ..to }.clamped())
+    }
+
     /// Fit a folder in the existing plan, including folders with no plinth.
     pub fn folder_view(&self, plan: &Atlas, folder: &str, view: View) -> Option<View> {
         if folder.is_empty() {
@@ -1672,6 +1686,24 @@ mod tests {
         assert_eq!(lit.folder_view(&atlas, "a/b/x.rs", view).unwrap().pitch, PITCH_RANGE.1);
         assert_eq!(s.folder_view(&atlas, "", view), Some(View::default()));
         assert_eq!(s.folder_view(&atlas, "unknown", view), None);
+    }
+
+    /// An agent's building goes to the place asked for, its card's room beside it, nearer but never past it.
+    #[test]
+    fn a_building_goes_where_its_card_has_room() {
+        let atlas = crate::atlas::atlas(&crate::atlas::repo(&[("a/x.rs".into(), 900), ("b/y.rs".into(), 500)]));
+        let turned = View { yaw: 30., ..View::default() };
+        let s = scene(&atlas, &[], 1.6, &turned);
+        let i = s.blocks.iter().position(|b| b.place.is_some_and(|i| atlas.places[i].id == "b/y.rs")).unwrap();
+        for at in [[0.5, 0.5], [0.3, 0.5]] {
+            let to = s.beside_view(i, turned, at).unwrap();
+            assert_eq!((to.yaw, to.pitch, to.zoom), (turned.yaw, turned.pitch, BESIDE_ZOOM));
+            let [x, _, z] = s.blocks[i].top();
+            let (px, py) = s.fit.unwrap().camera(&to, 1.6).project([x, 0., z]).unwrap();
+            assert!((px - at[0]).abs() < 0.01 && (py - at[1]).abs() < 0.01, "{px} {py}, not {at:?}");
+        }
+        let near = View { zoom: 0.2, ..turned };
+        assert_eq!(s.beside_view(i, near, [0.5, 0.5]).unwrap().zoom, 0.2);
     }
 
     #[test]
