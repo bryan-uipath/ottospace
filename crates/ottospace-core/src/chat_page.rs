@@ -1859,6 +1859,11 @@ impl Brief {
     pub fn opens(&self, n: u32) -> bool {
         self.open && self.shelf.as_ref().is_some_and(|shelf| shelf.opens(n))
     }
+
+    /// The open brief draws the line that folds its proof of older code.
+    fn folds_old(&self) -> bool {
+        self.open && self.shelf.as_ref().is_some_and(|shelf| !shelf.stale.is_empty())
+    }
 }
 
 /// The brief's proof: its tiles, a failing check first, its snippet, and the pieces gone stale.
@@ -1869,19 +1874,19 @@ pub struct BriefShelf {
     pub tiles: Vec<ProofTile>,
     pub snippet: Option<ProofSnippet>,
     pub stale: Vec<StaleProof>,
+    /// The stale pieces' chips show; else one line counts them.
+    pub stale_open: bool,
     /// The folded row's: `◧ ✓812 ▤`, each tile's glyph.
     pub glyphs: String,
 }
 
 impl BriefShelf {
-    /// A tile draws piece `n`, its copy there, or a stale piece's chip names it.
+    /// A tile draws piece `n`, its copy there, or a stale piece's chip, unfolded, names it.
     pub fn opens(&self, n: u32) -> bool {
-        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n))) || self.stale.iter().any(|s| s.n == n)
+        self.tiles.iter().any(|t| !t.gone && (t.n == n || t.before == Some(n)))
+            || (self.stale_open && self.stale.iter().any(|s| s.n == n))
     }
 }
-
-/// What heads the stale pieces' chips.
-pub const STALE_WORDS: &str = "Proof from before the latest code changes";
 
 /// A piece of older code: a chip, `▣ the legend under the plot 1a2b3c4`, that opens the copy kept then.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1979,7 +1984,7 @@ pub fn card_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<B
         return None;
     }
     let glyphs = tiles.iter().map(|t| t.glyph.as_str()).collect::<Vec<_>>().join(" ");
-    Some(BriefShelf { task: id, tiles, snippet: None, stale: Vec::new(), glyphs })
+    Some(BriefShelf { task: id, tiles, snippet: None, stale: Vec::new(), stale_open: false, glyphs })
 }
 
 /// Task `id`'s shelf as the brief draws it, once checked; `None` with nothing current or stale.
@@ -2020,7 +2025,8 @@ pub fn brief_shelf(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<
     }
     let mut glyphs: Vec<String> = tiles.iter().map(|t| t.glyph.clone()).collect();
     glyphs.extend((!stale.is_empty()).then(|| format!("◌{}", stale.len())));
-    Some(BriefShelf { task: id, tiles, snippet, stale, glyphs: glyphs.join(" ") })
+    let stale_open = m.old_proof_open.contains(&id);
+    Some(BriefShelf { task: id, tiles, snippet, stale, stale_open, glyphs: glyphs.join(" ") })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -2885,6 +2891,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 Some("proof") if piece.is_some_and(|n| brief.is_some_and(|b| b.opens(n))) => {
                     Act::Proof(piece.unwrap_or_default())
                 }
+                Some("old-proof") if brief.is_some_and(Brief::folds_old) => Act::OldProof,
                 _ => return Err("not the brief's".into()),
             };
             Ok(Ask::Brief(act))
@@ -3343,6 +3350,7 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "brief-refresh" => {
             brief.is_some_and(|b| (b.open && b.state == BriefState::Ready) || b.state == BriefState::Failed)
         }
+        "old-proof" => brief.is_some_and(Brief::folds_old),
         "brief-copy" => brief.is_some_and(|b| b.open && b.state == BriefState::Ready),
         "talk-model" => foot.switch,
         "talk-effort" => foot.effort.is_some(),
@@ -4039,8 +4047,9 @@ mod tests {
                         said: None,
                     }],
                     snippet: None,
-                    stale: Vec::new(),
-                    glyphs: "▣".into(),
+                    stale: vec![StaleProof { n: 3, glyph: "▣".into(), label: "old".into(), commit: None }],
+                    stale_open: false,
+                    glyphs: "▣ ◌1".into(),
                 }),
             }),
             mic: Some(false),
@@ -4145,6 +4154,9 @@ mod tests {
         assert_eq!(asked(json!({"t": "brief", "do": "proof", "n": 1})), Ok(Ask::Brief(Act::Proof(1))));
         assert!(asked(json!({"t": "brief", "do": "proof", "n": 4294967297_u64})).is_err());
         assert!(asked(json!({"t": "brief", "do": "proof", "n": 2})).is_err());
+        // One of older code, folded: its line unfolds it, its chip is not drawn.
+        assert!(asked(json!({"t": "brief", "do": "proof", "n": 3})).is_err());
+        assert_eq!(asked(json!({"t": "brief", "do": "old-proof"})), Ok(Ask::Brief(Act::OldProof)));
         assert_eq!(
             asked(json!({"t": "brief", "do": "open", "n": 0})),
             Ok(Ask::Brief(Act::Open { n: 0, browser: false }))
