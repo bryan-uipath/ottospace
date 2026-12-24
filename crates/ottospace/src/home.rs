@@ -43,6 +43,8 @@ const FIRST_GUESS: [Rect; 2] = [Rect { x: 0.26, y: 0., w: 0.48, h: 0.63 }, Rect 
 pub enum Floor {
     Main,
     Pane(PaneId),
+    /// The side rail's code panel.
+    Rail,
 }
 
 impl Floor {
@@ -50,7 +52,7 @@ impl Floor {
     pub(crate) fn surface(self, model: &ottospace_core::Model) -> Surface {
         match self {
             Floor::Pane(id) => model.empty_surface(id),
-            Floor::Main => Surface::Tab,
+            Floor::Main | Floor::Rail => Surface::Tab,
         }
     }
 }
@@ -331,7 +333,7 @@ impl Workspace {
         let surface = floor.surface(&self.model);
         let (prefix, pane) = match floor {
             Floor::Pane(id) => (format!("empty:{id}"), Some(id)),
-            Floor::Main => ("home".to_string(), None),
+            Floor::Main | Floor::Rail => ("home".to_string(), None),
         };
         let (view, drawn) = (cx.entity_id(), &self.home);
         let folder = self.model.empty_folder(self.at_of(floor)).is_some();
@@ -390,6 +392,7 @@ impl Workspace {
         match floor {
             Floor::Main => self.model.layout.as_ref().is_none(),
             Floor::Pane(id) => self.model.tab_of(id) == Some(tab),
+            Floor::Rail => false,
         }
     }
 

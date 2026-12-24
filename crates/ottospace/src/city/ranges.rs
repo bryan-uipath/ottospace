@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     /// A test's folder, gone when it ends.
-    struct Folder(PathBuf);
+    struct Folder(std::path::PathBuf);
     impl Drop for Folder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -259,19 +259,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ottospace-ranges-{}", std::process::id()));
         let _folder = Folder(dir.clone());
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        let git = |args: &[&str]| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let git = |ago: u64, args: &[&str]| {
             let who = ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"];
-            let ran = std::process::Command::new("git").arg("-C").arg(&dir).args(who).args(args).output().unwrap();
+            let mut git = std::process::Command::new("git");
+            git.env("GIT_COMMITTER_DATE", format!("{} +0000", now - ago));
+            let ran = git.arg("-C").arg(&dir).args(who).args(args).output().unwrap();
             assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
         };
-        git(&["init", "-q"]);
+        git(0, &["init", "-q"]);
         std::fs::write(dir.join("sub/a"), "1\n2\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "one"]);
-        git(&["commit", "-qm", "two", "--allow-empty"]);
+        git(0, &["add", "."]);
+        git(86_400, &["commit", "-qm", "one"]);
+        git(0, &["commit", "-qm", "two", "--allow-empty"]);
         let roots = [dir.to_string_lossy().into_owned(), dir.canonicalize().unwrap().to_string_lossy().into_owned()];
         let count = |dir: &Path| {
-            read(dir, &roots, &mut Known::default()).map(|r| r.lines.iter().map(|b| (b.commits, b.added)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)))
+            read(dir, &roots, &mut Known::default())
+                .map(|r| r.lines.iter().map(|b| (b.commits, b.added)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1)))
         };
         assert_eq!(count(&dir), Some((2, 2)));
 

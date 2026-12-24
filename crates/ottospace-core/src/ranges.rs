@@ -26,7 +26,8 @@ pub struct Bar {
 }
 
 /// A bar of the front row, or of the back one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum At {
     Lines(usize),
     Commits(usize),
