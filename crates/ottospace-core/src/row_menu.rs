@@ -1098,6 +1098,11 @@ impl Model {
         if renames && self.beside_box(&action) == Some(true) {
             self.put_compose_aside();
         }
+        // So does the conversation, until the name is typed (`rename_closed`).
+        if renames && self.mode() == crate::model::Mode::Talk {
+            self.rename_over_talk = self.talk.as_ref().map(|talk| talk.task.clone());
+            self.talk_keys(false, effects);
+        }
         match action {
             Action::LinkOpen { url, pane, browser } => self.link_open(url, pane, browser, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),

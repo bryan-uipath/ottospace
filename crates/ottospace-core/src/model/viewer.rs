@@ -20,13 +20,6 @@ fn scrolls(key: &str) -> bool {
 /// Why an `open_file` does nothing.
 pub(crate) const NOT_SOUND: &str = "open_file: the path must be absolute and one line";
 
-/// `n` in `folded`, or no more.
-fn turn(folded: &mut std::collections::BTreeSet<usize>, n: usize) {
-    if !folded.remove(&n) {
-        folded.insert(n);
-    }
-}
-
 impl Model {
     /// The view of file viewer `pane`, if it is one.
     pub fn viewer(&self, pane: PaneId) -> Option<&Viewer> {
@@ -840,19 +833,9 @@ impl Model {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
-            let fresh = matches!(view.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. });
+            let (was, fresh) = view.take_read(read);
             if fresh {
                 view.top = 0;
-            }
-            // Its stretches by place, as many as before; else all folded still, or none. Its moved blocks
-            // too, else as at first.
-            let (all, stretches, blocks) = (view.only_changes(), view.stretches().len(), view.moved().len());
-            let was = std::mem::replace(&mut view.read, read);
-            if fresh || view.stretches().len() != stretches {
-                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
-            }
-            if fresh || view.moved().len() != blocks {
-                view.moved_folded = view.moved_at_first();
             }
             // Just opened, it folds at once: nothing moves.
             if fresh {
@@ -954,27 +937,21 @@ impl Model {
             let all = !view.only_changes();
             return self.diff_folds(pane, all);
         };
-        let holds = |&[first, last]: &[u32; 2]| first <= at && at <= last;
-        if let Some(n) = view.stretches().iter().position(holds) {
-            turn(&mut view.folded, n);
-        } else if let Some(n) = view.moved().iter().position(|half| holds(&half.rows)) {
-            turn(&mut view.moved_folded, n);
-        } else {
-            return;
+        if view.fold_at(at) {
+            view.hold = Some(at);
         }
-        view.hold = Some(at);
     }
 
     /// `za` with no thread there: the moved block at `at`, else the unchanged stretch there or the next.
     pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         if let Some(n) = view.moved_at(at) {
-            turn(&mut view.moved_folded, n);
+            viewer::turn(&mut view.moved_folded, n);
             view.hold = Some(view.moved()[n].rows[0]);
             return;
         }
         let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
-        turn(&mut view.folded, n);
+        viewer::turn(&mut view.folded, n);
         // Maybe off show: what is on show stays instead.
         view.hold = None;
     }

@@ -1,8 +1,8 @@
-# Projects: a made-up projects_dir of three folders and two notes. Titles come
+# Projects: a made-up notes folder of three project folders, two lone notes and two areas. Titles come
 # from each note's first heading, else the name; the rail's Projects cell opens the list.
 {"cmd":"split","kind":"empty"}
 {"cmd":"section","section":"projects"}
-{"until":"projects_bar.rows","len":5}
+{"until":"projects_bar.rows","len":7}
 {"settle":300}
 {"shot":"list"}
 # The last row dragged to the top: placed, above a thin line. Then a click opens its note read-only.
@@ -13,3 +13,9 @@
 {"click":"projects-row:1"}
 {"settle":500}
 {"shot":"opened"}
+# A heading folds, as Routines' do (the row chosen closed the list).
+{"section":"projects"}
+{"settle":300}
+{"click":"project-group:areas"}
+{"settle":500}
+{"shot":"folded"}

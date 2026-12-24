@@ -736,7 +736,7 @@ pub enum Section {
     Marks,
     /// Today's meetings. Only while a calendar feed is set (`Model::sections`).
     Calendar,
-    /// The projects folder's projects. Only while `projects_dir` is set.
+    /// The notes folder's projects and areas. Only while there is a home.
     Projects,
     /// The agents: the worker, the dispatcher, the briefer and the saved ones, each with its tasks.
     Agents,
@@ -2206,7 +2206,10 @@ pub enum Action {
     MarkBackspace,
     /// Keep the typed name.
     MarkSubmit,
+    /// Esc: a conversation the name's keys came from has them back.
     MarkCancel,
+    /// A press outside the field: as `MarkCancel`, but the keyboard goes where the press says.
+    MarkLeave,
     /// `MarkEdit` for the selected row, if it is a mark.
     ListMarkEdit {
         field: marks::Field,
@@ -3382,11 +3385,12 @@ pub enum Action {
     /// session (Start agent), Take over, ↵ in an ended composer. Selecting a conversation (its
     /// row, its rail cell, its tab) never starts one. Only the user's.
     TalkStart,
-    /// The settings name a projects folder (`on`), and its projects as last read (none until a
+    /// There is a notes folder (`on`), and its projects and areas as last read (none until a
     /// read). The shell's alone.
     SetProjects {
         on: bool,
         listed: Vec<crate::projects::Project>,
+        areas: Vec<crate::projects::Project>,
     },
     /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
     /// read (none until a read): those that read, and those that did not. The shell's alone.
@@ -3485,6 +3489,10 @@ pub enum Action {
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
         scope: crate::skills::Scope,
+    },
+    /// Fold a heading of the Projects section, or unfold it.
+    ProjectGroupFold {
+        group: crate::projects::Group,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
@@ -4483,6 +4491,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::ProjectGroupFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -4554,6 +4563,7 @@ impl Action {
             | Action::MarkBackspace
             | Action::MarkSubmit
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::ListReorder { .. }
             | Action::CaptureFacts { .. }
             | Action::CaptureContent { .. }
@@ -5099,6 +5109,7 @@ impl Action {
             | Action::MarkBackspace
             | Action::MarkSubmit
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::ListMarkEdit { .. }
             | Action::ListReorder { .. }
             | Action::ListUndo
@@ -5109,6 +5120,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::ProjectGroupFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
@@ -5866,6 +5878,19 @@ pub enum Effect {
     Surge {
         over: crate::ax::Frame,
         windows: Vec<crate::ax::Frame>,
+    },
+    /// The rail's diff at row `row`, as shown, from the top.
+    RailScroll {
+        row: u32,
+    },
+    /// The rail's diff moves by this many rows: some above folded or opened.
+    RailShift {
+        by: i64,
+    },
+    /// Write how the rail's code backdrop shows a change (`rail_tree`, `rail_city`).
+    SaveRailReading {
+        tree: bool,
+        city: bool,
     },
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
@@ -6706,6 +6731,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_review;
 pub mod remote;
 pub mod remote_agents;
 pub mod remote_brief;
@@ -7194,6 +7220,9 @@ pub struct Model {
     /// The conversation the key reference was opened over, with the keyboard: closing it gives it back.
     #[serde(skip)]
     keys_over_talk: Option<Subject>,
+    /// The conversation a row menu's Rename took the keyboard from: ↵ or Esc gives it back.
+    #[serde(skip)]
+    pub(crate) rename_over_talk: Option<Subject>,
     /// The apps found installed and the bundles running, as the shell last said (`SetInstalled`).
     #[serde(skip)]
     pub(crate) installed: (Vec<Installed>, Vec<String>),
@@ -7808,6 +7837,7 @@ impl Default for Model {
             inspector: None,
             palette_over_talk: false,
             keys_over_talk: None,
+            rename_over_talk: None,
             installed: (Vec::new(), Vec::new()),
             confirm: None,
             clip: None,
@@ -8440,7 +8470,11 @@ impl Model {
             Action::ListChoose { .. } if self.sidebar() == Some(Section::Routines) && self.rail_focus.is_none() => {
                 Some(crate::routines::USERS_ALONE)
             }
-            Action::ListChoose { .. } if self.sidebar() == Some(Section::Projects) && self.rail_focus.is_none() => {
+            Action::ListChoose { .. }
+                if self.sidebar() == Some(Section::Projects)
+                    && self.rail_focus.is_none()
+                    && !matches!(self.list_row(), Some(ListRow::ProjectGroup(_))) =>
+            {
                 Some(crate::projects::USERS_ALONE)
             }
             // ↵ on a past session opens it, as its click does: the user's alone.
@@ -8601,6 +8635,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Workbook { .. })) =>
@@ -8615,6 +8650,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Tab { .. })) =>
@@ -8626,6 +8662,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Task { .. })) =>
@@ -8683,6 +8720,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Address { .. })) =>
@@ -8694,6 +8732,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Comment { .. })) =>
@@ -8728,6 +8767,7 @@ impl Model {
             | Action::MarkType { .. }
             | Action::MarkBackspace
             | Action::MarkCancel
+            | Action::MarkLeave
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
                 if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) =>
@@ -9425,6 +9465,10 @@ impl Model {
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();
+        // The name's typing ended another way (a click elsewhere): the keyboard is not given back.
+        if self.mark_input.is_none() {
+            self.rename_over_talk = None;
+        }
         self.settle_web_address();
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -9442,6 +9486,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
+        self.settle_rail();
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         self.settle_briefs();
@@ -9558,6 +9603,7 @@ impl Model {
                 | Action::MarkBackspace
                 | Action::MarkSubmit
                 | Action::MarkCancel
+                | Action::MarkLeave
                 | Action::AppWheel { .. }
         );
         // A name being typed is a text field: an edit of it is the wait's own, too.
@@ -11092,6 +11138,15 @@ impl Model {
                     self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
                 }
             }
+            Action::ProjectGroupFold { group } => {
+                let selected = self.list_row();
+                self.projects.fold(group);
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::ProjectGroup(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -11212,6 +11267,7 @@ impl Model {
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
+                Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
                 Some(ListRow::Skill(at)) => {
@@ -11470,15 +11526,15 @@ impl Model {
                     }
                     return;
                 }
-                // Listing flags: the chosen one turns the other way, in the settings.
+                // Listing flags: the chosen one turns the other way, in the settings. It stays open,
+                // for the next one; the row says On once it is (`set_features`).
                 if palette.features.is_some() {
-                    match palette.feature_matches().get(at).map(|choice| (choice.feature, !choice.on)) {
-                        Some((feature, on)) => {
-                            self.palette_closed(effects);
-                            effects.push(Effect::SaveFeature { feature, on });
-                        }
-                        None => self.palette = Some(palette),
+                    if let Some(choice) = palette.feature_matches().get(at) {
+                        effects.push(Effect::SaveFeature { feature: choice.feature, on: !choice.on });
+                        // A clicked row is the one space turns next.
+                        palette.selected = at;
                     }
+                    self.palette = Some(palette);
                     return;
                 }
                 // Listing themes: the chosen one is written in the settings.
@@ -11880,8 +11936,15 @@ impl Model {
             }
             Action::MarkType { text } => self.mark_type(&text, effects),
             Action::MarkBackspace => self.mark_backspace(),
-            Action::MarkSubmit => self.mark_submit(effects),
-            Action::MarkCancel => self.mark_input = None,
+            Action::MarkSubmit => {
+                self.mark_submit(effects);
+                self.rename_closed(effects);
+            }
+            Action::MarkCancel => {
+                self.mark_input = None;
+                self.rename_closed(effects);
+            }
+            Action::MarkLeave => self.mark_input = None,
             Action::ListMarkEdit { field } => {
                 if let Some(id) = self.selected_mark() {
                     self.mark_edit(id, field);
@@ -12477,9 +12540,14 @@ impl Model {
             | Action::AskPreFold { .. }
             | Action::AskUndo { .. }
             | Action::AskTaskFiled { .. }) => self.ask_bar_act(action, effects),
-            Action::SetProjects { on, listed } => {
+            Action::SetProjects { on, listed, areas } => {
+                // Open on an empty list, list mode starts past the first read's heading, as on opening.
+                let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
                 self.projects.on = on;
-                self.projects.set(listed);
+                self.projects.set(listed, areas);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Projects);
                 }
@@ -13608,9 +13676,19 @@ impl Model {
     }
 
     /// The key reference closed: the keyboard goes back into the conversation it was taken from.
-    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
     fn keys_closed(&mut self, effects: &mut Vec<Effect>) {
         let over = self.keys_over_talk.take();
+        self.talk_keys_back(over, effects);
+    }
+
+    /// A name typed from a row's menu is kept or not: the keyboard goes back as well.
+    fn rename_closed(&mut self, effects: &mut Vec<Effect>) {
+        let over = self.rename_over_talk.take_if(|_| self.mark_input.is_none());
+        self.talk_keys_back(over, effects);
+    }
+
+    /// Only the same conversation, and not under a transcript shown since (it holds the drawer).
+    fn talk_keys_back(&mut self, over: Option<Subject>, effects: &mut Vec<Effect>) {
         if over.is_some() && over.as_ref() == self.talk.as_ref().map(|talk| &talk.task) && !self.listen.shown {
             self.talk_keys(true, effects);
         }
@@ -13647,9 +13725,11 @@ impl Model {
     }
 
     /// The keyboard goes into the open conversation, if its agent runs, or leaves it.
-    fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
+    pub(crate) fn talk_keys(&mut self, on: bool, effects: &mut Vec<Effect>) {
         let Some(talk) = &self.talk else { return };
         let on = on && self.talk_writable(&talk.task) && self.annotated().is_none() && self.bug.is_none();
+        // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
+        let on = on && self.mark_input.is_none();
         if on {
             self.leave(effects);
             self.list = None;
@@ -15084,7 +15164,7 @@ impl Model {
 
     /// A listed project's note, read-only in a viewer; opening it is a use (`Projects::recent`).
     fn project_open(&mut self, path: &str, axis: Axis, effects: &mut Vec<Effect>) {
-        let note = self.projects.listed.iter().find(|p| p.path == path).and_then(|p| p.note.clone());
+        let note = self.projects.entry(path).and_then(|p| p.note.clone());
         // One the viewer would refuse is no use either.
         let Some(note) = note.filter(|note| crate::viewer::sound(note)) else { return };
         // The row selected stays selected where its use moves it.
@@ -15241,6 +15321,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::ProjectGroup(_)
             )
         };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
@@ -16624,9 +16705,7 @@ impl Model {
             Some(Section::Tasks) => self.task_list_rows(self.tasks_view, false),
             Some(Section::Marks) => self.marks.list.iter().map(|mark| ListRow::Mark(mark.id)).collect(),
             Some(Section::Calendar) => self.calendar.agenda(),
-            Some(Section::Projects) => {
-                self.projects.ordered().into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())).collect()
-            }
+            Some(Section::Projects) => self.project_list_rows(),
             // Each group's heading, then its routines unless it is folded.
             Some(Section::Routines) => {
                 let row = |entry| match entry {
@@ -17077,6 +17156,7 @@ impl Model {
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
+            self.side_rail.read_as(started);
             self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
@@ -17132,6 +17212,7 @@ impl Model {
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
+        self.side_rail.read_as(&settings);
         self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
@@ -18371,6 +18452,7 @@ mod tests {
         Action::MarkBackspace,
         Action::MarkSubmit,
         Action::MarkCancel,
+        Action::MarkLeave,
         Action::ListMarkEdit { .. },
         Action::ListReorder { .. },
         Action::CaptureStart { .. },
@@ -18549,6 +18631,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::ProjectGroupFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -19071,6 +19154,7 @@ mod tests {
             Action::MarkBackspace,
             Action::MarkSubmit,
             Action::MarkCancel,
+            Action::MarkLeave,
             Action::ListMarkEdit { field: marks::Field::Key },
             Action::ListReorder { delta: 1 },
             Action::CaptureStart { pane: None, draft: text(), word: text(), facts: Vec::new(), images: true },
@@ -19283,7 +19367,7 @@ mod tests {
             Action::AskUndo { ask: 1, redo: false },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::TalkStart,
-            Action::SetProjects { on: true, listed: Vec::new() },
+            Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
@@ -19306,6 +19390,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },

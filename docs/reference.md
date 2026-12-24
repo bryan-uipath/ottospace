@@ -527,8 +527,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
 ## Command palette
 
 ⌘⇧P, or View ▸ Command Palette…, opens a box with every command of the menu bar that needs no
-argument: its group (Panes, Tabs, Tasks, Marks, View, Developer, App), its name and its
-key. Type to filter: the letters in order, ignoring case and spaces (`tr` finds Terminal Right);
+argument: its name over a line on what it does, its group (Panes, Tabs, Tasks, Marks, View,
+Developer, App) and its key. Type to filter: the letters in order, ignoring case and spaces (`tr` finds Terminal Right);
 a word's first letter and letters side by side rank first, then a group's name (`dev` lists the
 Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as its menu item does, Esc, ⌘⇧P
 or a click outside closes it. A command that nothing matches keeps the box open.
@@ -536,8 +536,9 @@ or a click outside closes it. A command that nothing matches keeps the box open.
 Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
 flags](#features): each row its name, its id (`whisper`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
-the id filters it. ↵ or a click turns the flag the other way, writes it to `settings.json` and
-applies at once. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
+the id filters it (no space needed: `siderail`). Space, ↵ or a click turns the highlighted flag the
+other way, writes it to `settings.json` and applies at once; the list stays open for the next one, Esc
+closes it. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
 that is off is not listed.
 
 Open Settings (App, also ottospace ▸ Open Settings, ⌘,) opens `settings.json` in your editor in a
@@ -1829,7 +1830,7 @@ first. Again while that tab is open brings it forward; quitting the editor close
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start,
 the editor running again ([Restoring the layout](#restoring-the-layout)).
 
-A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `projects_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
+A change is read when the file is saved: what is wrong in it is said in a toast (`settings.json:3:1 trailing comma`, or the first of several and how many more) and the last good settings stay, until it is right again. Then `worktrees_dir`, `clone_dir`, `transcripts_dir`, `transcribe_mic`, `notes_dir`, `repos_prs`, `windows`, `capture`, `wheel_to_apps`, `web_go_loopback`, `workbook_scrollback_lines`, `default_agent`, `default_effort`, `agent_colors`, `agent_commands`, `account_switch`, `conversation_view`, `session_quiet_minutes`, `tasks_view`, `awake`, `awake_unlocked`, `curtain_noted`, `sessions_range`, `calendar_notify`, `calendar_notify_for`, `calendar_hide_free`, `calendar_colors`, `city_folder_colors`, `city_exclude`, `city_draw`, `opacity`, `city_beside_task` and `features` apply at once; any other key changed says "restart to apply" with its name, in muted text: information, not an error (`repos` only when changed by hand: the app's own writes are already applied). Removing the file goes back to the defaults.
 
 
 ```json
@@ -1873,7 +1874,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
-| `projects_dir` | The folder the Projects section lists: each folder in it is a project, its note `README.md`, else `index.md`, else its only or newest `.md`; a lone `.md` file is a project too. Its title is the note's first heading, else its name. Hidden names and links are skipped; at most 500 projects and 200 entries a folder; a note over 256 KB is titled by its name. Only read, while the section is open (on opening, then every 10 s); never written. `~` is expanded; a relative path is inside `~/.ottospace` | none: no section, nothing read |
+| `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; nothing else in it is written. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
@@ -1889,6 +1890,8 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `desktop_grants` | What each app grants agents on the desktop, by bundle id: `{"com.tinyspeck.slackmacgap": "see"}`; `see` shows agents its window titles. An app not here is Off. `act` grants no more than `see` for now: no tool acts on the desktop yet. Set from the status bar's robot | none |
 | `desktop_arrange` | Whether agents may open apps and place or tile windows on the desktop, for every app; your own asks always may | `true` |
 | `rail_apps` | The apps with an icon on the side rail (`side_rail` flag; pinned there, in its grid of every app), top first, by name or bundle id: `["zoom.us", "Slack"]`. Four at most | none |
+| `rail_tree` | Whether the side rail's code view (`side_rail` flag) shows a change's files as a tree; `false`, a list. Written by its Tree and List buttons | `true` |
+| `rail_city` | Whether that view shows the code city; `false`, the files and their diffs alone. Written by the city's ✕ and the City button | `true` |
 | `window_layouts` | Where an app's windows go on the side rail's display when its icon is clicked, by bundle id, else name: `{"us.zoom.xos": {"rank": ["share", "meeting", "chat", "participants"], "big": 0.66}}`. `rank`: its windows' roles; the highest open takes the big area, the rest share the column beside it, one alone fills the display. `big`: the big area's width as a share of the display (0.5 to 0.82). Zoom's roles are those; Chrome's `browser` (the frontmost) and `devtools`; Slack's, and any other app's once saved, `main` (the window opened first) and `others`. Never given to agents. Set in the panel of the icon's right-click | none |
 | `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with its flag on; `parakeet`: NVIDIA's Parakeet TDT v3, 25 languages, by FluidAudio on the Neural Engine, its model 632 MB), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Once in, the model is loaded at ottospace's start; a dictation started while it loads hears you meanwhile (its label says loading) and its words come once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks; a `true` without `translate_tools: true`, given before the translator ran under your permission rules, asks once more), `translate_runner` (`claude`, run under your Claude Code permission rules as a task's agent), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
@@ -1953,7 +1956,7 @@ Parts that are not ready to be on for everyone are behind a flag, in `features` 
 `{ "features": { "whisper": true } }`. Off, a feature is absent, not greyed out: no rail cell, no
 section, its keys do nothing, its commands and menu items are not listed, and its socket requests
 answer `feature off: <name>`. What it keeps on disk stays: turned on again, it is all there.
-Palette ▸ Features… lists each flag with its name, id, stage, description and whether it is on; choosing one turns it the
+Palette ▸ Features… lists each flag with its name, id, stage, description and whether it is on; space or ↵ turns one the
 other way, writes it to `settings.json` and applies at once.
 
 A flag is temporary and about readiness: it goes when its feature is stable, and a setting of it
@@ -1973,7 +1976,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 | `themes` | Experimental | off | Colour themes: The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, an installed VS Code theme or a theme's file (VS Code's dark ones only), switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md) |
 
@@ -2043,20 +2046,27 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 
 ### Projects
 
-With `projects_dir` set, the left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). Its list
-is the folder's projects: each folder in it (its note is `README.md`, else `index.md`, else its
-only or newest `.md`) and each lone `.md` file. A row shows the title (the note's first heading,
-else the name) and how long ago it was last used (changed, or opened here). A click (or ↵) opens
-its note read-only in a file viewer beside the focused pane, ⇧ below; a project with no note says
-"no note" and opens nothing. Only you open one: a client's click, ↵ or label opens nothing. Drag a row up to place it: placed projects come first, in your order,
-above a thin line; the rest follow, most recently used first. Esc puts a drag back. The order and
-the open times are kept in `~/.ottospace/projects.json`, never in your notes. ottospace only reads
-the folder, and only while the
-section is open (on opening, then every 10 s): no link is followed, hidden names are skipped, at
-most 500 projects, 200 entries a folder, and 256 KB of a note. Nothing in it is written. The
-state's `projects_bar` gives each row's kind and times, never a title or path; an opened note's
-viewer pane has its path, as any viewer's (design:
-[projects.md](ai/projects.md)).
+The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
+folder (`notes_dir`, by default `~/.ottospace/notes`) under three headings:
+
+- **Active**: the entries of `projects` you placed, in the week's focus, or used in the last 30 days.
+- **Quiet**: its other entries. Folded until you open it.
+- **Areas**: the entries of `areas`, what you answer for with no end.
+
+A click (or ↵) on a heading folds it. An entry is a folder (its note is `README.md`, else `index.md`,
+else its only or newest `.md`) or a lone `.md` file. A row shows the title (the note's first heading,
+else the name) and how long ago it was last used (changed, or opened here); its hover, the whole title.
+A click (or ↵) opens its note read-only in a file viewer beside the focused pane, ⇧ below; an entry with
+no note says "no note" and opens nothing. Only you open one: a client's click, ↵ or label opens nothing.
+Drag a row up to place it: placed ones come first under their heading, in your order, above a thin line;
+the rest follow, most recently used first. An area is placed among the areas. Esc puts a drag back. The
+order and the open times are kept in `~/.ottospace/projects.json`, never in your notes.
+
+ottospace makes the folders the notes lack (`projects`, `areas`, `resources`) and writes nothing else
+there. It reads only while the section is open (on opening, then every 10 s): no link is followed, hidden names
+are skipped, at most 500 projects and 500 areas, 200 entries a folder, and 256 KB of a note. The state's
+`projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
+pane has its path, as any viewer's.
 
 ### Routines
 

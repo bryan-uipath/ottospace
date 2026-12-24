@@ -1,7 +1,7 @@
-//! The Projects section (`docs/ai/projects.md`): each project in the folder the
-//! settings' `projects_dir` names, as the shell last read it. ottospace only reads that folder.
+//! The Projects section (`docs/ai/projects.md`): the projects and areas of the notes folder, as the
+//! shell last read them. ottospace only reads them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,12 +17,52 @@ const MAX_TITLE: usize = 120;
 pub const READ_EVERY_MS: u64 = 10_000;
 /// The most open times kept in `projects.json`: the most recent.
 const MAX_USED: usize = 2 * MAX_PROJECTS;
+/// The most placed: every project and every area.
+const MAX_PLACED: usize = 2 * MAX_PROJECTS;
 /// `projects.json`'s largest size read: room for every kept path at its longest.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Why a client's open is refused: the note's path would be in the state.
 pub const USERS_ALONE: &str = "only the user opens a project";
 
-/// One project: a folder of the projects folder, or a lone `.md` file in it.
+/// A project not placed, not in the week's focus and not used for this long is quiet.
+pub const QUIET_AFTER_MS: u64 = 30 * crate::sessions::DAY_MS;
+/// What the notes folder must hold, each a folder at its top.
+pub const FOLDERS: [&str; 3] = ["projects", "areas", "resources"];
+
+/// A heading of the section, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Projects placed, in the week's focus or used lately.
+    Active,
+    /// The other projects: folded until opened.
+    Quiet,
+    /// What the user answers for, with no end.
+    Areas,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Active, Group::Quiet, Group::Areas];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Active => "Active",
+            Group::Quiet => "Quiet",
+            Group::Areas => "Areas",
+        }
+    }
+
+    /// Its name in the state and in its heading's control: `quiet`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Active => "active",
+            Group::Quiet => "quiet",
+            Group::Areas => "areas",
+        }
+    }
+}
+
+/// One project (or area): a folder of the notes' `projects` (or `areas`), or a lone `.md` file in it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     /// Its folder, or the `.md` file that is the project: what names it.
@@ -31,17 +71,21 @@ pub struct Project {
     pub title: String,
     /// The note (`note_of`), if it has one.
     pub note: Option<String>,
-    /// The last change to it or its note, ms since 1970.
+    /// The last change to it or a note in it, ms since 1970.
     pub modified: u64,
 }
 
 /// What the Projects section lists, and in which order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Projects {
-    /// The settings name a projects folder: the section shows (with the flag on).
+    /// There is a notes folder to read: the section shows.
     pub on: bool,
-    /// As last read, in no order.
+    /// The projects as last read, in no order.
     pub listed: Vec<Project>,
+    /// The areas as last read, in no order.
+    pub areas: Vec<Project>,
+    /// The headings the user folded or unfolded: Quiet starts folded, the others open.
+    pub turned: BTreeSet<Group>,
     /// Paths the user dragged into place, in their order.
     pub placed: Vec<String>,
     /// When ottospace last opened each, ms since 1970, by path.
@@ -63,6 +107,8 @@ pub struct Kept {
 pub struct Row {
     /// The user placed it (dragged): it comes before the rest.
     pub placed: bool,
+    /// The heading it is under.
+    pub group: Group,
     /// A lone `.md` file, not a folder.
     pub file: bool,
     /// It has a note.
@@ -76,8 +122,12 @@ impl Projects {
     /// The listed projects as the section shows them: those the user placed, in their order;
     /// then the rest, the most recently used first (title, then path, on a tie).
     pub fn ordered(&self) -> Vec<&Project> {
-        let placed = self.placed.iter().filter_map(|path| self.listed.iter().find(|p| &p.path == path));
-        let mut rest: Vec<&Project> = self.listed.iter().filter(|p| !self.placed.contains(&p.path)).collect();
+        self.in_order(&self.listed)
+    }
+
+    fn in_order<'a>(&'a self, listed: &'a [Project]) -> Vec<&'a Project> {
+        let placed = self.placed.iter().filter_map(|path| listed.iter().find(|p| &p.path == path));
+        let mut rest: Vec<&Project> = listed.iter().filter(|p| !self.placed.contains(&p.path)).collect();
         let recent = |p: &Project| self.recent(p);
         rest.sort_by(|a, b| recent(b).cmp(&recent(a)).then_with(|| a.title.cmp(&b.title)).then(a.path.cmp(&b.path)));
         placed.chain(rest).collect()
@@ -88,28 +138,59 @@ impl Projects {
         project.modified.max(self.used.get(&project.path).copied().unwrap_or(0))
     }
 
-    /// How many listed projects are placed: the line under them.
-    pub fn placed_count(&self) -> usize {
-        self.placed.iter().filter(|path| self.listed.iter().any(|p| &p.path == *path)).count()
+    /// The rows under each heading, in the section's order. `focused`: in the week's focus. A
+    /// heading with none is left out.
+    pub fn groups(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<(Group, Vec<&Project>)> {
+        let lately = |p: &Project| now.saturating_sub(self.recent(p)) < QUIET_AFTER_MS;
+        let active = |p: &&Project| self.placed.contains(&p.path) || focused(p) || lately(p);
+        let (active, quiet) = self.ordered().into_iter().partition(active);
+        let groups = [(Group::Active, active), (Group::Quiet, quiet), (Group::Areas, self.in_order(&self.areas))];
+        groups.into_iter().filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty()).collect()
+    }
+
+    pub fn is_folded(&self, group: Group) -> bool {
+        self.turned.contains(&group) != (group == Group::Quiet)
+    }
+
+    /// Folds `group` under its heading, or unfolds it.
+    pub fn fold(&mut self, group: Group) {
+        if !self.turned.remove(&group) {
+            self.turned.insert(group);
+        }
+    }
+
+    /// The project or area at `path`, if listed.
+    pub fn entry(&self, path: &str) -> Option<&Project> {
+        self.listed.iter().chain(&self.areas).find(|p| p.path == path)
+    }
+
+    /// The list `path` is in: a drag stays among its own kind.
+    fn kin(&self, path: &str) -> &[Project] {
+        match self.areas.iter().any(|p| p.path == path) {
+            true => &self.areas,
+            false => &self.listed,
+        }
     }
 
     /// The places a drag of `path` may take: among the placed, or just after them. None: not listed.
     pub fn places(&self, path: &str) -> Option<(usize, usize)> {
-        let listed = self.listed.iter().any(|p| p.path == path);
-        let others = self.placed_count() - usize::from(self.placed.iter().any(|p| p == path) && listed);
-        listed.then_some((0, others))
+        self.entry(path)?;
+        let kin = self.kin(path);
+        let others = self.placed.iter().filter(|p| *p != path && kin.iter().any(|l| &l.path == *p)).count();
+        Some((0, others))
     }
 
     /// `path` dropped at place `to` of the listed placed ones: it is placed there. e.g. placed
     /// [a, b], c dropped at 1: [a, c, b]. A placed path that is not listed keeps its place.
     pub fn place(&mut self, path: &str, to: usize) {
         self.placed.retain(|p| p != path);
-        let listed = |p: &String| self.listed.iter().any(|l| &l.path == p);
-        let index = self.placed.iter().enumerate().filter(|(_, p)| listed(p)).nth(to).map(|(at, _)| at);
+        let kin = self.kin(path);
+        let among = |p: &String| kin.iter().any(|l| &l.path == p);
+        let index = self.placed.iter().enumerate().filter(|(_, p)| among(p)).nth(to).map(|(at, _)| at);
         self.placed.insert(index.unwrap_or(self.placed.len()), path.to_string());
-        // At most `MAX_PROJECTS`, as a restore keeps: one not listed goes first.
-        while self.placed.len() > MAX_PROJECTS {
-            let gone = self.placed.iter().position(|p| !listed(p)).unwrap_or(self.placed.len() - 1);
+        // At most `MAX_PLACED`, as a restore keeps: one not listed goes first.
+        while self.placed.len() > MAX_PLACED {
+            let gone = self.placed.iter().position(|p| self.entry(p).is_none()).unwrap_or(self.placed.len() - 1);
             self.placed.remove(gone);
         }
     }
@@ -128,33 +209,66 @@ impl Projects {
         Kept { version: 1, placed: self.placed.clone(), used: self.used.clone() }
     }
 
-    /// `projects.json` read at start: each placed path once, at most `MAX_PROJECTS`; the most
+    /// `projects.json` read at start: each placed path once, at most `MAX_PLACED`; the most
     /// recent open times.
     pub fn restore(&mut self, placed: Vec<String>, mut used: Vec<(String, u64)>) {
-        let mut seen = std::collections::BTreeSet::new();
-        self.placed = placed.into_iter().filter(|p| seen.insert(p.clone())).take(MAX_PROJECTS).collect();
+        let mut seen = BTreeSet::new();
+        self.placed = placed.into_iter().filter(|p| seen.insert(p.clone())).take(MAX_PLACED).collect();
         used.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
         self.used = used.into_iter().take(MAX_USED).collect();
     }
 
     /// The rows the state gives, in the section's order.
-    pub fn rows(&self) -> Vec<Row> {
-        let row = |p: &Project| Row {
+    pub fn rows(&self, now: u64, focused: impl Fn(&Project) -> bool) -> Vec<Row> {
+        let row = |group: Group, p: &Project| Row {
             placed: self.placed.contains(&p.path),
+            group,
             file: p.note.as_deref() == Some(p.path.as_str()),
             note: p.note.is_some(),
             modified: p.modified,
             used: self.used.get(&p.path).copied(),
         };
-        self.ordered().into_iter().map(row).collect()
+        let groups = self.groups(now, focused);
+        groups.into_iter().flat_map(|(group, rows)| rows.into_iter().map(move |p| row(group, p))).collect()
     }
 
-    /// A read of the folder: at most `MAX_PROJECTS`, each path once.
-    pub fn set(&mut self, mut listed: Vec<Project>) {
-        listed.truncate(MAX_PROJECTS);
-        let mut seen = std::collections::BTreeSet::new();
-        listed.retain(|p| seen.insert(p.path.clone()));
-        self.listed = listed;
+    /// A read of the notes: at most `MAX_PROJECTS` of each kind, each path once.
+    pub fn set(&mut self, mut listed: Vec<Project>, mut areas: Vec<Project>) {
+        let mut seen = BTreeSet::new();
+        for list in [&mut listed, &mut areas] {
+            list.truncate(MAX_PROJECTS);
+            list.retain(|p| seen.insert(p.path.clone()));
+        }
+        (self.listed, self.areas) = (listed, areas);
+    }
+}
+
+impl crate::model::Model {
+    /// The Projects section's headings and the rows under each (`Projects::groups`).
+    pub fn project_headings(&self) -> Vec<(Group, Vec<&Project>)> {
+        self.projects.groups(self.now, |p| self.project_focused(p))
+    }
+
+    /// The rows the state gives, in the section's order.
+    pub fn project_rows(&self) -> Vec<Row> {
+        self.projects.rows(self.now, |p| self.project_focused(p))
+    }
+
+    fn project_focused(&self, project: &Project) -> bool {
+        self.focus.area_of(Some(crate::focus::project_name(&project.path)), None).is_some()
+    }
+
+    /// List mode's rows: each heading, then its rows unless it is folded.
+    pub(crate) fn project_list_rows(&self) -> Vec<crate::list::ListRow> {
+        use crate::list::ListRow;
+        let mut rows = Vec::new();
+        for (group, projects) in self.project_headings() {
+            rows.push(ListRow::ProjectGroup(group));
+            if !self.projects.is_folded(group) {
+                rows.extend(projects.into_iter().map(|p| ListRow::ProjectEntry(p.path.clone())));
+            }
+        }
+        rows
     }
 }
 
@@ -254,7 +368,7 @@ mod tests {
         // Placed, an old one leads; one placed that is gone is skipped.
         projects.placed = vec!["/p/d".into(), "/p/gone".into(), "/p/a".into()];
         assert_eq!(order(&projects), ["/p/d", "/p/a", "/p/b", "/p/c"]);
-        let rows = projects.rows();
+        let rows = projects.rows(40, |_| false);
         assert_eq!(rows.iter().map(|r| r.placed).collect::<Vec<_>>(), [true, true, false, false]);
     }
 
@@ -300,8 +414,8 @@ mod tests {
         let mut projects = Projects::default();
         let mut listed: Vec<Project> = (0..MAX_PROJECTS + 5).map(|i| project(&format!("/p/{i}"), "t", 0)).collect();
         listed.insert(1, project("/p/0", "again", 9));
-        projects.set(listed);
-        assert_eq!(projects.listed.len(), MAX_PROJECTS - 1);
+        projects.set(listed, vec![project("/p/1", "an area", 0)]);
+        assert_eq!((projects.listed.len(), projects.areas.len()), (MAX_PROJECTS - 1, 0));
         assert_eq!(projects.listed[0].title, "t");
     }
 
@@ -343,14 +457,15 @@ mod tests {
         m.update(open.clone());
         assert!(!m.sections().contains(&Section::Projects) && m.sidebar().is_none());
         let listed = vec![project("/p/old", "Old", 1), project("/p/new", "New", 2)];
-        m.update(Action::SetProjects { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
         assert_eq!(m.sections()[..3], [Section::Repos, Section::Projects, Section::Tasks]);
         m.update(open.clone());
         assert_eq!(m.sidebar(), Some(Section::Projects));
-        let rows = [ListRow::ProjectEntry("/p/new".into()), ListRow::ProjectEntry("/p/old".into())];
+        let active = ListRow::ProjectGroup(Group::Active);
+        let rows = [active, ListRow::ProjectEntry("/p/new".into()), ListRow::ProjectEntry("/p/old".into())];
         assert_eq!(m.list_rows(), rows);
         // The setting gone: the section closes.
-        m.update(Action::SetProjects { on: false, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: false, listed: Vec::new(), areas: Vec::new() }.sent_by(Origin::System));
         assert!(m.sidebar().is_none() && !m.sections().contains(&Section::Projects));
     }
 
@@ -363,7 +478,7 @@ mod tests {
         let mut noted = project("/p/a", "A", 10);
         noted.note = Some("/p/a/README.md".into());
         let listed = vec![noted, project("/p/b", "B", 30)];
-        m.update(Action::SetProjects { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
         m.update(Action::Tick { now: 50 }.sent_by(Origin::System));
         // No note: nothing opens, nothing is written.
         assert_eq!(m.update(Action::ProjectOpen { path: "/p/b".into(), axis: crate::Axis::Right }), []);
@@ -373,7 +488,7 @@ mod tests {
         assert!(m.panes.iter().any(|pane| pane.kind == file));
         assert_eq!(m.projects.used.get("/p/a"), Some(&50));
         m.update(Action::ToggleSection { section: Section::Projects });
-        assert_eq!(m.list_rows()[0], ListRow::ProjectEntry("/p/a".into()));
+        assert_eq!(m.list_rows()[1], ListRow::ProjectEntry("/p/a".into()));
         // A client's drag moves nothing; the user's places the row.
         let over = Action::ReorderOver { item: ReorderItem::Project { path: "/p/b".into() }, to: 0 };
         m.update(over.clone().sent_by(Origin::Socket));
@@ -382,7 +497,75 @@ mod tests {
         let effects = m.update(Action::ReorderDrop);
         assert_eq!(effects, [Effect::SaveProjects { kept: m.projects.kept() }]);
         assert_eq!(m.projects.placed, ["/p/b"]);
-        assert_eq!(m.list_rows()[0], ListRow::ProjectEntry("/p/b".into()));
+        assert_eq!(m.list_rows()[1], ListRow::ProjectEntry("/p/b".into()));
+    }
+
+    #[test]
+    fn a_project_unused_for_a_month_is_quiet_unless_placed_or_in_focus() {
+        use crate::list::ListRow;
+        use crate::model::{Action, Model, Origin, Section};
+        let now = 2 * QUIET_AFTER_MS;
+        let old = |name: &str| project(&format!("/n/projects/{name}"), name, now - QUIET_AFTER_MS);
+        let mut m = Model::default();
+        m.update(Action::Tick { now }.sent_by(Origin::System));
+        let listed = vec![old("old"), old("placed"), old("focused"), project("/n/projects/new", "new", now - 1)];
+        let areas = vec![project("/n/areas/ci.md", "CI", 1)];
+        m.update(Action::SetProjects { on: true, listed, areas }.sent_by(Origin::System));
+        m.projects.placed = vec!["/n/projects/placed".into()];
+        let area = crate::focus::Area { name: "F".into(), projects: vec!["Focused".into()], repos: Vec::new() };
+        m.update(Action::SetWeek { week: "2026-W48".into() }.sent_by(Origin::System));
+        m.focus.set(&[area], crate::focus::SetBy::User, 1);
+        m.update(Action::ToggleSection { section: Section::Projects });
+        let row = |name: &str| ListRow::ProjectEntry(format!("/n/{name}"));
+        let head = ListRow::ProjectGroup;
+        let folded = vec![
+            head(Group::Active),
+            row("projects/placed"),
+            row("projects/new"),
+            row("projects/focused"),
+            head(Group::Quiet),
+            head(Group::Areas),
+            row("areas/ci.md"),
+        ];
+        assert_eq!(m.list_rows(), folded, "Quiet starts folded; an old area is never quiet");
+        // Unfolded by ↵ on its heading, by anyone: it opens no note.
+        m.list = Some(4);
+        m.update(Action::ListChoose { axis: crate::Axis::Right }.sent_by(Origin::Socket));
+        assert_eq!(m.list_rows()[4..6], [head(Group::Quiet), row("projects/old")]);
+        // Folded with a row under it selected: the heading is.
+        m.list = Some(1);
+        m.update(Action::ProjectGroupFold { group: Group::Active });
+        assert_eq!((m.list, m.list_rows()[1].clone()), (Some(0), head(Group::Quiet)));
+    }
+
+    #[test]
+    fn an_area_is_placed_among_the_areas() {
+        let listed = vec![project("/n/projects/a", "A", 1), project("/n/projects/b", "B", 2)];
+        let areas = vec![project("/n/areas/x", "X", 1), project("/n/areas/y", "Y", 2)];
+        let mut projects = Projects { on: true, listed, areas, ..Projects::default() };
+        projects.place("/n/projects/a", 0);
+        projects.place("/n/projects/b", 1);
+        assert_eq!(projects.places("/n/areas/x"), Some((0, 0)), "a placed project is no place of an area's");
+        projects.place("/n/areas/x", 0);
+        assert_eq!(projects.places("/n/areas/y"), Some((0, 1)));
+        projects.place("/n/areas/y", 0);
+        let groups = projects.groups(0, |_| false);
+        let paths = |at: usize| groups[at].1.iter().map(|p| p.path.as_str()).collect::<Vec<_>>();
+        assert_eq!((paths(0), paths(1)), (vec!["/n/projects/a", "/n/projects/b"], vec!["/n/areas/y", "/n/areas/x"]));
+    }
+
+    #[test]
+    fn an_area_is_placed_with_every_project_placed() {
+        let named = |at: usize| format!("/n/projects/{at}");
+        let listed: Vec<Project> = (0..MAX_PROJECTS).map(|at| project(&named(at), "t", 0)).collect();
+        let areas = vec![project("/n/areas/x", "X", 1)];
+        let placed = (0..MAX_PROJECTS).map(named).collect();
+        let mut projects = Projects { on: true, listed, areas, placed, ..Projects::default() };
+        projects.place("/n/areas/x", 0);
+        assert_eq!(projects.placed.last().map(String::as_str), Some("/n/areas/x"));
+        let mut again = Projects::default();
+        again.restore(projects.placed.clone(), Vec::new());
+        assert_eq!(again.placed, projects.placed);
     }
 
     #[test]

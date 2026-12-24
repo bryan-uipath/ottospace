@@ -2023,6 +2023,49 @@ fn a_task_is_renamed_in_its_row_from_its_right_click() {
     assert_eq!(menu(&otto)["items"][1]["label"], "✓ P1 · urgent");
 }
 
+/// Task 649: its conversation open and typed in, as a click on its row leaves it, Rename did nothing.
+/// The name is typed in the row, and ↵ gives the conversation the keyboard back.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_is_renamed_in_its_row_from_its_right_click_in_its_conversation() {
+    let home = user_folder("rename-in-chat", r#"{"conversation_view":"native"}"#);
+    let bin = home.join("bin");
+    fake_agents(&bin, &home.join("sessions"));
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("rename-in-chat", &env);
+    otto.call(json!({"cmd": "task_new", "line": "hi, can you look at the made-up thing"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    // Its list pinned beside it, then its row clicked: the keyboard is in the conversation.
+    if otto.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    }
+    otto.user_click(at(otto.control("bar:pin"), 0.5, 0.5));
+    let row = otto.control("task:1");
+    otto.user_click(at(row, 0.3, 0.3));
+    let mode = |o: &Otto, want: &str| (o.call(json!({"cmd": "state"}))["mode"] == want).then_some(());
+    otto.wait_for("the conversation to have the keyboard", |o| mode(o, "talk"));
+    let rename = |o: &Otto| {
+        let p = at(o.control("task:1"), 0.5, 0.3);
+        for action in ["down", "up"] {
+            o.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let item = rect(&o.drawn()["row_menu"]["items"][0]["rect"]);
+        let reply = o.user_click(at(item, 0.5, 0.5));
+        assert_eq!(reply["state"]["mark_input"]["type"], "task", "{}", reply["mode"]);
+    };
+    rename(&otto);
+    let reply = otto.user_key("m a d e space u p enter");
+    let t = &reply["state"]["tasks"]["list"][0];
+    assert_eq!((t["name"].as_str(), t["renamed"].as_bool()), (Some("made up"), Some(true)), "{t}");
+    assert_eq!(reply["mode"], "talk", "typing goes on in the conversation");
+    // A press on nothing (the bar, under its one row) ends the typing; the conversation gets no keys.
+    rename(&otto);
+    let reply = otto.user_click([row[0] + row[2] / 2., row[1] + row[3] + 120.]);
+    assert_eq!(reply["state"]["mark_input"], Value::Null);
+    assert_ne!(reply["mode"], "talk");
+}
+
 /// An empty tab of a checkout offers its explorer: a File explorer row (⌘O) between Terminal
 /// and New task, whose click opens the checkout's explorer there. Home, with no checkout, has none.
 #[test]
@@ -9495,12 +9538,12 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // A section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
-    // No rail cell of it (Routines has no flag: its cell shows with a home).
+    // No rail cell of it (Routines and Projects have no flag: their cells show with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
     assert_eq!(
         rails,
-        ["rail:agents", "rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"],
+        ["rail:agents", "rail:changes", "rail:marks", "rail:projects", "rail:repos", "rail:routines", "rail:tasks"],
         "{labels:?}"
     );
     otto.call(json!({"cmd": "key", "keys": "escape"}));
@@ -9513,10 +9556,18 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
     assert_eq!((&first["name"], &first["on"]), (&json!("Side questions (btw)"), &json!(false)), "{listed}");
-    let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["side_questions"]));
+    // Space turns it, the list left open on it, its row On; again off, ↵ on.
+    let on = otto.user_key("space");
+    assert_eq!((&on["state"]["features"], &on["palette_rows"][0]["on"]), (&json!(["side_questions"]), &json!(true)));
+    assert_eq!(on["state"]["palette"]["query"], "btw");
+    // Held, it turns once.
+    let held = otto.call(json!({"cmd": "key", "keys": "space", "as": "user", "repeat": true}));
+    assert_eq!(held["state"]["features"], json!(["side_questions"]));
+    assert_eq!(otto.user_key("space")["state"]["features"], json!([]));
+    assert_eq!(otto.user_key("enter")["state"]["features"], json!(["side_questions"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["features"], json!({"side_questions": true}));
+    assert_eq!(otto.user_key("escape")["mode"], "normal");
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -9529,10 +9580,12 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     let home = user_folder("flag-rows", r#"{"repos": [], "restore_layout": false}"#);
     let otto = Otto::launch_with("flag-rows", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    // A one-line list: the commands, each with its group column.
+    // The commands, each with its group column and one line on what it does.
     let commands = otto.user_key("cmd-shift-p");
     let one = rect(&commands["palette_rows"][0]["rect"])[3];
-    assert!(commands["palette_rows"][0]["group_rect"].is_array(), "{}", commands["palette_rows"][0]);
+    let first = &commands["palette_rows"][0];
+    assert!(first["group_rect"].is_array() && first["text_rect"].is_array(), "{first}");
+    assert_eq!(first["description"], "A new terminal beside this pane");
     otto.user_key("f e a t u r e s enter");
     let reply = otto.call(json!({"cmd": "state"}));
     let rows = reply["palette_rows"].as_array().expect("rows").clone();
@@ -9544,7 +9597,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         let rows = reply["palette_rows"].as_array().expect("rows");
         // A flask for an Experimental flag only: the first, Short task names, is Preview.
         let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
-        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
+        assert!(rect(&rows[0]["rect"])[3] > one + 10. && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
         for pair in rows.windows(2).take_while(|pair| pair[1]["rect"].is_array()) {
             let (row, text) = (rect(&pair[0]["rect"]), rect(&pair[0]["text_rect"]));
@@ -9569,7 +9622,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
-    for query in ["w h i s p e r", "w h i s p e r space s p"] {
+    for query in ["w h i s p e r", "w h i s p e r s p"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
         assert_eq!(first, "Whisper speech to text", "{query}: {}", found["palette_rows"]);
@@ -23749,7 +23802,7 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
 }
 
 /// The rail's Code button opens the front workspace's city beside it, its panes as they were, over the
-/// files of its change; a click on one opens its diff, and the city follows to another checkout.
+/// files of its change; a click on one opens its diff beside them, and the city follows to another checkout.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_files() {
@@ -23811,14 +23864,35 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     lit(1, 0);
     assert_eq!(panes(&otto), before, "no pane is taken");
-    press("side-rail:file-0");
-    let path = app.join("src/a.rs").to_string_lossy().into_owned();
-    otto.wait_for("a.rs's diff", |o| {
-        let s = o.call(json!({"cmd": "state"}));
-        let kind = json!({"type": "file", "path": path});
-        let pane = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == kind)?["id"].as_u64()?;
-        (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(())
+    // Its file opens there, under its folder, the city a map; ottospace's window as it was.
+    let review = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            is(&s["rail_review"]).then_some(s["city"].clone())
+        })
+    };
+    press("side-rail:file-1");
+    let city = review("a.rs's diff there", &|r| {
+        (&r["page"], &r["open"], &r["diff"]["status"], &r["drawn"])
+            == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
+    assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
+    // Hidden, the city gives the files its room; shown again, over the whole display.
+    press("side-rail:city-hide");
+    review("the city hidden", &|r| r["page"] == "files" && r["open"] == "src/a.rs");
+    press("side-rail:list");
+    review("a list", &|r| r["tree"] == false && r["lines"] == 1);
+    press("side-rail:done-0");
+    review("a.rs read", &|r| r["read"] == 1);
+    press("side-rail:tree");
+    press("side-rail:file-0");
+    review("its folder closed", &|r| r["tree"] == true && r["lines"] == 1);
+    press("side-rail:city-show");
+    review("the map again", &|r| r["page"] == "map");
+    press("side-rail:city-expand");
+    review("the city alone", &|r| r["page"] == "city" && r["open"].is_null());
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!((&saved["rail_tree"], &saved["rail_city"]), (&json!(true), &json!(true)));
     git(&web, &["add", "-A"]);
     git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
     otto.call(json!({"cmd": "open_repo", "path": web}));
@@ -34558,7 +34632,8 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
 fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first() {
     use std::time::SystemTime;
     // Made-up projects: a folder with a note, two lone notes of set ages, and what is no project.
-    let dir = support::temp(&format!("ottospace-e2e-projects-{}", std::process::id()));
+    let notes = support::temp(&format!("ottospace-e2e-projects-{}", std::process::id()));
+    let dir = notes.join("projects");
     std::fs::create_dir_all(dir.join("beta-hiring")).unwrap();
     std::fs::write(dir.join("beta-hiring/README.md"), "# Beta hiring\n").unwrap();
     let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
@@ -34568,19 +34643,33 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
         file.set_modified(days_ago(days)).unwrap();
     }
     std::fs::write(dir.join(".hidden.md"), "# Hidden").unwrap();
+    // An old project, quiet, and an area.
+    std::fs::write(dir.join("delta.md"), "# Delta\n").unwrap();
+    std::fs::File::options().write(true).open(dir.join("delta.md")).unwrap().set_modified(days_ago(40)).unwrap();
+    std::fs::create_dir_all(notes.join("areas")).unwrap();
+    std::fs::write(notes.join("areas/ci-health.md"), "# CI health\n").unwrap();
     std::fs::write(dir.join("notes.txt"), "not a project").unwrap();
-    let settings = json!({"projects_dir": dir, "repos": [], "restore_layout": false, "sessions": false});
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("projects", &settings.to_string());
     let otto = Otto::launch_with("projects-1", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
 
     // Set, but nothing read before the section opens.
     let bar = otto.call(json!({"cmd": "state"}))["projects_bar"].clone();
-    assert_eq!(bar, json!({"on": true, "rows": []}));
+    assert_eq!(bar, json!({"on": true, "folded": ["quiet"], "trouble": false, "rows": []}));
+    // Named, the folder gets the one it lacks.
+    otto.wait_for("resources to be made", |_| notes.join("resources").is_dir().then_some(()));
     otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
-    let rows = otto.wait_for("three projects drawn", |o| {
-        let rows = o.call(json!({"cmd": "state"}))["projects_bar"]["rows"].as_array()?.clone();
-        (rows.len() == 3 && rows.iter().all(|row| !row["row"].is_null())).then_some(rows)
+    let all = |o: &Otto| Some(o.call(json!({"cmd": "state"}))["projects_bar"]["rows"].as_array()?.clone());
+    let rows = otto.wait_for("three projects and an area drawn", |o| {
+        all(o).filter(|rows| rows.iter().filter(|row| !row["row"].is_null()).count() == 4)
     });
+    let groups: Vec<&str> = rows.iter().map(|r| r["group"].as_str().unwrap()).collect();
+    assert_eq!(groups, ["active", "active", "active", "quiet", "areas"]);
+    assert!(rows[3]["row"].is_null(), "Quiet starts folded");
+    // A click on its heading shows it.
+    otto.click(at(otto.control("project-group:quiet"), 0.5, 0.5), 1);
+    otto.wait_for("the quiet one drawn", |o| all(o).filter(|rows| !rows[3]["row"].is_null()));
+    let rows = &rows[..3];
     // Newest first: the folder (changed now), then the notes by age. No title or path is given.
     let kinds: Vec<(bool, bool, bool)> = rows
         .iter()
@@ -34593,16 +34682,39 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
     assert!(tops.windows(2).all(|w| w[0] < w[1]), "rows drawn in order: {tops:?}");
     let state = otto.call(json!({"cmd": "state"}));
     assert!(!state.to_string().contains("Beta hiring") && !state.to_string().contains("alpha-launch"));
+    assert!(!state.to_string().contains("CI health"));
     drop(otto);
+
+    // Nothing named: ottospace's own notes folder, made whole at the start. One named that is not there: said.
+    for (n, settings) in
+        [("own", json!({"repos": []})), ("gone", json!({"repos": [], "notes_dir": notes.join("typo")}))]
+    {
+        let home = user_folder(&format!("projects-{n}"), &settings.to_string());
+        let otto = Otto::launch_with(&format!("projects-{n}"), &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+        let own = home.join("notes");
+        if n == "own" {
+            let made = || ["projects", "areas", "resources"].iter().all(|name| own.join(name).is_dir());
+            otto.wait_for("the notes folder", |_| made().then_some(()));
+        }
+        otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+        otto.wait_for("the read", |o| {
+            let bar = o.call(json!({"cmd": "state"}))["projects_bar"].clone();
+            (bar["trouble"] == (n == "gone")).then_some(())
+        });
+        assert_eq!(own.exists(), n == "own", "a wrong notes_dir never falls back to ottospace's own");
+        assert!(!notes.join("typo").exists());
+        drop(otto);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     // No folder of its own: no settings, no section, nothing read.
     let otto = Otto::launch("projects-2");
     let reply = otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
     let shown = (&reply["projects_bar"], &reply["state"]["sidebar"]);
-    assert_eq!(shown, (&json!({"on": false, "rows": []}), &json!(null)));
+    assert_eq!(shown, (&json!({"on": false, "folded": ["quiet"], "trouble": false, "rows": []}), &json!(null)));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&notes);
 }
 
 #[test]
@@ -34610,7 +34722,8 @@ fn the_projects_section_lists_a_made_up_folder_only_once_opened_and_newest_first
 fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
     use std::time::SystemTime;
     // Made-up projects: a folder with no note, and two notes of set ages.
-    let dir = support::temp(&format!("ottospace-e2e-projects-open-{}", std::process::id()));
+    let notes = support::temp(&format!("ottospace-e2e-projects-open-{}", std::process::id()));
+    let dir = notes.join("projects");
     std::fs::create_dir_all(dir.join("hiring")).unwrap();
     let days_ago = |days: u64| SystemTime::now() - Duration::from_secs(days * 86_400);
     for (name, days) in [("launch.md", 3), ("spike.md", 10)] {
@@ -34618,7 +34731,7 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
         let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
         file.set_modified(days_ago(days)).unwrap();
     }
-    let settings = json!({"projects_dir": dir, "repos": [], "restore_layout": false, "sessions": false});
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("projects-open", &settings.to_string());
     // No slide: the sidebar's rows are read where they come to rest.
     let launch = |n: &str| Otto::launch_with(n, &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
@@ -34661,7 +34774,7 @@ fn a_project_dragged_up_stays_placed_and_a_click_opens_its_note_read_only() {
     assert_eq!(rows(&otto)[0]["placed"], true);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&notes);
 }
 
 /// Zoom-out (`zoom_out`): ⌘⇧\ shows the space's tab as a tile in the panes area, at CI's window
@@ -34881,7 +34994,8 @@ fn zoomed_out_the_canvas_zooms_about_the_pointer_pans_and_fits() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
-    let dir = support::temp(&format!("ottospace-e2e-week-focus-{}", std::process::id()));
+    let notes = support::temp(&format!("ottospace-e2e-week-focus-{}", std::process::id()));
+    let dir = notes.join("projects");
     std::fs::create_dir_all(&dir).unwrap();
     // Newest first in Projects: atlas, beacon, cobalt, a day apart.
     for (days, name) in ["atlas", "beacon", "cobalt"].into_iter().enumerate() {
@@ -34889,7 +35003,7 @@ fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
         let file = std::fs::File::options().write(true).open(dir.join(format!("{name}.md"))).unwrap();
         file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400)).unwrap();
     }
-    let settings = json!({"projects_dir": dir, "repos": [], "restore_layout": false, "sessions": false});
+    let settings = json!({"notes_dir": notes, "repos": [], "restore_layout": false, "sessions": false});
     let home = user_folder("week-focus", &settings.to_string());
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("week-focus-1", &env);
@@ -34926,7 +35040,7 @@ fn week_focus_is_set_by_hand_from_the_projects_and_kept() {
     assert_eq!(otto.call(json!({"cmd": "state"}))["week_focus"]["areas"], 2);
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&notes);
 }
 
 /// The extended accessibility mode: the user's sneak mode on an Electron app's

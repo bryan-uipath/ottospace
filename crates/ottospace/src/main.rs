@@ -1549,7 +1549,7 @@ struct Workspace {
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
     pr_threads: pr_threads::Reader,
-    /// Reads `projects_dir` while the Projects section is open.
+    /// Reads the notes folder while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
@@ -2273,7 +2273,7 @@ impl Workspace {
         let links_only = settings.calendar_notify_for == Some(ottospace_core::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
-        let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
+        let projects = Action::SetProjects { on: config::notes_dir().is_some(), listed: Vec::new(), areas: Vec::new() };
         model.update(projects.sent_by(Origin::System));
         let routines = Action::SetRoutines {
             dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
@@ -3206,6 +3206,12 @@ impl Workspace {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
+                }
+                Effect::RailScroll { row } => self.rail_diff_scroll(*row, cx),
+                Effect::RailShift { by } => self.rail_diff_shift(*by, cx),
+                Effect::SaveRailReading { tree, city } => {
+                    let both = [("rail_tree", *tree), ("rail_city", *city)];
+                    self.save_list(|| both.iter().try_for_each(|(key, on)| config::save_value(key, &(*on).into())));
                 }
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
@@ -6487,7 +6493,7 @@ impl Workspace {
             // The Repos section: each repository's name with where its heading was laid out
             // (`header`), and its checkouts (`rows`: `path`, `branch`, `default`, `label`, `row`).
             "repos_bar": self.repos_bar(),
-            // The Projects section (`projects`): `on` while `projects_dir` is set, and each row in
+            // The Projects section (`projects`): `on` while there is a notes folder, and each row in
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
             // project's title or path: those are the user's.
             "projects_bar": self.projects_bar(),
@@ -6717,6 +6723,8 @@ impl Workspace {
             "ask_rects": self.ask_rects(),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
+            // Test runs only: the change read on the side rail's display. Null outside one.
+            "rail_review": self.rail_review_state(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -7797,7 +7805,7 @@ impl Workspace {
         // And for a mark that waits: a click on another row's pencil starts that one.
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
-            self.dispatch(Action::MarkCancel, self.input, window, cx);
+            self.dispatch(Action::MarkLeave, self.input, window, cx);
         }
     }
 
@@ -13182,6 +13190,7 @@ impl Render for Workspace {
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
                     | Mark::Skill(_)
+                    | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader
