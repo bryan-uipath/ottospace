@@ -1196,6 +1196,7 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
             refs: Vec::new(),

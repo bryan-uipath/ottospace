@@ -609,6 +609,10 @@ pub struct Task {
     /// (`returning.rs`). Only its file has it (`file_json`).
     #[serde(default, skip_serializing)]
     pub said: Option<String>,
+    /// The folder of the user's notes it works in, having no other (`project_home`): its session goes on
+    /// there. Only its file has it (`file_json`): the state gives no path of the notes.
+    #[serde(default, skip_serializing)]
+    pub notes: Option<String>,
     /// Its identity colour: an index into the shell's palette of `COLOURS`, given when it is
     /// filed (`colour_for`) and kept, so its badge and tabs look the same after a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -727,6 +731,9 @@ impl Task {
         }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
+        }
+        if let Some((fields, notes)) = value.as_object_mut().zip(self.notes.as_ref()) {
+            fields.insert("notes".into(), notes.as_str().into());
         }
         if let Some((fields, board)) = value.as_object_mut().zip(self.board.as_ref()) {
             fields.insert("board".into(), serde_json::to_value(board).unwrap_or_default());
@@ -1276,6 +1283,7 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            notes: None,
             loads: false,
             said: None,
             extra: Default::default(),
@@ -2008,6 +2016,7 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            notes: None,
             loads: false,
             said: None,
             extra: Default::default(),

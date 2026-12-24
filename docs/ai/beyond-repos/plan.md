@@ -293,7 +293,7 @@ The owner's priority: 1, 2, 4 and 5.
 1. **The section**: the default notes folder, `notes_dir`, Projects and Areas headings, active and quiet.
    Read-only.
 2. **Tasks in it**: real projects in the picker, start from a row, Set project…, a project unfolded: its note,
-   tasks and work.
+   tasks. Then its agent told of it (`docs/ai/projects.md`), and work (pull requests, branches) under it.
 3. *Deferred (owner)*. **The overview**: the same rows in a pane, with their actions. New project and Archive on their own after it.
 4. **Ideas**: ⌘⇧I, the page, the Ideas heading, Make it a project. New project comes with it.
 5. **The dispatcher files them**, and File Tasks into Projects.

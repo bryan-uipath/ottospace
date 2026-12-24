@@ -13036,7 +13036,7 @@ impl Model {
                             Some(s) if self.in_use(s) => return None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
-                            None => task.dir().cloned(),
+                            None => task.dir().or(task.notes.as_ref()).cloned(),
                         };
                         // Its effort, on the runner it was tagged for.
                         let (runner, effort) = self.task_effort(task);
@@ -13094,9 +13094,7 @@ impl Model {
                         });
                         // Where it works: the worktree its agent moved into, else its folder.
                         let dir = self.task_moved(*id).map(String::from).or_else(|| task.dir().cloned());
-                        // With neither, its project's notes.
-                        let notes = || task.project.as_deref().and_then(|name| self.project_home(name));
-                        let dir = dir.or_else(|| notes().filter(|_| task.machine.is_none()));
+                        let dir = dir.or_else(|| self.notes_dir(*id));
                         launch.map(|launch| (agents::Start::New(launch), dir))
                     }
                 }
@@ -13625,11 +13623,9 @@ impl Model {
             return;
         }
         // One that works in its project's notes keeps that folder: its session goes on there.
-        if let Some(task) = subject.task().and_then(|id| self.tasks.get(id)).filter(|_| runner.is_some())
-            && task.dir().is_none()
-            && self.task_moved(task.id).is_none()
-        {
-            self.tasks.set_folder(task.id, cwd.clone());
+        let notes = subject.task().filter(|_| runner.is_some()).and_then(|id| self.notes_dir(id));
+        if let Some(task) = subject.task().and_then(|id| self.tasks.get_mut(id)).filter(|_| notes.is_some()) {
+            task.notes = notes;
         }
         let brief = brief.filter(|_| runner.is_some());
         // A task's new session gets ottospace's MCP server (the shell gives every task's agent one).

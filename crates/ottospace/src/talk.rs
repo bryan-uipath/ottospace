@@ -282,7 +282,7 @@ impl Workspace {
         };
         // A project's with no repository: the folder of the notes it started in.
         let notes = || {
-            let folder = std::fs::canonicalize(task?.folder.as_deref()?).ok()?;
+            let folder = std::fs::canonicalize(task?.notes.as_deref()?).ok()?;
             let (notes, _) = crate::config::notes_dir()?;
             folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
         };
