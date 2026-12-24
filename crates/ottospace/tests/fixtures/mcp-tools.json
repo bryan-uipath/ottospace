@@ -247,6 +247,10 @@
           },
           "ref": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -274,6 +278,10 @@
           "value": {
             "type": "string",
             "description": "max 4000 chars"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -415,6 +423,10 @@
           },
           "ref": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -446,6 +458,10 @@
           "replace": {
             "type": "boolean",
             "description": "in place of what it holds"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -461,7 +477,7 @@
     },
     {
       "name": "web_steps",
-      "description": "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+      "description": "Up to 20 steps in a web pane, each once its target is ready. Stops at the first failure: which, why, the page. Untrusted.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -514,6 +530,9 @@
           },
           "timeout_ms": {
             "type": "integer"
+          },
+          "status": {
+            "type": "string"
           }
         },
         "required": [
@@ -538,6 +557,10 @@
           "key": {
             "type": "string",
             "description": "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -562,6 +585,10 @@
           "dy": {
             "type": "integer",
             "description": "points, + is down, max 5000"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [
@@ -586,6 +613,10 @@
           "url": {
             "type": "string",
             "description": "http or https"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, shown to the user, max 60 chars"
           }
         },
         "required": [

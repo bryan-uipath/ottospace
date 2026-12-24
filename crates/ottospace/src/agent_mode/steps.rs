@@ -323,7 +323,7 @@ impl Run {
         act: WebAct,
         until: Instant,
     ) -> Result<(), Miss> {
-        let mut sent = None;
+        let (mut sent, typed) = (None, act.text());
         let may = |this: &Workspace| {
             this.step_may(self, what)?;
             (Instant::now() < until).then_some(()).ok_or_else(|| "its time was up before it was sent".to_string())
@@ -332,7 +332,7 @@ impl Run {
         // Beside the list, never in its way: the next step may be on a menu soon gone.
         let (run, of, ok, ended) = (self.clone(), this.clone(), acted.is_ok(), now_ms());
         cx.spawn(async move |cx| {
-            ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), what, sent, (ok, ended)).await;
+            ghost(&of, cx, run.pane, (run.task, run.pass.as_ref()), (what, typed), sent, (ok, ended)).await;
         })
         .detach();
         acted.map_err(|undone| Miss { again: undone.early, ..Miss::again(undone.why) })?;

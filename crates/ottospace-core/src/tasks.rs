@@ -7,6 +7,11 @@ use crate::later::{Later, Then};
 
 pub type TaskId = u32;
 
+/// A task's number as the user reads it: `T12`, apart from a pull request's `#12`.
+pub fn number(id: TaskId) -> String {
+    format!("T{id}")
+}
+
 /// The highest id a kept task may have. A file that claims more is not a task of ours, and
 /// counting on from it would run out of numbers.
 pub const MAX_ID: TaskId = 1_000_000_000;

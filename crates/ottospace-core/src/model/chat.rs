@@ -1759,6 +1759,10 @@ impl Model {
                 }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
+                let well = |event: &Event| {
+                    matches!(event, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed })
+                };
+                let well = events.iter().any(well);
                 for event in events {
                     // An agent that exited in this batch asks nothing and starts no turn: nothing to answer or stop.
                     if chat.transcript.live || !matches!(event, Event::Permission { .. } | Event::TurnStarted) {
@@ -1775,6 +1779,9 @@ impl Model {
                 chat.deny &= chat.transcript.cards.front().map(|card| card.ticket) == front;
                 if ended && self.chat(&subject).is_some_and(|chat| chat.transcript.live) {
                     self.switch_model_next(&subject, effects);
+                }
+                if well && let Some(id) = subject.task() {
+                    self.acts_cheer(id, at);
                 }
                 if ended && let Some(id) = subject.task() {
                     self.handover_go(id, true, effects);

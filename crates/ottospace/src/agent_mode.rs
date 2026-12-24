@@ -57,6 +57,14 @@ impl WebAct {
         }
     }
 
+    /// What it types, for its ghost cursor's tag.
+    fn text(&self) -> Option<String> {
+        match self {
+            WebAct::Type { text, .. } => Some(text.clone()),
+            _ => None,
+        }
+    }
+
     /// What its reply says it did.
     fn done(&self) -> &'static str {
         match self {
@@ -536,7 +544,7 @@ impl Workspace {
         };
         self.page_used(pane, task, window, cx);
         let done = act.done();
-        let what = act.used();
+        let what = (act.used(), act.text());
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = None;
             let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &|_| Ok(()), &mut sent).await;
@@ -594,6 +602,14 @@ impl Workspace {
         };
         let gate = Arc::new(AtomicBool::new(true));
         self.looks.acting.insert(pane, Acting { host, gate: gate.clone() });
+        // Where its ghost cursor aims: the window is drawn unscaled from the pane's top left.
+        let aim = ottospace_core::Rect {
+            x: target.at.x as f32,
+            y: target.at.y as f32,
+            w: target.at.w as f32,
+            h: target.at.h as f32,
+        };
+        let typed = value.clone();
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
             let (role, at) = (target.role.as_str(), target.at);
@@ -610,6 +626,7 @@ impl Workspace {
                     window,
                     cx,
                 );
+                this.ghost_app(pane, task, (what, typed), aim, (at, refused.is_none()), window, cx);
                 let done = if what == AppUse::Set { "set" } else { "press" };
                 let answer = match refused {
                     None => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
@@ -619,6 +636,29 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The ghost cursor of an act on an app's window, as a web page's (`ghost`): sent at `sent`,
+    /// done (`ok`) or not, now.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ghost_app(
+        &mut self,
+        pane: PaneId,
+        task: TaskId,
+        (what, typed): (AppUse, Option<String>),
+        target: ottospace_core::Rect,
+        (sent, ok): (u64, bool),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.model.features.on(Feature::GhostCursor) {
+            return;
+        }
+        let act = self.ghosts.next_act();
+        let (at, ended) = ottospace_core::act::late(sent, now_ms(), now_ms());
+        let started = Action::ActStarted { pane, act, task, what, target: Some(target), typed, at };
+        self.dispatch(started, Origin::System, window, cx);
+        self.dispatch(Action::ActEnded { pane, act, ok, at: ended }, Origin::System, window, cx);
     }
 
     /// At See and act on a web pane, for the task whose pass asks: the page's console errors and
@@ -1520,9 +1560,9 @@ async fn ask(
 }
 
 /// Where the ghost cursor aims an act, in the page's CSS pixels (one to a point from the pane's
-/// top left: no page zoom): a box known when sent; a node's box after the act, the one it had
-/// when sent if known (gone or moved: the header); what has the keys after it (else the page); or
-/// nothing (the header).
+/// top left: no page zoom): a box known when sent; a node's box after the act (gone or moved
+/// since: the middle of the one it had when sent, if known, else the header); what has the keys
+/// after it (else the page); or nothing (the header).
 enum Aim {
     Css([f64; 4]),
     After(u64, Option<[f64; 4]>),
@@ -1590,7 +1630,7 @@ async fn ghost(
     cx: &mut gpui::AsyncWindowContext,
     pane: PaneId,
     (task, pass): (TaskId, Option<&Pass>),
-    what: AppUse,
+    (what, typed): (AppUse, Option<String>),
     sent: Option<Sent>,
     (ok, ended): (bool, u64),
 ) {
@@ -1599,7 +1639,7 @@ async fn ghost(
     // A slow act or lookup glides from now, not from a send long past (`act::late`).
     let (at, ended) = ottospace_core::act::late(sent.at, ended, now_ms());
     let _ = this.update_in(cx, |this, window, cx| {
-        let started = Action::ActStarted { pane, act: sent.act, task, what, target, at };
+        let started = Action::ActStarted { pane, act: sent.act, task, what, target, typed, at };
         this.dispatch(started, Origin::System, window, cx);
         this.dispatch(Action::ActEnded { pane, act: sent.act, ok, at: ended }, Origin::System, window, cx);
     });
@@ -1616,9 +1656,11 @@ async fn aimed(
     let css = match aim {
         Aim::Css(css) => Some(css),
         Aim::After(node, before) => {
-            let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad))?;
-            let moved = before.is_some_and(|b| b.iter().zip(now).any(|(a, b)| (a - b).abs() > 2.));
-            (!moved).then_some(now)
+            let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad));
+            let stayed = |now: &[f64; 4]| before.is_none_or(|b| b.iter().zip(now).all(|(a, b)| (a - b).abs() <= 2.));
+            // The click itself took it away (a menu's item, a link): the cursor stays where it
+            // clicked, as a point, never a ring round what is there now.
+            now.filter(stayed).or(before.map(|[x, y, w, h]| [x + w / 2., y + h / 2., 0., 0.]))
         }
         Aim::Focused => match focused(this, cx, pane, who).await {
             Ok((Some(node), name, _)) if !matches!(name.as_str(), "BODY" | "HTML") => {

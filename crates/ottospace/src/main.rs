@@ -4028,6 +4028,13 @@ impl Workspace {
                 continue;
             }
             let caller = self.caller(pass.as_ref());
+            // What its agent says it is doing there, on its ghost cursor (`ghost_cursor`).
+            if let (Some((pane, status)), ottospace_core::tasks::Caller::Task(task)) = (request.act_status(), caller)
+                && self.model.features.on(Feature::GhostCursor)
+            {
+                let said = Action::ActSaid { pane, task, status: status.into(), at: now_ms() };
+                self.dispatch(said, Origin::System, window, cx);
+            }
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
@@ -4959,20 +4966,20 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
-                Request::AppPress { pane, node } => {
+                Request::AppPress { pane, node, .. } => {
                     self.serve_app_act(pane, node, None, pass, reply, window, cx);
                     continue;
                 }
-                Request::AppSet { pane, node, value } => {
+                Request::AppSet { pane, node, value, .. } => {
                     self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node } => {
+                Request::WebClick { pane, node, .. } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node), pass, reply, window, cx);
                     continue;
                 }
-                Request::WebType { pane, node, text, replace } => {
+                Request::WebType { pane, node, text, replace, .. } => {
                     self.serve_web_act(
                         pane,
                         agent_mode::WebAct::Type { node, text, replace, shown: false },
@@ -4983,19 +4990,19 @@ impl Workspace {
                     );
                     continue;
                 }
-                Request::WebSteps { pane, steps, timeout_ms } => {
+                Request::WebSteps { pane, steps, timeout_ms, .. } => {
                     self.serve_web_steps(pane, steps, timeout_ms, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebKey { pane, key } => {
+                Request::WebKey { pane, key, .. } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Key(key), pass, reply, window, cx);
                     continue;
                 }
-                Request::WebScroll { pane, dy } => {
+                Request::WebScroll { pane, dy, .. } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), pass, reply, window, cx);
                     continue;
                 }
-                Request::WebGo { pane, url } => {
+                Request::WebGo { pane, url, .. } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Go(url), pass, reply, window, cx);
                     continue;
                 }
@@ -5130,6 +5137,21 @@ impl Workspace {
                     let kind = Kind::App { window: id, title: name.clone(), bundle: None, name };
                     let origin = if user { Origin::User } else { Origin::Socket };
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
+                    None
+                }
+                Request::ActFixture { pane, target: [x, y, w, h], set, text, .. } => {
+                    let target = ottospace_core::Rect { x, y, w, h };
+                    let what = if set {
+                        ottospace_core::agent_mode::AppUse::Set
+                    } else {
+                        ottospace_core::agent_mode::AppUse::Press
+                    };
+                    match caller {
+                        ottospace_core::tasks::Caller::Task(task) => {
+                            self.ghost_app(pane, task, (what, text), target, (now_ms(), true), window, cx)
+                        }
+                        _ => failure = Some("act_fixture needs a task's pass".into()),
+                    }
                     None
                 }
                 Request::AxModeFixture { pane, already, filled } => {
@@ -6426,7 +6448,8 @@ impl Workspace {
                 marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
             }),
             // Test runs only: each pane's ghost cursor drawn this frame (`ghost_cursor`): its tip,
-            // its act's target, where it is bound and its mark. Null outside a test run.
+            // its act's target, where it is bound, its mark, how much of it shows, its task's number and
+            // whether a status is said. Null outside a test run.
             "act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let drawn = self.ghosts.drawn.borrow();
                 drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
@@ -13446,7 +13469,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 36] = [
+        const TESTS_ONLY: [&str; 37] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -13464,6 +13487,7 @@ mod tests {
             "record_stop",
             "listen_end",
             "app_fixture",
+            "act_fixture",
             "ax_mode_fixture",
             "audio_probe_start",
             "audio_probe_stop",

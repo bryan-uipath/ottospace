@@ -1,0 +1,51 @@
+# The ghost cursor
+
+One cursor for every agent's act on a pane, a web page's or an app's. Flag `ghost_cursor`. A proof of
+concept (2026-12-23), after flow-workbench #7418's `AgentCursor` (a coloured pointer, a name, a status
+under it). `ottospace_core::act` decides where it is; `ghost.rs` draws it.
+
+## Why it jumped
+
+- It stayed 0.7 s after each act, then went back to the robot. An agent takes longer than that
+  between two acts, so nearly every act was a trip down and a trip up.
+- A click that takes its own button away (a menu's item, a link) sent it to the header, for want of a box.
+- An act that came mid-glide restarted from the last target, not from where the cursor was.
+- `app_press` and `app_set` drew none.
+
+## Now
+
+| | |
+|---|---|
+| Path | From the robot once. Then from where it is to the next target, mid-glide too |
+| Between acts | It waits where it acted: 4 s from its mark's end or the task's last use of the pane (a read, a wait), then fades there in 0.3 s |
+| After it faded | The next act fades it in at its last place, not at the robot |
+| Another task's act | Its own cursor, from the robot |
+| The clicked thing gone | A point where it clicked. Typed text's field gone: the header, as before |
+| `web_go` | The header's address, as before |
+| App panes | The same cursor: the control's box as last read, over the mirrored window |
+| Reduce Motion | There at once, gone at once |
+
+Its pointer is a plain triangle, with no tail: not the user's own pointer.
+
+Its tag: the agent's icon, the task's number, what it is doing, on the task's colour.
+
+- **Icon:** the runner's (`RunnerSpec::icon`), or a saved agent's own: `icon: 🦊` in its file, one character.
+- **Number:** `T12`, not `#12`: that is a pull request's in the same header. The conversation's title starts with it too.
+- **Status:** `status`, optional on `app_press`, `app_set` and the `web_*` acts, so it costs no call of its
+  own. One line, 60 characters, for 30 s or until the next. None: the act's words ("clicked"). It is the
+  agent's text on the user's screen, so it is drawn as plain text and is never in the state.
+
+- **Typed text:** a second line under the number, its first 40 characters: `T1 Replying` over `Hi Ana, the kickoff moved…`.
+  A wash in the task's colour crosses the field once (0.5 s): it all lands at once, so it is not replayed letter by
+  letter. A credential field (a password, a one-time code) takes no typing. The text is never in the state.
+
+Its reactions, moments of delight (`small-wins/plan.md`): 👋 floats up as a task's cursor first comes to a pane, 🥂 as
+its turn ends well while the cursor is still there. Once each, never per act; no sound, none under Reduce Motion.
+
+## Not done
+
+- A live app window (the user is in it) covers ottospace's drawing. No loss today: an act is refused then.
+- Desktop windows, once agents reach them without a pane (`remove-app-pane.md`): the same `act`, drawn in a
+  click-through `float_panel`. `act_fixture` and `ghost_app` go with the app pane.
+- The icon in the conversation and on the task's row.
+- One cursor a pane: two tasks on one page take turns.

@@ -178,7 +178,7 @@ app_press {"pane":4,"ref":3}
 app_set {"pane":4,"ref":5,"value":"made-up words"}
 web_open {"url":"https://example.com/","profile":"work"}
 web_go {"pane":4,"url":"https://example.com/"}
-web_click {"pane":4,"ref":12}
+web_click {"pane":4,"ref":12,"status":"Opening the filters"}
 web_type {"pane":4,"ref":13,"text":"made-up words"}
 web_key {"pane":4,"key":"enter"}
 web_scroll {"pane":4,"dy":600}
@@ -199,7 +199,8 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
   come back to it for that.
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
   have changed. `app_press` and `app_set` are for apps, `web_*` for pages. Never a password field:
-  ask the user to type it. Refused while the user is in an app pane. Every act is a row in your
+  ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that
+  pane; give it when that changes, not on every act. Refused while the user is in an app pane. Every act is a row in your
   conversation.
 - `web_open` opens your own page, in a `profile` of `workspace`'s (its logins); at most five of yours.
   A page goes only as far as its profile's `reach`: past it the page stays and `captured.stopped`

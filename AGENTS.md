@@ -527,6 +527,9 @@ Design note: `docs/ai/attention/plan.md`.
   user's pick (`user`) or a client's `open_app`, for agent mode's robot and its grants. A read of it,
   once granted, finds no window. In an app-window run (`OTTOSPACE_HOST_ONLY`, no user to grant a
   level) `ax_tree` reads the canary's pane as before. See `docs/ai/agent-mode.md`.
+- `act_fixture` (`"pane"`, `"target"`: `[x, y, w, h]` in the pane, `"set"`, `"text"`: what it set, `"status"`; a task's pass): the
+  ghost cursor of an `app_press` (`set`: `app_set`) on an `app_fixture` pane, which has no window to act on.
+  Outside a test run only ottospace shows an agent's act.
 - `ax_mode_fixture` (`"pane"`, `"already"`, `"filled"`): an `app_fixture` pane as an Electron app's,
   of a made-up process, for the extended accessibility mode: its mode on already or
   not, its tree filling after a write or not; nothing is written to any app. The state's
@@ -570,7 +573,9 @@ Design note: `docs/ai/attention/plan.md`.
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
   works); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
   rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
-  its tip (`cursor`), its act's `target` (null: the header), where it is bound (`to`) and its `mark`.
+  its tip (`cursor`), its act's `target` (null: the header), where it is bound (`to`), its `mark`, how much of it
+  shows (`alpha`), its task's `number`, whether its agent's `status` is said and what it `typed` shown (never the words), how far
+  the `wash` is across the field and the reaction (`float`, 👋 or 🥂; both null once over).
 - A feature is done when both loops cover it. Extend `Request` and the state snapshot when a test
   needs to drive or read something new.
 

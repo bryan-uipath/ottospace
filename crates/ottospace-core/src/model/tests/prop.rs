@@ -3594,6 +3594,7 @@ const MAKERS: &[Make] = &[
             task: g.task(),
             what: kind,
             target,
+            typed: g.rng.coin().then(|| g.name(&["", "Lisbon"])),
             at: g.time(),
         }
     },
@@ -3604,6 +3605,7 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
+    |g| Action::ActSaid { pane: g.app_pane(), task: g.task(), status: g.name(&["", "Filling the form"]), at: g.time() },
     |g| Action::AppPictured {
         task: g.task(),
         pane: g.app_pane(),
@@ -4324,7 +4326,7 @@ fn check_page_uses(m: &Model) -> Result<(), String> {
 }
 
 /// An act shows only on a pane at See and act, with the flag on; its cursor, at any moment and
-/// either way of motion, is somewhere real, and marks only at rest.
+/// either way of motion, is somewhere real, marks only once there, and asks for no frames under Reduce Motion.
 fn check_acts(m: &Model) -> Result<(), String> {
     let spots = crate::act::Spots {
         robot: crate::act::Point { x: 300., y: -12. },
@@ -4340,7 +4342,12 @@ fn check_acts(m: &Model) -> Result<(), String> {
         for (now, calm) in times.into_iter().flat_map(|now| [(now, false), (now, true)]) {
             let Some(ghost) = crate::act::ghost(act, now, calm, spots) else { continue };
             ensure!(ghost.at.x.is_finite() && ghost.at.y.is_finite(), "pane {pane}'s cursor at {:?}", ghost.at);
-            ensure!(!(ghost.moving && (calm || ghost.mark.is_some())), "pane {pane}'s cursor {ghost:?} (calm {calm})");
+            // Over its mark only a wash or a reaction plays.
+            let plays = ghost.wash.is_some() || ghost.float.is_some();
+            ensure!(
+                !(ghost.moving && (calm || (ghost.mark.is_some() && !plays))),
+                "pane {pane}'s cursor {ghost:?} (calm {calm})"
+            );
         }
     }
     Ok(())

@@ -1864,6 +1864,8 @@ pub struct Head {
     pub readout: Readout,
     /// The task's letters (`Model::badges`), else the runner's.
     pub badge: String,
+    /// Its task's number, `T12`, as its ghost cursor says it; none for a session.
+    pub number: Option<String>,
     /// A task's name as its row says it, else its title.
     pub title: String,
     /// Its prompt, under a name that is not it.
@@ -3956,6 +3958,7 @@ mod tests {
         view.head = Some(Head {
             readout,
             badge: "FL".into(),
+            number: Some(crate::tasks::number(1)),
             title: "fix login".into(),
             prompt: None,
             tip: String::new(),
@@ -4039,6 +4042,7 @@ mod tests {
         view.head = Some(Head {
             readout: readout(&t, 0, None),
             badge: "FL".into(),
+            number: Some(crate::tasks::number(1)),
             title: "fix login".into(),
             prompt: None,
             tip: String::new(),

@@ -32,6 +32,9 @@ const PANE: (&str, &str, &str, bool) = ("pane", "integer", "", true);
 /// A display, as `displays` numbers them; none: the window's own.
 const DISPLAY: (&str, &str, &str, bool) = ("display", "integer", "displays' index", false);
 const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
+/// Said on the task's ghost cursor.
+const STATUS: (&str, &str, &str, bool) =
+    ("status", "string", "what you're doing, shown to the user, max 60 chars", false);
 
 const TOOLS: [Tool; 47] = [
     Tool {
@@ -112,13 +115,13 @@ const TOOLS: [Tool; 47] = [
         name: "app_press",
         about: "Press app control `ref` of your last `app_read` (See and act).",
         cmd: Some("app_press"),
-        args: &[PANE, REF],
+        args: &[PANE, REF, STATUS],
     },
     Tool {
         name: "app_set",
         about: "Set field `ref`'s value; never a password.",
         cmd: Some("app_set"),
-        args: &[PANE, REF, ("value", "string", "max 4000 chars", true)],
+        args: &[PANE, REF, ("value", "string", "max 4000 chars", true), STATUS],
     },
     Tool {
         name: "web_console",
@@ -157,7 +160,7 @@ const TOOLS: [Tool; 47] = [
         name: "web_click",
         about: "Click web node `ref` of `app_read`'s tree (See and act).",
         cmd: Some("web_click"),
-        args: &[PANE, REF],
+        args: &[PANE, REF, STATUS],
     },
     Tool {
         name: "web_type",
@@ -168,13 +171,19 @@ const TOOLS: [Tool; 47] = [
             REF,
             ("text", "string", "max 4000 chars", true),
             ("replace", "boolean", "in place of what it holds", false),
+            STATUS,
         ],
     },
     Tool {
         name: "web_steps",
-        about: "Run up to 20 steps in a web pane, each once its target is ready. Stops at the first that fails: which, why, the page. Untrusted.",
+        about: "Up to 20 steps in a web pane, each once its target is ready. Stops at the first failure: which, why, the page. Untrusted.",
         cmd: Some("web_steps"),
-        args: &[PANE, ("steps", "steps", "", true), ("timeout_ms", "integer", "", false)],
+        args: &[
+            PANE,
+            ("steps", "steps", "", true),
+            ("timeout_ms", "integer", "", false),
+            ("status", "string", "", false),
+        ],
     },
     Tool {
         name: "web_key",
@@ -188,19 +197,20 @@ const TOOLS: [Tool; 47] = [
                 "enter, tab, escape, backspace, delete, space, up, down, left, right, home, end, pageup, pagedown",
                 true,
             ),
+            STATUS,
         ],
     },
     Tool {
         name: "web_scroll",
         about: "Scroll the page.",
         cmd: Some("web_scroll"),
-        args: &[PANE, ("dy", "integer", "points, + is down, max 5000", true)],
+        args: &[PANE, ("dy", "integer", "points, + is down, max 5000", true), STATUS],
     },
     Tool {
         name: "web_go",
         about: "Send the page to an address.",
         cmd: Some("web_go"),
-        args: &[PANE, ("url", "string", "http or https", true)],
+        args: &[PANE, ("url", "string", "http or https", true), STATUS],
     },
     Tool {
         name: "web_open",
