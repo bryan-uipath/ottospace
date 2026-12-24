@@ -31,6 +31,54 @@ pub enum Button {
     Right,
 }
 
+/// A page's last right presses, the user's and tasks', to tell whose a menu asked for later is: a slow
+/// page asks late, one with its own menu never. Places in points of the page.
+#[derive(Debug, Default)]
+pub struct RightPresses(Vec<RightPress>);
+
+#[derive(Debug)]
+struct RightPress {
+    at: (f64, f64),
+    task: bool,
+    refused: bool,
+}
+
+impl RightPress {
+    fn is_at(&self, at: (f64, f64)) -> bool {
+        (self.at.0 - at.0).abs() <= 1. && (self.at.1 - at.1).abs() <= 1.
+    }
+}
+
+impl RightPresses {
+    const KEPT: usize = 8;
+
+    pub fn pressed(&mut self, at: (f64, f64), task: bool) {
+        if self.0.len() == Self::KEPT {
+            self.0.remove(0);
+        }
+        self.0.push(RightPress { at, task, refused: false });
+    }
+
+    /// Whether the menu asked for at `at` is a task's, and so refused: the newest press there says, or
+    /// the newest of all. The user's is told once.
+    pub fn refuses(&mut self, at: (f64, f64)) -> bool {
+        let there = self.0.iter().rposition(|press| press.is_at(at));
+        let Some(index) = there.or(self.0.len().checked_sub(1)) else { return false };
+        let press = &mut self.0[index];
+        if press.task {
+            press.refused = true;
+            return true;
+        }
+        self.0.remove(index);
+        false
+    }
+
+    /// Whether the menu of a task's press at `at` was refused.
+    pub fn refused(&self, at: (f64, f64)) -> bool {
+        self.0.iter().rev().find(|press| press.task && press.is_at(at)).is_some_and(|press| press.refused)
+    }
+}
+
 /// One step, by its `do`. e.g. `{"do":"click","target":{"role":"menuitem","name":"Debug"}}`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
@@ -311,6 +359,32 @@ mod tests {
         {
             assert!(serde_json::from_str::<Step>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_tasks_menu_is_refused_and_the_users_opens_whichever_came_first() {
+        let (a, b, c) = ((10., 10.), (50., 50.), (90., 90.));
+        // The user's before the task's, both still to ask; the task's page showed its own.
+        let mut presses = RightPresses::default();
+        presses.pressed(b, false);
+        presses.pressed(a, true);
+        assert!(!presses.refuses(b), "the user's opens");
+        assert!(!presses.refused(a), "not said of the task's");
+        // The user's after the task's: the late one is still the task's.
+        presses.pressed(b, false);
+        assert!(presses.refuses((10.6, 9.5)) && presses.refused(a) && !presses.refuses(b));
+        // Two tasks': each its own.
+        presses.pressed(b, true);
+        presses.pressed(c, true);
+        assert!(presses.refuses(b) && presses.refused(b) && !presses.refused(c));
+        // At one place, one opens for the user's, never a second for the task's.
+        let mut presses = RightPresses::default();
+        presses.pressed(a, true);
+        presses.pressed(a, false);
+        assert_eq!((presses.refuses(a), presses.refuses(a)), (false, true));
+        // Asked for elsewhere: the newest press's. None: the user's.
+        assert!(presses.refuses(c));
+        assert!(!RightPresses::default().refuses(a));
     }
 
     #[test]

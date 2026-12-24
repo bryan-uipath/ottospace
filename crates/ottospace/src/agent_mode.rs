@@ -1802,8 +1802,12 @@ async fn web_act(
                     .and_then(Result::ok)
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
             }
-            if button == Button::Right && menu_refused(this, cx, pane, (x, y)).await {
-                return Ok(Some(NO_MENU));
+            if button == Button::Right {
+                // Chromium asks for its menu apart from its answer to the press: a moment for it.
+                cx.background_executor().timer(MENU_WAIT).await;
+                if this.read_with(cx, |this, _| this.web.menu_refused(pane, (x, y))).unwrap_or(false) {
+                    return Ok(Some(NO_MENU));
+                }
             }
         }
         WebAct::Type { node, text, replace, shown } => {
@@ -1912,26 +1916,6 @@ async fn web_act(
         }
     }
     Ok(None)
-}
-
-/// Whether the page left a task's right-click to the browser's menu, which was refused. Chromium asks
-/// for it apart from its answer to the press, so it is waited for a moment.
-async fn menu_refused(
-    this: &gpui::WeakEntity<Workspace>,
-    cx: &mut gpui::AsyncApp,
-    pane: PaneId,
-    at: (f64, f64),
-) -> bool {
-    let until = std::time::Instant::now() + MENU_WAIT;
-    loop {
-        if this.read_with(cx, |this, _| this.web.menu_refused(pane, at)).unwrap_or(false) {
-            return true;
-        }
-        if std::time::Instant::now() >= until {
-            return false;
-        }
-        cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
-    }
 }
 
 /// A key, down and up; `sent` once it reached the page, by the act's stamp and aim.

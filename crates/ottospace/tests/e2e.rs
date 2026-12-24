@@ -17603,7 +17603,8 @@ fn a_tasks_page_stays_live_behind_while_used_in_chromium() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_tasks_web_steps_run_in_order_in_chromium() {
     // The menu opens late, its item is enabled later still; the dialog is short-lived but for Cancel.
-    let port = page_server(
+    let (otto, page, pass, root) = tasks_page(
+        "web-steps",
         "<title>Debug made-up</title><button id=bar>Debug</button><button id=run>Run</button><button id=load>Load</button><div id=menu></div>\
          <input aria-label='Made-up name' value='old words'><textarea id=note aria-label='Made-up note'>old note</textarea>\
          <div role=textbox aria-label='Made-up rich' contenteditable>old <b>rich</b></div>\
@@ -17622,20 +17623,6 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
          at('cover').style.cssText += 'display:block;z-index:2'; setTimeout(() => at('cover').remove(), 600);\
          at('c').onclick = () => { log('cancel'); at('c').parentNode.remove(); }; }, 300); }; }, 300); };</script>",
     );
-    let (root, record, mut env) = native_setup("web-steps", &[], &[("FAKE_SAY_PASS", "1")]);
-    env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
-    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let otto = Otto::launch_with("web-steps", &pairs);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
-    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    let file = record.join("pass");
-    otto.start_task(1);
-    let pass = otto.wait_for("its pass", |_| {
-        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
-    });
-    let url = format!("http://127.0.0.1:{port}/");
-    let page = otto.call(json!({"cmd": "web_open", "pass": pass, "url": url}))["pane"].as_u64().unwrap();
     // One call right after another: the list has no second to wait out.
     let run = |steps: Value, timeout: u64| {
         let line = json!({"cmd": "web_steps", "pane": page, "pass": pass, "steps": steps, "timeout_ms": timeout});
