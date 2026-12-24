@@ -5,8 +5,7 @@
 
 use gpui::{
     AnyElement, Bounds, BoxShadow, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, actions, black, canvas, div, prelude::*, px,
-    surface,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, actions, canvas, div, prelude::*, px, surface,
 };
 use ottospace_core::model::canvas::{Camera, CanvasStep, KEY_STEP, in_view};
 use ottospace_core::model::zoom::{ZOOM_MS, between};
@@ -213,7 +212,7 @@ impl Workspace {
             .border_color(rgb(ring))
             // Each tile lifts off the ground on its own shadow.
             .shadow(vec![BoxShadow {
-                color: black().opacity(0.6 * label_alpha),
+                color: crate::look::veil().opacity(0.6 * label_alpha),
                 offset: gpui::point(px(0.), px(10.)),
                 blur_radius: px(24.),
                 spread_radius: px(0.),

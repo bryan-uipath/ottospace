@@ -3287,7 +3287,9 @@ const NAMES: f32 = 130.;
 const SLOT: f32 = 14.;
 const NUMBERS_GAP: f32 = 12.;
 /// An inset's floor: a step over the page, less than `RAISED`, so its shadows stay soft.
-const FLOOR: u32 = 0x131316;
+fn inset_floor() -> gpui::Rgba {
+    if crate::look::theme().is_light() { rgb(theme::WELL) } else { rgb(0x131316) }
+}
 /// The colour of a thread the user alone sees.
 const ONLY_ME: theme::Token = theme::Token::OnlyMe;
 /// Between a thread's words and the next's, or its box; beside a box's words; in a label.
@@ -3693,7 +3695,7 @@ impl InsetsDrawn {
 /// The page's shadow on the floor under it, from an opening's top edge: dark at the edge alone, then
 /// faint, quick to fall off, as light does.
 fn shade_top() -> [gpui::Div; 2] {
-    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(gpui::black().opacity(alpha), at);
+    let stop = |alpha: f32, at: f32| gpui::linear_color_stop(crate::look::veil().opacity(alpha), at);
     let edge = gpui::linear_gradient(180., stop(0.6, 0.), stop(0.22, 1.));
     [div().absolute().left_0().right_0().top_0().h(px(3.)).bg(edge), crate::shade(true, 7., 0.22).top(px(3.))]
 }
@@ -3726,7 +3728,7 @@ fn inset(gutter: Gutter, said: &Said, tall: f32) -> gpui::Div {
         .right_0()
         .h(px(tall.max(0.)))
         .overflow_hidden()
-        .bg(rgb(FLOOR))
+        .bg(inset_floor())
         .font_family(WORDS_FONT)
         .line_height(px(LINE))
         .whitespace_normal()
@@ -3855,7 +3857,7 @@ impl gpui::UniformListDecoration for ThreadsOver {
                     .flex_none()
                     .px(px(6.))
                     .rounded(px(3.))
-                    .bg(rgb(FLOOR))
+                    .bg(inset_floor())
                     .hover(|d| d.bg(rgb(theme::RAISED)))
                     .cursor_pointer()
                     .child(label.drawn(*colour).child(count))
@@ -4138,7 +4140,7 @@ fn diff_rows(
             let row = div().relative().min_w(gpui::relative(1.)).px(px(SIDE)).children(bar).child(row).children(open);
             // The page opens onto the floor under it for them, its edges' shadows on the first and the last.
             let row = row.when(under(at), |row| {
-                let row = row.bg(rgb(FLOOR));
+                let row = row.bg(inset_floor());
                 let row = row.when(at == 0 || !under(at - 1), |row| row.children(shade_top()));
                 row.when(!under(at + 1), |row| row.child(shade_foot()))
             });

@@ -40,6 +40,9 @@ the same today may not under another theme.
 A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
 counts them by file, and the counts only go down.
 
+A shadow or a dim is `look::veil()`, black, weaker under a light theme; the light on a top edge is
+`look::sheen()`. The code city draws with `look::on_dark::rgb`: under a light theme it keeps our dark.
+
 ## Components
 
 | Builder | For | Variants |

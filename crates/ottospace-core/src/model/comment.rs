@@ -1,6 +1,6 @@
 //! Comment anywhere: the user points at any window on screen, the block of its accessibility tree
 //! under the pointer is outlined (`crate::block`), ↑/↓ size it, a click takes it into the new-task
-//! box as a pill. The shell finds the window under the pointer and reads its tree; what is picked
+//! box as a pill; a drag draws a box instead, where the tree has no good block. The shell finds the window under the pointer and reads its tree; what is picked
 //! is decided here. See `docs/ai/comment-anywhere.md`. Who may send each action: `Model::refusal`.
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,13 @@ pub const NO_PICTURES: &str = "Pictures are off (\"capture\": {\"keep_images\": 
 pub const USERS_ALONE: &str = "only the user comments: starts, points, sizes, takes or ends one";
 /// Why a client's tree is refused: only ottospace reads a window's tree.
 pub const SHELLS_ALONE: &str = "only ottospace reads the tree of the window under the pointer";
+
+/// How far the pointer goes with the button down, across or down, before it draws a box: less is a click.
+const DRAG_FROM: f64 = 6.;
+/// The smallest side of a box drawn: a thinner one takes nothing.
+const DRAWN_MIN: f64 = 8.;
+/// The role of a box drawn, where a block's is its accessibility role.
+const DRAWN: &str = "box drawn by the user";
 
 /// The frontmost window under the pointer, as the shell found it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,14 +62,14 @@ pub struct Outline {
 /// Comment mode, while it is on.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Comment {
-    /// The block a click would take.
+    /// The block a click would take, or the box being drawn.
     pub outline: Option<Outline>,
     /// The window under the pointer has no tree yet: it is being read.
     pub reading: bool,
     /// The window under the pointer is of an app building its full accessibility tree, asked by
     /// ottospace (`crate::ax_mode`): it is read again once built.
     pub building: bool,
-    /// Whether that app's tree is whole is not known yet (checked, or building): no outline, as
+    /// Whether that app's tree is whole is not known yet (checked, or building): no block outlined, as
     /// its thin tree's would be wrong (Chrome's page is one empty group until it fills).
     pub refining: bool,
     /// The window under the pointer, and its tree once read (`truncated`: cut by the reader's limits).
@@ -74,6 +81,9 @@ pub struct Comment {
     point: Option<[f64; 2]>,
     #[serde(skip)]
     pick: Option<Pick>,
+    /// The box being drawn, by where the drag began: outlined in place of a block, cut to the window.
+    #[serde(skip)]
+    drawn: Option<([f64; 2], Frame)>,
     /// The read asked last: only its answer is taken (an older one may come after it).
     #[serde(skip)]
     pub(crate) read: u64,
@@ -101,8 +111,19 @@ impl Comment {
         self.outline_again();
     }
 
+    /// A box is being drawn on a window found: the drag stays that window's, whatever comes over it.
+    pub fn drawing(&self) -> bool {
+        self.drawn.is_some() && self.under.is_some()
+    }
+
     fn outline_again(&mut self) {
         let window = self.under.as_ref().map(|under| under.id);
+        if let Some((_, drawn)) = self.drawn {
+            let under = self.under.as_ref().filter(|under| !under.ignored);
+            let cut = under.map(|w| Outline { window: w.id, frame: drawn.clip(&w.frame), role: DRAWN.into() });
+            self.outline = cut.filter(|cut| cut.frame.w >= DRAWN_MIN && cut.frame.h >= DRAWN_MIN);
+            return;
+        }
         let block = self.pick.as_ref().map(Pick::block);
         self.outline = window.zip(block).map(|(window, b)| Outline { window, frame: b.frame, role: b.role.clone() });
     }
@@ -142,7 +163,7 @@ impl Model {
                 effects.push(Effect::CommentOverlay { on: true });
             }
             Action::CommentPoint { at, window } => {
-                let Some(comment) = &mut self.comment else { return };
+                let Some(comment) = self.comment.as_mut().filter(|comment| !comment.drawing()) else { return };
                 comment.point = Some(at);
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
@@ -181,16 +202,34 @@ impl Model {
                 }
                 comment.outline_again();
             }
+            Action::CommentDraw { from, to } => {
+                let Some(comment) = &mut self.comment else { return };
+                let (w, h) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+                // One whose end was never heard is over.
+                comment.drawn.take_if(|(began, _)| *began != from);
+                // Once drawing, back near the start is a thin box, not a click.
+                if comment.drawn.is_some() || w.max(h) >= DRAG_FROM {
+                    comment.drawn = Some((from, Frame::new(from[0].min(to[0]), from[1].min(to[1]), w, h)));
+                }
+                comment.outline_again();
+            }
             Action::CommentTake => self.comment_take(effects),
             Action::CommentEnd if self.comment.take().is_some() => effects.push(Effect::CommentOverlay { on: false }),
             _ => {}
         }
     }
 
-    /// The click: the block outlined goes into the new-task box as a pill, or a conversation's
+    /// The click, or a drag's end: the block or box outlined goes into the new-task box as a pill, or a conversation's
     /// draft as a picture with its note, and the mode ends.
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
-        let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else { return };
+        let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else {
+            // A box too thin, or on no window: the drag is over, the mode goes on.
+            if let Some(comment) = &mut self.comment {
+                comment.drawn = None;
+                comment.outline_again();
+            }
+            return;
+        };
         effects.push(Effect::CommentOverlay { on: false });
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).
         if let Some(why) = comment.chat.as_ref().and_then(|chat| self.chat_room(chat).err()) {
@@ -200,10 +239,10 @@ impl Model {
         if comment.chat.is_none() {
             self.clear_overlays();
         }
-        let (Some(under), Some((root, truncated)), Some(outline)) = (comment.under, comment.tree, comment.outline)
-        else {
-            return;
-        };
+        let (Some(under), Some(outline)) = (comment.under, comment.outline) else { return };
+        // A box can be drawn before the tree is read or whole: its text is then said to be cut.
+        let (root, truncated) = comment.tree.unwrap_or((Node::default(), true));
+        let truncated = truncated || comment.refining;
         let (window, pid, size) = (under.id, under.pid, [under.frame.w, under.frame.h]);
         let guess = match &under.source {
             Source::App { title, .. } => self.repo_in_title(title),
@@ -407,6 +446,72 @@ mod tests {
         let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
         let want = [10. / 800., 10. / 600., 0.5, 40. / 600.];
         assert!(rect.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
+    }
+
+    fn draw(m: &mut Model, from: [f64; 2], to: [f64; 2]) -> Option<(u32, String, Frame)> {
+        m.update(Action::CommentDraw { from, to });
+        outlined(m)
+    }
+
+    #[test]
+    fn a_drag_takes_the_box_drawn_cut_to_its_window_with_the_text_under_it() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        // A hand's shake is still a click on the block.
+        assert_eq!(draw(&mut m, [150., 120.], [153., 122.]).map(|o| o.1), Some("AXGroup".into()));
+        // Up and left past the window's corner: over both messages.
+        let cut = Frame::new(100., 100., 400., 100.);
+        assert_eq!(draw(&mut m, [500., 200.], [20., 30.]), Some((7, DRAWN.into(), cut)));
+        // Sized, or a dialog comes over where it began: still the box, on its window.
+        point(&mut m, [150., 120.], Some(window(8, false)));
+        m.update(Action::CommentWiden);
+        assert_eq!(outlined(&m).map(|o| (o.0, o.2)), Some((7, cut)));
+        m.update(Action::CommentTake);
+        let material = &m.capture.as_ref().unwrap().materials[0];
+        let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
+        assert!(rect.iter().zip([0., 0., 0.5, 1. / 6.]).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
+        assert!(matches!(material.content, Some(crate::capture::Content::App { .. })), "{:?}", material.content);
+    }
+
+    #[test]
+    fn a_new_drag_is_on_its_own_window_after_one_whose_end_was_not_heard() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        assert_eq!(draw(&mut m, [150., 120.], [400., 300.]).map(|o| o.0), Some(7));
+        assert_eq!(draw(&mut m, [200., 200.], [200., 200.]), None, "pressed again");
+        point(&mut m, [200., 200.], Some(window(8, false)));
+        assert_eq!(draw(&mut m, [200., 200.], [400., 300.]).map(|o| o.0), Some(8));
+    }
+
+    #[test]
+    fn a_box_is_taken_where_the_tree_has_nothing_or_is_not_read_yet() {
+        for read in [true, false] {
+            let mut m = start();
+            point(&mut m, [150., 120.], Some(window(7, false)));
+            if read {
+                let empty = Action::CommentTree { window: 7, read: 1, root: Node::default(), truncated: false };
+                m.update(empty.sent_by(Origin::System));
+            }
+            assert_eq!(outlined(&m), None);
+            assert!(draw(&mut m, [150., 120.], [400., 300.]).is_some());
+            let effects = m.update(Action::CommentTake);
+            assert!(effects.iter().any(|e| matches!(e, Effect::CommentShot { window: 7, .. })), "{effects:?}");
+            assert_eq!(m.capture.as_ref().unwrap().materials.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_box_too_thin_or_on_an_ignored_window_takes_nothing_and_the_mode_goes_on() {
+        let mut m = start();
+        point(&mut m, [150., 120.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        assert_eq!(draw(&mut m, [150., 120.], [400., 121.]), None, "not the block either");
+        assert!(m.update(Action::CommentTake).is_empty());
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()), "the block again");
+        point(&mut m, [150., 120.], Some(window(8, true)));
+        assert_eq!(draw(&mut m, [150., 120.], [400., 300.]), None);
+        assert!(m.update(Action::CommentTake).is_empty() && m.comment.is_some());
     }
 
     #[test]

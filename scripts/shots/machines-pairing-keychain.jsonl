@@ -1,0 +1,10 @@
+{"env": {"OTTOSPACE_INTERFACES": "[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]", "OTTOSPACE_KEY_WAIT": "{ROOT}/never"}}
+# Machines' pairing (`workers` flag): a code entered while macOS asks for this Mac's key (never answered).
+{"cmd": "split", "kind": "empty"}
+{"section": "machines"}
+{"click": "machines:add"}
+{"settle": 300}
+{"keys_typed": "000000000000000000000"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"settle": 300}
+{"shot": "keychain"}

@@ -280,7 +280,7 @@ impl Workspace {
             Line::File { at, .. } => {
                 let Some(file) = files.get(*at) else { return row };
                 let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-                let letter = div().flex_none().w(px(10.)).text_xs().text_color(rgb(file.status.colour()));
+                let letter = div().flex_none().w(px(10.)).text_xs().text_color(rgb(crate::look::change(file.status)));
                 let name = div()
                     .flex_none()
                     .max_w(gpui::relative(if tree { 1. } else { 0.6 }))

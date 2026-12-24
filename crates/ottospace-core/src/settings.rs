@@ -104,8 +104,10 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default), `"Dark Modern"`,
-    /// `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file. Dark themes only.
+    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, or
+    /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
+    /// `"publisher.extension/theme"`. Of VS Code's, dark ones only.
     /// What a colour means (needs you, running, done, an error, whose task) stays the same.
     #[serde(default)]
     pub theme: Option<crate::model::themes::Choice>,
@@ -1581,6 +1583,12 @@ pub fn for_clients(text: &str) -> serde_json::Value {
     for line in &mut wrong {
         *line = redacted(line);
     }
+    // An installed theme's name is its author's words: its extension alone.
+    if let Some(theme) = keys.get_mut("theme")
+        && let Some((extension, _)) = theme.as_str().and_then(crate::theme_vscode::parts)
+    {
+        *theme = format!("{extension}/…").into();
+    }
     let mut catalog = descriptions();
     catalog.insert("assistant", catalog["dispatcher"]);
     serde_json::json!({ "descriptions": catalog, "values": keys, "withheld": withheld, "wrong": wrong })
@@ -1745,6 +1753,9 @@ mod tests {
         let empty =
             serde_json::json!({ "values": {}, "withheld": [], "wrong": [], "descriptions": seen["descriptions"] });
         assert_eq!(for_clients(""), empty, "no file: the defaults");
+        let theme = |text: &str| for_clients(text)["values"]["theme"].clone();
+        assert_eq!(theme(r#"{"theme": "a.b/its author's words"}"#), "a.b/…");
+        assert_eq!(theme(r#"{"theme": "Dracula"}"#), "Dracula");
         // A layout may name windows by their titles: never given, nor in what is wrong with it.
         for rank in [r#"["Offer letter"]"#, r#""Offer letter""#] {
             let layout = format!(r#"{{"window_layouts": {{"Notes": {{"rank": {rank}}}}}}}"#);

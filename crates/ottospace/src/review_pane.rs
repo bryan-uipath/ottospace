@@ -490,8 +490,8 @@ impl Workspace {
                                 let done = done.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
                                 let letter = file.status.letter();
-                                // In the city's colours (`Status::colour`): one change, one colour.
-                                let colour = file.status.colour();
+                                // In the city's colours: one change, one colour.
+                                let colour = crate::look::change(file.status);
                                 let counts = if file.binary {
                                     div().text_color(rgb(theme::MUTED)).child("binary")
                                 } else {

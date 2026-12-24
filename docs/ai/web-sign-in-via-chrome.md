@@ -66,6 +66,11 @@ sites, and only their values are decrypted.
    prompts unless the user chose Always Allow before; an ad hoc signed build is a new app to the
    Keychain after each update, so it prompts again), off the main thread: the read waits while the
    prompt is up. The key is held only for the import, never written.
+   One read may show two prompts: macOS's `securityd` checks the item's trusted apps, then its
+   partition list (`SecurityServerAcl::validate`), and asks for each. Allow answers one check and is
+   not kept; Always Allow on the first answers both. The partition of a build with no Developer ID is
+   its own hash (`cdhash:`), so each update is asked again; a Developer ID's (`teamid:`) would last.
+   The log's `keychain` line says each read, its `why` and how long it waited.
 4. Only ticked sites' rows are decrypted. They are planned in the core, given the time in the
    action that carries them (`now`): skipped as above, a partitioned (CHIPS) cookie too (CEF's
    cookie has no partition key), each skip counted. `SameSite=None` without `secure` becomes
