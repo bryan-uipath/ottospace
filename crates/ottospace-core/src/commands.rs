@@ -240,33 +240,26 @@ impl Palette {
         rank(query)
     }
 
-    /// The flags the query matches, by id, title or description, best first, ties in their order.
+    /// The flags the query matches, by id, title or description.
     pub fn feature_matches(&self) -> Vec<&FeatureChoice> {
-        let query = letters(self.query.text());
-        let named = |c: &FeatureChoice| {
-            let f = c.feature;
-            score(&query, &format!("{} {} {}", f.name(), f.title(), f.description()))
-        };
-        let mut scored: Vec<(i64, &FeatureChoice)> =
-            self.features.iter().flatten().filter_map(|choice| Some((named(choice)?, choice))).collect();
-        scored.sort_by_key(|(score, _)| -score);
-        scored.into_iter().map(|(_, choice)| choice).collect()
+        self.best(&self.features, |c| format!("{} {} {}", c.feature.name(), c.feature.title(), c.feature.description()))
     }
 
-    /// The themes the query matches by name, best first, ties in their order.
+    /// The themes the query matches by name.
     pub fn theme_matches(&self) -> Vec<&ThemeChoice> {
-        let query = letters(self.query.text());
-        let mut scored: Vec<(i64, &ThemeChoice)> =
-            self.themes.iter().flatten().filter_map(|c| Some((score(&query, c.theme.name())?, c))).collect();
-        scored.sort_by_key(|(score, _)| -score);
-        scored.into_iter().map(|(_, choice)| choice).collect()
+        self.best(&self.themes, |c| c.theme.name().into())
     }
 
-    /// The tasks the query matches, best first, ties in their order; none while it lists commands.
+    /// The tasks the query matches; none while it lists commands.
     pub fn task_matches(&self) -> Vec<&TaskChoice> {
+        self.best(&self.tasks, |c| c.title.clone())
+    }
+
+    /// The choices the query matches by their `text`, best first, ties in their order.
+    fn best<'a, T>(&self, list: &'a Option<Vec<T>>, text: impl Fn(&T) -> String) -> Vec<&'a T> {
         let query = letters(self.query.text());
-        let mut scored: Vec<(i64, &TaskChoice)> =
-            self.tasks.iter().flatten().filter_map(|choice| Some((score(&query, &choice.title)?, choice))).collect();
+        let mut scored: Vec<(i64, &T)> =
+            list.iter().flatten().filter_map(|choice| Some((score(&query, &text(choice))?, choice))).collect();
         scored.sort_by_key(|(score, _)| -score);
         scored.into_iter().map(|(_, choice)| choice).collect()
     }

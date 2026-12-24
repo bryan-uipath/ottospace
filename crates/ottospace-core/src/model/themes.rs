@@ -42,6 +42,11 @@ impl Choice {
     }
 }
 
+/// The themes that come with ottospace, ours first.
+fn names() -> impl Iterator<Item = &'static str> {
+    [OURS].into_iter().chain(BUNDLED.map(|(name, _)| name))
+}
+
 /// A theme of ours by its name.
 fn named(name: &str) -> Theme {
     let bundled = BUNDLED.iter().find(|(known, _)| *known == name);
@@ -51,14 +56,13 @@ fn named(name: &str) -> Theme {
 impl<'de> serde::Deserialize<'de> for Choice {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Choice, D::Error> {
         let value = serde_json::Value::deserialize(d)?;
-        let names = [OURS].into_iter().chain(BUNDLED.map(|(name, _)| name));
-        if let Some(name) = names.clone().find(|name| value.as_str() == Some(name)) {
+        if let Some(name) = names().find(|name| value.as_str() == Some(name)) {
             return Ok(Choice::Named(name));
         }
         match value.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("file")?.as_str()) {
             Some(file) if !file.trim().is_empty() => Ok(Choice::File(file.into())),
             _ => {
-                let names: Vec<String> = names.map(|name| format!("{name:?}")).collect();
+                let names: Vec<String> = names().map(|name| format!("{name:?}")).collect();
                 Err(serde::de::Error::custom(format!("must be {} or {{ \"file\": a path }}", names.join(", "))))
             }
         }
@@ -108,6 +112,9 @@ impl Model {
         let wanted = self.themes.set.clone().filter(|_| self.features.on(Feature::Themes));
         let same = wanted == self.themes.followed;
         self.themes.followed.clone_from(&wanted);
+        if !same {
+            self.theme_relist();
+        }
         match wanted {
             // What is wrong with it stays said until it is read.
             Some(Choice::File(file)) => {
@@ -133,7 +140,7 @@ impl Model {
     fn theme_draw(&mut self, effects: &mut Vec<Effect>) {
         let theme = match &self.themes.preview {
             Some(Choice::Named(name)) => named(name),
-            // Listed only while it is the one asked for.
+            // Listed only while it is the one asked for (`theme_relist`).
             Some(Choice::File(_)) | None => self.themes.theme.clone(),
         };
         if theme != self.themes.drawn {
@@ -159,22 +166,35 @@ impl Model {
         self.themes.preview.is_some() || self.themes.drawn != self.themes.theme
     }
 
+    /// The settings ask for another theme while Color Theme… is open: its rows say so, the highlight
+    /// stays on its theme, or goes to the one in use if that is listed no more.
+    fn theme_relist(&mut self) {
+        let listed = self.theme_choices();
+        let Some(palette) = self.palette.as_mut().filter(|p| p.themes.is_some()) else { return };
+        let lit = palette.theme_matches().get(palette.selected).map(|choice| choice.theme.clone());
+        palette.themes = Some(listed);
+        let rows = palette.theme_matches();
+        let at = rows.iter().position(|c| Some(&c.theme) == lit.as_ref()).or_else(|| rows.iter().position(|c| c.on));
+        palette.selected = at.unwrap_or(0);
+    }
+
     /// What Color Theme… lists: ours, those bundled, and the file the settings name.
     pub(super) fn theme_choices(&self) -> Vec<ThemeChoice> {
         let on = self.themes.followed.clone().unwrap_or(Choice::Named(OURS));
-        let ours = [OURS].into_iter().chain(BUNDLED.map(|(name, _)| name)).map(Choice::Named);
+        let ours = names().map(Choice::Named);
         let file = Some(on.clone()).filter(|on| matches!(on, Choice::File(_)));
         ours.chain(file).map(|theme| ThemeChoice { on: theme == on, theme }).collect()
     }
 
-    /// The user's choice in Color Theme…: used at once, and written in the settings.
+    /// The user's choice in Color Theme…, its list closed: written in the settings, and used as they are
+    /// read back. So a write that fails leaves the one in use, and choosing again tries again.
     pub(super) fn theme_choose(&mut self, choice: ThemeChoice, effects: &mut Vec<Effect>) {
         if choice.on {
             return;
         }
+        // The preview ends first: the shell reads the settings back within the write.
+        self.settle_theme(effects);
         effects.push(Effect::WriteSetting { key: "theme".into(), value: choice.theme.json().to_string() });
-        self.themes.set = Some(choice.theme);
-        self.theme_follow(false, effects);
     }
 
     /// `file` was read (`Effect::ReadThemeFile`). One not asked for now is dropped; one that makes no theme
@@ -312,13 +332,47 @@ mod tests {
         let typed = user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("drac".into()) });
         assert_eq!(ground(&typed), Some(0x282a36), "the first match is drawn");
         let chosen = user(&mut m, Action::PaletteChoose { index: None });
-        assert_eq!(chosen, [Effect::WriteSetting { key: "theme".into(), value: r#""Dracula""#.into() }]);
-        assert_eq!((m.theme_name(), m.palette.is_none()), ("Dracula", true));
-        assert_eq!(read(&mut m, r#"{"theme": "Dracula"}"#), [], "read back: the same");
+        let write = Effect::WriteSetting { key: "theme".into(), value: r#""Dracula""#.into() };
+        assert_eq!((ground(&chosen[..1]), &chosen[1..]), (Some(0x09090b), &[write.clone()][..]), "the write is last");
+        assert_eq!((m.theme_name(), m.palette.is_none()), (OURS, true), "in use once it is written");
+        // Not written (no answer): choosing it again writes it again.
+        user(&mut m, Action::PaletteThemes);
+        assert!(user(&mut m, Action::PaletteChoose { index: Some(2) }).contains(&write));
+        assert_eq!((ground(&read(&mut m, r#"{"theme": "Dracula"}"#)), m.theme_name()), (Some(0x282a36), "Dracula"));
 
-        // The flag off: no list.
-        turn(&mut m, false);
+        // The flag off: the list goes with its preview, and opens no more.
+        user(&mut m, Action::PaletteThemes);
+        user(&mut m, Action::PaletteMove { delta: -1 });
+        assert_eq!((ground(&turn(&mut m, false)), m.palette.is_none()), (Some(0x09090b), true));
         user(&mut m, Action::PaletteThemes);
         assert!(m.palette.is_none());
+    }
+
+    #[test]
+    fn color_theme_follows_settings_saved_while_it_is_open() {
+        let user = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::User));
+        let rows = |m: &Model| {
+            let palette = m.palette.as_ref().unwrap();
+            let on = palette.theme_matches().iter().find(|c| c.on).map(|c| c.theme.name().to_string()).unwrap();
+            (on, palette.theme_matches()[palette.selected].theme.name().to_string())
+        };
+        let mut m = Model::default();
+        read(&mut m, r#"{"theme": "Dracula"}"#);
+        user(&mut m, Action::PaletteThemes);
+        read(&mut m, r#"{"theme": "ottospace"}"#);
+        assert_eq!(rows(&m), (OURS.into(), "Dracula".into()));
+        // ↵ on the highlighted one, in use when the list opened, writes it.
+        let chosen = user(&mut m, Action::PaletteChoose { index: None });
+        assert!(matches!(chosen.last(), Some(Effect::WriteSetting { value, .. }) if value == r#""Dracula""#));
+
+        // A file's row is the file the settings name now.
+        read(&mut m, r#"{"theme": {"file": "~/old.json"}}"#);
+        user(&mut m, Action::PaletteThemes);
+        assert_eq!(rows(&m), ("~/old.json".into(), "~/old.json".into()));
+        read(&mut m, r#"{"theme": {"file": "~/mine.json"}}"#);
+        assert_eq!(rows(&m), ("~/mine.json".into(), "~/mine.json".into()));
+        assert_eq!(m.palette.as_ref().unwrap().count(), 4);
+        read(&mut m, r#"{"theme": "Dark Modern"}"#);
+        assert_eq!(rows(&m), ("Dark Modern".into(), "Dark Modern".into()));
     }
 }

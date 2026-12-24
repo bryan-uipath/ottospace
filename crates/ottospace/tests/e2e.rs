@@ -37188,8 +37188,6 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
-/// one that cannot be used, said, the last kept.
 /// Color Theme…: each theme is drawn as it is highlighted, Esc puts the one in use back, ↵ writes the chosen
 /// one in the settings.
 #[test]
@@ -37219,6 +37217,8 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
 }
 
+/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// one that cannot be used, said, the last kept.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_theme_follows_the_settings_as_they_are_saved() {

@@ -318,7 +318,7 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
     `place` (`workspace`, `checkout`, `task`), `name` and `detail`, or each `file` (a path in the
     place's folder) with its `hits` (the chars the query lit), `kind` (its swatch's, `city_kinds`) and
-    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile. Null outside a test run: a file's path is in
+    `heading` (`recent`, `files`: drawn over it with nothing typed); `palette_rows` is null meanwhile, and outside a test run while Color Theme… lists. Null outside a test run: a file's path is in
     no other state.
   - `compose_drop` with `"pane"`: files dropped on that pane as the user's own drop (`Action::PaneDrop`:
     a terminal types the quoted paths; a web pane's page gets them as a drop, `web::Pages::drop_files`). Outside a test run only the user drops files; `type` is a

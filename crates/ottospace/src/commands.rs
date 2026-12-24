@@ -322,11 +322,14 @@ impl Workspace {
     /// it lists spaces: Move Tab to…'s id, the space's title, "Move to" and no key. A flag's row
     /// adds its description, stage and whether it is on. `rect`, `group_rect` (null: no group
     /// column), `stage_rect` (null: no stage icon) and `text_rect` (a flag's title over its
-    /// description; null otherwise): where they were drawn.
+    /// description; null otherwise): where they were drawn. Null while it lists places or files, and
+    /// outside a test run themes: one may be a file of the user's.
     pub fn palette_rows(&self, cx: &App) -> Option<serde_json::Value> {
         let palette = self.model.palette.as_ref()?;
-        if matches!(palette.view(), View::Places | View::Files) {
-            return None;
+        match palette.view() {
+            View::Places | View::Files => return None,
+            View::Themes => drop(std::env::var_os("OTTOSPACE_E2E")?),
+            _ => {}
         }
         let keymap = cx.key_bindings();
         let drawn =
@@ -412,24 +415,18 @@ impl Workspace {
         });
         let rows = rows.collect();
         let view = palette.view();
-        let (title, hint) = match view {
-            View::Tasks => ("Move to", "type a task"),
-            View::Features => ("Turn", "type a feature"),
-            View::Themes => ("Theme", "↑↓ shows one, ↵ keeps it"),
-            _ if palette.goto.is_some() => ("Run", "type a command, or delete > for places"),
-            _ => ("Run", "type a command"),
+        let (title, hint, empty) = match view {
+            View::Tasks => ("Move to", "type a task", "No task matches"),
+            View::Features => ("Turn", "type a feature", "No feature matches"),
+            View::Themes => ("Theme", "↑↓ shows one, ↵ keeps it", "No theme matches"),
+            _ if palette.goto.is_some() => ("Run", "type a command, or delete > for places", "No command matches"),
+            _ => ("Run", "type a command", "No command matches"),
         };
         let header = div()
             .h(px(40.))
             .child(div().text_xs().text_color(rgb(theme::COMMAND)).child(title))
             .child(self.render_field(hint, cx));
         let panel = dialog::floating(560.).max_w_full().max_h(px(440.));
-        let empty = match view {
-            View::Tasks => "No task matches",
-            View::Features => "No feature matches",
-            View::Themes => "No theme matches",
-            _ => "No command matches",
-        };
         let panel = self.list_panel(panel, header, "palette", rows, empty);
         // A theme is shown on the workspace: not dimmed.
         let dim = if view == View::Themes { 0. } else { crate::ui::dialog::DIM };

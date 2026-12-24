@@ -11373,7 +11373,7 @@ impl Model {
                     }
                     return;
                 }
-                // Listing themes: the chosen one is used, and written in the settings.
+                // Listing themes: the chosen one is written in the settings.
                 if palette.themes.is_some() {
                     match palette.theme_matches().get(at).map(|choice| (*choice).clone()) {
                         Some(choice) => {
@@ -12673,6 +12673,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::Themes) && self.palette.take_if(|p| p.themes.is_some()).is_some() {
+            self.palette_closed(effects);
+        }
         self.theme_follow(false, effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);

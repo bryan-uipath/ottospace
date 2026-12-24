@@ -4683,6 +4683,9 @@ fn check(m: &Model) -> Result<(), String> {
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
     }
+    if !m.features.on(Feature::Themes) && m.palette.as_ref().is_some_and(|p| p.themes.is_some()) {
+        return Err("Color Theme… is open with its flag off".into());
+    }
     // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
     if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
         return Err(format!("task {} keeps a job not its worker's", t.id));
