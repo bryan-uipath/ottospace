@@ -13502,6 +13502,10 @@ fn go_to_finds_a_worktree_then_a_file_in_it_and_a_gt_runs_a_command() {
         (&row["place"], &row["name"], &row["detail"]),
         (&json!("task"), &json!("Retry the gateway"), &json!("app"))
     );
+    // What is typed is never in the state: a pasted address may carry a token.
+    let typed = otto.call(json!({"cmd": "state"}));
+    let hidden = (&typed["state"]["palette"]["query"], &typed["field"]["of"], &typed["field"]["text"]);
+    assert_eq!(hidden, (&json!(""), &json!("palette"), &json!("")));
     otto.user_key("escape");
 
     // `>`: the commands, as ⌘⇧P lists them; ↵ runs one.

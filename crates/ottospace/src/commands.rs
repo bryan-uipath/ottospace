@@ -518,7 +518,7 @@ impl Workspace {
             div().px(px(theme::SPACE_4)).py(px(theme::SPACE_4)).text_xs().text_color(rgb(theme::MUTED)).child(empty)
         });
         let list = div().id("palette-rows").flex_1().min_h_0().overflow_y_scroll().p(px(theme::SPACE_1_5));
-        let list = self.bars.rounded("palette", list.children(rows), crate::scrollbar::Fade::to(theme::RAISED));
+        let list = self.bars.area("palette", list.children(rows), theme::RAISED);
         let panel = dialog::floating(720.).max_w_full().max_h(px(520.)).overflow_hidden().child(field);
         panel.children(none.is_none().then_some(list)).children(none).child(foot)
     }

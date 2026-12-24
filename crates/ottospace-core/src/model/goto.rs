@@ -7,6 +7,7 @@ use super::{Action, Effect, Kind, MAX_FILTER, Model, Owner, TaskPlace, short};
 use crate::edit::Field;
 use crate::goto::{Drill, Files, GoTo, Place, PlaceRow, Said, What};
 use crate::layout::Axis;
+use crate::repos::name_of;
 use crate::talk::Subject;
 use crate::tasks::Heading;
 
@@ -41,15 +42,18 @@ impl Model {
         };
         let mut rows: Vec<(PlaceRow, Option<Owner>)> = Vec::new();
         for TaskPlace { heading, group, task } in self.task_places() {
-            if matches!(heading, Heading::Done | Heading::DoneToday) || !task.undone() {
+            if !task.undone() {
                 continue;
             }
             let of = self.task_space(task.id);
-            let mut said = vec![Said::new(What::State, heading.title())];
+            // Snoozed, its heading is Later while its mark says it runs: found by both.
+            let mut said =
+                vec![Said::new(What::State, &format!("{} {}", heading.title(), Heading::from(group).title()))];
             said.extend(task.project.iter().map(|project| Said::new(What::Project, &format!("#{project}"))));
             let folder = self.task_worktree(task.id).map(String::from);
-            let (detail, branch) = self.goto_where(folder.as_deref().or(task.repo.as_deref()));
-            said.extend(branch.filter(|branch| !detail.contains(branch.as_str())).map(|b| Said::new(What::Branch, &b)));
+            let (detail, branch) = self.goto_where(folder.as_deref().or(task.dir().map(String::as_str)));
+            said.extend(branch.map(|branch| Said::new(What::Branch, &branch)));
+            said.extend(folder.as_deref().map(|folder| Said::new(What::Folder, &name_of(folder))));
             said.extend(open(&of));
             let name = task.shown_name(self.briefing.names).to_string();
             let line = task.line.as_deref().unwrap_or(&task.title);
@@ -87,11 +91,18 @@ impl Model {
             }
         }
         for (row, of) in &mut rows {
-            row.current = of.as_ref() == Some(&current);
+            // Of the tasks that share a space, the one in front.
+            let front = !matches!(row.place, Place::Task(_)) || self.front(&current) == row.id();
+            row.current = of.as_ref() == Some(&current) && front;
         }
+        let picked = |of: &Option<Owner>| of.as_ref().map_or(0, |of| self.picked(of));
+        // The others of the space on show: right behind the space before it.
+        let before = rows.iter().filter(|(_, of)| of.as_ref() != Some(&current)).map(|(_, of)| picked(of)).max();
         rows.sort_by_key(|(row, of)| {
-            let picked = of.as_ref().map_or(0, |of| self.picked(of));
-            (row.current, matches!(row.place, Place::Checkout(_)), Reverse(picked), Reverse(row.at))
+            let beside = !row.current && of.as_ref() == Some(&current);
+            let picked = if beside { before.unwrap_or(0) } else { picked(of) };
+            let behind = beside || row.id().is_some_and(|id| of.as_ref().and_then(|of| self.front(of)) != Some(id));
+            (row.current, matches!(row.place, Place::Checkout(_)), Reverse(picked), behind, Reverse(row.at))
         });
         let places = rows.into_iter().map(|(row, _)| row).collect();
         GoTo { places, recent: self.recent_files.clone(), ..GoTo::default() }
@@ -103,14 +114,13 @@ impl Model {
         let Some(folder) = folder else { return Default::default() };
         for repo in &self.repos {
             if let Some(checkout) = repo.checkouts().into_iter().find(|checkout| checkout.path == folder) {
-                // Its own folder's branch is its default most of the time: every task there has it.
-                if checkout.default {
-                    return (repo.name.clone(), None);
-                }
-                return (format!("{} · {}", repo.name, checkout.label), Some(checkout.branch));
+                // Not `main`: every task in a repository's own folder has it.
+                let branch = Some(checkout.branch).filter(|branch| !matches!(branch.as_str(), "main" | "master"));
+                let own = checkout.default;
+                return (if own { repo.name.clone() } else { format!("{} · {}", repo.name, checkout.label) }, branch);
             }
         }
-        (folder.trim_end_matches('/').rsplit('/').next().unwrap_or(folder).to_string(), None)
+        (name_of(folder), None)
     }
 
     /// The folder a place's files come from now: a workspace's default, a checkout, a task's checkout.
@@ -146,8 +156,8 @@ impl Model {
     pub(crate) fn goto_again(&mut self, effects: &mut Vec<Effect>) {
         let Some(palette) = &self.palette else { return };
         let files = palette.goto.as_ref().is_some_and(|goto| goto.drill.is_some());
-        let query = palette.query.text().to_string();
-        if files || !self.goto_here(query, "", effects) {
+        let back = (palette.query.text().to_string(), palette.selected);
+        if files || !self.goto_here(back, "", effects) {
             self.act(Action::ClosePalette, effects);
         }
     }
@@ -162,7 +172,7 @@ impl Model {
 
     /// Lists the files of the checkout on show, `query` typed over them, `back` to return to.
     /// False: there is none.
-    fn goto_here(&mut self, back: String, query: &str, effects: &mut Vec<Effect>) -> bool {
+    fn goto_here(&mut self, back: (String, usize), query: &str, effects: &mut Vec<Effect>) -> bool {
         let Some(mut row) = self.goto_checkout().cloned() else { return false };
         // On show: a file opens here without going anywhere.
         row.current = true;
@@ -204,9 +214,10 @@ impl Model {
         let Some(palette) = &self.palette else { return };
         let Some(goto) = palette.goto.as_ref().filter(|goto| goto.drill.is_none()) else { return };
         let query = palette.query.text().to_string();
-        let row = goto.place_matches(&query).get(palette.selected).map(|row| (*row).clone());
+        let at = palette.selected;
+        let row = goto.place_matches(&query).get(at).map(|row| (*row).clone());
         if let Some(row) = row {
-            self.drill_into(row, query, "", effects);
+            self.drill_into(row, (query, at), "", effects);
         }
     }
 
@@ -225,12 +236,12 @@ impl Model {
             return goto.refresh(&text);
         }
         if let Some(file) = text.strip_prefix('/') {
-            self.goto_here(String::new(), file, effects);
+            self.goto_here(Default::default(), file, effects);
         }
     }
 
     /// The place's files listed, `query` typed over them; asked of the shell once a palette.
-    fn drill_into(&mut self, mut row: PlaceRow, back: String, query: &str, effects: &mut Vec<Effect>) {
+    fn drill_into(&mut self, mut row: PlaceRow, back: (String, usize), query: &str, effects: &mut Vec<Effect>) {
         // As it is now: a task's agent may have moved since the list was made.
         row.folder = self.place_folder(&row.place);
         let Some(folder) = row.folder.clone() else { return };
@@ -250,13 +261,13 @@ impl Model {
         goto.refresh(query);
     }
 
-    /// Backspace on an empty query, or Esc, while drilled in: the places again, as typed.
+    /// Backspace on an empty query, or Esc, while drilled in: the places again, as they were left.
     pub(crate) fn goto_back(&mut self) {
         let Some(palette) = &mut self.palette else { return };
         let Some(goto) = &mut palette.goto else { return };
         if let Some(drill) = goto.drill.take() {
-            palette.query = Field::new(&drill.back, MAX_FILTER);
-            (palette.selected, goto.rows) = (0, Vec::new());
+            palette.query = Field::new(&drill.back.0, MAX_FILTER);
+            (palette.selected, goto.rows) = (drill.back.1, Vec::new());
         }
     }
 

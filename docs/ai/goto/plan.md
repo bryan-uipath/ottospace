@@ -3,12 +3,12 @@
 Status: decided 2026-12-24; slice 1 built. Conversation search and page history: later, by the owner. Brainstormed apart by Opus 5.6, Fable 5.2 and GPT 6.3
 astra from one brief, then checked against the code. Mock: `mock.html` beside this (made-up data).
 
-## Why it is not useful now
+## Why it was not useful
 
-- Done tasks are never listed (`model/goto.rs`, `goto_places`): 575 of the owner's 633.
-- Only a task's title and heading are matched: not its short name (what Tasks draws), id, prompt,
+- Done tasks were never listed (`model/goto.rs`, `goto_places`; still so until slice 2): 575 of the owner's 633.
+- Only a task's title and heading were matched: not its short name (what Tasks draws), id, prompt,
   repository or worktree.
-- It opens on files, so a task is ⌫ away, mixed with workspaces and checkouts.
+- It opened on files, so a task was ⌫ away, mixed with workspaces and checkouts.
 - Recency (`last_spaces`) starts again at each launch (`layout_file.rs:866`).
 
 ## Decisions proposed
@@ -18,11 +18,11 @@ astra from one brief, then checked against the code. Mock: `mock.html` beside th
 | Opens on | Tasks, always; most recently visited first, the one on show left out: ⌘P ↵ goes to the last one | all; ⌘P ↵ astra's |
 | Needs you first? | No: ⌘J is that. A row's mark says it | Fable wanted it |
 | Files | ⌘P again, or `/` first: the checkout on show's. Tab: the highlighted task's | Opus's; Fable's ⌘⇧O is taken (File explorer below) |
-| Workspaces, checkouts | Listed once typed, below tasks that match as well | all |
+| Workspaces, checkouts | Workspaces among the tasks, by last use; checkouts once typed, behind both | all |
 | Commands | `>`, as now | all |
 | Done tasks | Listed. ↵ only looks (read-only, as History); ⌘↵ takes it up again | Opus's |
 | Query | Words, each matching any field: `ottospace login done`. `#project` strict. No other syntax, no chips | Opus's |
-| Why it matched | Its letters lit; matched where the row does not show: one more line, `prompt …`, `page …` | all |
+| Why it matched | Its letters lit; matched where the row does not show: one more line, `prompt …`, `open …` | all |
 | Conversations | A local index; their own section under the tasks, never moving a row above or the selection | all |
 | Not built | Embeddings, an LLM's answer in this box | all |
 
@@ -63,7 +63,7 @@ path, when. Never a query or fragment (they carry tokens). It knows only pages o
 
 ## Look
 
-- 720 wide (560 now), field 48 high at 16 pt, rows 34 (52 with a reason), inset 6, radius 6.
+- 720 wide (was 560), field 48 high at 16 pt, rows 34 (52 with a reason), inset 6, radius 6.
 - A row: state mark, name (14), repository · worktree (12, muted), id, age: each in its own column.
 - Gone: the magenta label, instructions as the placeholder, absolute paths, the same icon on each
   row, "Later" as a word.

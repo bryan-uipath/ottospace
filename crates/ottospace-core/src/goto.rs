@@ -3,6 +3,7 @@
 //! places and acts on a choice (`model/goto.rs`); this is the list and its ranking.
 
 use crate::commands::{hits, letters, lowered, score};
+use crate::compose::lower;
 use crate::tasks::{Group, TaskId};
 use crate::workbook::WorkbookId;
 
@@ -17,8 +18,9 @@ const MOST_SCORED: usize = 32;
 pub const MOST_RECENT: usize = 50;
 /// A name longer than this is a sentence: letters scattered through one match nearly anything.
 const FUZZY_NAME: usize = 60;
-/// The characters of a prompt searched, and of a reason shown.
-const MOST_SAID: usize = 4000;
+/// The characters searched of what a row does not show: a whole prompt.
+const MOST_SAID: usize = 2 * crate::tasks::MAX_PROMPT;
+/// The characters of a reason shown.
 const REASON: usize = 160;
 /// The characters a reason shows before its match.
 const BEFORE: usize = 36;
@@ -40,6 +42,8 @@ pub enum What {
     /// `#project`.
     Project,
     Branch,
+    /// Its worktree's folder, which its label may not name.
+    Folder,
     /// What one of its panes shows: a web page's address, a file, an app's window.
     Open,
     /// The words it was filed with.
@@ -53,6 +57,7 @@ impl What {
             What::State => None,
             What::Project => Some("project"),
             What::Branch => Some("branch"),
+            What::Folder => Some("folder"),
             What::Open => Some("open"),
             What::Prompt => Some("prompt"),
         }
@@ -60,7 +65,7 @@ impl What {
 
     fn tier(self) -> Tier {
         match self {
-            What::State | What::Project | What::Branch => Tier::Where,
+            What::State | What::Project | What::Branch | What::Folder => Tier::Where,
             What::Open => Tier::Open,
             What::Prompt => Tier::Prompt,
         }
@@ -91,7 +96,16 @@ pub struct Said {
 impl Said {
     pub fn new(what: What, text: &str) -> Said {
         let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MOST_SAID).collect();
-        Said { what, lower: folded(&text), text }
+        Said { what, lower: lower(&text), text }
+    }
+
+    /// Matched from a word's start alone: a few letters are inside some word of most prompts.
+    fn starts(&self) -> bool {
+        matches!(self.what, What::State | What::Prompt)
+    }
+
+    fn has(&self, word: &[char]) -> bool {
+        places_of(&self.lower, word, self.starts()).next().is_some()
     }
 }
 
@@ -112,13 +126,13 @@ pub struct PlaceRow {
 }
 
 impl PlaceRow {
-    fn id(&self) -> Option<TaskId> {
+    pub(crate) fn id(&self) -> Option<TaskId> {
         if let Place::Task(id) = self.place { Some(id) } else { None }
     }
 
     /// How well `words` find it, all of them, each anywhere: the worst word's tier, then the sum.
     fn found(&self, words: &[Vec<char>]) -> Option<(Tier, i64)> {
-        let (name, detail) = (folded(&self.name), folded(&self.detail));
+        let (name, detail) = (lower(&self.name), lower(&self.detail));
         let each = words.iter().map(|word| self.word(word, &name, &detail));
         each.collect::<Option<Vec<_>>>()?.into_iter().reduce(|a, b| (a.0.max(b.0), a.1 + b.1))
     }
@@ -128,15 +142,15 @@ impl PlaceRow {
         if self.id().is_some_and(|id| typed.trim_start_matches('#') == id.to_string()) {
             return Some((Tier::Id, 0));
         }
-        if let Some(at) = place_of(name, word, false) {
+        if let Some(at) = places_of(name, word, false).next() {
             // The whole name, its start, a word's start, inside a word.
             let start = at == 0 || !name[at - 1].is_alphanumeric();
             return Some((Tier::Name, if at == 0 { 2 + i64::from(name.len() == word.len()) } else { start.into() }));
         }
-        if place_of(detail, word, false).is_some() {
+        if places_of(detail, word, false).next().is_some() {
             return Some((Tier::Where, 0));
         }
-        let said = self.said.iter().filter(|said| place_of(&said.lower, word, true).is_some());
+        let said = self.said.iter().filter(|said| said.has(word));
         if let Some(tier) = said.map(|said| said.what.tier()).min() {
             return Some((tier, 0));
         }
@@ -148,30 +162,28 @@ impl PlaceRow {
     /// does not show them.
     pub fn lit(&self, query: &str) -> Lit {
         let words = words(query);
-        let (name, detail) = (folded(&self.name), folded(&self.detail));
+        let (name, detail) = (lower(&self.name), lower(&self.detail));
         let mut lit = Lit::default();
-        let mut hidden: Option<(Tier, &Said)> = None;
+        let mut hidden: Option<(Tier, &Said, &[char])> = None;
         for word in &words {
             let Some((tier, _)) = self.word(word, &name, &detail) else { return Lit::default() };
             match tier {
                 Tier::Id => {}
                 Tier::Letters => lit.name.extend(hits(word, &self.name).map(|(_, at)| at).unwrap_or_default()),
                 _ => {
-                    lit.name.extend(places_of(&name, word, false));
-                    lit.detail.extend(places_of(&detail, word, false));
+                    lit.name.extend(chars_of(&name, word, false));
+                    lit.detail.extend(chars_of(&detail, word, false));
                 }
             }
-            let by =
-                self.said.iter().find(|said| said.what.tier() == tier && place_of(&said.lower, word, true).is_some());
+            let by = self.said.iter().find(|said| said.what.tier() == tier && said.has(word));
             // The word hardest to see is the one explained.
-            if let Some(by) = by.filter(|by| by.what.label().is_some() && hidden.is_none_or(|(was, _)| was < tier))
-                && !matches!(tier, Tier::Id | Tier::Name)
-                && place_of(&detail, word, false).is_none()
+            if let Some(by) = by.filter(|by| by.what.label().is_some() && hidden.is_none_or(|(was, ..)| was < tier))
+                && places_of(&detail, word, false).next().is_none()
             {
-                hidden = Some((tier, by));
+                hidden = Some((tier, by, word));
             }
         }
-        lit.why = hidden.and_then(|(_, said)| Some(reason(said.what.label()?, said, &words)));
+        lit.why = hidden.and_then(|(_, said, word)| Some(reason(said.what.label()?, said, word, &words)));
         for hits in [&mut lit.name, &mut lit.detail] {
             hits.sort_unstable();
             hits.dedup();
@@ -196,11 +208,12 @@ pub struct Why {
     pub hits: Vec<usize>,
 }
 
-fn reason(label: &'static str, said: &Said, words: &[Vec<char>]) -> Why {
-    let mut hits: Vec<usize> = words.iter().flat_map(|word| places_of(&said.lower, word, true)).collect();
+/// `said` cut about `word`, with each of `words` in it lit.
+fn reason(label: &'static str, said: &Said, word: &[char], words: &[Vec<char>]) -> Why {
+    let mut hits: Vec<usize> = words.iter().flat_map(|word| chars_of(&said.lower, word, said.starts())).collect();
     hits.sort_unstable();
     hits.dedup();
-    let first = hits.first().copied().unwrap_or(0);
+    let first = places_of(&said.lower, word, said.starts()).next().unwrap_or(0);
     // Cut at a word's start before the match, if it is far in.
     let from = first
         .checked_sub(BEFORE)
@@ -212,34 +225,23 @@ fn reason(label: &'static str, said: &Said, words: &[Vec<char>]) -> Why {
     Why { label, text, hits }
 }
 
-/// `text` lowercased a char for a char: a place in it is that place in `text`.
-fn folded(text: &str) -> Vec<char> {
-    text.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
-}
-
-/// A query's words, folded.
+/// A query's words, lowercased.
 fn words(query: &str) -> Vec<Vec<char>> {
-    query.split_whitespace().map(folded).collect()
+    query.split_whitespace().map(lower).collect()
 }
 
-/// Where `word` first is in `text`; `starts`: at a word's start alone.
-fn place_of(text: &[char], word: &[char], starts: bool) -> Option<usize> {
-    let start = |at: usize| at == 0 || !text[at - 1].is_alphanumeric() || !text[at].is_alphanumeric();
-    text.windows(word.len()).enumerate().filter(|(_, w)| *w == word).map(|(at, _)| at).find(|at| !starts || start(*at))
+/// Where `word` is in `text`; `starts`: at a word's start alone (Chinese and Japanese put no space
+/// between words: anywhere there).
+fn places_of<'a>(text: &'a [char], word: &'a [char], starts: bool) -> impl Iterator<Item = usize> + 'a {
+    let spaced = |c: char| c.is_alphanumeric() && c < '\u{2E80}';
+    let start = move |at: usize| at == 0 || !spaced(text[at - 1]) || !spaced(text[at]);
+    let found = text.windows(word.len()).enumerate().filter(move |(_, w)| *w == word).map(|(at, _)| at);
+    found.filter(move |at| !starts || start(*at))
 }
 
-/// Every char of `text` that `word` is in.
-fn places_of(text: &[char], word: &[char], starts: bool) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text.get(from..).and_then(|rest| place_of(rest, word, starts)).map(|at| at + from) {
-        // `rest` begins at a word's start as far as `place_of` sees: check it in the whole.
-        if !starts || at == 0 || !text[at - 1].is_alphanumeric() || !text[at].is_alphanumeric() {
-            found.extend(at..at + word.len());
-        }
-        from = at + word.len();
-    }
-    found
+/// The chars of `text` that `word` is in.
+fn chars_of<'a>(text: &'a [char], word: &'a [char], starts: bool) -> impl Iterator<Item = usize> + 'a {
+    places_of(text, word, starts).flat_map(|at| at..at + word.len())
 }
 
 /// A file as listed: its path, the chars of it the query matched (indices, ascending), and
@@ -259,11 +261,12 @@ pub enum Files {
     Unread(&'static str),
 }
 
-/// Drilled into a place: its files are listed. `back`: the place query to return to.
+/// Drilled into a place: its files are listed. `back`: the place query to return to, and its
+/// highlighted row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drill {
     pub row: PlaceRow,
-    pub back: String,
+    pub back: (String, usize),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -478,6 +481,18 @@ mod tests {
         // Every word, each anywhere.
         assert_eq!(names(&goto, "flow login"), ["Fix the loop"]);
         assert!(names(&goto, "ottospace login").is_empty());
+        // Inside a word of what a pane shows: a file's name runs its words together.
+        assert_eq!(names(&goto, "fana.dev"), ["Gateway timeouts"]);
+        let places = vec![task(1, "Loop", "", &[(What::Prompt, "ログイン後に戻る fix")])];
+        assert_eq!(names(&GoTo { places, ..GoTo::default() }, "後に"), ["Loop"]);
+    }
+
+    #[test]
+    fn a_reason_shows_the_word_the_row_does_not() {
+        // `app` is in the row, and in the prompt far before `token`.
+        let prompt = format!("the app {} token end", "x ".repeat(REASON));
+        let why = task(1, "Loop", "app", &[(What::Prompt, &prompt)]).lit("app token").why.expect("quoted");
+        assert!(why.text.contains("token"), "{}", why.text);
     }
 
     #[test]

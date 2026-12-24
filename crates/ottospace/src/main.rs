@@ -6262,6 +6262,10 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // What the user types in Go to may be an address with a token (`Model::field_hidden`).
+        if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
+            model["palette"]["query"] = "".into();
+        }
         let bar = self.model.bar_tabs();
         if let Some(tabs) = model.get_mut("tabs").and_then(serde_json::Value::as_array_mut) {
             tabs.truncate(bar);

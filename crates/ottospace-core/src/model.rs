@@ -19814,6 +19814,72 @@ mod tests {
         assert_eq!(goto_rows(&m).len(), 1);
     }
 
+    /// Tasks that share a space: the one in front alone is on show, the others right behind the space before.
+    #[test]
+    fn go_to_lists_the_other_tasks_of_the_space_on_show_behind_the_space_before_it() {
+        let mut m = Model::default();
+        let add = |m: &mut Model, title: &str, tab| {
+            let assign = Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state: State::NeedsYou, tab, assign });
+            m.tasks.list.iter().map(|task| task.id).max().unwrap_or_default()
+        };
+        let ids = ["own", "joined", "before", "never"].map(|title| add(&mut m, title, None));
+        m.update(Action::SpaceOpen { space: Owner::Task { id: ids[2] } });
+        m.update(Action::SpaceOpen { space: Owner::Task { id: ids[0] } });
+        let at = m.spaces.iter().position(|space| space.of == Owner::Task { id: ids[0] }).expect("its space");
+        m.spaces[at].joined.push(ids[1]);
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "joined", "never"]);
+        // What is typed may be an address with a token: never in the state.
+        assert!(m.field_hidden());
+        // The joined one in front: the space's own is listed instead.
+        m.update(Action::ClosePalette);
+        m.spaces[at].front = Some(ids[1]);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "own", "never"]);
+    }
+
+    /// A folder no repository lists is a task's place too, and a branch but `main` finds it.
+    #[test]
+    fn go_to_finds_a_task_by_a_folder_of_its_own_and_by_its_branch() {
+        let mut m = goto_places();
+        let mut repos = listed();
+        (repos[0].branch, repos[0].worktrees[0].branch) = (Some("main".into()), Some("feat/tokens".into()));
+        repos[0].worktrees[0].name = "tokens".into();
+        m.update(Action::SetRepos { repos });
+        let id = m.tasks.list[0].id;
+        if let Some(task) = m.tasks.get_mut(id) {
+            task.folder = Some("/tmp/scratch".into());
+        }
+        goto_open(&mut m);
+        go_type(&mut m, "fix scratch");
+        assert_eq!(goto_rows(&m), ["fix login"]);
+        m.update(Action::ClosePalette);
+        if let Some(task) = m.tasks.get_mut(id) {
+            (task.folder, task.repo, task.worktree) = (None, Some("/code/app".into()), Some("/code/app-2".into()));
+        }
+        for words in ["fix feat/tok", "fix app-2"] {
+            goto_open(&mut m);
+            go_type(&mut m, words);
+            assert_eq!(goto_rows(&m), ["fix login"], "{words}");
+            m.update(Action::ClosePalette);
+        }
+    }
+
+    #[test]
+    fn back_from_go_tos_files_highlights_the_row_it_left() {
+        let mut m = goto_places();
+        goto_open(&mut m);
+        m.update(Action::PaletteMove { delta: 1 });
+        let at = |m: &Model| m.palette.as_ref().map(|palette| palette.selected);
+        assert_eq!(at(&m), Some(1));
+        m.update(Action::PaletteGoTo);
+        assert_eq!(at(&m), Some(0));
+        m.update(Action::GoToBack);
+        assert_eq!(at(&m), Some(1));
+    }
+
     fn files_again() -> Action {
         let paths = Some(["src/main.rs", "README.md", "docs/deep/notes.md"].map(String::from).to_vec());
         Action::GoToFiles { folder: "/code/app".into(), paths, cut: false }

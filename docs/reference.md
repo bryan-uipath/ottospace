@@ -594,12 +594,14 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 
 1. a task's number, whole (`629` or `#629`);
 2. its name, as the Tasks section shows it;
-3. its repository, worktree, branch, `#project` or state (`running`, `needs`);
+3. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
+   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it);
 4. what its panes show: a web page's address, a file's path, an app and its window's title;
 5. its prompt, from the start of a word;
 6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
 
-Among equals the one used last comes first. Workspaces are found by name, folder and panes, and the
+Among equals the one used last comes first; tasks that share the space on show, right after the space
+before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 
 A row is a mark in its state's colour (a ring: nothing under way; a workspace's or a checkout's
@@ -623,7 +625,7 @@ off the main thread, once while the box is open: the first 50,000 (the foot says
 more). A place with no such folder has no files.
 
 `>` as the first character lists the commands, as ⌘⇧P does; deleting it lists the places again.
-Go to is the user's, as the command palette is.
+Go to is the user's, as the command palette is: what you type in it is never in the state agents read.
 
 ## The agent chip
 
