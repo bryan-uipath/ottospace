@@ -31172,6 +31172,62 @@ fn a_citys_read_opens_the_file_at_the_section_chosen() {
     assert!(in_app(&path) && panes == 1, "in the tab's place: {path}, {panes}");
 }
 
+/// A file's open roof shows its parts, and stays open while the file is edited, with the new parts: also
+/// by a turn over before its folder is read again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_citys_open_roof_stays_while_its_file_is_edited() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let (root, _, env) = native_setup("city-roof", &[], &[("GIT_CONFIG_GLOBAL", "/dev/null")]);
+    let app = root.join("repos/app");
+    git(&app, &["init", "-q"]);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let source = |functions: usize| format!("fn go() {{\n{}}}\n", "    run();\n".repeat(50)).repeat(functions);
+    for file in ["src/east.rs", "src/west.rs"] {
+        std::fs::write(app.join(file), source(2)).unwrap();
+    }
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let ends = format!(r#"{{"type":"result","subtype":"success",{S},"is_error":false,"result":"Done."}}"#);
+    let reads = |id: &str, file: &str| {
+        let call = json!({"type": "tool_use", "id": id, "name": "Read", "input": {"file_path": app.join(file)}});
+        let answer = json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+        let line = |of: &str, block: Value| {
+            format!(
+                r#"{{"type":"{of}",{S},"parent_tool_use_id":null,"message":{{"role":"{of}","content":[{block}]}}}}"#
+            )
+        };
+        format!("{init}\n{}\n{}\n{ends}\n", line("assistant", call), line("user", answer))
+    };
+    std::fs::write(root.join("fixtures/turn1.jsonl"), reads("toolu_1", "src/east.rs")).unwrap();
+    std::fs::write(root.join("fixtures/turn2.jsonl"), reads("toolu_2", "src/west.rs")).unwrap();
+    let otto = launch_env("city-roof", &env);
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "task", "id": 1}}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let spot = otto.wait_for("a building, the turn over", |o| {
+        let s = state(o);
+        let over = s["drawer"]["native"]["chats"]["1"]["transcript"]["turn"].is_null();
+        Some(s["city"]["spots"]["file"].clone()).filter(|spot| over && !spot.is_null())
+    });
+    click_with(&otto, [spot[0].as_f64().unwrap(), spot[1].as_f64().unwrap()], &["alt"], true);
+    let roof = |parts: usize| {
+        move |o: &Otto| Some(state(o)["city"]["roof"].clone()).filter(|r| *r == json!({"parts": parts, "shown": 1.0}))
+    };
+    otto.wait_for("its two functions, and an edit: the file is new", roof(3));
+    // The file grows, in a turn whose one call ends at once.
+    for file in ["src/east.rs", "src/west.rs"] {
+        std::fs::write(app.join(file), source(3)).unwrap();
+    }
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    otto.user_key("m o r e enter");
+    otto.wait_for("the third, the roof still open", roof(4));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A spin's frames each showed a new picture of its place or repeated the one before: what it
 /// counts as repeated and what its place painted (or presented) agree, and some were new. A live
 /// layer may present twice between two frames (the next then repeats); an image is painted once a frame.
