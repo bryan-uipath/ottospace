@@ -3,7 +3,7 @@
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
-use crate::insets::{Inset, Insets};
+use crate::insets::{Inset, Shown};
 use crate::layout::Axis;
 use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
@@ -611,11 +611,25 @@ impl Model {
                     if !view.wraps.is_empty() {
                         let buffer = &doc.buffer;
                         let at = view.caret_row(buffer, caret.head) as i64;
+                        let line = buffer.line_of(caret.head);
+                        let row = view.wraps.row(line, caret.head - buffer.line_start(line));
                         let end = view.caret_row(buffer, crate::vim_op::line_end(buffer, lowest));
                         let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
-                        let by = (at + by).clamp(top as i64, last as i64) - at;
-                        let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, lowest);
-                        if let Some((head, goal)) = moved {
+                        let to = (at + by).clamp(top as i64, last as i64) as u32;
+                        let to = match view.insets.at(to) {
+                            Shown::Line(line) | Shown::Fold { first: line, .. } => (line, 0),
+                            Shown::Wrap { line, slice } => (line, slice + 1),
+                            // In an inset, the nearest line on show the way it goes: over it, that one's last row.
+                            Shown::Inset { .. } => {
+                                let over = view.insets.row(to);
+                                let line =
+                                    view.insets.line_near(to, [top, last], lowest as u32, by >= 0).unwrap_or(over);
+                                (line, if line == over { view.wraps.more(line as usize) } else { 0 })
+                            }
+                        };
+                        if (to.0 as usize, to.1) != (line, row) {
+                            let goal = view.wraps.column(buffer, caret.head, caret.goal);
+                            let head = view.wraps.at_column(buffer, to.0 as usize, to.1, goal);
                             let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
                             let anchor = if visual { caret.anchor } else { head };
                             view.caret = Some(crate::caret::Caret::span(anchor, head, Some(goal)));
@@ -815,39 +829,37 @@ impl Model {
     pub(super) fn viewer_insets(&mut self, pane: PaneId, insets: Vec<Inset>) {
         let typed = self.typed_comment(pane).map(|typed| typed.id);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        let insets = Insets::new(insets, view.rows()).folding(view.insets.folds().to_vec());
         let was = view.insets.rows();
-        view.most = view.most.map(|most| most.saturating_add(insets.rows()).saturating_sub(was));
-        view.top = view.insets.moved(view.top, &insets);
-        view.top = view.most.map_or(view.top, |most| view.top.min(most));
-        view.insets = insets;
+        view.reopen(view.opened(insets));
         // Typed in, its field grew: still on show.
         if view.insets.rows() > was && typed.is_some_and(|id| view.insets.span(id).is_some()) {
             view.reveal = typed;
         }
     }
 
-    /// The lines too long for the editor on a message, as the shell broke them, and its rows on show. The
-    /// caret stays on show where it was, or comes there: the text was edited, or the view just opened.
+    /// The lines too long for viewer `pane`, as the shell broke them; `size`: the editor on a message's
+    /// `most` and `page` with them. The caret stays on show where it was, or comes there: its text was
+    /// edited, or a message just opened.
     pub(super) fn viewer_wraps(
         &mut self,
+        pane: PaneId,
         wraps: Vec<Wrap>,
-        [most, page]: [u32; 2],
+        size: Option<[u32; 2]>,
         edited: bool,
         effects: &mut Vec<Effect>,
     ) {
-        let pane = super::editor::DRAFT;
         let clear = self.viewer_clear(pane);
+        // An edit is where the keys are: another view on the file stays where it is.
+        let edited = edited && self.keyboard_viewer() == Some(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
         let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
-        let follows = on || edited || view.page == 0;
+        let follows = on || edited || (view.page == 0 && size.is_some());
         view.wraps = Wraps::new(wraps);
-        // Wrapped, a line's next rows are held as an inset under it.
-        let insets = view.wraps.insets();
-        self.viewer_insets(pane, insets);
-        let Some((view, doc)) = self.view_doc(pane) else { return };
-        (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
+        view.reopen(view.insets.clone().wrapping(view.wraps.rows()));
+        if let Some([most, page]) = size {
+            (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
+        }
         if follows {
             view.follow_caret(&doc.buffer, clear);
         }
@@ -1188,6 +1200,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::insets::Insets;
     use crate::model::{Action, Origin};
     use crate::viewer::Shows;
     use crate::viewer::ZoomStep;

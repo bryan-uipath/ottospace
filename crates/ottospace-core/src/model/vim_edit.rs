@@ -77,8 +77,8 @@ impl Model {
             self.vim_typed_ends();
             return true;
         }
-        // In a message ↑ ↓ go by the rows shown, as in Insert; `j` `k` by lines.
-        let command = match (id == super::editor::DRAFT, key) {
+        // Where lines wrap, ↑ ↓ go by the rows shown, as in Insert; `j` `k` by lines.
+        let command = match (!view.wraps.is_empty(), key) {
             (true, "up" | "down") => vim.press_row(key),
             _ => vim.press(key),
         };
@@ -1185,8 +1185,8 @@ mod tests {
     fn a_wrapped_line_is_one_line_on_show() {
         let (mut m, id) = opened(&"abcdefgh\n".repeat(40), true);
         let view = m.viewers.get_mut(&id).unwrap();
-        view.wraps = crate::wraps::Wraps::new(vec![crate::wraps::Wrap { line: 20, starts: vec![2, 4, 6] }]);
-        view.insets = crate::insets::Insets::new(view.wraps.insets(), 40);
+        view.wraps = crate::wraps::Wraps::new(vec![crate::wraps::Wrap { line: 20, starts: vec![2, 4, 6], indent: 0 }]);
+        view.insets = crate::insets::Insets::default().wrapping(view.wraps.rows());
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 31, page: 12 }.sent_by(Origin::System));
         keys(&mut m, &["2", "1", "G", "5", "l"]);
         assert_eq!(keys(&mut m, &["z", "t"]), vec![Effect::ViewerScroll { pane: id, top: 19 }]);

@@ -23,6 +23,12 @@ impl Model {
         self.doc(pane).map(|doc| &doc.buffer)
     }
 
+    /// The most columns in a row of viewer `pane`'s, `u32::MAX` as many as fit; `None`: its lines do not
+    /// wrap. A message's always do.
+    pub fn viewer_columns(&self, pane: PaneId) -> Option<u32> {
+        if pane == super::editor::DRAFT { Some(u32::MAX) } else { self.wrap.columns() }
+    }
+
     /// The line viewer `pane`'s numbers count from (`editor.relative_numbers`): its caret's, from 0.
     pub fn viewer_counts_from(&self, pane: PaneId) -> Option<usize> {
         let caret = self.viewer(pane).filter(|_| self.relative_numbers)?.caret.as_ref()?;
@@ -499,6 +505,50 @@ mod tests {
         assert_eq!(at(&m, id), Some((TEXT.len(), TEXT.len())));
         point(&mut m, 0, 4, Pointer::Down { clicks: 2, shift: false });
         assert_eq!(m.viewer_copy(), Some((id, "main")));
+    }
+
+    /// Lines of three rows with comments between them: every row move and page ends with the caret on show,
+    /// and a page of 20 rows takes it 20, whatever is among them.
+    #[test]
+    fn the_caret_goes_by_rows_past_wrapped_lines_and_insets() {
+        let long = "one two three four\n".repeat(60);
+        let (mut m, id) = opened(60);
+        text(&mut m, id, &long);
+        m.update(Action::ViewerScrolled { pane: id, top: 0, most: 41, page: 20 }.sent_by(Origin::System));
+        let wrap = |line| crate::wraps::Wrap { line, starts: vec![8, 14], indent: 2 };
+        let wraps = (0..60).step_by(2).map(wrap).collect();
+        let sent = m.update(Action::ViewerWraps { pane: id, wraps, size: None, edited: false }.sent_by(Origin::System));
+        assert_eq!((sent, m.viewer(id).and_then(|v| v.most)), (vec![], Some(41 + 60)));
+        let insets = [4, 11].map(|after| crate::insets::Inset { id: after, after, rows: 4 }).to_vec();
+        m.update(Action::ViewerInsets { pane: id, insets }.sent_by(Origin::System));
+        let row = |m: &Model| {
+            let (view, buffer) = (m.viewer(id).unwrap(), m.viewer_buffer(id).unwrap());
+            let at = view.caret_row(buffer, view.caret.as_ref().unwrap().head);
+            assert!(view.top <= at && at < view.top + view.page, "row {at}, top {}", view.top);
+            at
+        };
+        let steps = ["down"; 40].into_iter().chain(["pageup", "pagedown", "ctrl-d", "ctrl-u"]).chain(["up"; 45]);
+        for key in steps {
+            let was = row(&m);
+            keys(&mut m, &[key]);
+            assert!(if key.contains("up") || key == "ctrl-u" { row(&m) <= was } else { row(&m) > was }, "{key}");
+        }
+        assert_eq!(row(&m), 0);
+        // From row 0: 20 is in the first comment's rows or a line's, near enough either way.
+        keys(&mut m, &["pagedown"]);
+        assert!((16..=24).contains(&row(&m)), "{}", row(&m));
+    }
+
+    #[test]
+    fn lines_wrap_at_the_edge_at_a_column_or_not_by_the_setting() {
+        let (mut m, id) = opened(3);
+        assert_eq!(m.viewer_columns(id), Some(u32::MAX));
+        for (set, columns) in [("false", None), ("100", Some(100)), ("3", Some(20)), ("true", Some(u32::MAX))] {
+            let text = format!(r#"{{"editor": {{"wrap": {set}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
+            assert_eq!(m.viewer_columns(id), columns, "{set}");
+            assert_eq!(m.viewer_columns(crate::model::editor::DRAFT), Some(u32::MAX), "a message always");
+        }
     }
 
     #[test]

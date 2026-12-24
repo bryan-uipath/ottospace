@@ -1,22 +1,29 @@
 //! Soft wrap: a line too long for its view shown over several rows, broken where the shell measured.
-//! Its rows after the first are held as an inset under it (`insets`), so a view keeps one row height.
+//! Its rows after the first are counted by `Insets`, so a view keeps one row height.
 //! e.g. line 4 over 3 rows: line 5 shows at row 7.
 
 use crate::buffer::Buffer;
-use crate::insets::Inset;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// A line shown over more than one row: the bytes in it where its second row and on start.
+/// A line shown over more than one row: the bytes in it where its second row and on start, and how many
+/// columns in those are drawn (its own indent).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wrap {
     pub line: u32,
     pub starts: Vec<u32>,
+    pub indent: u32,
 }
 
 /// A view's wrapped lines, in order. As measured: a line edited since is only near until measured again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wraps(Vec<Wrap>);
+
+impl serde::Serialize for Wraps {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u32(self.rows().map(|(_, rows)| rows).sum())
+    }
+}
 
 impl Wraps {
     pub fn new(mut wraps: Vec<Wrap>) -> Self {
@@ -35,13 +42,22 @@ impl Wraps {
         self.0.is_empty()
     }
 
-    /// The rows its lines take past their first.
-    pub fn insets(&self) -> Vec<Inset> {
-        self.0.iter().map(|w| Inset { id: w.line, after: w.line, rows: w.starts.len() as u32 }).collect()
+    /// Each line, and the rows it takes past its first.
+    pub fn rows(&self) -> impl Iterator<Item = (u32, u32)> {
+        self.0.iter().map(|wrap| (wrap.line, wrap.starts.len() as u32))
+    }
+
+    fn of(&self, line: usize) -> Option<&Wrap> {
+        self.0.binary_search_by_key(&line, |wrap| wrap.line as usize).ok().map(|n| &self.0[n])
     }
 
     fn starts(&self, line: usize) -> &[u32] {
-        self.0.iter().find(|wrap| wrap.line as usize == line).map_or(&[], |wrap| &wrap.starts)
+        self.of(line).map_or(&[], |wrap| &wrap.starts)
+    }
+
+    /// The columns in that row `row` of `line` is drawn: its first at the edge.
+    pub fn indent(&self, line: usize, row: u32) -> usize {
+        self.of(line).filter(|_| row > 0).map_or(0, |wrap| wrap.indent as usize)
     }
 
     /// The rows `line` takes past its first.
@@ -62,16 +78,24 @@ impl Wraps {
         from..at(row as usize).max(from)
     }
 
-    /// The byte at grapheme `want` of row `row` of `line`, else its last place: the line's end, or on
-    /// a row that goes on, before its last character (after it is the next row).
+    /// The byte at column `want` as drawn of row `row` of `line`, else its last place: the line's end, or
+    /// on a row that goes on, before its last character (after it is the next row).
     pub fn at_column(&self, buffer: &Buffer, line: usize, row: u32, want: usize) -> usize {
-        let span = self.span(buffer, line, row);
+        let (span, want) = (self.span(buffer, line, row), want.saturating_sub(self.indent(line, row)));
         let text = &buffer.text()[span.clone()];
         let last = match self.starts(line).len() > row as usize {
             true => text.grapheme_indices(true).next_back().map_or(0, |(at, _)| at),
             false => text.len(),
         };
         span.start + text.grapheme_indices(true).nth(want).map_or(last, |(at, _)| at.min(last))
+    }
+
+    /// The column as drawn of the caret at `head`, or the one it keeps (`goal`).
+    pub fn column(&self, buffer: &Buffer, head: usize, goal: Option<usize>) -> usize {
+        let line = buffer.line_of(head);
+        let row = self.row(line, head - buffer.line_start(line));
+        let from = self.span(buffer, line, row).start.min(head);
+        goal.unwrap_or_else(|| self.indent(line, row) + buffer.text()[from..head].graphemes(true).count())
     }
 
     /// The caret at `head` moved `by` rows as shown (up: less than 0), no further than line `last`, and
@@ -86,8 +110,7 @@ impl Wraps {
     ) -> Option<(usize, usize)> {
         let mut line = buffer.line_of(head);
         let mut row = self.row(line, head - buffer.line_start(line));
-        let from = self.span(buffer, line, row).start.min(head);
-        let want = goal.unwrap_or_else(|| buffer.text()[from..head].graphemes(true).count());
+        let want = self.column(buffer, head, goal);
         let was = (line, row);
         for _ in 0..by.unsigned_abs() {
             match by > 0 {
@@ -108,7 +131,7 @@ mod tests {
 
     /// `one two ` `three ` `four`, `ab`, `é é ` `é`.
     fn text() -> (Buffer, Wraps) {
-        let wraps = [Wrap { line: 0, starts: vec![8, 14] }, Wrap { line: 2, starts: vec![6] }];
+        let wraps = [Wrap { line: 0, starts: vec![8, 14], indent: 0 }, Wrap { line: 2, starts: vec![6], indent: 0 }];
         (Buffer::new("one two three four\nab\né é é"), Wraps::new(wraps.to_vec()))
     }
 
@@ -118,7 +141,7 @@ mod tests {
         assert_eq!([0, 7, 8, 13, 14, 18].map(|at| w.row(0, at)), [0, 0, 1, 1, 2, 2]);
         assert_eq!(w.row(1, 2), 0);
         assert_eq!([0, 1, 2].map(|row| &b.text()[w.span(&b, 0, row)]), ["one two ", "three ", "four"]);
-        assert_eq!(w.insets(), [Inset { id: 0, after: 0, rows: 2 }, Inset { id: 2, after: 2, rows: 1 }]);
+        assert_eq!(w.rows().collect::<Vec<_>>(), [(0, 2), (2, 1)]);
     }
 
     #[test]
@@ -136,11 +159,25 @@ mod tests {
     }
 
     #[test]
+    fn a_step_keeps_its_column_under_the_lines_indent() {
+        let b = Buffer::new("  let a = one two\nabcdefgh");
+        let w = Wraps::new(vec![Wrap { line: 0, starts: vec![10], indent: 2 }]);
+        // `a`, column 6, down: `t` of two, four in under the indent; on to `g`, and back.
+        assert_eq!(w.stepped(&b, 6, None, 1, 1), Some((14, 6)));
+        assert_eq!(w.stepped(&b, 14, None, 1, 1), Some((18 + 6, 6)), "from where it is drawn");
+        assert_eq!(w.stepped(&b, 24, Some(6), -1, 1), Some((14, 6)));
+        assert_eq!(w.stepped(&b, 18, None, -1, 1), Some((10, 0)), "left of the indent: the row's first");
+    }
+
+    #[test]
     fn breaks_of_a_text_edited_since_cut_no_character() {
-        let w = Wraps::new(vec![Wrap { line: 0, starts: vec![0, 3, 3, 90] }, Wrap { line: 9, starts: vec![] }]);
+        let w = Wraps::new(vec![
+            Wrap { line: 0, starts: vec![0, 3, 3, 90], indent: 0 },
+            Wrap { line: 9, ..Wrap::default() },
+        ]);
         let b = Buffer::new("éé");
         let rows: Vec<_> = (0..3).map(|row| &b.text()[w.span(&b, 0, row)]).collect();
         assert_eq!(rows.concat(), "éé");
-        assert_eq!(w.insets().len(), 1);
+        assert_eq!(w.rows().count(), 1);
     }
 }

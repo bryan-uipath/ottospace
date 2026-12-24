@@ -2483,12 +2483,12 @@ pub enum Action {
         pane: PaneId,
         insets: Vec<crate::insets::Inset>,
     },
-    /// Where the lines too long for the editor on a message break, at its size: then `most` and `page` as
-    /// `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
+    /// Where a viewer's lines too long for it break. `size`, the editor on a message's: then `most` and
+    /// `page` as `ViewerScrolled`'s. `edited`: its text is another than when last broken. The shell's alone.
     ViewerWraps {
+        pane: PaneId,
         wraps: Vec<crate::wraps::Wrap>,
-        most: u32,
-        page: u32,
+        size: Option<[u32; 2]>,
         edited: bool,
     },
     /// What the shell read of the file a viewer shows, never its text. The shell's alone.
@@ -7630,6 +7630,9 @@ pub struct Model {
     /// Lines numbered from the caret's (`editor.relative_numbers`).
     #[serde(skip)]
     pub(crate) relative_numbers: bool,
+    /// Where a file's long lines wrap (`editor.wrap`).
+    #[serde(skip)]
+    pub(crate) wrap: crate::settings::SoftWrap,
     /// Diffs leave out changes of white space only (`editor.ignore_whitespace`), and as `gw` turned it since.
     #[serde(skip)]
     pub(crate) ignore_whitespace: bool,
@@ -8031,6 +8034,7 @@ impl Default for Model {
             buffers: Default::default(),
             vim: false,
             relative_numbers: false,
+            wrap: Default::default(),
             ignore_whitespace: false,
             whitespace_turned: None,
             saves: 0,
@@ -12043,9 +12047,7 @@ impl Model {
             }
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
-            Action::ViewerWraps { wraps, most, page, edited } => {
-                self.viewer_wraps(wraps, [most, page], edited, effects)
-            }
+            Action::ViewerWraps { pane, wraps, size, edited } => self.viewer_wraps(pane, wraps, size, edited, effects),
             Action::ViewerRested { pane } => self.viewer_rested(pane),
             Action::DiffChange { pane, n } => self.diff_change(pane, n, effects),
             Action::DiffFold { pane, at } => self.diff_fold(pane, at),
@@ -17299,6 +17301,7 @@ impl Model {
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
+            self.wrap = started.editor.wrap;
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
         }
@@ -17341,6 +17344,7 @@ impl Model {
         self.set_reach(settings.workers.clone().unwrap_or_default());
         self.vim = settings.editor.vim;
         self.relative_numbers = settings.editor.relative_numbers;
+        self.wrap = settings.editor.wrap;
         self.whitespace_set(settings.editor.ignore_whitespace, effects);
         // For app panes from now: a level set is kept.
         self.agent.default = settings.agent_mode.unwrap_or(crate::agent_mode::Level::Act);
@@ -19371,7 +19375,7 @@ mod tests {
             Action::ViewerRested { pane: 1 },
             Action::DiffChange { pane: 1, n: 0 },
             Action::ViewerInsets { pane: 1, insets: Vec::new() },
-            Action::ViewerWraps { wraps: Vec::new(), most: 0, page: 0, edited: false },
+            Action::ViewerWraps { pane: 1, wraps: Vec::new(), size: None, edited: false },
             Action::ViewerOutline { pane: 1, of: Default::default() },
             Action::DiffFold { pane: 1, at: None },
             Action::DiffMoved { pane: 1, at: 0 },
