@@ -341,6 +341,9 @@ pub struct Viewer {
     /// their rows too.
     #[serde(skip_serializing_if = "Insets::is_empty")]
     pub insets: Insets,
+    /// Its lines too long for it, as the shell measured them (the editor on a message); in `insets` too.
+    #[serde(skip)]
+    pub wraps: crate::wraps::Wraps,
     /// Which of a diff's unchanged stretches are folded, by place. A comment's rows show all the same.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub folded: BTreeSet<usize>,
@@ -416,6 +419,13 @@ pub fn zoomed(zoom: Option<f32>, fit: f32, step: ZoomStep) -> Option<f32> {
     }
     // A step never goes the other way: a picture fitted under `MIN_ZOOM` stays where it is going out.
     Some(next.clamp(MIN_ZOOM.min(now), MAX_ZOOM.max(now)))
+}
+
+/// Fold `n` turned.
+pub(crate) fn turn(folded: &mut BTreeSet<usize>, n: usize) {
+    if !folded.remove(&n) {
+        folded.insert(n);
+    }
 }
 
 impl Viewer {
@@ -506,6 +516,43 @@ impl Viewer {
         self.moved().iter().enumerate().filter(|(_, half)| half.away).map(|(n, _)| n).collect()
     }
 
+    /// Its diff is between a clicked strip's commits, at its change; `false`: they are no commits.
+    pub(crate) fn pin(&mut self, hunk: crate::model::city::Hunk) -> bool {
+        let sound = crate::review::commit_id(&hunk.head) && crate::review::commit_id(&hunk.base);
+        let Some(base) = self.base.as_mut().filter(|_| sound) else { return false };
+        (base.base, base.head, self.start_hunk) = (hunk.base, Some(hunk.head), Some(hunk.row));
+        true
+    }
+
+    /// `read` taken. Its stretches by place, as many as before; else all folded still, or none. Its moved
+    /// blocks too, else as at first. Gives what it read before, and whether a diff's rows became a file's
+    /// or back.
+    pub(crate) fn take_read(&mut self, read: Read) -> (Read, bool) {
+        let fresh = matches!(self.read, Read::Diff { .. }) != matches!(read, Read::Diff { .. });
+        let (all, stretches, blocks) = (self.only_changes(), self.stretches().len(), self.moved().len());
+        let was = std::mem::replace(&mut self.read, read);
+        if fresh || self.stretches().len() != stretches {
+            self.folded = (0..self.stretches().len()).filter(|_| all && !fresh).collect();
+        }
+        if fresh || self.moved().len() != blocks {
+            self.moved_folded = self.moved_at_first();
+        }
+        (was, fresh)
+    }
+
+    /// Its unchanged stretch or moved block at row `at`, folded or open again; `false`: none there.
+    pub(crate) fn fold_at(&mut self, at: u32) -> bool {
+        let holds = |&[first, last]: &[u32; 2]| first <= at && at <= last;
+        if let Some(n) = self.stretches().iter().position(holds) {
+            turn(&mut self.folded, n);
+        } else if let Some(n) = self.moved().iter().position(|half| holds(&half.rows)) {
+            turn(&mut self.moved_folded, n);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Every unchanged stretch of its diff is folded.
     pub fn only_changes(&self) -> bool {
         !self.stretches().is_empty() && self.folded.len() == self.stretches().len()
@@ -577,9 +624,26 @@ impl Viewer {
     /// last line rests clear of the bottom edge. `clear`: as `follow`'s (a key's
     /// move: `Model::viewer_clear`; a page: none, it lands where it lands).
     pub(crate) fn follow_to_end(&mut self, row: u32, last: u32, clear: [u32; 2]) -> Option<u32> {
-        let moved = self.follow(row, clear);
+        self.follow_shown(self.insets.shown(row), row == last, clear)
+    }
+
+    /// Where the caret at byte `head` of `buffer` shows: its line's row, or the one of a wrapped line.
+    pub fn caret_row(&self, buffer: &crate::buffer::Buffer, head: usize) -> u32 {
+        let line = buffer.line_of(head);
+        self.insets.shown(line as u32).saturating_add(self.wraps.row(line, head - buffer.line_start(line)))
+    }
+
+    /// `follow_to_end`, of the caret.
+    pub(crate) fn follow_caret(&mut self, buffer: &crate::buffer::Buffer, clear: [u32; 2]) -> Option<u32> {
+        let head = self.caret.as_ref()?.head;
+        self.follow_shown(self.caret_row(buffer, head), buffer.line_of(head) + 1 == buffer.lines(), clear)
+    }
+
+    /// `follow` to row `shown`; `last`: of the text's last line.
+    fn follow_shown(&mut self, shown: u32, last: bool, clear: [u32; 2]) -> Option<u32> {
+        let moved = self.follow_row(shown, clear);
         match self.most {
-            Some(most) if row == last && most > self.top && most <= self.insets.shown(row) => {
+            Some(most) if last && most > self.top && most <= shown => {
                 self.top = most;
                 Some(most)
             }
@@ -615,7 +679,12 @@ impl Viewer {
     /// The file's `row` put on show, the view moving as little as it can, `clear` rows in from its
     /// top and its bottom edge. `Some`: its new top.
     pub(crate) fn follow(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
-        let (row, page) = (self.insets.shown(row), self.page.max(1));
+        self.follow_row(self.insets.shown(row), clear)
+    }
+
+    /// `follow`, of a row on show.
+    fn follow_row(&mut self, row: u32, clear: [u32; 2]) -> Option<u32> {
+        let page = self.page.max(1);
         let [above, below] = clear.map(|rows| rows.min((page - 1) / 2));
         let top = if row < self.top.saturating_add(above) {
             row.saturating_sub(above)

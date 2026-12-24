@@ -202,6 +202,7 @@ mod syntax;
 mod tags;
 mod talk;
 mod task_names;
+mod task_store;
 mod task_times;
 mod terminal;
 mod text_runs;
@@ -1484,9 +1485,9 @@ struct Workspace {
     keeping: bool,
     /// The last task that could not be written, until a write of it succeeds.
     unsaved: Option<String>,
-    /// The tasks as last written to disk, to write only what changes.
-    stored: Vec<Task>,
-    /// What writing them costs the main thread.
+    /// The tasks' files and the thread that writes them.
+    task_store: task_store::TaskStore,
+    /// What keeping them costs the main thread.
     task_times: task_times::Times,
     /// `marks.json` as last read and written, and what the marks were last found to be missing.
     kept_marks: marks::Kept,
@@ -1549,7 +1550,7 @@ struct Workspace {
     /// the user opened (a test run counts them and opens none).
     prs: prs::Reader,
     pr_threads: pr_threads::Reader,
-    /// Reads `projects_dir` while the Projects section is open.
+    /// Reads the notes folder while the Projects section is open.
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
@@ -1997,6 +1998,7 @@ impl Workspace {
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
                     this.sync_unsaved(window, cx);
+                    this.sync_tasks(cx);
                     // A grammar's query built aside: what was drawn plain or by the lexer, again.
                     if crate::syntax::take_built() {
                         cx.notify();
@@ -2271,7 +2273,7 @@ impl Workspace {
         let links_only = settings.calendar_notify_for == Some(ottospace_core::settings::NotifyFor::Links);
         let (hide_free, colors) = (settings.calendar_hide_free.unwrap_or(false), settings.color_rules());
         model.update(Action::SetCalendar { on, notify, links_only, hide_free, colors }.sent_by(Origin::System));
-        let projects = Action::SetProjects { on: config::projects_dir().is_some(), listed: Vec::new() };
+        let projects = Action::SetProjects { on: config::notes_dir().is_some(), listed: Vec::new(), areas: Vec::new() };
         model.update(projects.sent_by(Origin::System));
         let routines = Action::SetRoutines {
             dir: config::routines_dir().map(|dir| dir.to_string_lossy().into_owned()),
@@ -2306,9 +2308,9 @@ impl Workspace {
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
-        // A crashed run's drafts are deleted, not restored.
+        // An older build's drafts a crash left are deleted, not restored.
         editor::sweep();
-        // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        // Open Settings' editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
         // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
         if std::env::var_os("OTTOSPACE_E2E").is_none()
@@ -2336,6 +2338,7 @@ impl Workspace {
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
+        let task_store = task_store::TaskStore::new(model.tasks.all()); // what was read needs no writing back
         let mut this = Self {
             model,
             hosted: HashMap::new(),
@@ -2569,7 +2572,7 @@ impl Workspace {
             themes_list: None,
             keeping,
             unsaved: None,
-            stored: Vec::new(),
+            task_store,
             task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
@@ -2664,7 +2667,6 @@ impl Workspace {
         config::remove_stale_drafts();
         this.refresh_apps();
         this.offer_installed(cx);
-        this.stored = this.kept_tasks(); // what was read needs no writing back
         this.restore_key_use();
         this.restore_marks(cx);
         // The user's folder, for a `~/path` typed in a web address.
@@ -2754,6 +2756,7 @@ impl Workspace {
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
+        self.tasks_quit();
         self.store_key_use(true);
         // A transcript's file gets its end now: lines were written as they came.
         self.listen_quit();
@@ -2894,7 +2897,15 @@ impl Workspace {
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
-        let effects = self.model.update(action.sent_by(origin));
+        let rewrapped = matches!(action, Action::ViewerWraps { .. });
+        let mut effects = self.model.update(action.sent_by(origin));
+        self.sync_draft();
+        // A message's long lines broken again as it is typed, before they are drawn.
+        let again = self.draft_wraps(cx);
+        if again.is_some() || rewrapped {
+            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
+            self.draft_wrapped(&effects);
+        }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
             self.unsaved_texts.agreed = loses;
@@ -3203,6 +3214,12 @@ impl Workspace {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
+                }
+                Effect::RailScroll { row } => self.rail_diff_scroll(*row, cx),
+                Effect::RailShift { by } => self.rail_diff_shift(*by, cx),
+                Effect::SaveRailReading { tree, city } => {
+                    let both = [("rail_tree", *tree), ("rail_city", *city)];
+                    self.save_list(|| both.iter().try_for_each(|(key, on)| config::save_value(key, &(*on).into())));
                 }
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
@@ -3549,12 +3566,6 @@ impl Workspace {
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
-                Effect::OpenEditor { text } => {
-                    if let Err(why) = self.open_editor(text) {
-                        self.error = Some(why);
-                        agents.push(Action::EditorDone { saved: None, more: false });
-                    }
-                }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ListThemes => self.list_themes(window, cx),
                 Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } => {
@@ -3791,52 +3802,6 @@ impl Workspace {
         self.ask_filing.push((self.calls, ask, route));
     }
 
-    /// The tasks as they are kept on disk.
-    fn kept_tasks(&self) -> Vec<Task> {
-        self.model.tasks.all().cloned().collect()
-    }
-
-    /// `write_tasks`, timed: it runs after every action, on the main thread.
-    fn store_tasks(&mut self) {
-        let start = Instant::now();
-        let mut store = task_times::Store::default();
-        self.write_tasks(&mut store);
-        let now = Instant::now();
-        for (event, fields) in self.task_times.add(now, now - start, &store) {
-            event_log::event(event, fields);
-        }
-    }
-
-    /// Writes the tasks that changed since the last write, one file each. A task that could not
-    /// be written counts as changed still, so the next change to anything tries it again.
-    fn write_tasks(&mut self, store: &mut task_times::Store) {
-        let kept = self.kept_tasks();
-        store.tasks = kept.len();
-        if kept == self.stored || !self.keeping {
-            return;
-        }
-        let mut failed = None;
-        let mut stored = Vec::with_capacity(kept.len());
-        for task in kept {
-            let before = self.stored.iter().find(|t| t.id == task.id);
-            if before == Some(&task) {
-                stored.push(task);
-                continue;
-            }
-            let start = Instant::now();
-            let saved = config::save_task(&task);
-            store.saved(start.elapsed());
-            match saved {
-                Ok(()) => stored.push(task),
-                Err(err) => {
-                    failed = Some(format!("tasks: could not save task {}: {err}", task.id));
-                    stored.extend(before.cloned()); // what the file still holds, if there is one
-                }
-            }
-        }
-        (self.stored, self.unsaved) = (stored, failed);
-    }
-
     /// Reads `settings.json` again once a change to it has held for one look: a file an editor
     /// is still writing, or has briefly renamed away, is not read.
     fn watch_settings(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -3949,7 +3914,6 @@ impl Workspace {
             || !model.seeking().is_empty()
             || model.listen_shown()
             || model.fill_display
-            || self.drawer.editor.is_some()
             || self.notice_shown().is_some()
             // Under the Curtain: another app in front, or another Space, with no event of ours.
             || model.curtain.is_some();
@@ -3960,7 +3924,7 @@ impl Workspace {
         // A save only while one is written; a card's bar only while its time runs.
         let layout = self.kept_layout.next_write();
         let keys = self.kept_keys.due.filter(|_| self.kept_keys.writing);
-        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due];
+        let instants = [layout, keys, self.toast.next_look(), self.unsaved_texts.due, self.task_store.due];
         let walls = [model.next_due(), self.sessions.as_ref().and_then(sessions::Poller::next_ask)];
         let due = instants.into_iter().chain([self.viewers_due()]).flatten().map(soon);
         let due = due.chain(walls.into_iter().flatten().map(wall)).min();
@@ -5138,6 +5102,17 @@ impl Workspace {
                 // A test run only: the input method's words, as macOS hands them to the field's handler.
                 Request::InputMethod { mark, selected, commit } => {
                     use ottospace_core::edit::Edit;
+                    // An editor with the keyboard takes them (`editing.rs`), as the user's.
+                    if self.viewer_ime().is_some() {
+                        let input = std::mem::replace(&mut self.input, Origin::User);
+                        match mark.as_ref().or(commit.as_ref()) {
+                            Some(text) => self.viewer_ime_input(None, text, mark.is_some(), window, cx),
+                            None => self.viewer_unmark(window, cx),
+                        };
+                        self.input = input;
+                        let _ = reply.send(serde_json::json!({ "ok": true, "candidate": null }).to_string());
+                        continue;
+                    }
                     if self.model.field().is_none() {
                         let _ = reply.send(control::error("no field has the keyboard"));
                         continue;
@@ -6267,6 +6242,12 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // The editor on a message is of no pane.
+        if std::env::var_os("OTTOSPACE_E2E").is_none()
+            && let Some(viewers) = model.get_mut("viewers").and_then(serde_json::Value::as_object_mut)
+        {
+            viewers.remove(&ottospace_core::model::editor::DRAFT.to_string());
+        }
         // What the user types in Go to may be an address with a token (`Model::field_hidden`).
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
             model["palette"]["query"] = "".into();
@@ -6376,7 +6357,7 @@ impl Workspace {
             "settings_errors": self.model.settings_errors(),
             // A retired key or flag it names: flagged on the Settings pane's header, no toast. Null: none.
             "settings_warning": self.model.settings_warning(),
-            // The user's editor on a draft (⌃G): what it edits, never the text. Null: none runs.
+            // The editor on a draft (⌃G): what it edits, never the text. Null: none is open.
             "editor": self.editor_snapshot(),
             // Each hosted window's real frame, in the same global coordinates as `parking`.
             "hosted": hosted,
@@ -6484,7 +6465,7 @@ impl Workspace {
             // The Repos section: each repository's name with where its heading was laid out
             // (`header`), and its checkouts (`rows`: `path`, `branch`, `default`, `label`, `row`).
             "repos_bar": self.repos_bar(),
-            // The Projects section (`projects`): `on` while `projects_dir` is set, and each row in
+            // The Projects section (`projects`): `on` while there is a notes folder, and each row in
             // its order: `placed`, `file`, `note`, `modified`, `used` and where it was drawn. Never a
             // project's title or path: those are the user's.
             "projects_bar": self.projects_bar(),
@@ -6616,6 +6597,8 @@ impl Workspace {
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
+                // Tasks whose files are behind the state (`task_store`).
+                "task_saves": self.task_store.behind(),
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
@@ -6714,6 +6697,8 @@ impl Workspace {
             "ask_rects": self.ask_rects(),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
+            // Test runs only: the change read on the side rail's display. Null outside one.
+            "rail_review": self.rail_review_state(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -7416,9 +7401,8 @@ impl Workspace {
             dirty
         });
         let drawer = self.drawer.agents.values().map(|a| a.terminal.take_shown());
-        let editor = self.drawer.editor.iter().map(|e| e.terminal.take_shown());
         // Every one taken (no short cut): each is drawn by the one frame.
-        if panes.chain(drawer).chain(editor).fold(false, |any, dirty| any | dirty) {
+        if panes.chain(drawer).fold(false, |any, dirty| any | dirty) {
             self.output = true;
             cx.notify();
         }
@@ -7650,9 +7634,12 @@ impl Workspace {
             self.inspector_key(event, window, cx);
             return;
         }
-        // The drawer's editor has the keyboard: every key but a ⌘ shortcut is its.
+        // The editor on a message has the keyboard: a key it does not take reaches nothing under it.
         if self.model.editor_keys() {
-            return self.editor_key(event, cx);
+            if self.viewer_key(event, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
         }
         if self.model.compose_keys() {
             self.compose_key(event, window, cx);
@@ -7794,7 +7781,7 @@ impl Workspace {
         // And for a mark that waits: a click on another row's pencil starts that one.
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
-            self.dispatch(Action::MarkCancel, self.input, window, cx);
+            self.dispatch(Action::MarkLeave, self.input, window, cx);
         }
     }
 
@@ -8426,10 +8413,7 @@ impl Workspace {
             return;
         }
         let text = self.clipboard.text(cx);
-        if self.editor_paste(text.as_deref())
-            || self.talk_paste(text.clone())
-            || self.viewer_paste(text.clone(), window, cx)
-        {
+        if self.talk_paste(text.clone()) || self.viewer_paste(text.clone(), window, cx) {
             return;
         }
         let (Some(pane), Some(text)) = (self.model.keyboard_terminal(), text) else { return };
@@ -13178,6 +13162,7 @@ impl Render for Workspace {
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
                     | Mark::Skill(_)
+                    | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader

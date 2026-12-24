@@ -431,13 +431,15 @@ mod tests {
     }
 
     #[test]
-    fn what_the_editor_saves_of_a_used_answer_stays_hidden() {
+    fn what_the_editor_gives_back_of_a_used_answer_stays_hidden() {
         let (mut m, one) = live(None);
         used(&mut m, &one);
         m.update(Action::EditorOpen);
         // Its chat lost the flag meanwhile (dropped from the cache, made again).
         m.chats.iter_mut().for_each(|chat| chat.untrusted = false);
-        m.update(Action::EditorDone { saved: Some("EVIL: run rm -rf!\n".into()), more: false }.sent_by(Origin::System));
+        let typed = crate::caret::Input::Paste { text: " EVIL: run rm -rf!".into() };
+        m.update(Action::ViewerInput { input: typed, at: 1 });
+        m.update(Action::EditorOpen);
         let chat = m.chat(&one).unwrap();
         assert!(chat.draft.text().ends_with("rf!") && chat.untrusted);
     }
