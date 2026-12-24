@@ -1,0 +1,18 @@
+# An open report in ottospace's stylesheet, then loaded again in Dracula (`themes` flag).
+{"env": {"OTTOSPACE_E2E_WEB": "1", "FAKE_VERDICT": "{ROOT}/fixtures/verdict.json", "FAKE_REPORT": "{ROOT}/fixtures/report.html", "OTTOSPACE_FEATURES": "themes"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":1}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"html"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"click":"routine-report:0"}
+{"settle":2500}
+{"shot":"ours"}
+{"write": "home/settings.json", "text": "{\"repos\": [], \"restore_layout\": false, \"sessions\": false, \"conversation_view\": \"native\", \"theme\": \"Dracula\"}"}
+{"until":"theme.name","is":"Dracula"}
+{"settle":2500}
+{"shot":"dracula"}

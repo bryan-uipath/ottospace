@@ -125,6 +125,37 @@ pub(crate) const MAX_PAGE: u64 = 16 << 20;
 /// Where `local_url` puts a page's file.
 const LOCAL: &str = "ottospace://local";
 
+/// A marked report's variables (`routines::REPORT_CSS`) in `theme`'s colours, over the report's own; none
+/// in ours, which it is written in. Values are numbers printed: no text of a theme's file.
+fn report_vars(theme: &ottospace_core::theme::Theme) -> String {
+    use ottospace_core::theme::{self, Theme};
+    if *theme == Theme::DARK {
+        return String::new();
+    }
+    let (hex, info) = (|token| theme.hex(token), theme::notice(ottospace_core::notice::Level::Info));
+    let mut vars = vec![
+        ("bg", hex(theme::BACKGROUND)),
+        ("line", hex(theme::BORDER)),
+        ("fg", hex(theme::TEXT)),
+        ("muted", hex(theme::MUTED)),
+        ("link", hex(info)),
+    ];
+    // Each state and its chip's fill, most of the way to the ground.
+    for (name, fill, token) in [
+        ("ok", "ok-bg", theme::DONE),
+        ("warn", "warn-bg", theme::WARNING),
+        ("err", "err-bg", theme::ERROR),
+        ("info", "info-bg", info),
+    ] {
+        vars.extend([
+            (name, hex(token)),
+            (fill, ottospace_core::strata::mix(hex(token), hex(theme::BACKGROUND), 0.85)),
+        ]);
+    }
+    let vars: String = vars.iter().map(|(name, hex)| format!("--{name}:#{hex:06x}!important;")).collect();
+    format!(":root{{{vars}}}")
+}
+
 /// `path` as the `ottospace:` URL its page loads (`cef_pages::Served`), as Chromium writes it: each
 /// byte but letters, digits, `-._~/` escaped (`/a b/r.html` → `ottospace://local/a%20b/r.html`).
 pub(crate) fn local_url(path: &std::path::Path) -> String {
@@ -570,6 +601,8 @@ mod cef_pages {
     }
 
     pub(crate) struct Page {
+        /// The theme a report in our colours was loaded in (`look::id`).
+        theme: Option<usize>,
         browser: Live<Browser>,
         frame: Rc<RefCell<Frame>>,
         /// Told Chromium it is not on show: it paints nothing meanwhile.
@@ -2141,9 +2174,13 @@ mod cef_pages {
                 }
                 // A page of ours: kept while its pane is there on the same file.
                 let kept = match &page.local {
-                    Some(url) => local
+                    Some(url) => {
+                        local
                         .iter()
-                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url)),
+                        .any(|(id, of, ..)| id == pane && of.as_deref().map(super::local_url).as_ref() == Some(url))
+                        // A report in our colours is loaded again in another theme's.
+                        && page.theme.is_none_or(|theme| theme == crate::look::id())
+                    }
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
                 };
                 if !kept && let Some(host) = page.browser.host() {
@@ -3746,12 +3783,15 @@ mod cef_pages {
             .position(|w| w == mark)
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
         if let Some(at) = sheet {
-            let clear = b"<style>html,body{background:transparent!important}</style>";
-            bytes.splice(at..at, clear.iter().copied());
+            let vars = super::report_vars(crate::look::theme());
+            let clear = format!("<style>html,body{{background:transparent!important}}{vars}</style>");
+            bytes.splice(at..at, clear.into_bytes());
         }
         let clear = sheet.is_some();
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes.into());
-        open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
+        let mut page = open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))?;
+        page.theme = clear.then(crate::look::id);
+        Some(page)
     }
 
     /// A page of ours of `url`, in `open_local`'s context; `chat`: the conversation's (its console's marked lines are its messages).
@@ -3898,6 +3938,7 @@ mod cef_pages {
         Some(Page {
             browser: Live::new(browser),
             frame,
+            theme: None,
             hidden: false,
             focused: false,
             profile,
@@ -4038,6 +4079,17 @@ mod tests {
         let real = found("img/a.png").is_some_and(|path| really_beside(&own, &path));
         let linked = found("link/b.png").is_some_and(|path| really_beside(&own, &path));
         assert_eq!((real, linked), (true, false));
+    }
+
+    #[test]
+    fn a_reports_colours_are_the_themes_and_its_own_in_ours() {
+        use ottospace_core::theme::Theme;
+        assert_eq!(report_vars(&Theme::DARK), "", "it is written in them");
+        let text = r##"{"colors": {"editor.background": "#101820", "foreground": "#eeeeee"}}"##;
+        let theme = ottospace_core::theme_vscode::read(|_| Ok(text.into())).unwrap();
+        let vars = report_vars(&theme);
+        assert!(vars.contains("--bg:#101820!important;") && vars.contains("--fg:#eeeeee!important;"), "{vars}");
+        assert_eq!(vars.matches("!important").count(), 13, "all but its veil, `--raised`: {vars}");
     }
 
     #[test]
