@@ -7378,8 +7378,9 @@ pub struct Model {
     /// The pane Open Settings opened (or a restore opened again), while it may still be there.
     #[serde(skip)]
     pub(crate) settings_pane: Option<PaneId>,
-    /// The task last sent to fix `settings.json` (`SettingsDispatch`).
-    settings_fix: Option<TaskId>,
+    /// The task sent to fix `settings.json` (`SettingsDispatch`) and the toast's line then, until its agent runs.
+    #[serde(skip)]
+    settings_sent: Option<(TaskId, String)>,
     /// Each file viewer's view, by pane: one for each `Kind::File` pane (`settle_viewers`).
     pub viewers: std::collections::BTreeMap<PaneId, crate::viewer::Viewer>,
     /// Each file's text the shell read and what editing it keeps, by its real path
@@ -7777,7 +7778,7 @@ impl Default for Model {
             // In this crate's tests every feature is on (a test of one that is off turns it off).
             features: if cfg!(test) { Features::all() } else { Features::default() },
             settings_pane: None,
-            settings_fix: None,
+            settings_sent: None,
             cameras: city::Cameras::default(),
             viewers: Default::default(),
             buffers: Default::default(),
@@ -11963,6 +11964,7 @@ impl Model {
                     self.agents.push(subject.clone());
                     if let Some(task) = subject.task() {
                         self.move_started(task);
+                        self.settings_taken(task);
                     }
                     self.chat_started(&subject, runner.is_none(), effects);
                     // A session's conversation is gone on with: nothing of a task to change.
@@ -16707,25 +16709,45 @@ impl Model {
         id
     }
 
-    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it; while the one sent before
-    /// still runs, that one (a fix half done says a new line). The toast's line is put aside, as
-    /// dismissed, once its agent starts. Nothing wrong: no task.
+    /// Dispatch to worker: a task in `file`'s folder told what is wrong in it. One fixer at a time: while
+    /// one runs (also from before a restart) it is told what is new; one whose agent never started starts.
+    /// The toast's line is put aside, as dismissed, once an agent has it. Nothing wrong: no task.
     fn settings_dispatch(&mut self, file: &str, effects: &mut Vec<Effect>) {
+        const TITLE: &str = "Fix settings.json";
         let (Some(body), Some(line)) = (self.settings_file.dispatched(file), self.settings_line()) else { return };
-        let sent =
-            self.settings_fix.filter(|id| self.tasks.live(*id).is_some() && self.agent_runs(&Subject::Task(*id)));
-        let id = sent.unwrap_or_else(|| {
-            let id = self.file("Fix settings.json".into(), 3, State::Captured);
-            let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
-            self.tasks.set_folder(id, folder);
-            self.tasks.set_body(id, Some(body));
+        let folder = std::path::Path::new(file).parent().map(|dir| dir.to_string_lossy().into_owned());
+        let fixes = || self.tasks.list.iter().filter(|t| t.title == TITLE && t.folder == folder && !t.dismissed);
+        let running = self.running_tasks();
+        let runs = fixes().find(|task| running.contains(&task.id)).map(|task| (task.id, task.body.clone()));
+        let unstarted = fixes().find(|task| task.state == State::Captured).map(|task| task.id);
+        let id = runs.as_ref().map(|(id, _)| *id).or(unstarted).unwrap_or_else(|| {
+            let id = self.file(TITLE.into(), 3, State::Captured);
+            self.tasks.set_folder(id, folder.clone());
             self.assign(id, Assign::default());
             id
         });
-        self.settings_fix = Some(id);
-        self.talk_to(Subject::Task(id), sent.is_none(), effects);
-        // No agent (a default one with no file): the problem stays said.
-        if self.agent_runs(&Subject::Task(id)) {
+        let subject = Subject::Task(id);
+        // Told already while it is still at it; one that finished is told again, the same mistake too.
+        let idle = self.chat(&subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.busy());
+        if runs.is_some_and(|(_, told)| idle || told.as_ref() != Some(&body)) {
+            // One in a terminal is not typed into: it opens, and the problem stays said.
+            if self.talk_view(&subject) != crate::transcript::View::Native || !self.queue_room(&subject, &body) {
+                return self.talk_to(subject, true, effects);
+            }
+            self.send_or_queue(&subject, body.clone(), effects);
+        }
+        self.tasks.set_body(id, Some(body));
+        self.talk_to(subject.clone(), true, effects);
+        self.settings_sent = Some((id, line));
+        if self.agents.contains(&subject) {
+            self.settings_taken(id);
+        }
+    }
+
+    /// Task `id`'s agent runs: the settings' line it was sent for is put aside, if it still says that.
+    fn settings_taken(&mut self, id: TaskId) {
+        let Some((_, line)) = self.settings_sent.take_if(|(sent, _)| *sent == id) else { return };
+        if self.settings_line().as_ref() == Some(&line) {
             self.hide_notice(self.settings_kind(), line);
         }
     }
@@ -20698,15 +20720,33 @@ mod tests {
         }
         // A private value a problem quotes is not in the task.
         assert!(body.contains("workers: ") && !body.contains("made-up-secret"), "{body}");
-        // The line is put aside until it says something else.
+        // Its agent may still fail to start: the line goes once it runs, until it says something else.
+        assert!(m.notice_hidden.is_empty());
+        let ran = || Action::AgentStarted { task: Subject::Task(task.id), session: None, at: 1 };
+        m.update(ran().sent_by(Origin::System));
         let line = m.settings_line().expect("still wrong");
         let said = crate::notice::Notice { kind: crate::notice::Kind::SettingsProblem, text: line };
         assert_eq!(m.notice_hidden, [said]);
         read(&mut m, r#"{"opacity": "high"}"#);
         assert!(m.notice_hidden.is_empty());
-        // Its agent still at it: the same task, not a second on the same file.
-        m.update(dispatch());
-        assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 1));
+        // Its agent still there: the same task, not a second on the same file, told what is wrong now, once.
+        for _ in 0..2 {
+            m.update(dispatch());
+            assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 1));
+            let queued = m.queue_of(&Subject::Task(task.id));
+            assert_eq!(queued.len(), 1, "{queued:?}");
+            assert!(queued.iter().all(|q| q.text.contains("opacity: ") && !q.text.contains("made_up")), "{queued:?}");
+        }
+        // Finished with both, and the same mistake made again: told again.
+        let finished = || crate::transcript::Event::TurnFinished { outcome: crate::transcript::Outcome::Completed };
+        let done = || Action::AgentEvents { task: Subject::Task(task.id), events: vec![finished()], at: 5 };
+        m.update(done().sent_by(Origin::System));
+        m.update(done().sent_by(Origin::System));
+        assert!(m.queue_of(&Subject::Task(task.id)).is_empty());
+        read(&mut m, "{}");
+        read(&mut m, r#"{"opacity": "high"}"#);
+        let sends = |e: &Effect| matches!(e, Effect::AgentSend { text, .. } if text.contains("opacity: "));
+        assert!(m.update(dispatch()).iter().any(sends));
         // Ended, and still wrong: another.
         m.update(Action::AgentExited { task: Subject::Task(task.id) }.sent_by(Origin::System));
         m.update(dispatch());
@@ -20724,6 +20764,35 @@ mod tests {
         let effects = m.update(Action::SettingsDispatch { file: "/o/settings.json".into() });
         assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
         assert!(m.notice_hidden.is_empty());
+        // Again: the same task, never one more.
+        m.update(Action::SettingsDispatch { file: "/o/settings.json".into() });
+        assert_eq!(m.tasks.list.len(), 1);
+    }
+
+    #[test]
+    fn a_settings_problem_whose_agent_fails_to_start_stays_said_and_a_terminals_is_not_typed_into() {
+        let dispatch = || Action::SettingsDispatch { file: "/o/settings.json".into() };
+        let read = |m: &mut Model, text: &str| {
+            m.update(Action::SettingsRead { text: text.into(), written: false }.sent_by(Origin::System))
+        };
+        let starts = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }));
+        let mut m = Model::default();
+        read(&mut m, r#"{"opacity": "high"}"#);
+        assert!(starts(&m.update(dispatch())));
+        let id = m.tasks.list.last().map(|task| task.id).expect("a task");
+        // The shell could not start it.
+        m.update(Action::AgentExited { task: Subject::Task(id) }.sent_by(Origin::System));
+        assert!(m.notice_hidden.is_empty());
+        // Again: the same task, started.
+        assert!(starts(&m.update(dispatch())) && m.tasks.list.len() == 1);
+        m.views.push((Subject::Task(id), crate::transcript::View::Terminal));
+        m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at: 1 }.sent_by(Origin::System));
+        assert_eq!(m.notice_hidden.len(), 1);
+        // Another mistake: its terminal opens, nothing is typed, and the problem stays said.
+        read(&mut m, r#"{"made_up": 1}"#);
+        m.update(dispatch());
+        assert_eq!((m.tasks.list.len(), m.notice_hidden.len()), (1, 0));
+        assert!(m.queue_of(&Subject::Task(id)).is_empty());
     }
 
     #[test]

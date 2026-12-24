@@ -7097,13 +7097,14 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal (or their dispatch of the settings' line)
-        // takes one off the bar, and only a read of the settings (their line fixed or changed) puts
-        // one back. No input: one effect.
+        // A notice is said to the user: only their dismissal (or the settings' line they dispatched,
+        // its agent running) takes one off the bar, and only a read of the settings (their line fixed
+        // or changed) puts one back. No input: one effect.
         let dismisses = matches!(action, Action::NoticeDismiss { .. } | Action::SettingsDispatch { .. });
+        let has_it = matches!(action, Action::AgentStarted { .. }) && origin != Origin::Socket;
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            (dismisses && origin == Origin::User) || reads || m.notice_hidden == hidden,
+            (dismisses && origin == Origin::User) || has_it || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");

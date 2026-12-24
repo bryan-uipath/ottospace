@@ -871,8 +871,8 @@ impl Watch {
         let bare = |line: &String| redacted(line.strip_prefix("settings.json: ").unwrap_or(line));
         let mut problems: Vec<String> =
             self.problems.iter().take(TOLD).map(|line| format!("- {}", bare(line))).collect();
-        if let Some(more) = self.problems.len().checked_sub(TOLD).filter(|more| *more > 0) {
-            problems.push(format!("- and {more} more"));
+        if self.problems.len() > TOLD {
+            problems.push(format!("- and {} more", self.problems.len() - TOLD));
         }
         Some(format!(
             "ottospace's settings file has problems. The user asked you to fix them.\n\n\

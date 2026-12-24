@@ -4,8 +4,8 @@
 //! has a level's edge and glyph, an optional title, one line of text, up to three actions and ×.
 //! Pointed at, a card shows its whole text, wrapped, and grows upward as tall as that takes.
 //! Generic: what a card says is its caller's (`notices` for the app's notices).
-//! A card's line is `ui::notice_line`. Over a live app's window each card is drawn in a floating
-//! panel of its own instead (`float_panel`), so a click between two goes to the app.
+//! A card's line is `ui::notice_line` (open over its buttons, `ui::notice_frame`). Over a live app's window
+//! each card is drawn in a floating panel of its own instead (`float_panel`), so a click between two goes to the app.
 
 use std::rc::Rc;
 
