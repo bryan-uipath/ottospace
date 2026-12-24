@@ -133,6 +133,9 @@ pub enum Item {
     RemoveMachine,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
+    /// Let its agents do anything there, or ask again: its row confirms.
+    FullAccess,
+    AskFirst,
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -175,6 +178,8 @@ impl Item {
             Item::DeleteWorktree => "delete_worktree",
             Item::RemoveMachine => "remove_machine",
             Item::DeleteMachine => "delete_machine",
+            Item::FullAccess => "full_access",
+            Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -242,6 +247,8 @@ impl Item {
             Item::DeleteWorktree => "Delete worktree…",
             Item::RemoveMachine => "Remove…",
             Item::DeleteMachine => "Delete…",
+            Item::FullAccess => "Full access…",
+            Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -469,8 +476,13 @@ impl Model {
             MenuOf::ReposAdd => &[Item::LocalFolder, Item::FromGitHub],
             // None over a question its row asks: its ⋯ is not drawn then.
             MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
-            MenuOf::Host(id) if !self.hosts.asks_of(id) && self.host_may(&Ask::Delete(id.clone())) => {
-                &[Item::DeleteMachine]
+            MenuOf::Host(id) if !self.hosts.asks_of(id) => {
+                let acts = [
+                    (Item::FullAccess, Ask::Access(id.clone(), true)),
+                    (Item::AskFirst, Ask::Access(id.clone(), false)),
+                    (Item::DeleteMachine, Ask::Delete(id.clone())),
+                ];
+                return acts.into_iter().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) => &[],
             MenuOf::RailTools => {
@@ -931,6 +943,10 @@ impl Model {
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
+            (MenuOf::Host(id), Item::FullAccess | Item::AskFirst) => {
+                let ask = Ask::Access(id.clone(), *item == Item::FullAccess);
+                return Some(Action::HostAsk { ask: Some(ask) });
+            }
             (MenuOf::Host(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Delete(id.clone())) }),
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),

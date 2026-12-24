@@ -2434,8 +2434,6 @@ pub const IMAGES_NOT_HERE: &str =
 /// Why: the message has as many as it may.
 pub const COMMENT_PENDING: &str = "A comment's picture is still being kept: send once its chip shows";
 pub const TOO_MANY_IMAGES: &str = "At most 5 images in a message: nothing was attached";
-/// Why: a capture's title in the bar is one line, with no attachments.
-pub const NO_IMAGES_BAR: &str = "A capture's title takes no image: attach it in the new-task box (⌘N)";
 
 impl Model {
     /// A pasted image, for the message being written: the new-task box's while it has the keys,
@@ -2450,7 +2448,6 @@ impl Model {
         let why = if self.composing() {
             let takes = self.box_takes_images();
             match () {
-                _ if self.bar_draft().is_some() => Some(NO_IMAGES_BAR),
                 _ if !takes => Some(IMAGES_NOT_HERE),
                 _ if self.compose_images.len() >= MAX_IMAGES => Some(TOO_MANY_IMAGES),
                 _ => return self.compose_images.push(image),
@@ -5273,6 +5270,7 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
+            full: false,
             moves: false,
             gives: true,
             os: atlas.os,

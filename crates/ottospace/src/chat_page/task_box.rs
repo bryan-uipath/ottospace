@@ -26,11 +26,11 @@ fn box_state(open: bool) -> &'static str {
 
 impl Workspace {
     /// The box on show is the page's to draw: the flag on, Chromium running, and a state the page
-    /// draws: all but ⌃G's editor (a terminal) and a draft in the bar.
+    /// draws: all but ⌃G's editor (a terminal).
     pub(crate) fn box_page_draws(&self) -> bool {
         let m = &self.model;
         let shown = m.compose_placed() || m.compose_centred() || self.box_page_idle();
-        self.chat_page_on() && shown && !m.edits_compose() && m.bar_draft().is_none()
+        self.chat_page_on() && shown && !m.edits_compose()
     }
 
     /// The box closed at an empty place's foot (`home::place_box`): its one line.
