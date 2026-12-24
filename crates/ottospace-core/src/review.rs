@@ -224,6 +224,16 @@ pub enum Status {
 }
 
 impl Status {
+    /// As git's: its row's letter in a list.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Status::Added => "A",
+            Status::Modified => "M",
+            Status::Removed => "D",
+            Status::Renamed => "R",
+        }
+    }
+
     /// Its colour in the city's changes layer: added green, modified (and renamed) blue, removed
     /// red. Amber is "needs you", never a change; apart from the roof caps' and the tasks' colours.
     pub fn colour(self) -> u32 {
@@ -488,16 +498,18 @@ pub const STAGED: &str = ":staged";
 pub const UNSTAGED: &str = ":unstaged";
 /// A conflicted file's: the working tree from `HEAD` (`git diff HEAD`), markers and all.
 pub const CONFLICTED: &str = ":conflicted";
+/// A routine's file from its text as the user armed it: the copy kept under `Base::from`, its hash.
+pub const ARMED: &str = ":armed";
 /// The Changes section's pick of the last commit: no ref's name (`~`), read as one.
 pub const LAST_COMMIT: &str = "HEAD~1";
 
 /// Where a diff view's change starts: a checkout's merge base with `base`, to its `HEAD`; or
-/// `STAGED`, `UNSTAGED`, `CONFLICTED`.
+/// `STAGED`, `UNSTAGED`, `CONFLICTED`, `ARMED`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Base {
     pub root: String,
     pub base: String,
-    /// A rename's old path: its diff is read across both, as a rename.
+    /// A rename's old path: its diff is read across both, as a rename. `ARMED`: the armed text's hash.
     pub from: Option<String>,
     /// Another pull request's commit (`commit_id`) the change ends at, not checked out; none: `HEAD`.
     pub head: Option<String>,
@@ -946,7 +958,7 @@ index 1111111..2222222 100644
             [FileKind::Code, FileKind::Test, FileKind::Docs, FileKind::Config, FileKind::Data].map(FileKind::colour);
         let hex = |token| crate::theme::Theme::DARK.hex(token);
         let others: Vec<u32> =
-            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::SNEAK)]).collect();
+            caps.into_iter().chain(crate::theme::IDENTITY.map(hex)).chain([hex(crate::theme::NEEDS_YOU)]).collect();
         for ours in [ADDED, MODIFIED, REMOVED] {
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }

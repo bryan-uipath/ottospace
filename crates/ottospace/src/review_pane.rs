@@ -7,9 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
-use ottospace_core::review::{
-    self, Entry, File, LAST_COMMIT, Listing, Page, Status, commit_id, parse_change, ref_name,
-};
+use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -431,12 +429,7 @@ impl Workspace {
                                 let file = &files[*file];
                                 let done = done.contains(&file.path);
                                 let shown = if *away { file.path.clone() } else { file_name(&file.path).into() };
-                                let letter = match file.status {
-                                    Status::Added => "A",
-                                    Status::Modified => "M",
-                                    Status::Removed => "D",
-                                    Status::Renamed => "R",
-                                };
+                                let letter = file.status.letter();
                                 // In the city's colours (`Status::colour`): one change, one colour.
                                 let colour = file.status.colour();
                                 let counts = if file.binary {
@@ -445,8 +438,10 @@ impl Workspace {
                                     div()
                                         .flex()
                                         .gap_1()
-                                        .child(div().text_color(rgb(theme::PICK)).child(format!("+{}", file.added)))
-                                        .child(div().text_color(rgb(theme::ERROR)).child(format!("−{}", file.removed)))
+                                        .child(div().text_color(rgb(theme::ADDED)).child(format!("+{}", file.added)))
+                                        .child(
+                                            div().text_color(rgb(theme::REMOVED)).child(format!("−{}", file.removed)),
+                                        )
                                 };
                                 row.text_color(rgb(if done { theme::MUTED } else { theme::TEXT }))
                                     .child(done_box(("review-done", at), done).on_click(cx.listener(
@@ -567,6 +562,7 @@ fn file_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ottospace_core::review::Status;
     use std::process::Command;
 
     struct Dir(std::path::PathBuf);

@@ -116,7 +116,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
     };
     let d = match kind {
         Button::Primary(text) => {
-            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::PRIMARY)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
         Button::Secondary(text) => {
@@ -135,7 +135,7 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
         }
         Button::Danger(text) => states(label(d, text).text_color(rgb(theme::CONFIRM)), state, fill, Some(held)),
         Button::DangerPrimary(text) => {
-            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::BACKGROUND));
+            let d = label(d, text).bg(rgb(theme::CONFIRM)).text_color(rgb(theme::ON_ACCENT));
             states(d.font_weight(FontWeight::SEMIBOLD), state, |s| s.opacity(0.9), Some(|s| s.opacity(0.8)))
         }
     };
@@ -179,7 +179,7 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .px(px(theme::SPACE_2))
             .rounded(px(theme::RADIUS_SM))
             .bg(rgb(accent))
-            .text_color(rgb(theme::BACKGROUND))
+            .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
     }
 }

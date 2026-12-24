@@ -34,6 +34,10 @@ pub enum Anim {
     DrawerWidth,
     /// The side rail on another display, out from its edge or back.
     SideRail,
+    /// Round each window of a layout just saved.
+    Surge,
+    /// Where an app's windows would go, coming on over their display.
+    Projector,
     /// Zoom-out, both ways.
     Zoom,
     /// Done's ✓ and confetti.

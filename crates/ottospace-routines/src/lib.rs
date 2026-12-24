@@ -15,7 +15,7 @@ pub mod agents;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
-pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// How deep folders are looked into, and the most entries looked at: a folder is input.
 const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 8 * MAX_ROUTINES;
@@ -194,7 +194,7 @@ pub(crate) fn fires(pattern: &str, now: u64) -> Result<(Option<u64>, Option<u64>
 }
 
 /// A file's SHA-256, hex: what arming records. A run may edit its own file, so no weaker hash.
-fn hash(text: &str) -> String {
+pub fn hash(text: &str) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }

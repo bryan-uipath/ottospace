@@ -236,6 +236,28 @@ impl Model {
         }
     }
 
+    /// Which saying of `card` this is, of those the core times: an Undo's end, when the editor's note came.
+    pub fn notice_which(&self, card: &Notice) -> u64 {
+        let until = match card.kind {
+            notice::Kind::Editor => self.editor_note.as_ref().map(|(_, at)| *at),
+            _ if self.done_notice().as_ref() == Some(card) => self.finish.offer.as_ref().map(|offer| offer.until),
+            _ => self.workbooks.offer_until(),
+        };
+        until.unwrap_or_default()
+    }
+
+    /// How much of the time of the Undo `card` offers is left at `now`, 1 to 0. None: it offers none.
+    pub fn undo_left(&self, card: &Notice, now: u64) -> Option<f32> {
+        let (until, lasts) = if self.done_notice().as_ref() == Some(card) {
+            (self.finish.offer.as_ref()?.until, DONE_MS)
+        } else if self.workbooks.notice().as_ref() == Some(card) {
+            (self.workbooks.offer_until()?, crate::tasks::NOTICE_MS)
+        } else {
+            return None;
+        };
+        Some((until.saturating_sub(now) as f32 / lasts as f32).min(1.))
+    }
+
     pub(crate) fn finish_act(&mut self, action: Action, effects: &mut Vec<Effect>) {
         match action {
             Action::TaskDone { id } => {

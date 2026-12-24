@@ -59,6 +59,7 @@ pub fn in_compose(id: &str) -> bool {
         "compose-pen",
         "compose-sheet",
         "compose-start",
+        "compose-switch",
         "pick:worktree",
         "drawer:close",
     ];
@@ -338,7 +339,14 @@ mod tests {
 
     #[test]
     fn over_the_box_its_caps_and_its_xs_have_labels_and_each_x_two_letters() {
-        let box_ids = ["compose:tag:#", "compose:tag:$", "pill:meeting", "compose-image:0", "compose-folder-clear"];
+        let box_ids = [
+            "compose:tag:#",
+            "compose:tag:$",
+            "pill:meeting",
+            "compose-image:0",
+            "compose-folder-clear",
+            "compose-switch",
+        ];
         assert!(box_ids.iter().all(|id| in_compose(id)));
         // `p1` is an example, not a control; a chat's image is no box's.
         assert!(!in_compose("compose:tag:p1") && !in_compose("talk-image:0") && !in_compose("compose-edge"));
