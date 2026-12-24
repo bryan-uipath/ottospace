@@ -204,6 +204,7 @@ mod task_names;
 mod task_times;
 mod terminal;
 mod text_runs;
+mod themes;
 mod toast;
 mod trace;
 mod typing;
@@ -2322,6 +2323,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
             // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            themes::carry_out(&mut model, &effects);
             let settings = effects.iter().find_map(|effect| match effect {
                 Effect::ApplySettings { settings } => Some(settings.as_ref()),
                 _ => None,
@@ -3540,6 +3542,10 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    self.theme_effects(std::slice::from_ref(effect));
+                    cx.notify();
+                }
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings);
                     apply_display_sync(window, settings.developer.display_sync());
@@ -6764,6 +6770,11 @@ impl Workspace {
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
             // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
+            // Test runs only: the theme in use, and the ground everything is drawn on.
+            "theme": std::env::var_os("OTTOSPACE_E2E").is_some().then(|| serde_json::json!({
+                "name": self.model.themes().name(),
+                "background": format!("{:06x}", look::hex(theme::BACKGROUND)),
+            })),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
             // `window`: the window's number, for `screencapture -l`.

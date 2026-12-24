@@ -2689,6 +2689,13 @@ pub enum Action {
     ViewerEdit {
         pane: Option<PaneId>,
     },
+    /// The theme's file `file`, or the last of `includes`, as asked (`Effect::ReadThemeFile`): its text,
+    /// or why it is not read.
+    ThemeRead {
+        file: String,
+        includes: Vec<String>,
+        text: Result<String, String>,
+    },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
     /// `written`: just after the app wrote it itself.
@@ -4543,6 +4550,7 @@ impl Action {
             | Action::StartFresh
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -5489,6 +5497,7 @@ impl Action {
             | Action::CopyPath { .. }
             | Action::EditSettings
             | Action::SettingsRead { .. }
+            | Action::ThemeRead { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -6077,6 +6086,16 @@ pub enum Effect {
     ViewerScroll {
         pane: PaneId,
         top: u32,
+    },
+    /// Draw with `theme` from now on.
+    ApplyTheme {
+        theme: Box<crate::theme::Theme>,
+    },
+    /// Read the VS Code theme's file `file` (as the settings name it), or, of `includes`, each a path from
+    /// the one before's folder, the last: `ThemeRead`.
+    ReadThemeFile {
+        file: String,
+        includes: Vec<String>,
     },
     /// `settings.json` is right again: what the shell reads as it goes (`windows`, `capture`,
     /// `wheel_to_apps`, `workbook_scrollback_lines`) reads these from now on.
@@ -6702,6 +6721,7 @@ mod review;
 mod rounds;
 mod sending;
 pub mod slots;
+pub mod themes;
 pub mod threads;
 mod transcribe;
 mod viewer;
@@ -7441,6 +7461,9 @@ pub struct Model {
     /// state: its words are an agent's (its task's `asks` says one waits).
     #[serde(skip)]
     pub setting_asks: crate::setting_ask::SettingAsks,
+    /// The theme in use (`themes` flag, the `theme` setting).
+    #[serde(skip)]
+    themes: themes::Themes,
     /// The features that are on (`SetFeatures`). In the state, their names.
     pub features: Features,
     /// The code city's camera of each tab and folder, and the drag in flight (`model::city`).
@@ -7700,6 +7723,7 @@ impl Default for Model {
             strays: Vec::new(),
             session_quiet_ms: sessions::QUIET_MS,
             opacity: 1.,
+            themes: Default::default(),
             city_beside_task: true,
             city_due: Vec::new(),
             city_small: Vec::new(),
@@ -8374,7 +8398,9 @@ impl Model {
             // The editor writes the user's settings: no client opens it. Only the shell reads the file.
             Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
             // The flags too: a client turning one off would end what it holds (a transcript).
-            Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+            Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                if origin == Origin::Socket =>
+            {
                 Some("only ottospace reads settings.json")
             }
             // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
@@ -11825,6 +11851,7 @@ impl Model {
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
             Action::SetChanges { root, locals } => self.changes_read(root, locals),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
+            Action::ThemeRead { file, includes, text } => self.theme_read(&file, &includes, text, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -12628,6 +12655,7 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        self.theme_follow(effects);
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -16905,6 +16933,7 @@ impl Model {
             self.briefing = crate::settings::Briefing::of(text);
             self.legacy_models = legacy_models(started);
             self.dispatcher_mode = dispatcher_mode(started);
+            self.themes.set.clone_from(&started.theme);
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
@@ -16916,6 +16945,9 @@ impl Model {
             self.relative_numbers = started.editor.relative_numbers;
             self.ignore_whitespace = started.editor.ignore_whitespace;
             self.set_reach(started.workers.clone().unwrap_or_default());
+        }
+        if first && settings.is_none() {
+            self.theme_follow(effects);
         }
         // What caps agents' grants applies whatever else is wrong; named but unreadable, all Off.
         if let Some(started) = self.settings_file.started().filter(|_| first) {
@@ -16940,6 +16972,8 @@ impl Model {
         self.briefing = crate::settings::Briefing::of(text);
         self.legacy_models = legacy_models(&settings);
         self.dispatcher_mode = dispatcher_mode(&settings);
+        self.themes.set.clone_from(&settings.theme);
+        self.theme_follow(effects);
         self.agent_colours = settings.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
         self.act(Action::TasksView { view: settings.tasks_view.unwrap_or_default() }, effects);
         self.act(Action::SessionsRange { range: settings.sessions_range.unwrap_or_default() }, effects);
@@ -18269,6 +18303,7 @@ mod tests {
         Action::SetChanges { .. },
         Action::ViewerEdit { .. },
         Action::SettingsRead { .. },
+        Action::ThemeRead { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -19000,6 +19035,7 @@ mod tests {
             Action::SetChanges { root: "/w".into(), locals: None },
             Action::ViewerEdit { pane: None },
             Action::SettingsRead { text: "{}".into(), written: false },
+            Action::ThemeRead { file: "a.json".into(), includes: vec![], text: Err("gone".into()) },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20090,7 +20126,9 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
@@ -31194,7 +31232,9 @@ mod tests {
                     Action::CopyAsked { .. } if origin == Origin::Socket => Some(copy_ask::SHELLS_ALONE),
                     Action::PaneDrop { .. } | Action::TalkDrop { .. } => Some(clip::DROP_USERS),
                     Action::EditSettings | Action::SettingsDispatch { .. } => Some(SETTINGS_USERS),
-                    Action::SettingsRead { .. } | Action::SetFeatures { .. } if origin == Origin::Socket => {
+                    Action::SettingsRead { .. } | Action::ThemeRead { .. } | Action::SetFeatures { .. }
+                        if origin == Origin::Socket =>
+                    {
                         Some("only ottospace reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {

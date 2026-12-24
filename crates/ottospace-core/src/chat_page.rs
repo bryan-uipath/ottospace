@@ -1318,12 +1318,12 @@ impl RowAct {
     }
 }
 
-/// `token` as the page reads it, `#rrggbb`.
+/// `token` as the page reads it: its variable, which the shell sets from the theme (`theme_vars`).
 pub fn css(token: crate::theme::Token) -> String {
-    format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
+    format!("var(--t-{token:?})")
 }
 
-/// Task `task`'s colour, `#rrggbb`; a gone one's, no task's.
+/// Task `task`'s colour; a gone one's, no task's.
 fn task_colour(m: &crate::model::Model, task: Option<crate::tasks::TaskId>) -> String {
     let colour = task.and_then(|id| m.tasks.get(id)).and_then(|task| task.colour);
     css(crate::theme::identity(colour))

@@ -35,6 +35,16 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
+/// Each token's value in the theme, by the variable `chat_page::css` names.
+fn theme_values() -> impl Iterator<Item = (String, String)> {
+    theme::ALL.into_iter().map(|token| (format!("--t-{token:?}"), format!("#{:06x}", crate::look::hex(token))))
+}
+
+/// The same for a page already open (`window.chatTheme`).
+pub(crate) fn theme_json() -> Value {
+    Value::Object(theme_values().map(|(name, value)| (name, value.into())).collect())
+}
+
 /// The page's colours, from the theme: the stylesheets write none of their own but veils and shadows.
 fn theme_vars() -> String {
     let vars = [
@@ -57,7 +67,8 @@ fn theme_vars() -> String {
         ("app", theme::APP),
         ("merged", theme::MERGED),
     ];
-    vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token))).concat()
+    let values = theme_values().map(|(name, value)| format!("{name}:{value};"));
+    values.chain(vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token)))).collect()
 }
 
 /// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
@@ -1920,6 +1931,7 @@ impl Workspace {
                 self.drawer.page.borrow_mut().loaded();
                 let shown = self.chat_page_subject().is_some();
                 self.web.chat_run(ChatHost::Talk, &format!("window.__shown = {shown}"));
+                self.theme_page(ChatHost::Talk);
                 // Measuring: the page traces too, and pings bound its clock's offset from the app's.
                 if crate::chat_trace::on() {
                     self.web.chat_run(ChatHost::Talk, "window.__trace = true");
@@ -2004,6 +2016,7 @@ impl Workspace {
                         sent.loaded();
                     }
                     self.web.chat_run(host, "window.__shown = true");
+                    self.theme_page(host);
                     continue;
                 }
                 self.chat_page_push(host, &subject);

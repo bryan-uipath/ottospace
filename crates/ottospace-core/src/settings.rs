@@ -104,6 +104,11 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
+    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default), `"Dark Modern"`,
+    /// `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file. Dark themes only.
+    /// What a colour means (needs you, running, done, an error, whose task) stays the same.
+    #[serde(default)]
+    pub theme: Option<crate::model::themes::Choice>,
     /// Where the Repos section's + makes worktrees, as `<dir>/<repo>/<branch>`. Default: `worktrees`
     /// beside the settings file (`~/.ottospace/worktrees`).
     #[serde(default)]
@@ -869,6 +874,11 @@ impl Watch {
         self.started.as_ref()
     }
 
+    /// A problem found after the read, e.g. the theme's file is not there: gone at the next read.
+    pub(crate) fn add_problem(&mut self, line: String) {
+        self.problems.push(line);
+    }
+
     pub fn errors(&self) -> usize {
         self.problems.len()
     }
@@ -1251,6 +1261,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         tasks,
         // Read each time they are used.
         windows: _,
+        // Told to the core again on each good read.
+        theme: _,
         worktrees_dir: _,
         clone_dir: _,
         transcripts_dir: _,
@@ -2304,7 +2316,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, ghost_cursor, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

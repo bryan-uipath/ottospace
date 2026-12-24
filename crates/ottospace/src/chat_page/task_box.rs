@@ -276,6 +276,7 @@ impl Workspace {
                 *sent = Sent { ready: true, unshown, ..Default::default() };
                 drop(sent);
                 self.web.chat_run(ChatHost::Compose, "window.__shown = true");
+                self.theme_page(ChatHost::Compose);
                 continue;
             }
             self.box_page_push();

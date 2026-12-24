@@ -1,0 +1,24 @@
+# The same workspace in ours, Dracula and Dark Modern, switched live by the `theme` setting (`themes`
+# flag): a conversation, code, a terminal, the task list. Its fixtures are chat-page's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes"}}
+{"cmd":"split"}
+{"cmd":"wait","pattern":"^\\$"}
+{"cmd":"type","text":"clear; for i in 0 1 2 3 4 5 6 7; do printf '\\033[3%sm red %s \\033[9%sm bright \\033[0m\\n' $i $i $i; done; echo done\r"}
+{"cmd":"wait","pattern":"^done$"}
+{"cmd":"open_file","path":"{REPO}/crates/ottospace/tests/fixtures/code/seeds.rs"}
+{"cmd":"task_new","line":"record the task fill >app"}
+{"cmd":"task_new","line":"tidy the notes"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.groups","is":2}
+{"settle":2500}
+{"shot":"ours"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"Dracula\"}"}
+{"until": "theme.name", "is": "Dracula"}
+{"settle":1200}
+{"shot": "dracula"}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"Dark Modern\"}"}
+{"until": "theme.name", "is": "Dark Modern"}
+{"settle":1200}
+{"shot": "dark-modern"}
