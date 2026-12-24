@@ -11091,7 +11091,7 @@ fn only_the_user_starts_a_capture() {
 
     // The draft is the user's: a client's drag draws nothing on the picture, its keys type no
     // title and add no task, and its Esc drops nothing. Each is told why.
-    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft in the right bar"));
+    let users = |reply: &Value| reply["notice"].as_str().is_some_and(|why| why.contains("the draft with captures"));
     let shapes = |reply: &Value| reply["state"]["capture"]["materials"][1]["marks"]["shapes"].as_array().map(Vec::len);
     let picture = rect(&state["capture"]["picture"]);
     let reply = otto.drag(at(picture, 0.2, 0.2), at(picture, 0.6, 0.6));
@@ -11108,7 +11108,7 @@ fn only_the_user_starts_a_capture() {
         assert_eq!(reply["state"]["tasks"]["list"].as_array().map(Vec::len), Some(0), "{keys}");
     }
     let refused = otto.raw(r#"{"cmd":"compose","text":"theirs"}"#);
-    assert!(refused["error"].as_str().is_some_and(|why| why.contains("draft")), "{refused}");
+    assert!(refused["error"].as_str().is_some_and(|why| why.contains("captures")), "{refused}");
     // The user's own title files it.
     otto.user_key("m i n e");
     let reply = otto.user_key("enter");

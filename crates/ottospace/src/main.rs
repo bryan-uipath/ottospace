@@ -1344,7 +1344,7 @@ struct Workspace {
     btw_field: field::Shared,
     /// What is held of each capture of the draft in the bar, by its number.
     shots: HashMap<u32, collect::Shot>,
-    /// Where the picture being annotated and the right bar were last drawn.
+    /// Where the picture being annotated was last drawn.
     annotate_at: Rc<Cell<Bounds<Pixels>>>,
     /// Briefs of tasks, as added in this run or read from their folders.
     briefs: HashMap<TaskId, collect::Shown>,
@@ -6743,7 +6743,7 @@ impl Workspace {
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
             "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
-            // The capture key, and what was drawn of the draft or the brief in the right bar.
+            // The capture key, and what was drawn of the draft or the brief.
             "capture": self.capture_snapshot(),
             // The bug button (`icon`), the report being made (`report`: its marks with their
             // comments, what has the keyboard), the rects blanked, and the picture's size in pixels.

@@ -2194,7 +2194,7 @@ pub enum Action {
         delta: i32,
     },
     /// The capture key: freeze a picture of a pane (default: the live one, else the focused
-    /// one) and annotate it, as a material of the draft in the right bar. The bar opens if it
+    /// one) and annotate it, as a pill of the new-task box. The box opens if it
     /// is closed, with `draft` as its name; the new-task box's line moves there. A live app is
     /// parked first. `facts`: what the shell read of the panes on show. `images`: pictures are
     /// kept. With no pane to capture, only the box opens.
@@ -7203,7 +7203,7 @@ pub struct Model {
     clone_last: Option<String>,
     /// What a mark waits for, while one has the keyboard. Also a workbook's name being typed.
     pub mark_input: Option<MarkInput>,
-    /// The draft in the right bar, while there is one: `compose` is its title.
+    /// What the new-task box holds of captures, if any: `compose` is its title.
     pub capture: Option<Collection>,
     /// Comment mode, while it is on (`model::comment`).
     pub comment: Option<comment::Comment>,
@@ -8922,7 +8922,7 @@ impl Model {
         }
     }
 
-    /// Whether the action types in, draws on, adds or drops the capture draft in the right bar.
+    /// Whether the action types in, draws on, adds or drops the new-task box's captures.
     /// What the shell tells of a capture (its picture, its text, what is open) is not among them.
     fn drafts(&self, action: &Action) -> bool {
         match action {
@@ -9000,7 +9000,6 @@ impl Model {
         // neither opens over the other. (The picker may open again over itself: a `picker`
         // request while it is open.) The box does not open under the key reference
         // or in visual mode.
-        // A draft in the right bar is not a box: the workspace stays in use beside it.
         let modal = self.compose_modal();
         // The palette opens over nothing that has the keyboard, and holds it as the picker does.
         let opens = matches!(
@@ -10450,8 +10449,8 @@ impl Model {
             Action::ComposeSubmit { open } if self.quick.is_some() => self.quick_submit(open, effects),
             // Not under the key reference or the quit question: the field is hidden there.
             Action::FieldEdit { .. } if self.field().is_none() => {}
-            // To the field that has the keyboard: more than one can be open (the draft's title in
-            // the right bar beside a note, a filter or a mark's name).
+            // To the field that has the keyboard: more than one can be open (the box's line
+            // beside a note, a filter or a mark's name).
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some("mark" | "workbook" | "tab" | "task" | "worktree" | "address" | "comment") => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {

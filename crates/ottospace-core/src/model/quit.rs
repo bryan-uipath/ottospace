@@ -20,7 +20,7 @@ pub enum Kind {
     Btw,
     /// The new-task box's line, open or put aside.
     NewTask,
-    /// The capture draft in the right bar: a title or captures.
+    /// The new-task box's captures.
     Capture,
     /// ⌃G's editor on a message or on the new-task line.
     Editor,

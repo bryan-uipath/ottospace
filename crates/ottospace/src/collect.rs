@@ -316,9 +316,9 @@ impl Workspace {
         self.model.panes.iter().filter(|pane| shown.contains(&pane.id)).map(fact).collect()
     }
 
-    /// The user's capture key, the menu item, the bar's button, or their click on another pane
-    /// while annotating: a picture of `pane` (default: the one in use) to draw on, in the draft
-    /// in the right bar. `Err`: why nothing was captured. Only the user's: `origin` is theirs,
+    /// The user's capture key, the menu item, or their click on another pane
+    /// while annotating: a picture of `pane` (default: the one in use) to draw on, in the
+    /// new-task box's draft. `Err`: why nothing was captured. Only the user's: `origin` is theirs,
     /// or the core refuses.
     pub(crate) fn capture_pane(
         &mut self,

@@ -5215,7 +5215,6 @@ fn check(m: &Model) -> Result<(), String> {
     ensure!(bounds.contains(&width), "the sidebar is {width} wide");
 
     // Who has the keyboard, and that what has it is there.
-    // The new-task line in the right bar is no box; its title or a picture may have the keyboard.
     let boxed = m.picker.is_some() || m.compose_modal() || m.compose_keys() || m.annotated().is_some();
     if let Some(live) = m.live {
         let app = m.pane(live).is_some_and(|p| matches!(p.kind, Kind::App { .. }));
@@ -5575,7 +5574,7 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
 
-    // The draft in the right bar, and what it collected.
+    // The captures' draft, and what it collected.
     ensure!(m.capture.is_none() || m.compose.is_some(), "a draft is in the bar with no title");
     ensure!(
         (m.mode() == Mode::Annotate) <= (m.annotated().is_some() || m.bug.is_some()),
