@@ -13178,6 +13178,7 @@ impl Render for Workspace {
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
                     | Mark::Skill(_)
+                    | Mark::Project(_)
                     | Mark::Past(_)
                     | Mark::HistoryUsage
                     | Mark::BarHeader

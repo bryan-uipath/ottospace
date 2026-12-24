@@ -8438,10 +8438,7 @@ impl Model {
             Action::ListChoose { .. }
                 if self.sidebar() == Some(Section::Projects)
                     && self.rail_focus.is_none()
-                    && !matches!(
-                        self.list.and_then(|at| self.list_rows().into_iter().nth(at)),
-                        Some(ListRow::ProjectGroup(_))
-                    ) =>
+                    && !matches!(self.list_row(), Some(ListRow::ProjectGroup(_))) =>
             {
                 Some(crate::projects::USERS_ALONE)
             }
@@ -11085,12 +11082,12 @@ impl Model {
                 }
             }
             Action::ProjectGroupFold { group } => {
-                let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
+                let selected = self.list_row();
                 self.projects.fold(group);
-                if let Some(row) = selected {
-                    let rows = self.list_rows();
-                    let head = ListRow::ProjectGroup(group);
-                    self.list = rows.iter().position(|r| *r == row).or_else(|| rows.iter().position(|r| *r == head));
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::ProjectGroup(group)));
+                    self.list_back(selected);
                 }
             }
             Action::SkillGroupFold { scope } => {

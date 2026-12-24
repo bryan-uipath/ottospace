@@ -89,20 +89,18 @@ impl Workspace {
         let marks = self.marks.borrow();
         let bounds = |at: usize| marks.get(&crate::Mark::Project(at)).copied();
         // Among its own kind: the projects (active, then quiet), or the areas.
-        let area = |group: &Group| *group == Group::Areas;
         let headings = self.model.project_headings();
-        let rows = headings.iter().flat_map(|(group, rows)| rows.iter().map(move |p| (area(group), p.path.as_str())));
-        let rows: Vec<(bool, &str)> = rows.collect();
-        let from = rows.iter().position(|(_, at)| *at == path).unwrap_or(rows.len());
-        let kind = rows.get(from).is_some_and(|(area, _)| *area);
-        let kin: Vec<usize> = (0..rows.len()).filter(|at| rows[*at].0 == kind).collect();
-        let after = kin.iter().filter(|at| **at > from).find_map(|at| bounds(*at));
+        let rows: Vec<&str> = headings.iter().flat_map(|(_, rows)| rows).map(|p| p.path.as_str()).collect();
+        let from = rows.iter().position(|at| *at == path).unwrap_or(rows.len());
+        let areas = rows.len() - self.model.projects.areas.len();
+        let kin = if from < areas { 0..areas } else { areas..rows.len() };
+        let after = (from + 1..kin.end).find_map(bounds);
         let shift = closes_up(bounds(from), after, |b| b.origin.y);
         let middle = |at: usize| bounds(at).map(|b| f32::from(b.center().y) - if at > from { shift } else { 0. });
-        let others: Vec<Option<f32>> = kin.iter().filter(|at| **at != from).map(|at| middle(*at)).collect();
+        let others: Vec<Option<f32>> = kin.clone().filter(|at| *at != from).map(middle).collect();
         // None of the others drawn (scrolled out): where it is, not the top.
         match others.iter().all(Option::is_none) {
-            true => kin.iter().position(|at| *at == from).unwrap_or(kin.len()),
+            true => from - kin.start,
             false => place_among(&others, y),
         }
     }

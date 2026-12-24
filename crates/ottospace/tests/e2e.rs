@@ -9495,12 +9495,12 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // A section of no flag still opens.
     let section = |name: &str| json!({"cmd": "section", "section": name, "as": "user"});
     assert_eq!(otto.call(section("repos"))["state"]["sidebar"], "repos");
-    // No rail cell of it (Routines has no flag: its cell shows with a home).
+    // No rail cell of it (Routines and Projects have no flag: their cells show with a home).
     let (_, labels) = sneak(&otto);
     let rails: Vec<&String> = labels.keys().filter(|id| id.starts_with("rail:")).collect();
     assert_eq!(
         rails,
-        ["rail:agents", "rail:changes", "rail:marks", "rail:repos", "rail:routines", "rail:tasks"],
+        ["rail:agents", "rail:changes", "rail:marks", "rail:projects", "rail:repos", "rail:routines", "rail:tasks"],
         "{labels:?}"
     );
     otto.call(json!({"cmd": "key", "keys": "escape"}));

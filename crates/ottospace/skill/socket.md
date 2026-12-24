@@ -756,7 +756,7 @@ conversation asks the user, Move or Stay here. It replies `{"ok":true,"status":"
 newer one takes its place. Refused, saying why: a caller that is no task's agent, a machine that is not paired or
 cannot take the task now, a seventh proposal in an hour.
 
-The week's focus: up to four projects the user set for the week, each
+The week's focus: up to four areas the user set for the week, each
 linked to projects (by a Projects entry's name) and listed repositories. What is theirs comes first
 under Needs you. Read it:
 

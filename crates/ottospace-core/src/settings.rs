@@ -845,7 +845,8 @@ pub struct Watch {
 const RETIRED: &str = "settings.json: calendar_window_hours is retired (the band shows calendar_workday): remove it";
 const RETIRED_PASTE: &str = "settings.json: paste_confirm is retired (⌘V never asks): remove it";
 
-const RETIRED_PROJECTS: &str = "settings.json: projects_dir is retired: set notes_dir to the folder over it";
+const RETIRED_PROJECTS: &str =
+    "settings.json: projects_dir is retired: notes_dir names the folder your projects folder is in";
 
 /// The longest problem the status bar shows, in characters.
 const MAX_PROBLEM: usize = 240;

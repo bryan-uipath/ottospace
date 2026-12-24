@@ -17,18 +17,20 @@ const MAX_TITLE: usize = 120;
 pub const READ_EVERY_MS: u64 = 10_000;
 /// The most open times kept in `projects.json`: the most recent.
 const MAX_USED: usize = 2 * MAX_PROJECTS;
+/// The most placed: every project and every area.
+const MAX_PLACED: usize = 2 * MAX_PROJECTS;
 /// `projects.json`'s largest size read: room for every kept path at its longest.
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Why a client's open is refused: the note's path would be in the state.
 pub const USERS_ALONE: &str = "only the user opens a project";
 
 /// A project not placed, not in the week's focus and not used for this long is quiet.
-pub const QUIET_AFTER_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+pub const QUIET_AFTER_MS: u64 = 30 * crate::sessions::DAY_MS;
 /// What the notes folder must hold, each a folder at its top.
 pub const FOLDERS: [&str; 3] = ["projects", "areas", "resources"];
 
 /// A heading of the section, in its order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
     /// Projects placed, in the week's focus or used lately.
@@ -69,7 +71,7 @@ pub struct Project {
     pub title: String,
     /// The note (`note_of`), if it has one.
     pub note: Option<String>,
-    /// The last change to it or its note, ms since 1970.
+    /// The last change to it or a note in it, ms since 1970.
     pub modified: u64,
 }
 
@@ -170,17 +172,12 @@ impl Projects {
         }
     }
 
-    /// How many projects (or areas, for an area's `path`) are placed.
-    fn placed_with(&self, path: &str) -> usize {
-        let kin = self.kin(path);
-        self.placed.iter().filter(|placed| kin.iter().any(|p| &p.path == *placed)).count()
-    }
-
     /// The places a drag of `path` may take: among the placed, or just after them. None: not listed.
     pub fn places(&self, path: &str) -> Option<(usize, usize)> {
-        let listed = self.entry(path).is_some();
-        let others = self.placed_with(path) - usize::from(self.placed.iter().any(|p| p == path) && listed);
-        listed.then_some((0, others))
+        self.entry(path)?;
+        let kin = self.kin(path);
+        let others = self.placed.iter().filter(|p| *p != path && kin.iter().any(|l| &l.path == *p)).count();
+        Some((0, others))
     }
 
     /// `path` dropped at place `to` of the listed placed ones: it is placed there. e.g. placed
@@ -190,11 +187,10 @@ impl Projects {
         let kin = self.kin(path);
         let among = |p: &String| kin.iter().any(|l| &l.path == p);
         let index = self.placed.iter().enumerate().filter(|(_, p)| among(p)).nth(to).map(|(at, _)| at);
-        let listed = |p: &String| self.listed.iter().chain(&self.areas).any(|l| &l.path == p);
         self.placed.insert(index.unwrap_or(self.placed.len()), path.to_string());
-        // At most `MAX_PROJECTS`, as a restore keeps: one not listed goes first.
-        while self.placed.len() > MAX_PROJECTS {
-            let gone = self.placed.iter().position(|p| !listed(p)).unwrap_or(self.placed.len() - 1);
+        // At most `MAX_PLACED`, as a restore keeps: one not listed goes first.
+        while self.placed.len() > MAX_PLACED {
+            let gone = self.placed.iter().position(|p| self.entry(p).is_none()).unwrap_or(self.placed.len() - 1);
             self.placed.remove(gone);
         }
     }
@@ -213,11 +209,11 @@ impl Projects {
         Kept { version: 1, placed: self.placed.clone(), used: self.used.clone() }
     }
 
-    /// `projects.json` read at start: each placed path once, at most `MAX_PROJECTS`; the most
+    /// `projects.json` read at start: each placed path once, at most `MAX_PLACED`; the most
     /// recent open times.
     pub fn restore(&mut self, placed: Vec<String>, mut used: Vec<(String, u64)>) {
         let mut seen = BTreeSet::new();
-        self.placed = placed.into_iter().filter(|p| seen.insert(p.clone())).take(MAX_PROJECTS).collect();
+        self.placed = placed.into_iter().filter(|p| seen.insert(p.clone())).take(MAX_PLACED).collect();
         used.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
         self.used = used.into_iter().take(MAX_USED).collect();
     }
@@ -556,6 +552,20 @@ mod tests {
         let groups = projects.groups(0, |_| false);
         let paths = |at: usize| groups[at].1.iter().map(|p| p.path.as_str()).collect::<Vec<_>>();
         assert_eq!((paths(0), paths(1)), (vec!["/n/projects/a", "/n/projects/b"], vec!["/n/areas/y", "/n/areas/x"]));
+    }
+
+    #[test]
+    fn an_area_is_placed_with_every_project_placed() {
+        let named = |at: usize| format!("/n/projects/{at}");
+        let listed: Vec<Project> = (0..MAX_PROJECTS).map(|at| project(&named(at), "t", 0)).collect();
+        let areas = vec![project("/n/areas/x", "X", 1)];
+        let placed = (0..MAX_PROJECTS).map(named).collect();
+        let mut projects = Projects { on: true, listed, areas, placed, ..Projects::default() };
+        projects.place("/n/areas/x", 0);
+        assert_eq!(projects.placed.last().map(String::as_str), Some("/n/areas/x"));
+        let mut again = Projects::default();
+        again.restore(projects.placed.clone(), Vec::new());
+        assert_eq!(again.placed, projects.placed);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The Projects section in the shell: the notes folder's `projects` and `areas` read on a thread of
 //! its own while the section is open, and its rows drawn. The one thing written is the folders the
-//! notes must have (`set_up`); no link in them is followed, nor more read than the core's limits.
+//! notes must have (`set_up`); no link in `projects` or `areas` is followed, nor more read than the core's limits.
 //! What is listed, under which heading and in which order, is the core's.
 
 use std::fs;
@@ -125,22 +125,32 @@ impl Workspace {
             ReorderItem::Project { path } => Some((path.clone(), reorder.to)),
             _ => None,
         });
+        let lands = carried.as_ref().map(|(path, _)| {
+            let area = self.model.projects.areas.iter().any(|p| &p.path == path);
+            if area { Group::Areas } else { Group::Active }
+        });
+        let landing = || {
+            let bar = crate::reorder::bar(&self.controls, false, false);
+            div().relative().flex_none().h(px(4.)).child(bar).into_any_element()
+        };
         let mut children: Vec<AnyElement> = Vec::new();
+        // Every project quiet: one dropped starts Active, above them.
+        if lands == Some(Group::Active) && headings.first().is_some_and(|(group, _)| *group != Group::Active) {
+            children.push(landing());
+        }
         // `at`: a row's place in every heading's (its mark); `listed`: among list mode's rows.
         let (mut at, mut listed) = (0, 0);
         for (group, projects) in &headings {
             children.push(self.project_heading(*group, projects.len(), listed, cx));
             listed += 1;
+            // The row carried is not drawn while the drag lasts; a bar shows where it lands: among the
+            // placed, at the top of its kind's first heading, or under that heading folded.
+            let here = carried.as_ref().filter(|_| lands == Some(*group));
             if self.model.projects.is_folded(*group) {
                 at += projects.len();
+                children.extend(here.map(|_| landing()));
                 continue;
             }
-            // The row carried is not drawn while the drag lasts; a bar shows where it lands. It lands
-            // among the placed, which are at the top of its kind's first heading.
-            let here = carried.as_ref().filter(|(path, _)| {
-                let area = self.model.projects.areas.iter().any(|p| &p.path == path);
-                *group == if area { Group::Areas } else { Group::Active }
-            });
             let drawn = |path: &str| carried.as_ref().is_none_or(|(c, _)| c != path);
             let others: Vec<&str> = projects.iter().map(|p| p.path.as_str()).filter(|path| drawn(path)).collect();
             let before = here.map(|(_, to)| others.get(*to).map(|path| path.to_string()));
@@ -158,8 +168,7 @@ impl Workspace {
             }
             // After the last: the bar below it.
             if before == Some(None) {
-                let bar = crate::reorder::bar(&self.controls, false, false);
-                rows.push(div().relative().flex_none().h(px(4.)).child(bar).into_any_element());
+                rows.push(landing());
             }
             children.extend(well(rows, 0.));
         }
@@ -236,10 +245,8 @@ impl Workspace {
     pub(crate) fn projects_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, row): (usize, projects::Row)| {
-            let folded = self.model.projects.is_folded(row.group);
             let mut row = serde_json::json!(row);
-            let drawn = marks.get(&Mark::Project(at)).copied().filter(|_| !folded);
-            row["row"] = serde_json::json!(drawn.map(rect));
+            row["row"] = serde_json::json!(marks.get(&Mark::Project(at)).copied().map(rect));
             row
         };
         let on = self.model.projects.on;
@@ -260,8 +267,12 @@ fn set_up(dir: &Path, own: bool) -> Result<(), String> {
             return Err("notes_dir is no folder".into());
         }
         fs::create_dir_all(dir).map_err(|why| format!("notes: {why}"))?;
-        // Without git the notes work the same, with no history.
-        let _ = std::process::Command::new("git").args(["init", "--quiet"]).current_dir(dir).output();
+    }
+    // Without git the notes work the same, with no history; tried again at the next start.
+    if own && !dir.join(".git").exists() {
+        let mut git = crate::child::git(dir);
+        git.args(["init", "--quiet"]);
+        let _ = crate::child::run(git, std::time::Duration::from_secs(10), 1024);
     }
     for name in FOLDERS {
         let folder = dir.join(name);
@@ -293,8 +304,8 @@ fn project(path: &Path) -> Option<Project> {
         let files = markdown_in(path);
         let at = projects::note_of(&files);
         let note = at.map(|at| path.join(&files[at].0));
-        let note_at = at.map_or(0, |at| files[at].1);
-        (note, ms(&meta).max(note_at))
+        // Any note in it counts: a log written each day beside an old README.
+        (note, files.iter().map(|(_, at)| *at).fold(ms(&meta), u64::max))
     } else if meta.is_file() && projects::md_stem(&name).is_some() {
         (Some(path.to_path_buf()), ms(&meta))
     } else {
@@ -341,6 +352,9 @@ mod tests {
         fs::create_dir_all(dir.join("offline-sync")).unwrap();
         fs::write(dir.join("offline-sync/README.md"), "---\nk: v\n---\n# Offline sync\n").unwrap();
         fs::write(dir.join("offline-sync/spike.md"), "# Not the note").unwrap();
+        // A note beside it changed last (2040): the project was.
+        let last = UNIX_EPOCH + std::time::Duration::from_secs(2_208_988_800);
+        fs::File::options().write(true).open(dir.join("offline-sync/spike.md")).unwrap().set_modified(last).unwrap();
         fs::create_dir_all(dir.join("hiring-loop")).unwrap();
         fs::write(dir.join("launch-docs.md"), "notes, no heading").unwrap();
         fs::write(dir.join("mock.png"), "").unwrap();
@@ -358,6 +372,7 @@ mod tests {
         assert_eq!(listed[1].note.as_deref(), Some(listed[1].path.as_str()));
         assert!(listed[2].note.as_deref().is_some_and(|note| note.ends_with("offline-sync/README.md")));
         assert!(listed.iter().all(|p| p.modified > 0));
+        assert_eq!(listed[2].modified, 2_208_988_800_000);
         assert_eq!(read(&dir.join("none")), []);
     }
 
