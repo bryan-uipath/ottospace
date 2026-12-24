@@ -37812,8 +37812,12 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     };
     let rows = open()["palette_rows"].clone();
     let row = |at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
-    assert_eq!((row(0), row(1)), ((json!("ottospace"), Value::Null), (json!("Dark Modern"), json!("in use"))));
+    assert_eq!((row(0), row(2)), ((json!("ottospace"), Value::Null), (json!("Dark Modern"), json!("in use"))));
     assert_eq!(otto.user_key("down")["theme"], json!({"name": "Dark Modern", "background": "282a36"}), "Dracula drawn");
+    otto.user_key("up");
+    let light = otto.user_key("up");
+    assert_eq!(light["palette_rows"][1]["name"], "ottospace light");
+    assert_eq!(light["theme"]["background"], "ffffff");
     assert_eq!(otto.user_key("escape")["theme"]["background"], "1f1f1f");
     open();
     otto.user_key("d r a c");
@@ -37838,18 +37842,18 @@ fn color_theme_lists_the_themes_of_installed_extensions() {
     otto.user_key("enter");
     let rows = otto.wait_for("the installed themes", |o| {
         let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
-        (rows.as_array()?.len() == 5).then_some(rows)
+        (rows.as_array()?.len() == 6).then_some(rows)
     });
     let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
-    assert_eq!(row(&rows, 3), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
-    assert_eq!(row(&rows, 4), (json!("Harbor Night"), json!("made-up.harbor")));
+    assert_eq!(row(&rows, 4), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
+    assert_eq!(row(&rows, 5), (json!("Harbor Night"), json!("made-up.harbor")));
     // Up from the first is the last.
     let shown = otto.user_key("up");
     assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
     let broken = otto.user_key("up");
-    assert_eq!(row(&broken["palette_rows"], 3).1, "cannot be used");
+    assert_eq!(row(&broken["palette_rows"], 4).1, "cannot be used");
     assert_eq!(broken["theme"]["background"], "09090b");
-    assert_eq!(otto.user_key("enter")["palette_rows"][3]["key"], "cannot be used", "not chosen: the list stays");
+    assert_eq!(otto.user_key("enter")["palette_rows"][4]["key"], "cannot be used", "not chosen: the list stays");
     otto.user_key("down");
     otto.user_key("enter");
     let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
@@ -37876,9 +37880,11 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
         let settings = json!({"features": {"themes": true}, "theme": theme});
         std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     };
-    for (theme, name, ground) in
-        [(json!("Dracula"), "Dracula", "282a36"), (json!({"file": "mine.json"}), "mine.json", "101820")]
-    {
+    for (theme, name, ground) in [
+        (json!("ottospace light"), "ottospace light", "ffffff"),
+        (json!("Dracula"), "Dracula", "282a36"),
+        (json!({"file": "mine.json"}), "mine.json", "101820"),
+    ] {
         save(theme);
         otto.wait_for("the theme", |o| {
             (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())

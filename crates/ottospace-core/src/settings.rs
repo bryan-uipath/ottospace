@@ -104,9 +104,10 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default), `"Dark Modern"`,
-    /// `"Dracula"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an
-    /// installed one's id, `"publisher.extension/theme"`. Dark themes only.
+    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, or
+    /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,
+    /// `"publisher.extension/theme"`. Of VS Code's, dark ones only.
     /// What a colour means (needs you, running, done, an error, whose task) stays the same.
     #[serde(default)]
     pub theme: Option<crate::model::themes::Choice>,

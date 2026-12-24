@@ -370,7 +370,7 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
         [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
     };
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
-    let ink = |token| rgb(crate::look::hex(token));
+    let ink = |token| rgb(crate::look::on_dark::hex(token));
     let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
     let quiet = if synthwave { 1. } else { 0.6 };
     let lit = ranges.lines.iter().any(|bar| bar.related > 0);
@@ -409,7 +409,7 @@ pub(crate) fn rgb(hex: u32) -> [f32; 3] {
 
 /// `hex`, picked against our own ground, on the theme's (`palette::on_ground`).
 pub(crate) fn on_ground(hex: u32) -> u32 {
-    ottospace_core::palette::on_ground(hex, crate::look::hex(theme::BACKGROUND))
+    ottospace_core::palette::on_ground(hex, crate::look::on_dark::hex(theme::BACKGROUND))
 }
 
 /// A box's top colour and its edges'. Four tones, quiet behind the hints: the background, the
@@ -593,7 +593,7 @@ impl Boxes {
                 if dots {
                     // A little wider than the building, so it shows round the glass.
                     // Half its colour, half the dark: faint, yet seen once its dot has gone.
-                    let ground = crate::look::hex(theme::BACKGROUND);
+                    let ground = crate::look::on_dark::hex(theme::BACKGROUND);
                     let half = |s: u32| ((colour >> s & 0xff) + (ground >> s & 0xff)) / 2 << s;
                     let faint = half(16) | half(8) | half(0);
                     let mut foot = Block { kind: Kind::Lit(faint), ..*b };
@@ -1118,13 +1118,13 @@ impl Gpu {
         // at most this thick) and the light.
         let d: f32 = (0..3).map(|i| (camera.eye[i] - camera.target[i]).powi(2)).sum::<f32>().sqrt();
         let reach = [d * 0.75, d * 1.6, 0.85, if synthwave { 1. } else { 0. }];
-        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::hex(theme::BACKGROUND) });
+        let bg = rgb(if synthwave { on_ground(0x000000) } else { crate::look::on_dark::hex(theme::BACKGROUND) });
         let mut frame: Vec<f32> = camera.matrix().iter().flatten().copied().collect();
         frame.extend([camera.eye[0], camera.eye[1], camera.eye[2], d]);
         frame.extend(reach);
         frame.extend([bg[0], bg[1], bg[2], 1.]);
         frame.extend([-0.45, 1., -0.3, rise.clamp(0., 1.)]);
-        let [r, g, b] = rgb(crate::look::hex(theme::PRIMARY));
+        let [r, g, b] = rgb(crate::look::on_dark::hex(theme::PRIMARY));
         frame.extend([r, g, b, GRID_ALPHA]);
         self.queue.write_buffer(&self.uniform, 0, bytes(&frame));
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
@@ -1400,7 +1400,7 @@ fn instance(
 /// Box `b` (made as `one`) an agent is at: its walls and floors drawn in the agent's colour, the box itself
 /// only tinted, so what it is still shows; a folder a search covers fainter.
 fn inhabited(b: &Block, colour: u32, one: [f32; 21]) -> [f32; 21] {
-    let mix = |t| ottospace_core::strata::mix(crate::look::hex(Token::CityTenanted), colour, t);
+    let mix = |t| ottospace_core::strata::mix(crate::look::on_dark::hex(Token::CityTenanted), colour, t);
     let body = if matches!(b.kind, Kind::Plate(_)) { mix(0.12) } else { mix(0.32) };
     instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], Some((body, colour)), one[15], one[16], None)
 }
@@ -1447,7 +1447,7 @@ fn worked(scene: &Scene) -> Vec<[f32; 21]> {
     let open = scene.open.as_ref().map(|open| (open.block, scene.opened(open.block))).filter(|(_, shown)| *shown > 0.);
     let idle = open.filter(|(i, _)| scene.worked.iter().all(|(at, ..)| at != i));
     let (page_dark, deep) = (on_ground(PAGE), on_ground(DEEP));
-    let rim = dim(crate::look::hex(theme::PRIMARY), page_dark);
+    let rim = dim(crate::look::on_dark::hex(theme::PRIMARY), page_dark);
     let pages = scene.worked.iter().map(|(i, colour, _)| (*i, *colour)).chain(idle.map(|(i, _)| (i, rim)));
     for (i, colour) in pages {
         let Some(page) = scene.page(i) else { continue };
