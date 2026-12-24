@@ -525,9 +525,9 @@ impl Workspace {
         let frame = self.comments.known.as_ref().filter(|k| k.id == id).map_or(Frame::default(), |k| k.frame);
         // Its title may be another since it was last looked at (a tab, a chat): the rules are asked
         // again before the read, and after it, or its tree is dropped.
-        let kept = move || match read_under(Listed { id, pid, layer: 0, frame }).0.ignored {
-            true => Err(()),
-            false => Ok(()),
+        let kept = move || match read_under(Listed { id, pid, layer: 0, frame }).0 {
+            under if under.ignored => Err(under),
+            _ => Ok(()),
         };
         let fixture = match own {
             Some(known) => Some(Some(self.own_tree(known.frame, window))),
@@ -563,7 +563,7 @@ impl Workspace {
             Ok(tree.unwrap_or_else(|| (Node::default(), true)))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let answer: Result<(Node, bool), ()> = work.await;
+            let answer: Result<(Node, bool), ScreenWindow> = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.comments.session != session {
                     return;
@@ -575,9 +575,16 @@ impl Workspace {
                         this.dispatch(action, Origin::System, window, cx);
                         this.comment_drawn(cx);
                     }
-                    // Ignored now, or it may be: no window found till its facts are asked anew.
-                    Err(()) => {
+                    // Ignored now, or it may be: what was read of it goes, a drag on it too, and its
+                    // facts are asked anew.
+                    Err(under) => {
                         this.comments.known.take_if(|k| k.id == id);
+                        if this.model.comment.as_ref().is_some_and(|c| c.over(id)) {
+                            this.comments.pressed = None;
+                            let at = this.comments.last.unwrap_or_default();
+                            this.dispatch(Action::CommentPoint { at, window: Some(under) }, Origin::User, window, cx);
+                            this.comment_drawn(cx);
+                        }
                         this.comments.since = LOOK_AGAIN;
                         cx.notify();
                     }
@@ -673,10 +680,7 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let png = match pre {
                 Some(png) => png?,
-                None => {
-                    let rgba = real.then(|| ottospace_mac::capture::window_rgba(id, pw, ph)).and_then(Result::ok)?;
-                    ottospace_mac::image::png_from_rgba(pw, ph, &rgba)?
-                }
+                None => real.then(|| picture_of(id, pw, ph)).flatten()?,
             };
             let failed = dir.as_ref().and_then(|dir| config::write_private(dir, &format!("{n}.png"), &png).err());
             Some((png, dir, failed))
@@ -735,9 +739,7 @@ impl Workspace {
         let work = cx.background_executor().spawn(async move {
             let png = match pre {
                 Some(png) => png,
-                None if real => ottospace_mac::capture::window_rgba(id, pw, ph)
-                    .ok()
-                    .and_then(|rgba| ottospace_mac::image::png_from_rgba(pw, ph, &rgba)),
+                None if real => picture_of(id, pw, ph),
                 None => ottospace_mac::image::png_from_rgba(pw, ph, &vec![0x30; pw * ph * 4]),
             };
             let shape = ottospace_core::capture::Shape::Box { rect };
@@ -914,6 +916,16 @@ enum Read {
     /// The window is there, but one got no answer in time: which rule is for it is not known.
     Part,
     No,
+}
+
+/// Another app's window's picture. None of one a rule ignores as it is taken: its title may be another
+/// since the click.
+fn picture_of(id: u32, w: usize, h: usize) -> Option<Vec<u8>> {
+    let kept = || screen::windows().into_iter().find(|w| w.id == id).filter(|w| !read_under(*w).0.ignored);
+    kept()?;
+    let rgba = ottospace_mac::capture::window_rgba(id, w, h).ok()?;
+    kept()?;
+    ottospace_mac::image::png_from_rgba(w, h, &rgba)
 }
 
 /// A real window found under the pointer: its app's name, bundle and family, its title (asked with

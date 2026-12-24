@@ -124,6 +124,11 @@ impl Comment {
         self.drawn.is_some() && self.under.is_some()
     }
 
+    /// Whether window `id` is the one under the pointer, or a drag's.
+    pub fn over(&self, id: u32) -> bool {
+        self.under.as_ref().is_some_and(|under| under.id == id)
+    }
+
     fn outline_again(&mut self) {
         let window = self.under.as_ref().map(|under| under.id);
         if let Some((_, drawn)) = self.drawn {
@@ -171,7 +176,14 @@ impl Model {
                 effects.push(Effect::CommentOverlay { on: true });
             }
             Action::CommentPoint { at, window } => {
-                let Some(comment) = self.comment.as_mut().filter(|comment| !comment.drawing()) else { return };
+                let Some(comment) = &mut self.comment else { return };
+                // A drag stays its window's, unless a rule ignores that window now: then it is over.
+                if comment.drawing() {
+                    if !window.as_ref().is_some_and(|w| w.ignored && comment.over(w.id)) {
+                        return;
+                    }
+                    comment.drawn = None;
+                }
                 comment.point = Some(at);
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
@@ -458,6 +470,23 @@ mod tests {
         m.update(Action::CommentWiden);
         point(&mut m, [150., 161.], Some(window(7, false)));
         assert_eq!(outlined(&m).map(|o| o.1), Some("AXGroup".into()));
+    }
+
+    #[test]
+    fn a_window_ignored_since_leaves_nothing_to_take_not_even_a_drag_on_it() {
+        for drag in [false, true] {
+            let mut m = start();
+            point(&mut m, [150., 120.], Some(window(7, false)));
+            tree_of(&mut m, 7);
+            if drag {
+                assert!(draw(&mut m, [150., 120.], [400., 300.]).is_some());
+            }
+            point(&mut m, [150., 120.], Some(window(7, true)));
+            assert_eq!(outlined(&m), None, "drag: {drag}");
+            assert!(m.comment.as_ref().is_some_and(|c| c.tree.is_none() && c.drawn.is_none()));
+            m.update(Action::CommentTake);
+            assert!(m.comment.is_some() && m.capture.is_none(), "nothing taken");
+        }
     }
 
     #[test]
