@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::{fs, io};
 
-use ottospace_core::repos::git_said;
+use ottospace_core::repos::{self, Repo, git_said};
 
 use crate::warm_target::Warm;
 
@@ -304,6 +304,35 @@ fn remote_branch(repo: &Path, branch: &str) -> Option<String> {
         [one] => Some(one.clone()),
         _ => None,
     }
+}
+
+/// A new branch named for `title` that no local or remote ref has, and its worktree's folder in `root`, not there
+/// yet: for a task's work back from a worker. Also the repository's folder in `root`, if made here.
+pub(crate) fn free_place(
+    repo: &Path,
+    root: &Path,
+    listed: &[Repo],
+    title: &str,
+) -> Result<(PathBuf, String, Option<PathBuf>), String> {
+    let (repo_at, root_at) = (repo.to_string_lossy(), root.to_string_lossy());
+    let dir = |branch: &str| PathBuf::from(repos::worktree_dir(&root_at, &repo_at, listed, branch));
+    // One git cannot say of ends the search, refused: never taken for free.
+    let unread = std::cell::RefCell::new(None);
+    let has = |branch: &str| -> Result<bool, String> {
+        let local = git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])?.0;
+        Ok(local || !remote_refs(repo, branch)?.is_empty() || fs::symlink_metadata(dir(branch)).is_ok())
+    };
+    let branch = repos::branch_for(title, |branch| {
+        has(branch).unwrap_or_else(|why| {
+            *unread.borrow_mut() = Some(why);
+            false
+        })
+    });
+    if let Some(why) = unread.into_inner() {
+        return Err(why);
+    }
+    let (path, made, _) = target(&dir(&branch), root, false)?;
+    Ok((path, branch, made))
 }
 
 /// The folder to make, resolved: `path` is `<root>/<repo>/<branch>`, two plain names under

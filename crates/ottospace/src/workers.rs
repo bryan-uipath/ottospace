@@ -31,6 +31,7 @@ use ottospace_link::{Key, Keypair, Session};
 
 use crate::{Workspace, config, now_ms};
 
+pub(crate) mod back;
 mod hosts;
 pub(crate) mod job;
 pub(crate) mod keys;
@@ -132,6 +133,7 @@ pub(crate) struct Link {
     pub(crate) jobs: job::Jobs,
     /// Tasks' work on its way to them.
     moves: work::Moves,
+    backs: back::Backs,
     renewed: Option<Instant>,
     /// The providers' machines set up as workers, and their links' forwards.
     pub(crate) hosts: hosts::Machines,
@@ -163,6 +165,7 @@ impl Default for Link {
             nics: None,
             jobs: job::Jobs::default(),
             moves: work::Moves::new(),
+            backs: back::Backs::new(),
             renewed: None,
             hosts: hosts::Machines::default(),
         }
@@ -426,6 +429,7 @@ impl Workspace {
     pub(crate) fn tick_workers(&mut self, window: &Window, cx: &mut Context<Self>) {
         let on = self.model.features.on(Feature::Workers);
         self.workers.moves.keep(|task| self.model.work_goes(task));
+        self.workers.backs.keep(|task| self.model.work_comes(task));
         let Some(home) = config::get().home.clone().filter(|_| on) else {
             if !self.workers.listening.is_empty() || !self.workers.conns.is_empty() {
                 let ids: Vec<ConnId> = self.workers.conns.keys().copied().collect();
@@ -479,6 +483,9 @@ impl Workspace {
         let (out, ended) = self.workers.moves.step();
         out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
         self.work_ended(ended, window, cx);
+        let (out, ended) = self.workers.backs.step();
+        out.into_iter().for_each(|(worker, msg)| self.send_to(worker, vec![msg]));
+        self.back_ended(ended, window, cx);
         // What each task keeps of its job: a `Start` written, answered, refused, ended.
         for (task, job) in self.workers.jobs.take_changes() {
             self.dispatch(Action::TaskJob { task, job }, Origin::System, window, cx);
@@ -689,6 +696,7 @@ impl Workspace {
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
                             limits: hello.version >= ottospace_link::msg::LIMITS,
+                            gives: hello.version >= ottospace_link::msg::GIVES,
                         };
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
@@ -757,10 +765,23 @@ impl Workspace {
         }
     }
 
-    /// Its link dropped: a task's work on its way there is not gone on with.
+    /// A task's work asked of its worker (`Effect::WorkFetch`).
+    pub(crate) fn work_fetch(&mut self, ask: back::Ask) {
+        self.workers.backs.start(ask);
+    }
+
+    fn back_ended(&mut self, ended: Vec<back::Ended>, window: &Window, cx: &mut Context<Self>) {
+        for (task, back) in ended {
+            self.dispatch(Action::WorkBack { task, back }, Origin::System, window, cx);
+        }
+    }
+
+    /// Its link dropped: a task's work on its way there or back is not gone on with.
     fn worker_lost(&mut self, worker: WorkerId, window: &Window, cx: &mut Context<Self>) {
         let ended = self.workers.moves.lost(worker);
         self.work_ended(ended.into_iter().collect(), window, cx);
+        let ended = self.workers.backs.lost(worker);
+        self.back_ended(ended.into_iter().collect(), window, cx);
         self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
     }
 
@@ -789,6 +810,9 @@ impl Workspace {
             let (next, ended) = self.workers.moves.heard(worker, &msg);
             self.send_to(worker, next.into_iter().collect());
             self.work_ended(ended.into_iter().collect(), window, cx);
+            let (next, ended) = self.workers.backs.heard(worker, &msg);
+            self.send_to(worker, next.into_iter().collect());
+            self.back_ended(ended.into_iter().collect(), window, cx);
             let back = self.workers.jobs.heard(worker, msg);
             let refused = std::mem::take(&mut self.workers.jobs.unmoved);
             self.work_ended(refused.into_iter().map(|(task, why)| (task, Err(why))).collect(), window, cx);
@@ -1350,6 +1374,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         offline_limit: 0,
         moves: false,
         limits: false,
+        gives: false,
         host: p.host.clone(),
     }
 }

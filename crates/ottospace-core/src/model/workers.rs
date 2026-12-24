@@ -193,14 +193,14 @@ impl Model {
                 let Some(w) = self.workers.iter_mut().find(|w| w.id == worker) else { return };
                 match said {
                     // A new link: the old vitals are of before. Its aliases as a `>` tag can name them.
-                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, limits } => {
+                    Said::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits } => {
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
                             .filter(|a| crate::compose::taggable('>', a) && a.chars().count() <= MAX_TAG);
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
-                        (w.offline_limit, w.moves, w.limits) = (offline_limit, moves, limits);
+                        (w.offline_limit, w.moves, w.gives, w.limits) = (offline_limit, moves, gives, limits);
                         (w.link, w.vitals) = (Link::Up, None);
                         let there = |t: &crate::tasks::Task| t.machine == Some(worker);
                         for chat in &mut self.chats {
@@ -247,6 +247,8 @@ impl Model {
             Action::RunHere { .. } => {}
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::WorkSent { task, sent } => self.work_sent(task, sent, effects),
+            Action::TaskBack { task } => self.task_back(task, effects),
+            Action::WorkBack { task, back } => self.work_back(task, back, effects),
             Action::TaskMachine { task, machine } => {
                 let paired = machine.is_none_or(|id| self.workers.iter().any(|w| w.id == id));
                 if paired && !machine.is_some_and(|id| self.leaving(id)) && !self.task_started(task) {
@@ -334,9 +336,13 @@ impl Model {
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.undone() && t.dir().is_some()) else {
             return false;
         };
+        // Its work on its way back: lost if it began here without it.
+        if self.move_holds(task) {
+            return false;
+        }
         match &t.job {
-            Some(j) => j.stage.not_there() && !j.stopped,
-            None => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
+            Some(j) if j.stage != crate::workers::JobState::Ended => j.stage.not_there() && !j.stopped,
+            _ => t.started_at.is_some() && !self.agent_runs(&Subject::Task(task)),
         }
     }
 
@@ -408,8 +414,8 @@ impl Model {
             disk: disk(here.disk),
             lease_left: None,
         };
-        // A job the worker has, or may (a `Start` unanswered): not one refused, gone or stopped.
-        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && !j.stopped);
+        // A job the worker has, or may (a `Start` unanswered): not one refused, ended or stopped.
+        let running = |t: &&crate::tasks::Task| t.job.as_ref().is_some_and(|j| !j.stage.not_there() && j.resumes());
         let worker = |(at, w): (usize, &Worker)| {
             // Its load while up only: the last reading is stale once its link is lost.
             let up = w.vitals.as_ref().filter(|_| w.link == Link::Up);
@@ -883,6 +889,7 @@ pub(super) mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
             host: None,
         }
@@ -1299,6 +1306,7 @@ pub(super) mod tests {
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
         };
         // Another worker's word for it is refused, whole.
@@ -2241,6 +2249,7 @@ pub(super) mod tests {
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
         };
         m.update(said(hello));
