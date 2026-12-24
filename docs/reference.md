@@ -2452,11 +2452,13 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   folder in a terminal (as a Repos row does), in the tab or pane the city is in. Only the
   user's own double-click: a client's opens nothing.
 - The file an agent reads or edits now is tinted in its task's colour (in a task's space, that
-  task's agent; elsewhere every task working in that checkout, as the Repos dots count them): while
+  task's agent; elsewhere every task working in that checkout, as the Repos dots count them, and in a
+  repository's own folder, those of all its worktrees, each over the same file here): while
   the call runs, and after it while the agent still works and has run no other call. A shell
   command lights none. The call names only the last two parts of a path, so two files that share
   them are both lit.
-- Each agent at work in the checkout floats over its city as a disc: a task's letters
+- Each agent at work in the checkout (in a repository's own folder, in any of its worktrees too, a hover naming
+  which: `fix the login · fix-login`) floats over its city as a disc: a task's letters
   ringed in its colour, or a session's runner glyph for a `claude` or `codex` you started in a terminal.
   It shows only while a city is on show (an empty tab or pane of a checkout listed in Repos), and while the agent works: a task's turn runs, or its session is active
   (its file changed lately). In a task's space, its own task's agent and those of tasks that joined
