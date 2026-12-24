@@ -13,8 +13,8 @@ use crate::theme::{self, Theme, Token};
 pub const MAX_BYTES: usize = 1 << 20;
 const MAX_DEPTH: usize = 64;
 const MAX_RULES: usize = 2000;
-/// The most `include`s followed, one after another. Whoever reads the files counts them.
-pub const MAX_INCLUDES: usize = 4;
+/// The most `include`s followed, one after another.
+const MAX_INCLUDES: usize = 4;
 
 /// Contrast (WCAG) of words, of the marks that recede, and of code, whose colours are the author's.
 const WORDS: f32 = 4.5;
@@ -24,6 +24,8 @@ const CODE: f32 = 2.;
 const TEXT_ON_GROUND: f32 = 5.5;
 /// A row's fill is seen beside its ground.
 const SEEN: f32 = 1.08;
+/// A button's outline or a meter's track is seen on the ground and the sidebar: Dracula's hardly is.
+const OUTLINE: f32 = 1.2;
 /// A line drawn dozens of times stays quiet: Dracula's is bright purple.
 const LOUD: f32 = 2.;
 /// The least OKLab distance between the accent and a state it must not pass for.
@@ -72,6 +74,23 @@ pub struct File {
 
 /// `0xRRGGBB` and how opaque, 0 to 255.
 type Rgba = (u32, u8);
+
+/// The theme of a file and those it includes, one after another. `text` gives the file's own (`None`),
+/// then that of each include, a path from the folder of the file before it.
+pub fn read(mut text: impl FnMut(Option<&str>) -> Result<String, String>) -> Result<Theme, String> {
+    let mut whole = File::parse(&text(None)?)?;
+    for _ in 0..MAX_INCLUDES {
+        let Some(include) = whole.include.take() else { break };
+        let mut next = File::parse(&text(Some(&include))?)?;
+        let deeper = next.include.take();
+        whole = whole.over(next);
+        whole.include = deeper;
+    }
+    match whole.include {
+        Some(_) => Err("over 4 files include one another".into()),
+        None => whole.theme(None),
+    }
+}
 
 impl File {
     /// Reads `text`: JSON with comments and trailing commas. A wrong value drops its key.
@@ -158,6 +177,7 @@ impl File {
         let quiet = |line: &u32| contrast(*line, ground) < LOUD;
         // Also a hovered button's fill, under words.
         let under_words = |line: &u32| quiet(line) && read(*line);
+        let outlines = |line: &u32| [ground, raised].iter().all(|on| contrast(*line, *on) >= OUTLINE);
         let border = ["sideBar.border", "panel.border", "editorGroup.border"];
         let strong = ["input.border", "dropdown.border", "editorWidget.border"];
         let muted = ["descriptionForeground", "sideBar.foreground", "tab.inactiveForeground"];
@@ -177,7 +197,10 @@ impl File {
         let mut accents = self.laid(&accent, ground).filter_map(words);
         let primary = accents.find(|c| !state(*c)).unwrap_or(made.hex(theme::PRIMARY));
         let selection = self.laid(&selection, ground).chain(fills(0.25)).find(|fill| seen(fill) && read(*fill))?;
-        let strong = self.laid(&strong, ground).chain(fills(0.25)).find(under_words)?;
+        let lines = [0.25, 0.3, 0.2, 0.35, 0.15, 0.4].map(|share| mix(ground, text, share));
+        let strong = self.laid(&strong, ground).chain(lines).filter(under_words).find(outlines);
+        // Where none is seen on both, ours all the same.
+        let strong = strong.or_else(|| fills(0.25).find(under_words))?;
         let its = [
             (theme::BACKGROUND, ground),
             (theme::RAISED, raised),
@@ -373,7 +396,7 @@ fn luminance(hex: u32) -> f32 {
 }
 
 /// WCAG's contrast of two colours, 1 to 21.
-pub fn contrast(a: u32, b: u32) -> f32 {
+pub(crate) fn contrast(a: u32, b: u32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

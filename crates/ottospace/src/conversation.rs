@@ -127,14 +127,13 @@ pub(crate) fn asked(text: &str) -> String {
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
 /// as a call is led by its icon; who, its status, what it answers, then `words`. A child goes under them.
 fn message_card(
-    colour: &str,
+    colour: theme::Token,
     who: String,
     status: Option<&'static str>,
     reply: Option<String>,
     words: impl IntoElement,
 ) -> Div {
     let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
-    let colour = u32::from_str_radix(colour.trim_start_matches('#'), 16).unwrap_or(crate::look::hex(theme::MUTED));
     let robot =
         gpui::svg().path("icons/robot.svg").size(px(16.)).absolute().left_2().top(px(6.)).text_color(rgb(colour));
     div()
@@ -2019,7 +2018,7 @@ impl Workspace {
                     .when(long, |d| d.h(px(most)).overflow_y_scroll())
                     .child(row.text)
                     .children(inside);
-                message_card(&row.colour, row.who, Some(row.status), row.reply, words)
+                message_card(row.colour, row.who, Some(row.status), row.reply, words)
                     .flex_none()
                     .bg(rgb(theme::RAISED))
                     .children(under)

@@ -26790,6 +26790,17 @@ fn a_cards_bar_runs_down_waits_under_the_pointer_and_then_the_card_goes() {
     std::fs::write(&file, "{ not json").unwrap();
     until("the error", &|s| top_card(s)["level"] == "error");
     assert_eq!(left(&otto.drawn()), None);
+
+    // The bell lists both, the newest first, the one that went too: to the user alone.
+    until("both logged", &|s| s["status_bar"]["notices"]["count"] == 2);
+    let bell = at(rect(&otto.drawn()["status_bar"]["notices"]["rect"]), 0.5, 0.5);
+    otto.click(bell, 1);
+    assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's click");
+    otto.user_click(bell);
+    let menu = otto.drawn()["row_menu"].clone();
+    assert_eq!((&menu["notices"], menu["items"].as_array().map(Vec::len)), (&json!(true), Some(2)), "{menu}");
+    // Their words are not in the state.
+    assert!(!menu.to_string().contains("restart to apply"), "{menu}");
 }
 
 /// Four notices at once: three cards, the most pressing on top, and "+1 more". Under Reduce
@@ -31548,6 +31559,11 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     let otto = Otto::launch_with("bug-later", &env);
     otto.call(json!({"cmd": "split"}));
     let pane = otto.bounds(&[1])[0];
+    // A notice come and dismissed before the report's key is still in its brief.
+    otto.call(json!({"cmd": "repo_add", "path": "/made-up/folder"}));
+    otto.wait_for("the notice", |o| Some(o.drawn()).filter(|s| top_card(s)["level"] == "error"));
+    otto.user_click(at(otto.control("toast:0:close"), 0.5, 0.5));
+    otto.wait_for("no notice", |o| o.drawn()["toast"].is_null().then_some(()));
     otto.user_key("cmd-ctrl-b");
     bug_report(&otto);
     otto.user_drag(at(pane, 0.1, 0.3), at(pane, 0.5, 0.6));
@@ -31563,7 +31579,9 @@ fn bug_save_for_later_files_a_task_that_starts_in_its_worktree_at_the_users_star
     assert_eq!((&task["state"], &task["bug_saved"]), (&json!("captured"), &json!(true)), "{task}");
     let file = task["materials"][0].as_str().expect("its brief's folder").to_string();
     let dir = home.join("materials").join(file.split('/').next().unwrap());
-    otto.wait_for("the brief", |_| dir.join("brief.md").is_file().then_some(()));
+    let brief = otto.wait_for("the brief", |_| std::fs::read_to_string(dir.join("brief.md")).ok());
+    let said = |l: &str| l.starts_with("| -") && l.contains("Not a directory: /made-up/folder");
+    assert!(brief.lines().any(said), "no notice in {brief}");
     // No worktree asked for: it waits for the user's start.
     assert!(otto.call(json!({"cmd": "state"}))["bug"]["report"].is_null());
     assert!(!home.join("worktrees").exists(), "a worktree for a saved report");
@@ -37680,6 +37698,51 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     });
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
+/// one that cannot be used, said, the last kept.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_theme_follows_the_settings_as_they_are_saved() {
+    let home = user_folder("themes", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let otto = Otto::launch_with("themes", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let state = otto.call(json!({"cmd": "state"}));
+    assert_eq!(state["theme"], json!({"name": "Dark Modern", "background": "1f1f1f"}), "at start");
+    let base = r##"{"colors": {"editor.background": "#101820", "foreground": "#dddddd"}} // made up"##;
+    std::fs::write(home.join("base.json"), base).unwrap();
+    std::fs::write(home.join("mine.json"), r##"{"include": "./base.json", "colors": {"foreground": "#eeeeee"},}"##)
+        .unwrap();
+    std::fs::write(home.join("white.json"), r##"{"colors": {"editor.background": "#ffffff"}}"##).unwrap();
+    let save = |theme: Value| {
+        let settings = json!({"features": {"themes": true}, "theme": theme});
+        std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    };
+    for (theme, name, ground) in
+        [(json!("Dracula"), "Dracula", "282a36"), (json!({"file": "mine.json"}), "mine.json", "101820")]
+    {
+        save(theme);
+        otto.wait_for("the theme", |o| {
+            (o.call(json!({"cmd": "state"}))["theme"] == json!({"name": name, "background": ground})).then_some(())
+        });
+    }
+    save(json!({"file": "white.json"}));
+    let said = otto.wait_for("why it is not used", |o| {
+        let reply = o.drawn();
+        top_card(&reply)["text"].as_str().map(|text| (text.to_string(), reply["theme"]["name"].clone()))
+    });
+    assert_eq!(said, ("settings.json: theme: light themes are not supported yet".into(), json!("mine.json")));
+    // The file mended, the settings saved again: it is read again. Named no more: ours.
+    std::fs::write(home.join("white.json"), base).unwrap();
+    for (theme, name, ground) in
+        [(json!({"file": "white.json"}), "white.json", "101820"), (json!("ottospace"), "ottospace", "09090b")]
+    {
+        save(theme);
+        otto.wait_for("the theme, nothing said", |o| {
+            let reply = o.drawn();
+            (reply["theme"] == json!({"name": name, "background": ground}) && top_card(&reply).is_null()).then_some(())
+        });
+    }
 }
 
 #[test]

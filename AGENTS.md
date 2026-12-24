@@ -329,6 +329,8 @@ Design note: `docs/ai/attention/plan.md`.
     client's way to type.
   - State field `clip_lights`: what a copy or paste lights while its notice shows (the pulse is its first
     600 ms): the copied `cells` (row, first column, last column) or the pane's border (`ring`). `counts.clip_frames` counts the frames its pulse asked for. Null outside a test run.
+  - State field `status_bar.notices`: the bell (`rect`) and how many past notices it lists (`count`), and
+    `row_menu` while it lists them (`notices`), never their words. Null outside a test run: they are the user's.
   - State field `status_bar.limits`: the usage limits drawn (`text`, `machine`: the worker's name drawn first, `bars`: their bars too, `stale`: dimmed, `rect`).
     Null outside a test run: how much of the user's plan is used is theirs.
   - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
@@ -371,6 +373,8 @@ Design note: `docs/ai/attention/plan.md`.
   - State field `drawer.native.chats[k].transcript.cards[0].proof`: a `task_decision`'s pieces on its
     card, each tile's `n`, its pair's `before`, `old` (verified on older code) and `gone` (its copy
     gone); controls `talk:card-proof:<n>`. Never the agent's words. Absent outside a test run.
+  - State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
+    write it) and the `background` everything is drawn on. Null outside a test run.
   - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
     Null outside a test run.
   - State field `repos_bar[n].name_cut`: a repository's name as drawn in its heading (`cut_text`), its box

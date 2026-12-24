@@ -57,7 +57,7 @@ pub struct Drawn {
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<Row>,
     first: usize,
-    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels)>,
+    shaped: Option<(SharedString, Option<Range<usize>>, Vec<(Range<usize>, theme::Token)>, Pixels, usize)>,
     line_height: Pixels,
     pointer_y: Pixels,
     /// The conversation's page draws the field (`chat_page`): its caret, in the window, and the
@@ -816,7 +816,7 @@ impl FieldElement {
         let marked = self.marked.clone().filter(|_| !empty);
         // A placeholder wraps in the width it is drawn in, right of the caret.
         let width = bounds.size.width - px(if empty { PLACEHOLDER_GAP } else { 0. });
-        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), width));
+        let key = Some((shown.clone(), marked.clone(), self.spans.clone(), width, crate::look::id()));
         if drawn.shaped != key || drawn.line_height != line_height {
             let runs = self.runs(&shown, color, style.font(), empty);
             drawn.lines = wrapped(&shown, font_size, &runs, Some(width), window);

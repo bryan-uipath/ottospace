@@ -129,6 +129,7 @@ impl Workspace {
                 (self.ask.steps.get_mut().clear(), self.ask.step_drawn = None);
                 let shown = self.model.ask_bar().is_some();
                 self.web.chat_run(ChatHost::Ask, &format!("window.__shown = {shown}"));
+                self.theme_page(ChatHost::Ask);
                 continue;
             }
             self.ask_page_push();

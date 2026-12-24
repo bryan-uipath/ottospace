@@ -583,6 +583,8 @@ pub(crate) fn checkout_files(
 /// pixels and whether its buildings are glass. Empty places with one key share one picture.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
+    /// The theme it is drawn in (`look::id`).
+    theme: usize,
     dir: String,
     plan: usize,
     lit: Vec<(String, u32)>,
@@ -2381,6 +2383,7 @@ impl Workspace {
                 let (dir, plan, lit) = (dir.clone(), Arc::as_ptr(&plan) as usize, lit.clone());
                 let (perched, worked) = (perched.clone(), worked.clone());
                 let want = Key {
+                    theme: crate::look::id(),
                     dir,
                     plan,
                     lit,
@@ -2512,6 +2515,7 @@ impl Workspace {
                 let same = place.of.as_ref() == Some(&dir);
                 let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
                 let mut key = Some(Key {
+                    theme: crate::look::id(),
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
                     lit,
@@ -3861,7 +3865,8 @@ fn paint(
         }
         // And a black panel round the caps, so they read against any building.
         window.paint_quad(
-            fill(hints.dilate(px(HINTS_PAD)), gpui::black().opacity(0.25)).corner_radii(px(theme::RADIUS_MD)),
+            fill(hints.dilate(px(HINTS_PAD)), Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25))
+                .corner_radii(px(theme::RADIUS_MD)),
         );
     }
     // The grid alone: nothing over it (no names, beams or agents). Its city waited for its read,
@@ -5468,6 +5473,7 @@ mod tests {
     #[test]
     fn a_made_picture_stays_newest_when_the_camera_moves_on() {
         let key = |yaw: u32| Key {
+            theme: crate::look::id(),
             dir: "made-up".into(),
             plan: 0,
             lit: Vec::new(),
@@ -5583,6 +5589,7 @@ mod tests {
     fn turn(gpu: &Gpu, plan: &Arc<Atlas>, rss_before: f64) {
         let (w, h) = (2560u32, 1500u32);
         let mut key = Key {
+            theme: crate::look::id(),
             dir: "made-up".into(),
             plan: Arc::as_ptr(plan) as usize,
             lit: Vec::new(),
@@ -5777,6 +5784,7 @@ mod tests {
     fn an_empty_plan_draws_the_grid_alone() {
         let Ok(gpu) = Gpu::new() else { return };
         let key = Key {
+            theme: crate::look::id(),
             dir: "made-up".into(),
             plan: Arc::as_ptr(&EMPTY) as usize,
             lit: Vec::new(),
@@ -5826,6 +5834,7 @@ mod tests {
         let gpu = Gpu::new().expect("a GPU");
         let plan = Arc::new(atlas::atlas(&atlas::repo(&made_up_repo(60_000, 8_160, 9))));
         let mut key = Key {
+            theme: crate::look::id(),
             dir: "made-up".into(),
             plan: 1,
             lit: Vec::new(),

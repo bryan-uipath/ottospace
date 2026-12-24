@@ -204,6 +204,7 @@ mod task_names;
 mod task_times;
 mod terminal;
 mod text_runs;
+mod themes;
 mod toast;
 mod trace;
 mod typing;
@@ -684,6 +685,7 @@ impl AssetSource for Assets {
             "icons/agents.svg" => Some(include_bytes!("../assets/icons/agents.svg")),
             "icons/changes.svg" => Some(include_bytes!("../assets/icons/changes.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
+            "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
@@ -2319,6 +2321,7 @@ impl Workspace {
         if let Some(text) = config::get().home.as_ref().map(|_| config::settings_text().unwrap_or_default()) {
             let effects = model.update(Action::SettingsRead { text, written: false }.sent_by(Origin::System));
             // Use the read matching the stamp, falling back to startup's valid keys on a parse error.
+            themes::carry_out(&mut model, &effects);
             let settings = effects.iter().find_map(|effect| match effect {
                 Effect::ApplySettings { settings } => Some(settings.as_ref()),
                 _ => None,
@@ -2944,6 +2947,7 @@ impl Workspace {
         }
         // What an effect dispatches in turn (a picked app's pane, a label's control) has the same sender.
         self.with_origin(origin, |this| this.carry_out(&effects, window, cx));
+        self.log_notices();
         // Before the next request: a key it types goes to a program already told it has the focus.
         self.tell_focus(cx);
         cx.notify();
@@ -3553,6 +3557,9 @@ impl Workspace {
                     }
                 }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
+                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                    self.theme_effects(std::slice::from_ref(effect))
+                }
                 Effect::ApplySettings { settings } => {
                     self.apply_features(settings);
                     apply_display_sync(window, settings.developer.display_sync());
@@ -5375,6 +5382,8 @@ impl Workspace {
                         continue;
                     };
                     let mut seen = ottospace_core::settings::for_clients(&text);
+                    let wrong = self.model.settings_wrong().into_iter().map(Into::into);
+                    seen["wrong"].as_array_mut().map(|all| all.extend(wrong));
                     seen["ok"] = true.into();
                     seen["proposable"] = ottospace_core::setting_ask::PROPOSABLE.as_slice().into();
                     let _ = reply.send(seen.to_string());
@@ -6792,6 +6801,11 @@ impl Workspace {
             // `rect` and its Join's, never its title), the agents (`text`, `rect`), and how many
             // steps they were shortened (`shrink`, 0 to 8).
             "status_bar": self.status_snapshot(),
+            // Test runs only: the theme in use, and the ground everything is drawn on.
+            "theme": std::env::var_os("OTTOSPACE_E2E").is_some().then(|| serde_json::json!({
+                "name": self.model.theme_name(),
+                "background": format!("{:06x}", look::hex(theme::BACKGROUND)),
+            })),
             // Frames drawn (`number`), actions dispatched (`seq`) and how many of them the last
             // frame drew (`drawn`); `waited_ms`: how long a test run's reply waited for that frame.
             // `window`: the window's number, for `screencapture -l`.
@@ -12077,6 +12091,7 @@ Open the conversation (⌘⇧R)"
             .children(segments.pages)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
+            .child(segments.notices)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.
