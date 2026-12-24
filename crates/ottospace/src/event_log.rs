@@ -202,9 +202,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "main_stalled" | "main_resumed" => &["ms", "n"],
         "stall_sampled" => &["ok", "kept"],
         "main_waits" => &["pings", "over_50", "over_100", "over_250", "over_750", "max_ms"],
-        // What writing the tasks cost the main thread (`task_times`): each hour, and a slow one.
+        // What keeping the tasks cost the main thread (`task_times`): each hour, and a slow one.
         "tasks_stored" => &["calls", "tasks", "ms", "max_ms", "over_100", "saves", "save_ms", "save_max_ms"],
-        "tasks_store_slow" => &["ms", "tasks", "saves", "save_ms", "save_max_ms"],
+        "tasks_store_slow" => &["ms", "tasks"],
         "host_failed" | "give_back_failed" => &["window"],
         // Desktop tools: an agent's move the app refused (`why`: the AX error), an app `open` failed to start.
         "window_move_failed" => &["window", "why"],
