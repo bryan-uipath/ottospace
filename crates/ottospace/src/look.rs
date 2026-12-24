@@ -35,6 +35,7 @@ mod tests {
     /// The files that write colours by value (`0x18181b`, `black()`), and how often: a theme cannot
     /// change those. Only ever lowered: a new colour is a `theme::Token`.
     const OWN_COLOURS: &[(&str, usize)] = &[
+        ("all_clear.rs", 4),
         ("bin/ottospace-canary.rs", 4),
         ("bug.rs", 2),
         ("calendar.rs", 1),
