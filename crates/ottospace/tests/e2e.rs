@@ -31684,7 +31684,7 @@ fn every_empty_place_with_a_folder_draws_its_city() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// A repository's commits stand behind its city: read after it shows, one named under the user's pointer,
+/// A repository's commits stand behind its city, those that touched its change known: read after it shows, one named under the user's pointer,
 /// gone and back by the layers menu, which is the user's alone.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -31692,9 +31692,13 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let root = support::temp(&format!("ottospace-e2e-city-commits-{}", std::process::id()));
     let app = root.join("repos/app");
     std::fs::create_dir_all(app.join("src")).unwrap();
-    git(&app, &["init", "-q"]);
+    git(&app, &["init", "-q", "-b", "main"]);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     for i in 0..12u64 {
+        // The last two are a branch's: the change its city shows.
+        if i == 10 {
+            git(&app, &["checkout", "-q", "-b", "feature"]);
+        }
         std::fs::write(app.join(format!("src/f{i}.rs")), "x\n".repeat(40 * (1 + i as usize % 3))).unwrap();
         git(&app, &["add", "-A"]);
         let date = format!("{} +0000", now - (12 - i) * 86_400);
@@ -31725,6 +31729,8 @@ fn a_citys_commits_stand_behind_it_and_its_layers_menu_hides_them() {
     let city = |o: &Otto| o.call(json!({"cmd": "state"}))["city"].clone();
     let first = otto.wait_for("its commits", |o| Some(city(o)).filter(|c| !c["ranges"].is_null()));
     assert_eq!((&first["ranges"]["commits"], &first["ranges"]["shown"]), (&json!(12), &json!(1.0)));
+    // Those that touched the change's files, once it is read.
+    otto.wait_for("the change's commits", |o| (city(o)["ranges"]["related"] == 2).then_some(()));
     let b: Vec<f64> = first["bounds"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
     // Low in the range, right of the hints: the user's pointer names a bar.
     let (x, y) = (b[0] + b[2] * 0.85, b[1] + b[3] * 0.26);
