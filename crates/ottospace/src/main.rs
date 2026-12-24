@@ -10794,7 +10794,7 @@ impl Workspace {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
                 Some(url) => match self.web.stopped(id) {
-                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => self.web_body(id, &url, cx),
                 },
                 None => {

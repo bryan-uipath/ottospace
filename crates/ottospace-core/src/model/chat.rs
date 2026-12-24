@@ -1221,7 +1221,7 @@ impl Model {
     }
 
     /// A queued message's row: its first line. e.g. "Task 12's message: the cause is a retry".
-    pub fn queued_line(&self, queued: &Queued) -> String {
+    pub(crate) fn queued_line(&self, queued: &Queued) -> String {
         let first = |text: &str| text.lines().next().unwrap_or_default().to_string();
         match (queued.draft, queued.draft.and_then(|id| self.message_draft(id))) {
             (_, Some(draft)) => format!("Task {}'s message: {}", draft.from, first(draft.given.text.trim())),
@@ -1314,7 +1314,7 @@ impl Model {
 
     /// The queue's Send now sends now: its agent runs, no card waits and it does not end. Else
     /// the rows would only merge, queued again unsent.
-    pub fn queue_sends(&self, subject: &Subject) -> bool {
+    pub(crate) fn queue_sends(&self, subject: &Subject) -> bool {
         let ready = self.chat(subject).is_some_and(|chat| chat.transcript.live && chat.transcript.cards.is_empty());
         ready && !self.is_ending(subject) && !self.queue_of(subject).is_empty() && !self.handover_holds(subject)
     }

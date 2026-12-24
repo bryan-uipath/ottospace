@@ -19296,17 +19296,21 @@ fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A crashed page's draft takes nothing and goes nowhere: ⌘V, a letter, ↵ and ⌘↵ leave it as it was, unsent.
-/// After Reload it is there, and ↵ sends it.
+/// A crashed page's draft takes nothing and goes nowhere: ⌘V, a letter, ↵ and ⌘↵ leave it as it was, unsent,
+/// mid-turn, when ⌘↵ sends now. After Reload it is there, and ⌘↵ sends it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_crashed_pages_draft_is_neither_written_nor_sent() {
-    let fixtures = vec![("turn1.jsonl", said("Planned.")), ("turn2.jsonl", said("Done."))];
+    let fixtures =
+        vec![("turn1.jsonl", said("Planned.")), ("turn2.jsonl", said("Working.").lines().next().unwrap().to_string())];
     let (otto, root, record) = web_chat("page-crash-draft", &fixtures, "", &[]);
     page_field(&otto);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let draft = |o: &Otto| state(o)["drawer"]["native"]["chats"]["1"]["draft_chars"].clone();
     let sent = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default().contains("hidden");
+    otto.user_key("g o enter");
+    let turn = |o: &Otto| !state(o)["drawer"]["native"]["chats"]["1"]["transcript"]["turn"].is_null();
+    otto.wait_for("a running turn", |o| turn(o).then_some(()));
     otto.user_key("h i d d e n");
     otto.wait_for("the draft", |o| (draft(o) == 6).then_some(()));
     // Something to paste.
@@ -19323,10 +19327,11 @@ fn a_crashed_pages_draft_is_neither_written_nor_sent() {
     }
     std::thread::sleep(Duration::from_millis(300));
     assert!(!sent(), "sent unseen");
+    assert!(turn(&otto), "the turn goes on");
     otto.user_click(at(otto.control("page-reload:talk"), 0.5, 0.5));
     otto.wait_for("the page again", |o| talk_stop(o).is_none().then_some(()));
     page_field(&otto);
-    otto.user_key("enter");
+    otto.user_key("cmd-enter");
     otto.wait_for("sent once seen", |_| sent().then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
@@ -24985,7 +24990,8 @@ fn the_composer_wraps_and_grows_and_arrows_move_a_row() {
     assert!(0 < row && row < end, "a row up, not the start: {row} of {end}");
     let down = otto.user_key("down")["field"]["cursor"].as_u64().unwrap();
     assert!(row < down && down <= end, "a row down again: {down}, from {row}");
-    assert_eq!(otto.user_key("up up up up up up up up up up")["field"]["cursor"], 0, "then the start");
+    // One at a time: the page measures the row above after each.
+    otto.wait_for("then the start", |o| (o.user_key("up")["field"]["cursor"] == 0).then_some(()));
     // ⌥↵: a line of its own; many: never past 8 rows.
     let lined = otto.user_key("end alt-enter n e w");
     assert!(height(&lined) > height(&long), "{} then {}", height(&long), height(&lined));

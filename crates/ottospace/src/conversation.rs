@@ -1,7 +1,7 @@
 //! Shell half of the native conversation: runs Claude Code through `ottospace-agents`
 //! (`claude -p`, stream-json in and out), turns its events into the core's (`AgentEvents`),
-//! carries out sends, answers and interrupts, and draws the transcript, the permission card
-//! and the composer in the drawer. The core decides; this translates and draws. Everything the
+//! carries out sends, answers and interrupts, and places the page that draws them (`chat_page`) in
+//! the drawer. The core decides; this translates. Everything the
 //! model or a tool wrote is untrusted: drawn as text, never fetched, never run; a link opens
 //! only on the user's click. See `docs/ai/agent-runners.md`.
 
@@ -1424,7 +1424,7 @@ impl Workspace {
         // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
         let held = self.chat_page_held().as_ref() == Some(subject);
         let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
-            (Some(stop), _) => Some(self.page_stop_body(None, stop, cx)),
+            (Some(stop), _) => Some(self.page_stop_body(None, Some(subject), stop, cx)),
             (_, Some((why, again))) => Some(self.chromium_off_body(subject, why, again, cx)),
             _ => None,
         };

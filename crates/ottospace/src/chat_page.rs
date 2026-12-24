@@ -506,17 +506,23 @@ fn page_notice(
 }
 
 impl Workspace {
-    /// A page of ours that stopped, in its place (`pane`; None: the drawer's conversation): what
+    /// A page of ours that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
-    pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn page_stop_body(
+        &self,
+        pane: Option<PaneId>,
+        subject: Option<&Subject>,
+        stop: PageStop,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
-        let kept = |pane| self.chat_pages_kept().into_iter().find(|(at, _)| *at == pane).map(|(_, subject)| subject);
-        let conversation = pane.map_or_else(|| self.chat_page_held(), kept);
+        // The shown conversation's own: a kept pane's has them once it is shown.
+        let shown = subject.filter(|_| pane.is_none());
         // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
-        let hint = conversation.as_ref().filter(|_| stop.webrtc()).and_then(|subject| self.terminal_hint(subject));
+        let hint = shown.filter(|_| stop.webrtc()).and_then(|subject| self.terminal_hint(subject));
         let kept = if stop.reloads() { "Reload shows its request." } else { "Its request cannot be shown here." };
-        let waiting = conversation.as_ref().and_then(|subject| self.waiting_words(subject, kept));
-        let sends = conversation.as_ref().filter(|_| pane.is_none()).and_then(|subject| self.start_sends(subject));
+        let waiting = subject.and_then(|subject| self.waiting_words(subject, kept));
+        let sends = shown.and_then(|subject| self.start_sends(subject));
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
@@ -524,7 +530,7 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
-        let start = conversation.filter(|_| pane.is_none()).and_then(|_| self.start_button(cx));
+        let start = shown.and_then(|_| self.start_button(cx));
         let summary = [Some(stop.summary().to_string()), waiting, hint.map(Into::into), sends];
         page_notice(
             stop.title().into(),
@@ -1770,7 +1776,7 @@ impl Workspace {
         let ready = self.sent_at(host)?.ready;
         // Its renderer ended: says why, never a blank pane.
         if let Some(stop) = self.web.chat_stopped(host) {
-            return Some(self.page_stop_body(Some(pane), stop, cx));
+            return Some(self.page_stop_body(Some(pane), Some(subject), stop, cx));
         }
         let Some(page) = self.web.chat_body(host, true).filter(|_| ready) else {
             return Some(ground.into_any_element());

@@ -1998,7 +1998,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 }
 
 /// When the queue goes, said only when not simply once the agent is done.
-pub fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
+fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
@@ -2008,7 +2008,7 @@ pub fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
 }
 
 /// What the queue's Send now does: stop the turn first (`stops`), or go into it.
-pub fn send_now_tip(stops: bool) -> &'static str {
+fn send_now_tip(stops: bool) -> &'static str {
     match stops {
         true => "Stop this turn, then send them as one message (⌘↵)",
         false => "Send them into the turn now, as one message (⌘↵)",
