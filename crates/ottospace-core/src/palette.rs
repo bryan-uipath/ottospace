@@ -38,9 +38,10 @@ pub fn dim(fg: u32, bg: u32) -> u32 {
     mix(16) | mix(8) | mix(0)
 }
 
-/// Lines, blocks and powerline shapes: a drawing, not words.
+/// Lines, blocks (also the mosaics image viewers draw with) and powerline separators: a drawing, not
+/// words. A branch or a lock (`U+E0A0` on) is read as a word is.
 pub fn is_drawing(c: char) -> bool {
-    matches!(c, '\u{2500}'..='\u{259f}' | '\u{e0a0}'..='\u{e0d7}')
+    matches!(c, '\u{2500}'..='\u{259f}' | '\u{e0b0}'..='\u{e0d7}' | '\u{1fb00}'..='\u{1fbaf}')
 }
 
 /// `fg` in a light terminal: moved in lightness until it reads on `bg` at 4.5:1 (faint text half that),
@@ -51,9 +52,10 @@ pub fn readable(fg: u32, bg: u32, faint: bool) -> u32 {
     if contrast(fg, bg) >= least {
         return fg;
     }
-    // One of the ends always reads: black or white is 4.58:1 or more on any colour.
+    // Lighter than its ground stays so, where white reads: one of white and black does on any colour.
     let [l, a, b] = oklab(fg);
-    let end = if contrast(0, bg) > contrast(0xffffff, bg) { 0. } else { 1. };
+    let (white, black) = (contrast(0xffffff, bg) >= least, contrast(0, bg) >= least);
+    let end = if white && (l >= oklab(bg)[0] || !black) { 1. } else { 0. };
     // Halved, not stepped: a picture in 24-bit colours has thousands of pairs.
     let (mut short, mut reads) = (l, end);
     for _ in 0..8 {
@@ -75,7 +77,7 @@ pub fn on_ground(hex: u32, ground: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{dim, on_ground, readable};
+    use super::{dim, is_drawing, on_ground, readable};
     use crate::theme::{BACKGROUND, SELECTION, TEXT, Theme};
     use crate::theme_vscode::contrast;
 
@@ -99,6 +101,15 @@ mod tests {
             assert!(contrast(plain, bg) >= 4.5, "{fg:06x} on {bg:06x}: {plain:06x}");
             assert!(contrast(faint, bg) >= 2.25, "{fg:06x} on {bg:06x}, faint: {faint:06x}");
         }
+    }
+
+    #[test]
+    fn text_moved_stays_on_its_side_of_the_ground() {
+        assert!(readable(0xc8c8c8, 0x909090, true) > 0xc8c8c8, "faint, lighter than its ground");
+        assert!(readable(0xdfc00c, 0x767676, false) > 0xf0f000, "yellow on grey is no near-black");
+        assert!(readable(0x707070, 0x909090, true) < 0x707070);
+        // A branch's mark is read; a separator, a half block and a mosaic's are drawn.
+        assert_eq!(['\u{e0a0}', 'a', '\u{e0b0}', '▀', '\u{1fb00}'].map(is_drawing), [false, false, true, true, true]);
     }
 
     #[test]

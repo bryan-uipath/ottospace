@@ -287,7 +287,7 @@ The cube and the grey ramp stay xterm's. Done in slice 4:
   1.04:1 on white. In a light terminal text moves in lightness, its hue kept, to 4.5:1 on what is under it
   (`palette::readable`), as VS Code does (`terminal.integrated.minimumContrastRatio`, its default); faint text
   to half that. So does our text on a program's black fill, and coloured text on a selection. Lines, blocks
-  and powerline shapes keep their colour. Dark themes draw what was printed.
+  and powerline separators keep their colour. Dark themes draw what was printed.
 - OSC 11 answers with our ground, so programs that ask are right at their next start. A running one is not
   told of a switch: `alacritty_terminal` 0.26 has no mode 2031. Out of scope.
 
