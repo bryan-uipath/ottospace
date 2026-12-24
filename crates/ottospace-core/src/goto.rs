@@ -300,6 +300,13 @@ impl GoTo {
         let found = self.places.iter().filter_map(|row| Some((row.found(&words)?, row)));
         let mut found: Vec<((Tier, i64), &PlaceRow)> = found.collect();
         found.sort_by_key(|((tier, score), _)| (*tier, -score));
+        // Hundreds are done: they never crowd one not done out of the list.
+        let mut room = MOST_PLACES.saturating_sub(found.iter().filter(|(_, row)| !row.past()).count());
+        found.retain(|(_, row)| {
+            let fits = !row.past() || room > 0;
+            room = room.saturating_sub(usize::from(row.past()));
+            fits
+        });
         found.into_iter().take(MOST_PLACES).map(|(_, row)| row).collect()
     }
 
@@ -490,6 +497,20 @@ mod tests {
         assert_eq!(names(&goto, "fana.dev"), ["Gateway timeouts"]);
         let places = vec![task(1, "Loop", "", &[(What::Prompt, "ログイン後に戻る fix")])];
         assert_eq!(names(&GoTo { places, ..GoTo::default() }, "後に"), ["Loop"]);
+    }
+
+    #[test]
+    fn tasks_done_never_crowd_one_not_done_out() {
+        let done = |id| PlaceRow { state: Some(Group::Done), ..task(id, &format!("app {id}"), "", &[]) };
+        let mut places: Vec<PlaceRow> = (1..=MOST_PLACES as TaskId + 9).map(done).collect();
+        places.extend([task(100, "the app", "", &[]), task(101, "loop", "app", &[])]);
+        let goto = GoTo { places, ..GoTo::default() };
+        let rows = names(&goto, "app");
+        assert_eq!(
+            (rows.len(), rows[MOST_PLACES - 2..].to_vec()),
+            (MOST_PLACES, vec!["the app".into(), "loop".into()])
+        );
+        assert_eq!(names(&goto, "12"), ["app 12"]);
     }
 
     #[test]

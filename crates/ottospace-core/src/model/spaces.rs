@@ -940,6 +940,12 @@ impl Model {
             && origin == Origin::User
             && self.talk_live(&subject)
             && self.compose.is_none();
+        // A done task's session, its space gone back to: looked at, as it was opened.
+        if let Subject::Session { runner, id } = &subject
+            && self.tasks.adopter(runner, id).is_some_and(|task| !task.undone())
+        {
+            self.history.open = Some((runner.clone(), id.clone()));
+        }
         self.talk = Some(Talk { task: subject.clone(), open, keys });
         self.drawer_open = open;
         self.opened.retain(|seen| *seen != subject);

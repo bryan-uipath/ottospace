@@ -48,8 +48,10 @@ impl Model {
             let TaskPlace { heading, group, task } = place;
             (task, group, format!("{} {}", heading.title(), Heading::from(group).title()))
         });
-        let past = self.tasks.list.iter().filter(|task| !task.undone()).map(|task| {
-            let done = matches!(task.state, State::Done | State::Cleaned);
+        // Cleaned: in no list.
+        let past = self.tasks.list.iter().filter(|task| !task.undone() && task.state != State::Cleaned);
+        let past = past.map(|task| {
+            let done = task.state == State::Done;
             (task, Group::Done, if done { "Done" } else { "Dismissed" }.to_string())
         });
         for (task, group, state) in undone.chain(past) {
@@ -57,12 +59,11 @@ impl Model {
             let mut said = vec![Said::new(What::State, &state)];
             said.extend(task.project.iter().map(|project| Said::new(What::Project, &format!("#{project}"))));
             let folder = self.place_folder(&Place::Task(task.id));
-            let (mut detail, mut branch) = self.goto_where(folder.as_deref().or(task.dir().map(String::as_str)));
-            // Its worktree is gone: still found, and told apart, by it.
-            if let Some(made) = self.gone_tree(task) {
-                (detail, branch) =
-                    (format!("{} · {}", name_of(&made.repo), name_of(&made.path)), Some(made.branch.clone()));
-            }
+            let (detail, branch) = match self.gone_tree(task) {
+                // Still found, and told apart, by it.
+                Some(made) => (format!("{} · {}", name_of(&made.repo), name_of(&made.path)), Some(made.branch.clone())),
+                None => self.goto_where(folder.as_deref().or(task.dir().map(String::as_str))),
+            };
             said.extend(branch.map(|branch| Said::new(What::Branch, &branch)));
             said.extend(folder.as_deref().map(|folder| Said::new(What::Folder, &name_of(folder))));
             said.extend(open(&of));
@@ -108,13 +109,17 @@ impl Model {
         }
         let picked = |of: &Option<Owner>| of.as_ref().map_or(0, |of| self.picked(of));
         // The others of the space on show: right behind the space before it.
-        let before = rows.iter().filter(|(_, of)| of.as_ref() != Some(&current)).map(|(_, of)| picked(of)).max();
-        rows.sort_by_key(|(row, of)| {
+        let others = rows.iter().filter(|(row, of)| of.as_ref() != Some(&current) && !row.past());
+        let before = others.map(|(_, of)| picked(of)).max();
+        rows.sort_by_cached_key(|(row, of)| {
+            if row.past() {
+                return (row.current, 2, Reverse(0), false, Reverse(row.at));
+            }
             let beside = !row.current && of.as_ref() == Some(&current);
             let picked = if beside { before.unwrap_or(0) } else { picked(of) };
             let behind = beside || row.id().is_some_and(|id| of.as_ref().and_then(|of| self.front(of)) != Some(id));
-            let kind = if row.past() { 2 } else { u8::from(matches!(row.place, Place::Checkout(_))) };
-            (row.current, kind, Reverse(if row.past() { 0 } else { picked }), behind && !row.past(), Reverse(row.at))
+            let kind = u8::from(matches!(row.place, Place::Checkout(_)));
+            (row.current, kind, Reverse(picked), behind, Reverse(row.at))
         });
         let places = rows.into_iter().map(|(row, _)| row).collect();
         GoTo { places, recent: self.recent_files.clone(), ..GoTo::default() }
@@ -138,7 +143,7 @@ impl Model {
     /// The worktree made for `task`, once it is gone: removed by its Done, or outside ottospace.
     fn gone_tree<'a>(&self, task: &'a Task) -> Option<&'a Made> {
         let elsewhere = task.worktree.as_deref().is_some_and(|path| self.repo_listed(path));
-        task.made.as_ref().filter(|made| !elsewhere && (made.removed || !self.repo_listed(&made.path)))
+        task.made.as_ref().filter(|made| !elsewhere && (made.removed || self.unlisted_tree(made)))
     }
 
     /// The folder a place's files come from now: a workspace's default, a checkout, a task's checkout.
@@ -164,10 +169,12 @@ impl Model {
     }
 
     /// The session of a task done or dismissed, as ↵ looks at it: read-only, from its file, the
-    /// task left as it is. None: it has none here, or its agent runs.
+    /// task left as it is. None: it has none that can be read here, or its agent runs (one stopping does not).
     pub fn past_session(&self, id: TaskId) -> Option<Found> {
         let task = self.tasks.get(id).filter(|task| !task.undone() && task.machine.is_none())?;
-        let link = task.session.as_ref().filter(|_| !self.agent_runs(&Subject::Task(id)))?;
+        let of = Subject::Task(id);
+        let still = self.history.on && (!self.agent_runs(&of) || self.is_ending(&of));
+        let link = task.session.as_ref().filter(|_| still)?;
         let known = self.facts(&link.runner, &link.id).flatten().or_else(|| self.history.find(&link.runner, &link.id));
         // Else where its agent was started; its worktree may be gone, its file is not.
         let made = task.made.as_ref().map(|made| &made.path);
@@ -181,6 +188,18 @@ impl Model {
             title: Some(task.shown_name(self.briefing.names).to_string()),
             ..Found::default()
         })
+    }
+
+    /// Task `id` is taken up again: a space its look opened, with nothing else in it, leaves the row.
+    pub(super) fn leave_look(&mut self, id: TaskId) {
+        let Some(link) = self.tasks.get(id).and_then(|task| task.session.clone()) else { return };
+        let of = Owner::Session { runner: link.runner, id: link.id };
+        let tabs = self.tabs.iter().zip(self.tab_panes()).filter(|(tab, _)| tab.space == of);
+        let kinds = tabs.flat_map(|(_, panes)| panes).filter_map(|id| self.pane(id).map(|pane| &pane.kind));
+        let bare = kinds.into_iter().all(|kind| matches!(kind, Kind::Empty | Kind::Conversation { .. }));
+        if let Some(space) = self.spaces.iter_mut().find(|space| bare && space.of == of) {
+            space.hidden = true;
+        }
     }
 
     /// The task done or dismissed whose session `subject` is, while it is looked at read-only.
@@ -255,10 +274,13 @@ impl Model {
         self.slot_pick = None;
         self.palette = None;
         self.palette_closed(effects);
+        let past = row.past();
         match row.place {
             Place::Task(id) if file.is_none() && axis == Axis::Down => {
                 self.talk_to(Subject::Task(id), false, effects);
             }
+            // A file of a task done opens here: the task stays done.
+            Place::Task(_) if file.is_some() && past => {}
             place if file.is_none() || !row.current => self.goto_go(place, effects),
             _ => {}
         }

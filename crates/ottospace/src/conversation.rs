@@ -1434,7 +1434,10 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+        // A done task's look has its Resume though its file is gone, or not read yet.
+        let looked = self.model.looked_task(subject).is_some();
+        let watching =
+            |cx: &mut Context<Self>| (looked || t.watched && !t.live).then(|| self.watch_banner(subject, cx));
         // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
         let held = self.chat_page_held().as_ref() == Some(subject);
         let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
@@ -1550,7 +1553,9 @@ impl Workspace {
             let state = self.model.tasks.get(id).map(|task| task.state);
             let done = if state == Some(State::Done) { "done" } else { "dismissed" };
             let line = format!("Read-only: this task is {done}.");
-            return banner.child(div().flex_1().min_w_0().child(line)).child(resume);
+            let line = div().w_full().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(line));
+            let usage = self.history_usage_strip(subject);
+            return banner.flex_col().items_start().gap_1().child(line.child(resume)).children(usage);
         }
         // History's look: nothing to take over.
         if self.model.history_inspects(subject) {

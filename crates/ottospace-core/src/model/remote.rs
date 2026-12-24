@@ -695,7 +695,7 @@ impl Model {
         if self.talk_live(&subject) || self.is_ending(&subject) {
             return;
         }
-        self.read_before_resume(&subject, effects);
+        self.read_before_resume(&subject, false, effects);
         if self.talk_live(&subject) {
             return;
         }

@@ -13192,11 +13192,7 @@ impl Model {
     /// (the Tasks section closed), the name it had when opened; else its runner. A task's looked at
     /// from go-to: the task's name, as its row said it.
     pub fn session_title(&self, runner: &str, id: &str) -> String {
-        let looked = self.history.looked.as_ref().filter(|s| s.runner == runner && s.id == id);
-        if let Some(name) = looked.and_then(|s| s.title.clone()) {
-            return name;
-        }
-        let found = self.found.iter().find(|s| s.runner == runner && s.id == id);
+        let found = self.history.looked.iter().chain(&self.found).find(|s| s.runner == runner && s.id == id);
         let kept = || self.talk_titles.iter().find(|(r, i, _)| (r.as_str(), i.as_str()) == (runner, id));
         // Else as History read it.
         let found = found.or_else(|| self.history.find(runner, id));
@@ -13435,11 +13431,12 @@ impl Model {
     fn talk_to(&mut self, subject: Subject, start: bool, effects: &mut Vec<Effect>) {
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
+        let mut revived = false;
         let start = match &subject {
             // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
-                let done = self.revive(*id, effects);
-                start || (done && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
+                revived = self.revive(*id, effects);
+                start || (revived && self.tasks.get(*id).is_some_and(|task| task.session.is_some()))
             }
             _ => start,
         };
@@ -13481,7 +13478,7 @@ impl Model {
             Subject::Session { .. } => return,
         };
         if start {
-            self.read_before_resume(&subject, effects);
+            self.read_before_resume(&subject, revived, effects);
         }
         let start = Some(&subject).filter(|s| start && !self.talk_live(s)).and_then(|s| self.agent_start(s));
         self.leave(effects);
@@ -13511,6 +13508,9 @@ impl Model {
         }
         if let Subject::Task(id) = &subject {
             self.set_front(*id);
+            if revived {
+                self.leave_look(*id);
+            }
         }
         let making = subject.task().is_some_and(|id| self.making.iter().any(|making| making.task == id));
         let keys = self.talk_live(&subject) || start.is_some() || making;
@@ -13532,16 +13532,15 @@ impl Model {
 
     /// A task's session not listed now (the Tasks section is closed): where it started, and
     /// whether something has it, are read first (`ReadSession`), and the resume waits on that.
-    pub(super) fn read_before_resume(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+    pub(super) fn read_before_resume(&mut self, subject: &Subject, revived: bool, effects: &mut Vec<Effect>) {
         let unlisted = |(runner, id): &(String, String)| !self.found.iter().any(|s| (&s.runner, &s.id) == (runner, id));
         let task = subject.task().and_then(|id| self.tasks.get(id));
         // A session's own, or a task's that is not at work elsewhere.
         let resumes = task.is_none_or(|t| t.session.as_ref().is_some_and(|l| l.state != Some(State::Running)));
         let read = self.session_of(subject).filter(|_| resumes && !self.talk_live(subject));
-        // Read from go-to, it is listed by now: its turns still come with the read.
-        let looked = self.history.looked.as_ref().filter(|_| self.past_wanted(subject));
-        let looked = |(runner, id): &(String, String)| looked.is_some_and(|s| (&s.runner, &s.id) == (runner, id));
-        if let Some((runner, id)) = read.filter(|of| unlisted(of) || looked(of)) {
+        // Taken up again, its turns come with the read, listed or not.
+        let past = revived && self.past_wanted(subject);
+        if let Some((runner, id)) = read.filter(|of| unlisted(of) || past) {
             self.read_sessions.retain(|(r, i, _)| (r, i) != (&runner, &id));
             self.awaiting.push(subject.clone());
             let past = self.past_wanted(subject);
@@ -20045,6 +20044,7 @@ mod tests {
     fn goto_past(dismissed: bool) -> Model {
         let mut m = goto_places();
         m.home = Some("/home".into());
+        m.update(Action::SetHistory { on: true, listed: Vec::new() });
         let task = &mut m.tasks.list[0];
         (task.state, task.dismissed, task.finished_at) = (State::Done, dismissed, Some(5));
         (task.repo, task.name) = (Some("/code/app".into()), Some("Login".into()));
@@ -20097,13 +20097,21 @@ mod tests {
             let effects = m.update(Action::TaskTalk { id: was.id });
             assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { past: true, .. })), "{effects:?}");
             assert_eq!(m.tasks.list[0].state, State::NeedsYou);
+            // The space Home's look opened leaves the row with it.
+            assert!(!m.spaces.iter().any(|s| !s.hidden && matches!(s.of, Owner::Session { .. })), "{:?}", m.spaces);
         }
     }
 
     #[test]
     fn cmd_enter_in_go_to_takes_a_done_task_up_again() {
-        for dismissed in [false, true] {
+        for (dismissed, listed) in [(false, false), (true, false), (false, true)] {
             let mut m = goto_past(dismissed);
+            if listed {
+                m.tasks.list[0].made = None;
+                let (cwd, repo) = ("/code/app".to_string(), "/code/app".to_string());
+                let found = m.past_session(1).expect("its session");
+                m.found = vec![sessions::Found { cwd, repo, ..found }];
+            }
             goto_open(&mut m);
             go_type(&mut m, "login");
             let effects = m.update(Action::GoToSplit);
@@ -20113,6 +20121,77 @@ mod tests {
             assert_eq!((task.state, task.dismissed), (State::NeedsYou, false));
             assert_eq!(m.talk.as_ref().map(|talk| talk.task.clone()), Some(Subject::Task(task.id)));
         }
+    }
+
+    /// A look opened from Home is a space: gone back to, it is the same look.
+    #[test]
+    fn a_done_tasks_look_from_home_is_one_again_when_its_space_is_gone_back_to() {
+        let mut m = goto_past(false);
+        m.update(Action::SpaceOpen { space: Owner::Home });
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::PaletteChoose { index: None });
+        let look = m.space().clone();
+        assert!(matches!(look, Owner::Session { .. }));
+        let shown = Subject::Session { runner: "claude".into(), id: SESSION.into() };
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::SpaceOpen { space: look });
+        assert_eq!(m.looked_task(&shown), Some(1));
+    }
+
+    #[test]
+    fn enter_in_go_to_leaves_a_done_task_done_while_its_agent_stops_and_when_a_file_of_it_opens() {
+        // Done while its agent ran: not exited yet.
+        let mut m = goto_past(false);
+        m.agents.push(Subject::Task(1));
+        m.ending.push(Subject::Task(1));
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::PaletteChoose { index: None });
+        assert_eq!(m.tasks.list[0].state, State::Done);
+        // One with no session, in its repository's own folder.
+        let mut m = goto_past(false);
+        (m.tasks.list[0].session, m.tasks.list[0].made) = (None, None);
+        assert_eq!(m.past_session(1), None);
+        m.update(Action::RepoClick { path: "/code/app-2".into(), axis: Right });
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        m.update(Action::GoToDrill);
+        m.update(files_again().sent_by(Origin::System));
+        m.update(Action::PaletteChoose { index: None });
+        assert_eq!(m.tasks.list[0].state, State::Done);
+        assert!(m.panes.iter().any(|pane| matches!(pane.kind, Kind::File { .. })));
+        // Sessions off, nothing is read: it reopens. A cleaned one is in no list.
+        let mut m = goto_past(false);
+        m.update(Action::SetHistory { on: false, listed: Vec::new() });
+        assert_eq!(m.past_session(1), None);
+        m.tasks.list[0].state = State::Cleaned;
+        goto_open(&mut m);
+        go_type(&mut m, "login");
+        assert!(goto_rows(&m).is_empty());
+    }
+
+    /// #1614's review: a done task's old visit ranked the space on show's others over the one before.
+    #[test]
+    fn go_to_still_goes_back_to_the_place_before_after_a_done() {
+        let mut m = Model::default();
+        for title in ["before", "done", "own", "joined"] {
+            let assign = Assign::default();
+            m.update(Action::TaskAdd { title: title.into(), priority: 2, state: State::NeedsYou, tab: None, assign });
+        }
+        let id = |m: &Model, title: &str| m.tasks.list.iter().find(|t| t.title == title).map(|t| t.id).expect("filed");
+        for title in ["before", "done", "own"] {
+            let id = id(&m, title);
+            m.update(Action::SpaceOpen { space: Owner::Task { id } });
+        }
+        let (own, joined, done) = (id(&m, "own"), id(&m, "joined"), id(&m, "done"));
+        let at = m.spaces.iter().position(|space| space.of == Owner::Task { id: own }).expect("its space");
+        m.spaces[at].joined.push(joined);
+        m.tasks.get_mut(done).expect("there").state = State::Done;
+        m.update(Action::ComposeEscape);
+        goto_open(&mut m);
+        assert_eq!(goto_rows(&m), ["before", "joined", "done"]);
     }
 
     #[test]

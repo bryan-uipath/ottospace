@@ -37012,6 +37012,12 @@ fn go_to_reads_a_done_task_and_its_resume_takes_it_up_again() {
         "created": 1, "finished_at": 2, "session": {"runner": "claude", "id": id, "state": null}
     });
     std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    // Its session's file gone: nothing to read, its Resume is there all the same.
+    let gone = json!({
+        "id": 2, "title": "made-up beacon", "state": "done", "repo": app, "created": 1, "finished_at": 2,
+        "session": {"runner": "claude", "id": "22222222-2222-4222-8222-222222222222", "state": null}
+    });
+    std::fs::write(home.join("tasks/2.json"), gone.to_string()).unwrap();
     let otto = Otto::launch_with("goto-done", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
     otto.wait_for("the task listed", |o| {
         let rows = o.user_key("escape cmd-p f l i c k e r")["goto_rows"].clone();
@@ -37029,6 +37035,9 @@ fn go_to_reads_a_done_task_and_its_resume_takes_it_up_again() {
         (task["state"].clone(), task["dismissed"] == true)
     };
     assert_eq!(kept(), (json!("done"), true), "read only");
+    goto_place(&otto, "b e a c o n");
+    otto.control("talk:chat-task-resume");
+    goto_place(&otto, "f l i c k e r");
     otto.user_click(at(otto.control("talk:chat-task-resume"), 0.5, 0.5));
     otto.wait_for("the task taken up again", |_| (kept().0 != json!("done") && !kept().1).then_some(()));
 }
