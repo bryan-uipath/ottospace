@@ -349,8 +349,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    in it", or for one it did not make, "Keeps worktree …: the task did not make it". Done (also ⌘↵ in the conversation while the agent idles: mid-turn ⌘↵ sends now) makes the task done and
    stops its agent, mid-turn too; the composer's Stop (or Esc) stops only the turn. The
    task leaves the rail, its workspace stays on the top row or closes with it. What is next is
-   live at once; over it, no sound, a green ✓ draws itself with a little confetti, gone in 0.9 s.
-   With Reduce Motion the ✓ shows still, no confetti. A toast says
+   live at once; over it, no sound, a neon ✓ draws itself with a little confetti (`done_style`), gone in
+   0.9 s. With Reduce Motion the ✓ shows still, no confetti. A toast says
    `Done · <task>` with Undo for six seconds: Undo brings it back as it was, in front; New task
    here (⌘N) opens the box in that workspace. Where the native conversation's pane stays, it says
    Done and the task's name, with an Undo that has no time limit. A worktree the new-task box made for the task is
@@ -1894,6 +1894,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_exclude` | Folders the code city leaves out, by checkout: `{"*": ["archive"], "~/notes": ["old/drafts"]}`. `*`: every checkout; any other key is a checkout's path (`~` for your home). An entry is a folder's name, left out wherever it is, or a path from the checkout's root (`notes/archive`), left out with all under it; no patterns, nothing outside the checkout (no `/` first, no `..`). `!target` keeps a built-in one. At most 256 | `.git`, `node_modules`, `bower_components`, `jspm_packages`, `target`, `dist`, `.next`, `.nuxt`, `.turbo`, `.gradle`, `.venv`, `venv`, `__pycache__`, `.tox`, `Pods` |
 | `city_draw` | How the code city draws folders, by checkout, named as `city_exclude` names them: `{"~/notes": {"archives": "small"}}`. `small`: a quarter of its ground, its files as low as one with no commits, muted; still opening as the camera nears (the only way yet; `!` entries are refused) | none |
 | `city_synthwave` | The city is indigo, with cyan and pink grid lighting. `false`: the slate one | `true` |
+| `done_style` | How ✓ Done celebrates, read at each Done: `neon` (a sunset-coloured ring and a cyan ✓), `sunset` (a striped sun rises over a neon grid, a ✓ on it) or `hybrid` (the neon ring and ✓ on the grid) | `hybrid` |
 | `city_layer` | Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
