@@ -1510,6 +1510,14 @@ pub enum Action {
         comment: u32,
         text: String,
     },
+    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
+    TourOffered {
+        task: TaskId,
+        /// The checkout reviewed.
+        checkout: String,
+        stops: Vec<tour::Stop>,
+    },
     /// The user's click on task `id`'s handoff card: open or fold it. Only the user's.
     HandoffFold {
         id: TaskId,
@@ -2578,6 +2586,10 @@ pub enum Action {
     ReviewDone {
         pane: PaneId,
         row: usize,
+    },
+    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    ReviewTour {
+        pane: PaneId,
     },
     /// Row `row` of the Changes section marked done, or not: its box, or Space.
     ChangesDone {
@@ -4407,6 +4419,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -4798,6 +4811,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
@@ -5070,6 +5084,7 @@ impl Action {
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
             | Action::ReviewDone { .. }
+            | Action::ReviewTour { .. }
             | Action::ChangesDone { .. }
             | Action::ChangesOpen { .. }
             | Action::FocusEditOpen
@@ -5284,6 +5299,7 @@ impl Action {
             | Action::TaskHandoff { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
+            | Action::TourOffered { .. }
             | Action::LayoutSaved { .. }
             | Action::HandoffFold { .. }
             | Action::HandoffContinue { .. }
@@ -6706,6 +6722,7 @@ mod rounds;
 mod sending;
 pub mod slots;
 pub mod threads;
+pub mod tour;
 mod transcribe;
 mod viewer;
 mod vim_edit;
@@ -8065,6 +8082,9 @@ impl Model {
             Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
             Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
             Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+            Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+            // It may send the agent a message under the user's name.
+            Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
             Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
             // Pinned, the sidebar opening or closing moves every pane: only the user's. Switching
             // its section moves none.
@@ -8171,6 +8191,7 @@ impl Model {
                 Some(editing::USERS_ALONE)
             }
             Action::ViewerKey { key } if self.edit_keyed(key) => Some(editing::USERS_ALONE),
+            Action::ViewerKey { key } | Action::ReviewKey { key } if self.tour_asks(key) => Some(tour::USERS_ALONE),
             Action::ViewerKey { key } if self.thread_keyed(key) => Some(diff_comments::USERS_ALONE),
             Action::ViewerKey { key } if self.crumbs_keyed(key) => Some(crumbs::USERS_ALONE),
             Action::ViewerSaved { .. } | Action::ViewerRecovered { .. } if origin == Origin::Socket => {
@@ -9310,6 +9331,7 @@ impl Model {
         self.settle_pr_threads();
         self.settle_pr_replies();
         self.settle_diff_comments();
+        self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
         self.settle_bug(&mut effects);
@@ -10094,6 +10116,7 @@ impl Model {
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
+            Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
             Action::TaskHandoff { id, given, at } => {
                 self.task_handoff(id, *given, at);
                 self.handover_go(id, false, effects);
@@ -11804,6 +11827,7 @@ impl Model {
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
             Action::ReviewDone { pane, row } => self.review_done(pane, row),
+            Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { base } => self.changes_base(base),
@@ -18089,6 +18113,7 @@ mod tests {
         Action::TaskHandoff { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
+        Action::TourOffered { .. },
         Action::LayoutSaved { .. },
         Action::HandoffFold { .. },
         Action::HandoffContinue { .. },
@@ -18262,6 +18287,7 @@ mod tests {
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
+        Action::ReviewTour { .. },
         Action::ChangesDone { .. },
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
@@ -18787,6 +18813,7 @@ mod tests {
             },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
+            Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
             Action::LayoutSaved { on: true },
             Action::HandoffFold { id: 1 },
             Action::HandoffContinue { id: 1, agent: None },
@@ -18986,6 +19013,7 @@ mod tests {
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
+            Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { base: None },
@@ -20235,6 +20263,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
@@ -31341,6 +31371,8 @@ mod tests {
                     Action::TaskHandoff { .. } if origin == Origin::System => Some(crate::handoff::AGENTS_ALONE),
                     Action::AgentMemory { .. } if origin == Origin::System => Some(crate::memory::AGENTS_ALONE),
                     Action::CommentReply { .. } if origin == Origin::System => Some(diff_comments::AGENTS_ALONE),
+                    Action::TourOffered { .. } if origin == Origin::System => Some(tour::AGENTS_ALONE),
+                    Action::ReviewTour { .. } if origin == Origin::Socket => Some(tour::USERS_ALONE),
                     Action::LayoutSaved { .. } if origin == Origin::Socket => Some(crate::layout_file::SHELLS_ALONE),
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
