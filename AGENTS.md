@@ -553,7 +553,8 @@ Design note: `docs/ai/attention/plan.md`.
   state). See `docs/ai/pick-and-app-profiles.md`.
 - `OTTOSPACE_E2E_WEB` (read only under `OTTOSPACE_E2E`): a test run
   starts Chromium, its profile in the folder
-  `OTTOSPACE_HOME` names (none named: no browser). Without it a test run starts none, and a web pane
+  `OTTOSPACE_HOME` names (none named: no browser). `cargo e2e` sets it for every test that names a home:
+  Chromium draws conversations and the new-task box. Without it a test run starts none, and a web pane
   says so. `fails` stands for a Chromium that did not start: a conversation says so, and offers Relaunch
   (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
