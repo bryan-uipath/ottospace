@@ -28,6 +28,7 @@ use ottospace_link::reconnect::{Dial, Welcomed};
 use ottospace_link::{Key, Keypair, Session};
 use ottospace_moves::disk::disk;
 use ottospace_moves::land::{self, Incoming};
+use ottospace_moves::take::{self, Snapshot};
 use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
 use ottospace_worker_core::jobs::{Bind, Job, Jobs, Spec, Start, State};
@@ -62,6 +63,11 @@ const SHOWN_MAX: usize = 32 * 1024;
 const REFUSALS: u32 = 5;
 
 const READ_ONLY: &str = "that folder is read only there";
+
+/// Whether a main's list of commits is one.
+fn offerable(commits: &[String]) -> bool {
+    commits.len() <= msg::MAX_OFFER && commits.iter().all(|id| ottospace_core::review::commit_id(id))
+}
 
 /// A landed worktree no job began in, taken away. On a thread: git may take a while.
 fn discard(path: String, dir: String) {
@@ -120,6 +126,12 @@ pub(crate) enum In {
         n: u64,
         path: String,
         dir: Result<String, String>,
+    },
+    /// Move `n`'s work taken from its worktree, its pack and how many commits that is, or why not.
+    Taken {
+        main: Key,
+        n: u64,
+        work: Result<(Snapshot, Vec<u8>, usize), String>,
     },
 }
 
@@ -548,6 +560,8 @@ impl Worker<'_> {
             }
             In::Frame { main, link, frame } => self.frame(main, link, &frame),
             In::Down { main, link } => {
+                // Asked for again, if it comes back.
+                self.moves.retain(|m, on| *m != main || !matches!(on.stage, Stage::Giving { .. }));
                 if self.conns.get(&main).is_some_and(|c| c.link == link) {
                     self.conns.remove(&main);
                     eprintln!("main {} disconnected", self.name(&main));
@@ -575,6 +589,7 @@ impl Worker<'_> {
                 }
             }
             In::Landed { main, n, path, dir } => self.landed(main, n, path, dir),
+            In::Taken { main, n, work } => self.taken(main, n, work),
             In::Control(req, reply) => {
                 let _ = reply.send(self.control(req));
             }
@@ -684,6 +699,12 @@ impl Worker<'_> {
                 self.moves.retain(|m, on| *m != main || !matches!(on.stage, Stage::Coming(_)));
                 self.reject(main, job, Rejection::Work { why: "its work did not arrive whole".into() });
             }
+            ToWorker::Fetch { job, ask, commits } => {
+                if let Err(why) = self.fetched(main, &job, ask, commits) {
+                    self.send(main, &ToMain::Kept { job, ask, why });
+                }
+            }
+            ToWorker::Got { job, n } => self.got(main, job, n),
             ToWorker::Resume { job } => self.resume(main, job),
             ToWorker::Send { job, op, text } => {
                 if let Some(record) = self.jobs.op(main, job.clone(), op)
@@ -762,17 +783,15 @@ impl Worker<'_> {
         }
         let no = |why: &str| Rejection::Work { why: why.into() };
         // One git a main: many `Offer`s never start many.
-        if self.moves.get(&main).is_some_and(|m| !matches!(m.stage, Stage::Coming(_))) {
+        if self.moves.get(&main).is_some_and(|m| m.stage.busy()) {
             return self.reject(main, job, no("another task is moving there: try again"));
         }
-        self.moves.remove(&main);
+        self.give_way(main, &job);
         let Some(folder) = self.policy.folder(alias) else { return self.reject(main, job, Rejection::Alias) };
         if !folder.write {
             return self.reject(main, job, no(READ_ONLY));
         }
-        if commits.len() > ottospace_link::msg::MAX_OFFER
-            || !commits.iter().all(|id| ottospace_core::review::commit_id(id))
-        {
+        if !offerable(&commits) {
             return self.reject(main, job, no("not a list of commits"));
         }
         let path = folder.path.clone();
@@ -819,6 +838,146 @@ impl Worker<'_> {
             Some(_) => self.send(main, &ToMain::Landed { job, branch: land::branch_at(&dir) }),
             None => discard(path, dir),
         }
+    }
+
+    /// `main` asks for `job`'s move: one half sent either way gives way, said if it was another's.
+    fn give_way(&mut self, main: Key, job: &JobId) {
+        if let Some(Move { job: of, stage: Stage::Giving { ask, .. }, .. }) = self.moves.remove(&main)
+            && of != *job
+        {
+            self.send(main, &ToMain::Kept { job: of, ask, why: "another task moved meanwhile: try again".into() });
+        }
+    }
+
+    /// Whether `job`'s work may go to its main now, where it is: its agent ended, no other at work in that
+    /// folder, which is granted as when it ran.
+    fn givable(&self, main: Key, job: &JobId) -> Result<(String, String), String> {
+        let Some(j) = self.jobs.get(&main, job) else { return Err("that job is not known there".into()) };
+        if j.state == State::Accepted {
+            return Err("its agent still runs there".into());
+        }
+        let cwd = j.cwd();
+        if self.jobs.running().any(|other| other.cwd() == cwd) {
+            return Err("another agent works in that folder there: try again once it has ended".into());
+        }
+        self.granted(main, job)
+    }
+
+    /// Where `job` ran, its folder and its own in it, while granted as when it ran.
+    fn granted(&self, main: Key, job: &JobId) -> Result<(String, String), String> {
+        let Some(j) = self.jobs.get(&main, job) else { return Err("that job is not known there".into()) };
+        let cwd = j.cwd();
+        let Some(folder) = self.policy.folder(&j.spec.alias).filter(|f| f.path == j.path) else {
+            return Err("its folder is not shared there any more".into());
+        };
+        // Its worktree as it was made, not a link in its place.
+        if !still_granted(&j.path) || !self.home.may_grant(&j.path) || !still_granted(&cwd) {
+            return Err("that folder was moved or deleted there".into());
+        }
+        if !folder.write {
+            return Err(READ_ONLY.into());
+        }
+        Ok((j.path.clone(), cwd))
+    }
+
+    /// An ended job's work is asked for: taken on a thread. It stays here whatever comes of it.
+    fn fetched(&mut self, main: Key, job: &JobId, ask: u64, commits: Vec<String>) -> Result<(), String> {
+        let link = self.conns.get(&main).map_or(0, |c| c.link);
+        match self.moves.get_mut(&main).map(|m| (m.job == *job, &mut m.stage)) {
+            // Asked again once connected again: the one under way answers it.
+            Some((true, Stage::Taking { ask: last, link: of, commits: past, stale })) => {
+                (*last, *of) = (ask, link);
+                *stale |= *past != commits;
+                return Ok(());
+            }
+            Some((_, stage)) if stage.busy() => return Err("another task is moving there: try again".into()),
+            _ => self.give_way(main, job),
+        }
+        if !offerable(&commits) {
+            return Err("not a list of commits".into());
+        }
+        let (path, cwd) = self.givable(main, job)?;
+        self.moved += 1;
+        let (n, tx, at, past) = (self.moved, self.tx.clone(), path.clone(), commits.clone());
+        let taking = std::thread::Builder::new().spawn(move || {
+            let work = take::give(Path::new(&at), Path::new(&cwd), &past);
+            let _ = tx.send(In::Taken { main, n, work });
+        });
+        taking.map_err(|e| format!("no room to take it: {e}"))?;
+        self.moves.insert(
+            main,
+            Move { n, job: job.clone(), path, stage: Stage::Taking { ask, link, commits, stale: false } },
+        );
+        Ok(())
+    }
+
+    /// An ended job's work is taken: said, then its first part.
+    fn taken(&mut self, main: Key, n: u64, work: Result<(Snapshot, Vec<u8>, usize), String>) {
+        // None of that number: its main was removed meanwhile.
+        if self.moves.get(&main).is_none_or(|m| m.n != n) {
+            return;
+        }
+        let Some(Move { job, path, stage: Stage::Taking { ask, link, stale, .. }, .. }) = self.moves.remove(&main)
+        else {
+            return;
+        };
+        // Asked on a connection gone since, and not again on this one.
+        if self.conns.get(&main).is_none_or(|c| c.link != link) {
+            return;
+        }
+        // Every check again: the policy may have changed meanwhile, or an agent begun there.
+        let work = work.and_then(|work| match stale {
+            true => Err("it changed there meanwhile: try again".into()),
+            false => self.givable(main, &job).map(|_| work),
+        });
+        match work {
+            Ok((Snapshot { commit, head, files, .. }, pack, commits)) => {
+                let (data, last) = take::part(&pack, 0);
+                self.moves.insert(main, Move { n, job: job.clone(), path, stage: Stage::Giving { ask, pack, n: 0 } });
+                self.send(main, &ToMain::Work { job: job.clone(), ask, commit, head, commits, files });
+                self.send(main, &ToMain::Part { job, n: 0, data, last });
+            }
+            Err(why) => self.send(main, &ToMain::Kept { job, ask, why }),
+        }
+    }
+
+    /// An agent begins in `cwd`: work being taken of it is of two moments, and what is on its way is old.
+    fn stale(&mut self, cwd: &str) {
+        let there = |main: &Key, on: &Move| self.jobs.get(main, &on.job).is_some_and(|j| j.cwd() == cwd);
+        let of = self.moves.iter().filter(|(main, on)| there(main, on)).map(|(main, _)| *main).collect();
+        self.unmove(of, "an agent began there meanwhile: try again");
+    }
+
+    /// The work these mains asked for no longer goes: once git is done, or now if its pack is on its way.
+    fn unmove(&mut self, mains: Vec<Key>, why: &str) {
+        for main in mains {
+            match self.moves.get_mut(&main).map(|on| &mut on.stage) {
+                Some(Stage::Taking { stale, .. }) => *stale = true,
+                Some(Stage::Giving { ask, .. }) => {
+                    let ask = *ask;
+                    let Some(on) = self.moves.remove(&main) else { continue };
+                    self.send(main, &ToMain::Kept { job: on.job, ask, why: why.into() });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The main has part `n`: the next, or no more to give. One out of turn changes nothing.
+    fn got(&mut self, main: Key, job: JobId, n: u32) {
+        let Some(Move { job: of, stage: Stage::Giving { pack, n: at, .. }, .. }) = self.moves.get_mut(&main) else {
+            return;
+        };
+        if *of != job || *at != n {
+            return;
+        }
+        if take::part(pack, n).1 {
+            self.moves.remove(&main);
+            return;
+        }
+        *at += 1;
+        let (n, (data, last)) = (*at, take::part(pack, *at));
+        self.send(main, &ToMain::Part { job, n, data, last });
     }
 
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
@@ -948,6 +1107,7 @@ impl Worker<'_> {
         }
         // A moved task's worktree, by no link out of the shared folder.
         let cwd = j.cwd();
+        self.stale(&cwd);
         if j.dir.is_some() && !still_granted(&cwd) {
             return self.not_started(main, job, resume, "its worktree was moved or deleted here");
         }
@@ -1652,6 +1812,10 @@ impl Worker<'_> {
     /// Answers raised under the old policy are stale: each is denied, and the runner told. A
     /// running job whose folder is no longer granted as it was bound is stopped.
     fn policy_changed(&mut self) {
+        // Nor does work go whose folder is no longer granted.
+        let of = self.moves.iter().filter(|(main, on)| self.granted(**main, &on.job).is_err());
+        let of = of.map(|(main, _)| *main).collect();
+        self.unmove(of, "its folder is no longer shared there, or is read only");
         let unbound: Vec<(Key, JobId)> = self
             .jobs
             .running()
@@ -1846,6 +2010,99 @@ mod tests {
         w.moves.clear();
         w.landed(main, 2, app.clone(), Ok(".ottospace/worktrees/x".into()));
         assert!(w.jobs.get(&main, &job).is_none(), "its main went");
+    }
+
+    /// An ended job's work goes only where nothing else is at work, while its folder is still granted; asked
+    /// again, the git under way answers it, and one its main left is dropped.
+    #[test]
+    fn work_is_given_only_while_it_may_go() {
+        use ottospace_worker_core::jobs::Record;
+        let scratch =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-give-{}", std::process::id())));
+        let app = scratch.0.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let app = ottospace_moves::disk::real(&app).unwrap();
+        let home = Home::at(scratch.0.join("home"));
+        std::fs::create_dir_all(scratch.0.join("home")).unwrap();
+        let journal = Journal::open(&home).unwrap();
+        let mut policy = Policy::default();
+        policy.folders.push(ottospace_worker_core::policy::Folder {
+            alias: "app".into(),
+            path: app.clone(),
+            write: true,
+            bypass: false,
+        });
+        let mut w = Worker::new(&home, shared(), policy, journal, Lifeline::default(), screen, mpsc::channel().0);
+        let main = [1; 32];
+        let id = |name: &str| JobId(name.into());
+        let began = |w: &mut Worker, name: &str| {
+            let spec = Spec {
+                runner: "claude".into(),
+                model: None,
+                alias: "app".into(),
+                mode: None,
+                prompt: "hi".into(),
+                policy_rev: 1,
+                effort: None,
+                told: None,
+                work: None,
+            };
+            let (path, session, token) = (app.clone(), "s".into(), "t".into());
+            w.jobs.apply(&Record::Accepted { main, job: id(name), spec, path, dir: None, session, token, at: 1 });
+        };
+        let ended = |w: &mut Worker, name: &str| {
+            w.jobs.apply(&Record::Exited { main, job: id(name), code: Some(0), signal: None, at: 2 });
+        };
+        let said = |w: &Worker, name: &str| w.givable(main, &id(name)).err().unwrap_or_default();
+        assert!(said(&w, "j").contains("not known"));
+        began(&mut w, "j");
+        assert!(said(&w, "j").contains("still runs"));
+        ended(&mut w, "j");
+        assert_eq!(said(&w, "j"), "");
+        began(&mut w, "other");
+        assert!(said(&w, "j").contains("another agent"));
+        ended(&mut w, "other");
+        assert!(w.fetched(main, &id("j"), 1, vec!["--all".into()]).is_err());
+        let commits = vec!["a".repeat(40)];
+        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
+        w.fetched(main, &id("j"), 1, commits.clone()).unwrap();
+        assert_eq!(w.moved, 1, "one git");
+        assert!(w.fetched(main, &id("other"), 1, commits).unwrap_err().contains("another task"));
+        w.taken(main, 0, Err("an older one's".into()));
+        assert!(w.moves.contains_key(&main));
+        w.taken(main, 1, Err("its main left".into()));
+        assert!(w.moves.is_empty());
+        // One is under way; what makes it stale: another list of commits, or an agent begun there.
+        let taking = |w: &mut Worker, n: &str| {
+            let commits = vec![n.repeat(40)];
+            w.fetched(main, &id("j"), 1, commits).unwrap();
+            matches!(w.moves[&main].stage, Stage::Taking { stale: true, .. })
+        };
+        assert!(!taking(&mut w, "a") && !taking(&mut w, "a"));
+        assert!(taking(&mut w, "b"));
+        w.moves.clear();
+        assert!(!taking(&mut w, "a"));
+        w.stale("/elsewhere");
+        assert!(!taking(&mut w, "a"));
+        w.stale(&app);
+        assert!(taking(&mut w, "a"));
+        // The rest of a pack stops with its folder's grant, or an agent begun there.
+        let giving = |w: &mut Worker| {
+            let stage = Stage::Giving { ask: 1, pack: Vec::new(), n: 0 };
+            w.moves.insert(main, Move { n: 9, job: id("j"), path: app.clone(), stage });
+        };
+        giving(&mut w);
+        w.stale(&app);
+        assert!(w.moves.is_empty());
+        giving(&mut w);
+        w.policy_changed();
+        assert!(w.moves.contains_key(&main));
+        w.policy.folders[0].write = false;
+        w.policy_changed();
+        assert!(w.moves.is_empty());
+        assert_eq!(said(&w, "j"), READ_ONLY);
+        w.policy.folders.clear();
+        assert!(said(&w, "j").contains("not shared"));
     }
 
     /// The shared folders' volume with the least free is the one said; one not read is skipped.

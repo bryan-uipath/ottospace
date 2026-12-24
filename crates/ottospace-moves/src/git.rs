@@ -11,12 +11,12 @@ use ottospace_core::repos::git_said;
 
 /// The longest one git command that lands work may run: a large checkout is written by one.
 pub(crate) const WITHIN: Duration = Duration::from_secs(300);
-/// The most of git's output read: a size a line of a million files.
-const MOST_SAID: u64 = 16 * 1024 * 1024;
+/// The most of git's output read: a line each of a million files.
+const MOST_SAID: u64 = 256 * 1024 * 1024;
 
-/// `git -C <dir>` that runs no program of the repository's: no hook, no monitor, and none of `filters`
-/// (drivers its config names, which the moved files' `.gitattributes` could pick).
-pub(crate) fn git(dir: &Path, filters: &[String]) -> Command {
+/// `git -C <dir>` that runs no program of the repository's: no hook, no monitor, and none of `off`: what its
+/// config names (`programs`), filters the moved files' `.gitattributes` could pick and git 2.54's own hooks.
+pub(crate) fn git(dir: &Path, off: &[String]) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir);
     for name in GIT_PLACES {
@@ -31,9 +31,12 @@ pub(crate) fn git(dir: &Path, filters: &[String]) -> Command {
     ]
     .map(|(key, value)| (key.to_string(), value))
     .to_vec();
-    for name in filters {
-        let set = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
-        settings.extend(set.map(|(key, value)| (format!("filter.{name}.{key}"), value)));
+    for name in off {
+        let set: &[(&str, &str)] = match name.starts_with("filter.") {
+            true => &[("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")],
+            false => &[("enabled", "false")],
+        };
+        settings.extend(set.iter().map(|(key, value)| (format!("{name}.{key}"), *value)));
     }
     // By the environment, not `-c`: a driver's name may hold a `=`.
     command.env("GIT_CONFIG_COUNT", settings.len().to_string());
@@ -44,22 +47,36 @@ pub(crate) fn git(dir: &Path, filters: &[String]) -> Command {
     command
 }
 
-/// The filter drivers the config names, `filter.<name>.<key>` each.
-pub(crate) fn filters(dir: &Path, within: Duration) -> Result<Vec<String>, String> {
+/// The filter drivers and the hooks the config names: `filter.<name>`, `hook.<name>`. Refused: a repository's own
+/// `includeIf`, which could name more in a worktree not made yet.
+pub(crate) fn programs(dir: &Path, within: Duration) -> Result<Vec<String>, String> {
     let mut command = git(dir, &[]);
-    command.args(["config", "-z", "--name-only", "--list"]);
+    command.args(["config", "-z", "--name-only", "--show-scope", "--list"]);
     let all = run(command, None, within)?;
     // Read as text: one not in UTF-8 would be turned off under another name.
     if all.contains(char::REPLACEMENT_CHARACTER) {
         return Err("its git config is not all text".into());
     }
-    let names = all.split('\0').filter_map(|key| Some(key.strip_prefix("filter.")?.rsplit_once('.')?.0.to_string()));
-    Ok(names.collect::<std::collections::BTreeSet<_>>().into_iter().collect())
+    let (mut names, mut said) = (std::collections::BTreeSet::new(), all.split('\0'));
+    while let (Some(scope), Some(key)) = (said.next(), said.next()) {
+        if key.starts_with("includeif.") && matches!(scope, "local" | "worktree") {
+            return Err("its git config includes another by a condition (includeIf)".into());
+        }
+        if key.starts_with("filter.") || key.starts_with("hook.") {
+            names.extend(key.rsplit_once('.').map(|(name, _)| name.to_string()));
+        }
+    }
+    Ok(names.into_iter().collect())
 }
 
 /// `command`'s output, `text` its stdin (none: as set). `Err`: the end of what it said, failed, late or past the
 /// most read.
-pub(crate) fn run(mut command: Command, text: Option<String>, within: Duration) -> Result<String, String> {
+pub(crate) fn run(command: Command, text: Option<String>, within: Duration) -> Result<String, String> {
+    said(command, text, within).map(|(out, _)| out)
+}
+
+/// `run`, and what it warned of.
+pub(crate) fn said(mut command: Command, text: Option<String>, within: Duration) -> Result<(String, String), String> {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     if text.is_some() {
@@ -95,7 +112,8 @@ pub(crate) fn run(mut command: Command, text: Option<String>, within: Duration) 
     let last = Duration::from_secs(2);
     if status.success() {
         let out = out.recv_timeout(last).unwrap_or_default();
-        return if out.len() as u64 >= MOST_SAID { Err("it has too many files".into()) } else { Ok(out) };
+        let err = err.recv_timeout(last).unwrap_or_default();
+        return if out.len() as u64 >= MOST_SAID { Err("it has too many files".into()) } else { Ok((out, err)) };
     }
     Err(git_said(&err.recv_timeout(last).unwrap_or_default()))
 }
@@ -104,8 +122,8 @@ pub(crate) fn ask(dir: &Path, args: &[&str]) -> Result<String, String> {
     ask_past(dir, &[], args)
 }
 
-pub(crate) fn ask_past(dir: &Path, filters: &[String], args: &[&str]) -> Result<String, String> {
-    let mut command = git(dir, filters);
+pub(crate) fn ask_past(dir: &Path, off: &[String], args: &[&str]) -> Result<String, String> {
+    let mut command = git(dir, off);
     command.args(args);
     run(command, None, WITHIN).map(|out| out.trim().to_string())
 }
