@@ -35,11 +35,37 @@ use crate::web::{ChatHost, Pointer};
 mod ask_slip;
 mod task_box;
 
-/// The page: its HTML with the mockup's look (`mockup.css`, verbatim), its layout and its script,
+/// The page's colours, from the theme: the stylesheets write none of their own but veils and shadows.
+fn theme_vars() -> String {
+    let vars = [
+        ("surface", theme::BACKGROUND),
+        ("raised", theme::RAISED),
+        ("overlay", theme::SELECTED),
+        ("hover", theme::BORDER_STRONG),
+        ("border", theme::BORDER),
+        ("border-2", theme::BORDER_STRONG),
+        ("fg", theme::TEXT),
+        ("fg-2", theme::Token::TextSoft),
+        ("muted", theme::MUTED),
+        ("subtle", theme::Token::Subtle),
+        ("brand-hi", theme::PRIMARY),
+        ("run", theme::RUNNING),
+        ("ok", theme::DONE),
+        ("warn", theme::NEEDS_YOU),
+        ("err", theme::ERROR),
+        ("command", theme::COMMAND),
+        ("app", theme::APP),
+        ("merged", theme::MERGED),
+    ];
+    vars.map(|(name, token)| format!("--{name}:#{:06x};", crate::look::hex(token))).concat()
+}
+
+/// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
 /// one document, under a policy that loads nothing and runs only its own script and styles.
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{TOOL_ICONS}}", &tool_icons())
+        .replace("{{THEME}}", &format!(":root{{{}}}", theme_vars()))
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
@@ -2493,6 +2519,18 @@ mod tests {
         let page = document("abc");
         assert!(page.contains("default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'"));
         assert!(!page.contains("{{"), "every part filled in");
+        // Its colours are the theme's (`theme_vars`): a stylesheet writes only the wins' neon.
+        let css = [include_str!("../assets/conversation/mockup.css"), include_str!("../assets/conversation/page.css")];
+        let own =
+            css.iter().flat_map(|css| css.lines()).filter(|line| !line.contains("--w:") && !line.contains("#eafcff"));
+        for line in own {
+            let hex = |rest: &str| rest.len() >= 6 && rest.bytes().take(6).all(|b| b.is_ascii_hexdigit());
+            assert!(!line.split('#').skip(1).any(hex), "a colour by value: {line}");
+        }
+        for used in page.split("var(--").skip(1) {
+            let name = used.split([')', ',']).next().unwrap();
+            assert!(page.contains(&format!("--{name}:")), "--{name} has no value");
+        }
         // Model text goes in as text: the script never writes markup.
         let script = include_str!("../assets/conversation/page.js");
         for refused in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"] {
