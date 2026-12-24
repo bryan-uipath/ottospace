@@ -12218,6 +12218,10 @@ impl Model {
                 };
                 // No longer looked for: a later agent's session must not be taken for its.
                 self.seeking.retain(|seek| seek.task != task);
+                // A mediator gone with no word: its session may lack the posts, so its next start is a new one.
+                if self.call_unheard(task) {
+                    self.tasks.unlink(task);
+                }
                 // Its program is gone: the session is no longer at work there.
                 if ran && self.tasks.get(task).is_some_and(|task| task.session.is_some()) {
                     self.tasks.followed(task, State::NeedsYou);

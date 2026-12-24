@@ -193,7 +193,7 @@ impl Model {
             Phase::Over if self.tasks.get(host).is_some_and(|task| task.session.is_some()) => {
                 (HeadState::Done, "answered".into())
             }
-            Phase::Over => (HeadState::Idle, "not started".into()),
+            Phase::Over => (HeadState::Idle, "no answer".into()),
             Phase::Answer => (HeadState::Run, "starting".into()),
             _ => (HeadState::Idle, "waiting".into()),
         };
@@ -329,7 +329,7 @@ impl Model {
             Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
             Phase::Closing => Some(format!("{mediator} starts now.")),
             Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
-            Phase::Over if !answered => Some(format!("Stopped before {mediator} started.")),
+            Phase::Over if !answered => Some(format!("Stopped before {mediator} answered.")),
             _ => None,
         }
     }

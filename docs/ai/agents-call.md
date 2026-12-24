@@ -106,6 +106,7 @@ the call began, so another's note does not reach it.
 |---|---|
 | A worktree refused | That member is out, with why. None left: the mediator starts alone and says so |
 | A member crashes or hits its limit | Out for the round; its posts stay; its tab offers Resume |
+| The mediator's process ends before it said anything | The task needs the user. Start agent, or a message, starts it in a new session, told the task, the posts and the user's words again; no member runs again |
 | No post | Its last reply, marked `from its reply`; none: out |
 | A permission card | The task needs the user; the clock pauses; the others work on |
 | All out | Any post: on to the mediator. None: the call ends and the task needs the user |

@@ -20568,6 +20568,11 @@ fn call_setup(name: &str, fixtures: &[(&str, String)], extra: &[(String, String)
 case "$PWD" in *-bob) who=bob ;; *-alice) who=alice ;; *) who=host ;; esac
 export FAKE_DIR="$ROOT/record/$who" FAKE_FIXTURES="$ROOT/fixtures/$who"
 mkdir -p "$FAKE_DIR"
+# `dies`, a line for each start that ends before it reads anything (KILL: no crash report on this Mac).
+if [ -s "$FAKE_FIXTURES/dies" ]; then
+  sed -i '' 1d "$FAKE_FIXTURES/dies"
+  kill -KILL $$
+fi
 [ -f "$FAKE_FIXTURES/hold" ] && while [ ! -f "$ROOT/go-$who" ]; do sleep 0.1; done
 exec "$ROOT/bin/stand-in" "$@"
 "#;
@@ -20582,6 +20587,19 @@ exec "$ROOT/bin/stand-in" "$@"
     env.push(("OTTOSPACE_SHELL".into(), "/bin/sh".into()));
     env.extend(extra.iter().cloned());
     (root, env)
+}
+
+/// The mediator's reply is in; one more end of its process than `ends` fails at once, saying how it ended:
+/// its call's board folds then too.
+fn mediator_answers(otto: &Otto, ends: usize) {
+    otto.wait_for("the mediator's answer", |o| {
+        let entries =
+            o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].clone();
+        let entries = entries.as_array()?;
+        let ended: Vec<&Value> = entries.iter().filter(|entry| entry["notice"] == "ended").collect();
+        assert!(ended.len() <= ends, "the mediator's process ended: {ended:?}");
+        entries.iter().any(|entry| entry["kind"] == "assistant").then_some(())
+    });
 }
 
 /// Two tags in the new-task box (`calls` flag): it says the call before ↵, in the page's box; ↵ gives each
@@ -20610,12 +20628,53 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
     otto.user_key("enter");
     let stdin = |who: &str| std::fs::read_to_string(root.join(format!("record/{who}/stdin"))).unwrap_or_default();
     let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
-    let over = otto.wait_for("the mediator's answer", |o| Some(board(o)).filter(|b| b["open"] == false));
+    mediator_answers(&otto, 0);
+    let over = otto.wait_for("the board folded", |o| Some(board(o)).filter(|b| b["open"] == false));
     assert_eq!(over["posts"], 2, "{over}");
     for who in ["bob", "alice"] {
         assert!(stdin(who).contains("slow login"), "{who}: {}", stdin(who));
     }
     assert!(stdin("host").contains("38 queries") && stdin("host").contains("bcrypt cost"), "{}", stdin("host"));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The mediator dies twice at its start: Start agent, then a message, each start it anew with both answers
+/// and the user's words; no member runs again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_mediator_that_died_at_its_start_is_told_all_again_in_chromium() {
+    let fixtures = [
+        ("bob/turn1.jsonl", said("38 queries for each login.")),
+        ("alice/turn1.jsonl", said("The bcrypt cost is 14.")),
+        ("host/turn1.jsonl", said("Fixed both.")),
+        ("host/dies", "one\ntwo".to_string()),
+    ];
+    let (otto, root) = call_started("call-dies", &fixtures, &[]);
+    let read = |file: &str| std::fs::read_to_string(root.join("record").join(file)).unwrap_or_default();
+    let ended = |count: usize| {
+        otto.wait_for("the mediator's end", |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let entries = state["drawer"]["native"]["chats"]["1"]["transcript"]["entries"].as_array()?.clone();
+            let ends = entries.iter().filter(|entry| entry["notice"] == "ended" && entry["replied"] == false);
+            (ends.count() == count && state["drawer"]["page"]["rows"]["board"]["posts"] == 2).then_some(())
+        });
+    };
+    ended(1);
+    otto.user_click(at(otto.wait_for("Start agent", |o| o.control_opt("talk:talk-start")), 0.5, 0.5));
+    ended(2);
+    assert_eq!(read("host/stdin"), "", "it read nothing");
+    otto.user_click(at(otto.wait_for("the composer", |o| o.control_opt("talk:field")), 0.5, 0.5));
+    otto.user_key("a d d space a space t e s t enter");
+    mediator_answers(&otto, 2);
+    otto.wait_for("the message", |_| read("host/stdin").contains("add a test").then_some(()));
+    let told = read("host/stdin");
+    for words in ["login", "38 queries", "bcrypt cost"] {
+        assert!(told.contains(words), "{words}: {told}");
+    }
+    for who in ["bob", "alice"] {
+        assert_eq!(read(&format!("{who}/starts")).lines().count(), 1, "{who} ran once");
+    }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -20675,7 +20734,8 @@ fn a_calls_cards_each_take_their_own_answer_in_chromium() {
     assert!(!stdin("bob").contains(r#""behavior":"allow""#), "bob took alice's answer");
     // Both through: the mediator is told both posts, and answers.
     let board = |o: &Otto| state(o)["drawer"]["page"]["rows"]["board"].clone();
-    let over = otto.wait_for("the mediator's answer", |o| Some(board(o)).filter(|b| b["open"] == false));
+    mediator_answers(&otto, 0);
+    let over = otto.wait_for("the board folded", |o| Some(board(o)).filter(|b| b["open"] == false));
     assert_eq!(over["posts"], 2, "{over}");
     let told = stdin("host");
     assert!(told.contains("38 queries") && told.contains("bcrypt cost"), "{told}");

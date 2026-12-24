@@ -102,6 +102,17 @@ impl Model {
         }
     }
 
+    /// Task `id` is a call's, and nothing came back from its own agent since its first message
+    /// (`Chat::asked`: only a start of this run's, so never a session gone on with after a restart).
+    pub(super) fn call_unheard(&self, id: TaskId) -> bool {
+        let quiet =
+            |entry: &Entry| matches!(entry, Entry::User { .. } | Entry::Notice(Notice::Ended { replied: false, .. }));
+        self.call_phase(id).is_some()
+            && self
+                .chat(&Subject::Task(id))
+                .is_some_and(|chat| chat.asked.is_some() && chat.transcript.items().all(|item| quiet(&item.entry)))
+    }
+
     /// The members are filed, and git is asked for a worktree each, from the task's checkout as it is.
     fn call_begin(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let (now, no_builds) = (self.now, self.low_disk);
@@ -743,6 +754,92 @@ pub(super) mod tests {
         let started = starts(&m.update(Action::TalkStart));
         assert_eq!((started.len(), started[0].0.clone(), call(&m).phase), (1, HOST, Phase::Answer));
         assert!(started[0].1.body.as_ref().unwrap().contains("none answered"));
+    }
+
+    const S1: &str = "0b0e7a52-6a0e-4a57-9d1b-3f4f0c7f5a11";
+
+    /// Both answered and gone, and the mediator at work in session `S1`: what it was told.
+    fn mediating() -> (Model, Option<String>) {
+        let (mut m, paths) = working();
+        // The user's words to all, as they work.
+        write(&mut m, "keep the API");
+        m.update(Action::TalkSend);
+        // Each ends its turn, then answers those words, which waited for it.
+        for (task, text) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+            says(&mut m, task.clone(), "Looking.");
+            says(&mut m, task, text);
+        }
+        gone(&mut m, BOB);
+        gone(&mut m, ALICE);
+        removed(&mut m, 2, &paths[0], None);
+        let started = starts(&removed(&mut m, 3, &paths[1], None));
+        let session = Some(S1.to_string());
+        system(&mut m, Action::AgentStarted { task: HOST, session, at: 1_000 });
+        (m, started[0].1.body.clone())
+    }
+
+    fn write(m: &mut Model, text: &str) {
+        m.shown_draft_chat_mut().unwrap().draft.apply(crate::edit::Edit::Paste(text.into()));
+    }
+
+    fn crashes(m: &mut Model, task: Subject, missing: bool) -> Vec<Effect> {
+        let events = vec![Event::Exited { code: None, signal: Some(11), details: false }];
+        system(m, Action::AgentEvents { task: task.clone(), events, at: 1_600 });
+        // Its session's file never written: the shell says so.
+        if let Some(task) = task.task().filter(|_| missing) {
+            system(m, Action::SessionMissing { task, id: S1.into() });
+        }
+        gone(m, task)
+    }
+
+    /// Dead before a word, its session's file written or not: the user's next start, or message, gives
+    /// it both answers and the user's words again, and no member runs again.
+    #[test]
+    fn a_mediator_that_died_at_its_start_is_told_all_again() {
+        for (missing, message) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (mut m, told) = mediating();
+            for said in ["slow", "N+1 query", "bcrypt cost 14", "to all: keep the API"] {
+                assert!(said == "slow" || told.as_ref().unwrap().contains(said), "{said}: {told:?}");
+            }
+            // Twice: the second start may die too.
+            for _ in 0..2 {
+                assert_eq!(starts(&crashes(&mut m, HOST, missing)), [], "nothing starts by itself");
+                let shown = m.tasks.get(1).map(|task| task.shown());
+                assert_eq!((call(&m).phase, shown), (Phase::Over, Some(State::NeedsYou)));
+                let effects = if message {
+                    write(&mut m, "and add a test");
+                    m.update(Action::TalkSend)
+                } else {
+                    m.update(Action::TalkStart)
+                };
+                let started = starts(&effects);
+                assert_eq!((started.len(), &started[0].0), (1, &HOST), "{missing} {message}: {effects:?}");
+                assert_eq!((&started[0].1.body, &started[0].1.title[..]), (&told, "why is login slow? fix it"));
+                assert_eq!((call(&m).phase, asked(&effects)), (Phase::Answer, vec![]));
+                let session = Some(S1.to_string());
+                let effects = system(&mut m, Action::AgentStarted { task: HOST, session, at: 1_700 });
+                let sent =
+                    effects.iter().filter(|e| matches!(e, Effect::AgentSend { text, .. } if text == "and add a test"));
+                assert_eq!(sent.count(), usize::from(message), "{effects:?}");
+            }
+            says(&mut m, HOST, "Fixed.");
+            assert_eq!((call(&m).phase, seats(&m)), (Phase::Over, vec![Seat::Through, Seat::Through]));
+        }
+    }
+
+    /// It said something first: its session has the posts, and is gone on with (read first), also
+    /// after a resume that died at once.
+    #[test]
+    fn a_mediator_that_died_at_work_goes_on_in_its_session() {
+        let (mut m, _) = mediating();
+        says(&mut m, HOST, "Reading both.");
+        for _ in 0..2 {
+            crashes(&mut m, HOST, false);
+            let effects = m.update(Action::TalkStart);
+            let reads = |e: &Effect| matches!(e, Effect::ReadSession { id, .. } if id == S1);
+            assert!(effects.iter().any(reads) && starts(&effects).is_empty(), "{effects:?}");
+            system(&mut m, Action::AgentStarted { task: HOST, session: None, at: 1_700 });
+        }
     }
 
     #[test]
