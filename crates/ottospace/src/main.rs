@@ -75,6 +75,7 @@ use crate::look::rgb;
 
 mod agent_mode;
 mod agents_section;
+mod all_clear;
 mod app_wheel;
 mod apps;
 mod ask_panel;
@@ -1435,6 +1436,7 @@ struct Workspace {
     fly: fly::Fly,
     /// The side overlays' slides in.
     slides: overlays::Slides,
+    all_clear: all_clear::AllClear,
     pane_slide: pane_slide::PaneSlide,
     /// Zoomed out: the tiles' zoom and where it drew them (`zoom_out`).
     zooming: zoom::Zooming,
@@ -1567,6 +1569,8 @@ struct Workspace {
     status_usage: ottospace_core::status_bar::Usage,
     /// The spaces whose processes weigh the most, as last sampled: the Mem hover's.
     status_heavy: Vec<ottospace_core::status_bar::Heavy>,
+    /// The spaces using the most CPU: the CPU hover's.
+    status_busy: Vec<ottospace_core::status_bar::Heavy>,
     usage_reader: Option<status_bar::UsageReader>,
     /// The code city behind a task's empty tab: its files, read off the main thread, and what
     /// the last frame drew of it.
@@ -2427,6 +2431,7 @@ impl Workspace {
             ghosts: ghost::Ghosts::default(),
             fly: fly::Fly::default(),
             slides: overlays::Slides::default(),
+            all_clear: all_clear::AllClear::default(),
             pane_slide: pane_slide::PaneSlide::default(),
             zooming: zoom::Zooming::default(),
             sneak_spent: false,
@@ -2478,6 +2483,7 @@ impl Workspace {
             status_git: status_bar::Reader::new(),
             status_usage: Default::default(),
             status_heavy: Vec::new(),
+            status_busy: Vec::new(),
             usage_reader: None,
             city: city::Reader::new(),
             goto_files: goto::Reader::new(),
@@ -4135,21 +4141,32 @@ impl Workspace {
     }
 
     /// Takes from a task's agent's `state` what `capture` refuses it: the text of terminals outside its
-    /// workspace, and of other conversations' terminal views. Each says `withheld`.
+    /// workspace, and of other conversations' terminal views; from every client's, a terminal's the user
+    /// set Off. Each says `withheld`.
     fn withhold(&self, state: &mut serde_json::Value, caller: Caller) {
-        if caller == Caller::Anyone {
-            return;
-        }
         let blank = |terminal: &mut serde_json::Value| {
             terminal["lines"] = serde_json::json!([]);
             terminal["selection"] = serde_json::Value::Null;
             terminal["styled"] = serde_json::Value::Null;
             terminal["withheld"] = serde_json::json!(true);
         };
-        for id in self.terminals.keys().filter(|id| self.model.pane_access(**id, caller).is_err()) {
+        for id in self.terminals.keys().filter(|id| self.model.pane_reads(**id, caller).is_err()) {
             state["terminals"].get_mut(id.to_string()).map(blank);
+            // Its header names the program it runs, arguments and all.
+            state["titles"].get_mut(id.to_string()).map(serde_json::Value::take);
+        }
+        // Each terminal's level as this task's agent has it: See in one another task's opened.
+        if let Caller::Task(_) = caller {
+            for id in self.terminals.keys() {
+                if let Some(grant) = state["state"]["agent_mode"]["panes"].get_mut(id.to_string()) {
+                    grant["level"] = serde_json::json!(self.model.terminal_level(*id, caller));
+                }
+            }
         }
         let own = |subject: &ottospace_core::talk::Subject| matches!(caller, Caller::Task(task) if subject.task() == Some(task));
+        if caller == Caller::Anyone {
+            return;
+        }
         for subject in self.drawer.agents.keys().filter(|subject| !own(subject)) {
             state["drawer"]["agents"].get_mut(talk::key(subject)).map(blank);
         }
@@ -4301,7 +4318,7 @@ impl Workspace {
                 Request::Type { pane, text } => {
                     let id = pane.or(self.model.focused);
                     match id.and_then(|id| Some((id, self.terminals.get(&id)?))) {
-                        Some((id, terminal)) => match self.model.pane_access(id, caller) {
+                        Some((id, terminal)) => match self.model.pane_types(id, caller) {
                             Ok(()) => terminal.write(text.into_bytes()),
                             Err(why) => failure = Some(why),
                         },
@@ -4311,7 +4328,7 @@ impl Workspace {
                 }
                 Request::Close { pane } => {
                     let id = pane.or(self.model.focused).filter(|id| self.model.pane(*id).is_some());
-                    failure = id.and_then(|id| self.model.pane_access(id, caller).err());
+                    failure = id.and_then(|id| self.model.pane_types(id, caller).err());
                     failure.is_none().then_some(Action::Close { pane })
                 }
                 Request::Focus { pane } => Some(Action::Focus { pane }),
@@ -4401,7 +4418,7 @@ impl Workspace {
                 Request::HideSpace { index } => Some(Action::SpaceHide { index }),
                 Request::OpenSpace { space } => Some(Action::SpaceOpen { space }),
                 Request::CloseTab { index } => {
-                    failure = self.model.tab_access(index, caller).err();
+                    failure = self.model.tab_closes(index, caller).err();
                     failure.is_none().then_some(Action::CloseTab { index })
                 }
                 Request::PickerQuery { query } => Some(Action::PickerQuery { query }),
@@ -4415,6 +4432,17 @@ impl Workspace {
                 Request::Keys => Some(Action::ToggleKeys),
                 Request::Key { .. } => None,                          // answered by `press`
                 Request::Mouse { .. } | Request::Drag { .. } => None, // answered by `inject`
+                // A press, a drag or the wheel may go to the program: as typing. A drag goes to the pane
+                // its press was in, the user's too.
+                Request::MouseDown { pane, .. } | Request::MouseDrag { pane, .. } | Request::Scroll { pane, .. }
+                    if let Err(why) = (pane.or(self.model.focused).into_iter())
+                        .chain(self.reporting.map(|(id, ..)| id))
+                        .chain(self.dragging)
+                        .try_for_each(|id| self.model.pane_types(id, caller)) =>
+                {
+                    failure = Some(why);
+                    None
+                }
                 Request::MouseDown { pane, x, y, clicks } => {
                     match self.cell_position(pane, x, y) {
                         Ok((id, position)) => {
@@ -5030,7 +5058,7 @@ impl Workspace {
                 Request::Capture { pane, history } => {
                     let id = pane.or(self.model.focused);
                     // A task's agent reads only its own workspace's terminals.
-                    if let Some(Err(why)) = id.map(|id| self.model.pane_access(id, self.caller(pass.as_ref()))) {
+                    if let Some(Err(why)) = id.map(|id| self.model.pane_reads(id, self.caller(pass.as_ref()))) {
                         let _ = reply.send(control::error(&why));
                         continue;
                     }
@@ -5115,6 +5143,16 @@ impl Workspace {
                 }
                 Request::AppSet { pane, node, value } => {
                     self.serve_app_act(pane, node, Some(value), pass, reply, window, cx);
+                    continue;
+                }
+                Request::TerminalOpen => {
+                    let answer = self.terminal_open(caller, window, cx);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+                    continue;
+                }
+                Request::TerminalType { pane, text } => {
+                    let answer = self.terminal_type(pane, &text, caller);
+                    let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
@@ -5781,11 +5819,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // Resolved once: none named, the focused one, which a task's agent may read only in its
-        // own workspace (`pane_access`), as any pane.
+        // own workspace (`pane_reads`), as any pane.
         let Some(id) = pane.or(self.model.focused).filter(|id| self.terminals.contains_key(id)) else {
             return drop(reply.send(control::error("no terminal pane to wait on")));
         };
-        if let Err(why) = self.model.pane_access(id, self.caller(pass.as_ref())) {
+        if let Err(why) = self.model.pane_reads(id, self.caller(pass.as_ref())) {
             return drop(reply.send(control::error(&why)));
         }
         let regex = match regex::Regex::new(pattern) {
@@ -5800,7 +5838,7 @@ impl Workspace {
                 // Asked again each time: the pane may have left the workspace, or the agent ended.
                 let text = this.update(cx, |this, _| {
                     let caller = this.caller(pass.as_ref());
-                    this.model.pane_access(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
+                    this.model.pane_reads(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
                 });
                 let Ok(text) = text else { break control::error("ottospace is closing") };
                 let text = match text {
@@ -5823,10 +5861,23 @@ impl Workspace {
         .detach();
     }
 
-    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or a task's agent's while the
-    /// user is in a pane not its own.
+    /// Why `caller`'s key does nothing now: any client's (`key_refusal`), or this one's where it would
+    /// land (`key_types`). Under the labels no key reaches a pane: a letter goes by the control it
+    /// chooses, and Esc and ⌫ always do.
     fn client_key_refusal(&self, key: &Keystroke, caller: Caller) -> Option<String> {
-        self.key_refusal(key).map(str::to_string).or_else(|| self.model.key_access(caller).err())
+        if let Some(why) = self.key_refusal(key) {
+            return Some(why.to_string());
+        }
+        if let Some(sneak) = &self.model.sneak {
+            let Some(SneakKey::Type(letter)) = sneak_key(&key.key) else { return None };
+            let chosen = sneak.chooses(letter);
+            let access = self.model.key_access(caller);
+            return access.and_then(|()| chosen.map_or(Ok(()), |id| self.model.control_access(&id, caller))).err();
+        }
+        // ⌘⇧W closes the whole tab, not only the pane the user is in.
+        let closes = key.modifiers == (Modifiers { shift: true, ..Modifiers::command() }) && key.key == "w";
+        let tab = || if closes { self.model.tab_closes(None, caller) } else { Ok(()) };
+        self.model.key_types(caller).and_then(|()| tab()).err()
     }
 
     /// Why a client's key is not pressed: under the user's labels it types a label or leaves,
@@ -10738,7 +10789,7 @@ impl Workspace {
                 true => self.render_talk(None, cx),
                 false => self.chat_page_kept_body(id, subject, cx),
             };
-            drawn.unwrap_or_else(|| {
+            drawn.or_else(|| self.done_body(id, cx)).unwrap_or_else(|| {
                 div().p_3().text_sm().text_color(rgb(theme::MUTED)).child("Not shown").into_any_element()
             })
         } else if let Kind::Inspector { .. } = &pane.kind {
@@ -11890,6 +11941,7 @@ Open the conversation (⌘⇧R)"
             .border_color(rgb(theme::BORDER))
             .text_xs()
             .text_color(rgb(theme::MUTED))
+            .relative()
             .child(mark(&self.marks, Mark::Status))
             // Who has the keyboard: the mode's block, or NORMAL dimmed. It takes no click.
             .child(
@@ -11946,6 +11998,8 @@ Open the conversation (⌘⇧R)"
             .child(segments.agents)
             .child(segments.awake)
             .child(segments.apps)
+            // Over the words too.
+            .children(self.all_clear_sweep())
     }
 }
 
@@ -13077,6 +13131,7 @@ impl Render for Workspace {
         let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
         let panes_us = panes.elapsed().as_micros() as u64;
+        self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
         let behind = tree.as_ref().and_then(|_| self.render_city_behind(cx));
         // Only while the tab on show has no panes. Its lines are built once and kept: a frame

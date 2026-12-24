@@ -588,9 +588,9 @@ impl Page {
                 |(from, to, token)| {
                     // Plain words are most of it: quieter than what has a colour.
                     let (own, quiet) = token.map_or((theme::TEXT, 0.45), |token| (crate::highlight::colour(token), 0.));
-                    let own = ottospace_core::palette::mix(crate::look::hex(own), PAGE, quiet);
+                    let own = ottospace_core::strata::mix(crate::look::hex(own), PAGE, quiet);
                     // Beside an edit, code steps back.
-                    let own = if edited { ottospace_core::palette::mix(own, PAGE, 0.25) } else { own };
+                    let own = if edited { ottospace_core::strata::mix(own, PAGE, 0.25) } else { own };
                     let down = [top, top + tall * 0.76];
                     scene::Bar { across: [across(from), across(to)], down, colour: edit.unwrap_or(own) }
                 },

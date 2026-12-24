@@ -151,7 +151,7 @@ pub fn colour(change: Option<Change>, age: f32) -> u32 {
     let age = age.clamp(0., 1.);
     let (hue, bright) = match change {
         Some(change) => (change.hue(), 0.55 + 0.6 * age),
-        None => (crate::palette::mix(0x4c1d95, 0x22d3ee, age), 0.5 + 0.6 * age),
+        None => (mix(0x4c1d95, 0x22d3ee, age), 0.5 + 0.6 * age),
     };
     channels(hue, |c| c * bright)
 }
@@ -160,6 +160,14 @@ fn channels(hex: u32, f: impl Fn(f32) -> f32) -> u32 {
     [16, 8, 0].iter().fold(0, |out, shift| {
         let c = ((hex >> shift) & 0xff) as f32;
         out | (f(c).round().clamp(0., 255.) as u32) << shift
+    })
+}
+
+/// `t` of the way from colour `a` to `b`, by channel.
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    [16, 8, 0].iter().fold(0, |out, shift| {
+        let (x, y) = (((a >> shift) & 0xff) as f32, ((b >> shift) & 0xff) as f32);
+        out | ((x + (y - x) * t).round() as u32) << shift
     })
 }
 

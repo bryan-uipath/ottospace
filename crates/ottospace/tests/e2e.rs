@@ -7147,6 +7147,56 @@ fn an_unpinned_sidebar_stays_where_it_is() {
     assert!(frames(&otto).as_u64() > before.as_u64(), "a floating close slides");
 }
 
+/// Two agents ask. The first answer's mark counts `1 of 2`, the second's is brighter and clears all: the status
+/// bar's sweep plays once, by the clock's own log.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn answers_in_a_row_glow_and_the_last_says_all_clear_once() {
+    let line = |v: Value| v.to_string();
+    let sid = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+    let said = |content: Value| {
+        line(
+            json!({"type": "assistant", "parent_tool_use_id": null, "session_id": sid, "message": {"content": [content]}}),
+        )
+    };
+    let push = json!({"command": "git push"});
+    let turn = [
+        line(
+            json!({"type": "system", "subtype": "init", "model": "m", "permissionMode": "default", "session_id": sid}),
+        ),
+        said(json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": push})),
+        line(json!({"type": "control_request", "request_id": "1", "request":
+            {"subtype": "can_use_tool", "tool_name": "Bash", "input": push, "tool_use_id": "toolu_1"}})),
+    ];
+    // Allowed, the agent goes on working: its task needs no one.
+    let fixtures =
+        [("turn1.jsonl", turn.join("\n")), ("turn1-allowed.jsonl", said(json!({"type": "text", "text": "Pushed."})))];
+    let (_root, _record, env) = native_setup("streak", &fixtures, &[("OTTOSPACE_E2E_WEB", "1")]);
+    let otto = launch_env("streak", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    for title in ["fix login", "write docs"] {
+        otto.call(json!({"cmd": "task_new", "line": format!("{title} >app")}));
+    }
+    let rows = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["rows"].clone();
+    for id in [1, 2] {
+        // The started one's conversation takes the list's place.
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(id);
+        otto.wait_for("its card", |o| (o.call(json!({"cmd": "state"}))["needs_you"] == id).then_some(()));
+    }
+    otto.wait_for("the last one's card shown", |o| o.control_opt("talk:chat-allow"));
+    otto.user_key("a");
+    let first = otto.wait_for("the first mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
+    assert_eq!(first, json!({"level": 1, "count": [1, 2]}));
+    assert_eq!(otto.motions("all_clear"), Vec::<String>::new(), "one more needs the user");
+    otto.user_key("cmd-j");
+    otto.wait_for("the other's card", |o| o.control_opt("talk:chat-allow"));
+    otto.user_key("a");
+    let second = otto.wait_for("the second mark", |o| Some(rows(o)["win"].clone()).filter(Value::is_object));
+    assert_eq!(second, json!({"level": 2, "count": [2, 2]}));
+    otto.wait_for("all clear, over", |o| (o.motions("all_clear") == ["start", "end"]).then_some(()));
+}
+
 /// The sidebar, zoom-out and the drawer's width each play once a toggle, by the clock's own log: no
 /// restart, no cut, none for a pin or an unpin. Under Reduce Motion none starts.
 #[test]
@@ -14205,7 +14255,7 @@ fn the_status_bar_says_the_macs_load_and_leaves_it_out_first_in_a_narrow_window(
 /// test run weighs is its own terminals' processes, never the Mac's load.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
+fn the_loads_hover_names_the_terminals_whose_processes_use_the_most() {
     let usage = r#"{"cpu":23,"memory":91}"#;
     let otto = Otto::launch_with("usage-tasks", &[("OTTOSPACE_SYSTEM_USAGE", usage)]);
     otto.call(json!({"cmd": "split"}));
@@ -14220,6 +14270,15 @@ fn the_mem_hover_names_the_terminal_whose_processes_weigh_the_most() {
     // Ended, it is named no more.
     otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
     otto.wait_for("the terminal no longer named", |o| heaviest(o).as_array()?.is_empty().then_some(()));
+    // One that spins is named under CPU, by its share of the Mac's: eight of it, so a loaded Mac
+    // still gives it 2%.
+    let busiest = |o: &Otto| o.drawn()["status_bar"]["usage"]["busiest"].clone();
+    otto.call(json!({"cmd": "type", "text": "perl -e 'fork; fork; fork; 1 while 1'\r"}));
+    otto.wait_for("the busy terminal named", |o| {
+        busiest(o).as_array()?.iter().any(|l| l.as_str().is_some_and(|l| l.ends_with("% · perl ×8"))).then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "ctrl-c"}));
+    otto.wait_for("no terminal busy", |o| busiest(o).as_array()?.is_empty().then_some(()));
 }
 
 #[test]
@@ -17923,10 +17982,8 @@ fn a_tasks_web_network_lists_its_pages_requests_in_chromium() {
     // A grant taken away forgets them too, given back or not.
     assert_eq!(eval(&post("'made-up again'"))["captured"]["value"], 404);
     assert_eq!(posts(&otto)["captured"]["requests"][4]["body"], "made-up again");
-    let robot = otto.control(&format!("agent:{page}"));
-    for item in ["agent-item:1", "agent-item:2"] {
-        otto.user_click(at(robot, 0.5, 0.5));
-        otto.user_click(at(otto.control(item), 0.5, 0.5));
+    for level in [1, 2] {
+        pick_level(&otto, page, level);
     }
     let back = posts(&otto);
     assert_eq!(back["captured"]["requests"][4]["status"], 404, "{back}");
@@ -21623,6 +21680,29 @@ fn dones_seal_plays_its_frames_and_stops() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A done task's pane, its workspace still open, says so: its Undo works past the toast's six
+/// seconds, the conversation back in the pane; a client's click on it does nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_done_tasks_pane_offers_undo_after_the_toasts_is_gone() {
+    let (root, _record, otto) = finish_launch("done-pane");
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
+    let id = format!("done-undo:{pane}");
+    assert!(otto.control_opt(&id).is_none(), "not done yet");
+    otto.user_key("cmd-enter");
+    let undo = otto.wait_for("Undo in the pane", |o| o.control_opt(&id));
+    otto.wait_for("the toast gone", |o| o.call(json!({"cmd": "state"}))["toast"]["cards"][0].is_null().then_some(()));
+    otto.click(at(undo, 0.5, 0.5), 1);
+    assert_eq!(task_state(&otto), json!("done"), "a client's click");
+    otto.user_click(at(otto.control(&id), 0.5, 0.5));
+    assert_eq!(task_state(&otto), json!("needs_you"));
+    otto.wait_for("its conversation back", |o| o.control_opt("talk").filter(|_| o.control_opt(&id).is_none()));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["focused"], pane);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Undo while the seal plays: it stops at once, and draws no ✓ on the task back on the rail.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -22793,9 +22873,19 @@ fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
         otto.call(json!({"cmd": "type", "pane": pane, "text": format!("echo {said}-$((6*7))\r")}));
         otto.call(json!({"cmd": "wait", "pane": pane, "pattern": format!("^{said}-42$"), "timeout_ms": 40000}));
     }
-    // Task 1's agent: its own terminal, never task 2's.
-    let typed = otto.call(json!({"cmd": "type", "pane": mine, "text": "echo own-$((1+1))\r", "pass": first}));
-    assert_eq!(typed["ok"], true);
+    // Task 1's agent: a terminal of its workspace once the user sets it to See and act, never task 2's.
+    let typing = json!({"cmd": "type", "pane": mine, "text": "echo own-$((1+1))\r", "pass": first});
+    assert!(otto.raw(&typing.to_string())["error"].as_str().is_some_and(|e| e.contains("at See")));
+    // Nor a press, a turn of the wheel or ⌘⇧W, which reach it too.
+    for request in [
+        json!({"cmd": "mouse_down", "pane": mine, "x": 1, "y": 1, "pass": first}),
+        json!({"cmd": "scroll", "pane": mine, "lines": 3, "pass": first}),
+    ] {
+        let reply = otto.raw(&request.to_string());
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains("at See")), "{request}: {reply}");
+    }
+    pick_level(&otto, mine, 2);
+    assert_eq!(otto.call(typing)["ok"], true);
     otto.call(json!({"cmd": "wait", "pane": mine, "pattern": "^own-2$", "timeout_ms": 40000}));
     let refused = |request: Value| {
         let reply = otto.raw(&request.to_string());
@@ -22822,6 +22912,74 @@ fn a_tasks_agent_types_reads_and_closes_in_its_own_workspace_alone() {
     // Its own, closed.
     let s = otto.call(json!({"cmd": "close", "pane": mine, "pass": first}));
     assert!(s["terminals"][mine.to_string()].is_null() && !s["terminals"][theirs.to_string()].is_null());
+    drop(otto);
+}
+
+/// The user's pick on `pane`'s robot: 0 Off, 1 See, 2 See and act.
+fn pick_level(otto: &Otto, pane: u64, level: usize) {
+    for control in [format!("agent:{pane}"), format!("agent-item:{level}")] {
+        otto.user_click(at(otto.control(&control), 0.5, 0.5));
+    }
+}
+
+/// A task's agent's `terminal_open`: a terminal in its workspace, the user's keyboard left where it was;
+/// `terminal_type` runs a command there, and types into no terminal the user opened. No pass: refused.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_agent_runs_a_command_in_a_terminal_it_opened() {
+    let (_root, record, env) = native_setup("terminal-open", &[], &[("FAKE_SAY_PASS", "1")]);
+    let otto = launch_env("terminal-open", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let file = record.join("pass");
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(&file).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let s = otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    let users: u64 = s["terminals"].as_object().unwrap().keys().next().unwrap().parse().unwrap();
+    otto.user_click(at(otto.bounds(&[users])[0], 0.5, 0.5));
+    let opened = otto.call(json!({"cmd": "terminal_open", "pass": pass}));
+    let pane = opened["pane"].as_u64().expect("a pane");
+    let cwd = opened["cwd"].as_str().expect("the task's folder").to_string();
+    assert_eq!(opened, json!({"ok": true, "pane": pane, "task": 1, "cwd": cwd}), "never the state");
+    assert!(cwd.ends_with("/app"), "{cwd}");
+    let s = otto.call(json!({"cmd": "state"}));
+    assert_eq!((&s["state"]["focused"], &s["mode"]), (&json!(users), &json!("normal")), "the keyboard stays");
+    let typed = json!({"cmd": "terminal_type", "pane": pane, "text": "echo ran-$((6*7))\n", "pass": pass});
+    assert_eq!(otto.call(typed), json!({"ok": true, "pane": pane, "task": 1}));
+    otto.call(json!({"cmd": "wait", "pane": pane, "pattern": "^ran-42$", "timeout_ms": 40000, "pass": pass}));
+    let refused = |request: Value, why: &str| {
+        let reply = otto.raw(&request.to_string());
+        assert!(reply["error"].as_str().is_some_and(|e| e.contains(why)), "{request}: {reply}");
+    };
+    refused(json!({"cmd": "terminal_type", "pane": users, "text": "x", "pass": pass}), "at See");
+    refused(json!({"cmd": "terminal_type", "pane": pane, "text": "x".repeat(4001), "pass": pass}), "at most 4000");
+    refused(json!({"cmd": "terminal_type", "pane": pane, "text": "x"}), "task");
+    refused(json!({"cmd": "terminal_open"}), "task");
+    // The user's robot: Off, nothing reads it, its text in no reply; See and act on their own, typed into.
+    pick_level(&otto, pane, 0);
+    refused(json!({"cmd": "capture", "pane": pane, "pass": pass}), "agent mode is off");
+    refused(json!({"cmd": "capture", "pane": pane}), "agent mode is off");
+    refused(json!({"cmd": "terminal_type", "pane": pane, "text": "x", "pass": pass}), "agent mode is off");
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("ran-42"));
+    pick_level(&otto, users, 2);
+    // The user in one at See and act, one in its tab Off: ⌘⇧W would close both.
+    otto.user_click(at(otto.bounds(&[users])[0], 0.5, 0.5));
+    refused(json!({"cmd": "key", "keys": "cmd-shift-w", "pass": pass}), "agent mode is off");
+    // Nor its ×, by its sneak label; Esc leaves the labels.
+    let s = otto.call(json!({"cmd": "sneak", "pass": pass}));
+    let close = json!(format!("close:{pane}"));
+    let labels = s["sneak"]["targets"].as_array().expect("labels");
+    let label = labels.iter().find(|t| t["source"]["id"] == close).and_then(|t| t["label"].as_str());
+    let keys: Vec<String> = label.expect("its label").chars().map(String::from).collect();
+    refused(json!({"cmd": "key", "keys": keys.join(" "), "pass": pass}), "agent mode is off");
+    otto.call(json!({"cmd": "key", "keys": "escape", "pass": pass}));
+    let s = otto.call(json!({"cmd": "state"}));
+    assert!(s["terminals"][pane.to_string()].is_object() && s["titles"][pane.to_string()].is_null(), "{}", s["titles"]);
+    otto.call(json!({"cmd": "terminal_type", "pane": users, "text": "echo yes-$((6*7))\n", "pass": pass}));
+    otto.call(json!({"cmd": "wait", "pane": users, "pattern": "^yes-42$", "timeout_ms": 40000, "pass": pass}));
     drop(otto);
 }
 

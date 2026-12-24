@@ -1242,7 +1242,7 @@ pub(crate) fn row_blocks(scene: &Scene, i: usize) -> Option<[(Block, RowOf); ROW
 /// and on it rows of code in that colour, dimmer beside an edit's red and green. An open roof's
 /// (`Scene::open`) go down into the page as it nears, and its file's own lines rise out of it.
 fn worked(scene: &Scene) -> Vec<[f32; 21]> {
-    use ottospace_core::palette::{dim, mix};
+    use ottospace_core::{palette::dim, strata::mix};
     let mut out = Vec::new();
     let open = scene.open.as_ref().map(|open| (open.block, scene.opened(open.block))).filter(|(_, shown)| *shown > 0.);
     let idle = open.filter(|(i, _)| scene.worked.iter().all(|(at, ..)| at != i));

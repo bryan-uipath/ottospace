@@ -1755,6 +1755,7 @@ const MAKERS: &[Make] = &[
         let urls = ["https://example.com/a", "http://127.0.0.1:5174/", "file:///etc/hosts"];
         Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
     },
+    |g| Action::TerminalOpen { task: g.task() },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -3169,6 +3170,7 @@ const MAKERS: &[Make] = &[
         Action::TaskAwait { id: g.task(), until }
     },
     |_| Action::DoneUndo,
+    |g| Action::DoneBack { pane: g.pane() },
     |_| Action::DoneNewTask,
     |g| {
         // What the shell says runs in the task's workspace, half the time a pane's program.
@@ -3957,6 +3959,7 @@ fn selects_tab(action: &Action) -> bool {
             // Done on its own workspace's last task hides it; Undo shows it again.
             | Action::TaskDone { .. }
             | Action::DoneUndo
+            | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             // A moved ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
@@ -4777,10 +4780,17 @@ fn check(m: &Model) -> Result<(), String> {
         // Every app pane is at the user's pick, else the default, for every task; never above its profile's cap.
         for (pane, grant) in &m.agent.panes {
             let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
-            let want = m.agent.chosen.get(pane).copied().unwrap_or(m.agent.default).min(cap);
+            let default = match m.pane(*pane).map(|pane| &pane.kind) {
+                Some(Kind::Terminal) if m.agent.terminals.contains_key(pane) => crate::agent_mode::Level::Act,
+                Some(Kind::Terminal) => crate::agent_mode::Level::See,
+                _ => m.agent.default,
+            };
+            let want = m.agent.chosen.get(pane).copied().unwrap_or(default).min(cap);
             ensure!(grant.level == want, "pane {pane} at {grant:?}, its pick or the default is {want:?}");
         }
         ensure!(m.agent.menu.is_none_or(|menu| known.contains(&menu.pane)), "the agent menu on no app pane");
+        let terminal = |pane: &PaneId| m.pane(*pane).is_some_and(|pane| pane.kind == Kind::Terminal);
+        ensure!(m.agent.terminals.keys().all(terminal), "an agent's terminal is none: {:?}", m.agent.terminals);
         // A pick is kept only for a pane with a grant; a restored one waits only in an empty pane.
         ensure!(m.agent.chosen.keys().all(|pane| known.contains(pane)), "a pick {:?} of no app pane", m.agent.chosen);
         let waits =
@@ -7333,8 +7343,10 @@ impl Run {
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             let adopted =
                 matches!((was, now, &action), (Owner::Session { .. }, Owner::Task { .. }, Action::SessionAdopt { .. }));
             ensure!(
@@ -7424,8 +7436,10 @@ impl Run {
                 action,
                 Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
             );
-            let undone =
-                matches!(action, Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo);
+            let undone = matches!(
+                action,
+                Action::TaskUndo | Action::ListUndo | Action::WorkbookUndo | Action::DoneUndo | Action::DoneBack { .. }
+            );
             ensure!(
                 read || (origin == Origin::User && (starts || undone)),
                 "{origin:?}'s {action:?} bound a workspace"
@@ -11042,6 +11056,19 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A snoozed task's conversation, its pane still open, focused: the drawer was on it, the space on no
+/// task (seed 308, with `terminal_open`'s maker).
+#[test]
+fn a_snoozed_tasks_conversation_focused_is_in_front_again() {
+    replay(&[
+        Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
+        Action::ComposeEnter.sent_by(Origin::User),
+        Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
+        Action::Focus { pane: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
 
 /// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
 #[test]
@@ -15942,4 +15969,20 @@ fn seed_245_a_task_saved_in_a_worktree_keeps_its_repository() {
             "{case}"
         );
     }
+}
+
+/// Seed 283: a snooze's Undo was still offered once its call's last member exited, which reports on the task.
+#[test]
+fn a_calls_end_takes_back_the_offer_to_undo() {
+    let mut run = Run::default();
+    let (_, setup) = CALLS.iter().find(|(name, _)| *name == "apart").unwrap();
+    for make in setup.iter() {
+        let action = make(&run.m);
+        run.step(action.sent_by(Origin::User)).unwrap();
+    }
+    run.step(Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System)).unwrap();
+    run.step(Action::RowSnooze { id: 1, until: 1 }.sent_by(Origin::User)).unwrap();
+    assert!(run.m.undo_offer.is_some());
+    run.step(Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::System)).unwrap();
+    assert_eq!(run.m.undo_offer, None);
 }
