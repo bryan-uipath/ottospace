@@ -11075,6 +11075,39 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// A message's ended session opened: History took it in the order of the sessions at work, not newest
+/// first (seed 93, with `ViewerRested`'s maker).
+#[test]
+fn a_messages_ended_session_joins_history_newest_first() {
+    let found = |id: &str, active, last| Found {
+        runner: "claude".into(),
+        id: id.into(),
+        cwd: "/code/app".into(),
+        repo: "/code/app".into(),
+        last_activity: Some(last),
+        active,
+        started: None,
+        len: None,
+        station: None,
+        label: None,
+        title: None,
+        model: None,
+        held: false,
+        subagents: 0,
+        sub_files: vec![],
+    };
+    let go = crate::model::call_rows::Go::Session {
+        runner: "claude".into(),
+        id: "s1".into(),
+        found: Some(Box::new(found("s1", false, 201_000_000))),
+    };
+    replay(&[
+        Action::SetHistory { on: true, listed: vec![found("s2", true, 1_000_000)] }.sent_by(Origin::System),
+        Action::CallGo { go }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A snoozed task's conversation, its pane still open, focused: the drawer was on it, the space on no
 /// task (seed 308, with `terminal_open`'s maker).
 #[test]
