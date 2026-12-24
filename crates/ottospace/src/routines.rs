@@ -17,9 +17,6 @@ use ottospace_core::{Action, Origin, Section, routines, theme};
 use crate::look::rgb;
 use crate::{Mark, Tooltip, Workspace, config, cut_text, mark, now_ms, rect, row_meta, sidebar_row, ui, well};
 
-/// The least room a routine's name keeps in its row, in points: `pr-tidy`, with `bypass` beside it.
-const NAME: f32 = 56.;
-
 /// What one read of the folders found.
 pub struct Read {
     dir: PathBuf,
@@ -249,8 +246,12 @@ impl Workspace {
                     // Paused and armed: said first, also over its run's state.
                     let paused = self.model.routines.paused && armed == Armed::On;
                     let cron = matches!(routine.trigger, Trigger::Cron { .. });
-                    // Cut with `…` when its name needs the room.
-                    let when = |text: String, color| cut_text(text).text_xs().text_color(rgb(color));
+                    // Gives way long before the name, then ends in `…`.
+                    let when = |text: String, color| {
+                        let mut when = cut_text(text).text_xs().text_color(rgb(color));
+                        when.style().flex_shrink = Some(1000.);
+                        when
+                    };
                     // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
@@ -298,8 +299,10 @@ impl Workspace {
                     let shown = !runs.is_empty() && self.model.routines.runs_open(&routine.name);
                     let fold = (!runs.is_empty()).then(|| ui::fold_mark(shown).text_color(rgb(theme::MUTED)));
                     let fold = div().flex_none().w(px(10.)).flex().items_center().children(fold);
-                    // In a narrow bar the time is cut before the name.
-                    let label = cut_text(routine.label().to_string()).flex_1().min_w(px(NAME));
+                    // A name asks for up to 56 points (`pr-tidy` beside `bypass`), and shrinks once the time is gone.
+                    let label = routine.label().to_string();
+                    let room = (label.chars().count() as f32 * 8.).min(56.);
+                    let label = cut_text(label).flex_grow().flex_shrink().flex_basis(px(room));
                     let row = row.group("routine-row").child(arm).child(fold).child(label).children(bypass);
                     let (open, run, menu) = (routine.name.clone(), routine.name.clone(), routine.name.clone());
                     // ⋯ on hover (always while sneak labels, or its menu open): Open file, Delete routine….
