@@ -5273,6 +5273,7 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
+            full: false,
             moves: false,
             gives: true,
             os: atlas.os,

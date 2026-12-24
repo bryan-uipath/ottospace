@@ -405,6 +405,7 @@ Copy `target/x86_64-unknown-linux-musl/release/ottospace-worker` there (static: 
 
 ```sh
 ottospace-worker pair <the Mac's address>:7879   # the code, then the digits, as on Windows
+ottospace-worker access full                # agents there do anything, unasked; `access ask` turns it back
 ottospace-worker policy policy.json         # {"folders":[{"alias":"app","path":"/home/me/app","write":true}],"main_approves_shell":true}
 ottospace-worker start-at-login on          # a systemd user unit
 systemctl --user daemon-reload && systemctl --user start ottospace-worker

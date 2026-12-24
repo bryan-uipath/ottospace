@@ -35504,6 +35504,18 @@ echo $! > "$D/run"
     let ran = std::fs::read_to_string(vm.0.join("gh")).unwrap();
     assert_eq!(ran, "repo clone missing/x\nrepo clone octo/hello\n");
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
+    // All of it given to its agents: the user's menu asks, then its worker says so itself.
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    let yes = otto.control("host-access:0");
+    otto.click(at(yes, 0.5, 0.5), 1);
+    assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
+    otto.user_click(at(yes, 0.5, 0.5));
+    otto.wait_for("full access", |o| {
+        assert_eq!(hosts(o)["failed"], Value::Null);
+        (o.call(json!({"cmd": "machines"}))["machines"][1]["full_access"] == true).then_some(())
+    });
+    assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
     machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
@@ -35542,8 +35554,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
+    // Its menu: ask first again, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));

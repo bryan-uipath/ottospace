@@ -51,6 +51,7 @@ fn main() {
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
         ["join"] => home::Home::find().and_then(|home| join::join(&home)),
         ["clone"] => home::Home::find().and_then(|home| clone::clone(&home)),
+        ["access", to] => home::Home::find().and_then(|home| join::access(&home, to)),
         ["carry"] => home::Home::find().and_then(|home| join::carry(&home)),
         ["run"] => home::Home::find().and_then(|home| run::run(&home)),
         ["status"] => home::Home::find().and_then(|home| control::status(&home)),
@@ -63,7 +64,7 @@ fn main() {
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access full|ask | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");
