@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use ottospace_core::ranges::{Bar, Tone};
 use ottospace_core::scene::{Block, Camera, Kind, Layer, ROWS, Row, RowOf, Scene};
-use ottospace_core::theme;
+use ottospace_core::theme::{self, Token};
 
 use crate::city_text::{self, Label, Text};
 
@@ -345,11 +345,11 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
 "#;
 
 /// A bar's colour by what its lines say: green and red as far-off lights, a slate between.
-pub(crate) fn tone(tone: Tone) -> u32 {
+pub(crate) fn tone(tone: Tone) -> Token {
     match tone {
-        Tone::Grew => 0x3ecf96,
-        Tone::Shrank => 0xf45c80,
-        Tone::Even => 0x686e96,
+        Tone::Grew => Token::CommitsGrew,
+        Tone::Shrank => Token::CommitsShrank,
+        Tone::Even => Token::CommitsEven,
     }
 }
 
@@ -367,7 +367,8 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
         [x, y, z, ax, ay, az, ux, uy, uz, r, g, bl, strength, kind, up[1], wall.shown]
     };
     let mix = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] { std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t) };
-    let (pink, cyan, violet) = (rgb(0xcd5caa), rgb(0x54aade), rgb(0x3c326e));
+    let ink = |token| rgb(crate::look::hex(token));
+    let (oldest, newest, far) = (ink(Token::CommitsOldest), ink(Token::CommitsNewest), ink(Token::CommitsFar));
     let quiet = if synthwave { 1. } else { 0.6 };
     let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
         let step = 1. / bars.len() as f32;
@@ -380,13 +381,13 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
             .collect()
     };
     let mut quads = vec![quad([-0.6, 1.6], [0., 8.], [0.; 3], 1., 0.)];
-    let own = |t: f32| mix(pink, cyan, t);
-    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), violet, 0.4), 0.7)));
-    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(rgb(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
+    let own = |t: f32| mix(oldest, newest, t);
+    quads.extend(row(&ranges.commits, 0.07, &|t, _| (mix(own(t), far, 0.4), 0.7)));
+    quads.extend(row(&ranges.lines, 0.13, &|t, bar| (mix(ink(tone(bar.tone())), own(t), 0.22), 0.75 + 0.35 * t)));
     // Last: the mark is what to see, faint.
     if wall.mark {
         let half = wall.square(aspect) * 0.5;
-        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], rgb(0xa77bea), 0.32 * quiet, 2.));
+        quads.push(quad([0.5 - half, 0.5 + half], [0.5, 1.5], ink(Token::CommitsMark), 0.32 * quiet, 2.));
     }
     quads
 }

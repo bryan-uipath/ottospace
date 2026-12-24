@@ -96,6 +96,13 @@ tokens! {
     SyntaxFunction = 0xffb900,
     SyntaxPunctuation = 0xd4d4d8,
     SyntaxHunk = 0x51a2ff,
+    CommitsGrew = 0x3ecf96,
+    CommitsShrank = 0xf45c80,
+    CommitsEven = 0x686e96,
+    CommitsOldest = 0xcd5caa,
+    CommitsNewest = 0x54aade,
+    CommitsFar = 0x3c326e,
+    CommitsMark = 0xa77bea,
 }
 
 /// A value, `0xRRGGBB`, for every token. Design: `docs/ai/theming.md`.

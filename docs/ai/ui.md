@@ -33,6 +33,7 @@ the same today may not under another theme.
 | `ERROR` | it failed |
 | `ADDED`, `REMOVED`, `MODIFIED` | a change's lines and files |
 | `Token::Syntax*` | code alone |
+| `Token::Commits*` | the commits behind the city: what a bar's lines did, its age, the far row, the repository's mark |
 | `SNEAK`, `PICK`, `APP` and the other modes' | that mode's accent, and its marks (an annotation is `SNEAK`). Never a state |
 
 A colour written by value (`0x18181b`, `black()`) is one no theme can change: a test in `look.rs`
