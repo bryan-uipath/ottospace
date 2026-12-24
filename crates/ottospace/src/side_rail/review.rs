@@ -45,7 +45,10 @@ pub(super) struct Diff {
     list: UniformListScrollHandle,
     bars: Bars,
     /// Files likely next, read ahead of their click, the newest last.
-    ahead: Vec<(Reads, Reading)>,
+    ahead: Vec<Ahead>,
+    /// The last one asked for that has to wait its turn; whether the open one was read ahead.
+    due: Option<String>,
+    early: bool,
     /// Held by each read ahead on its way: a pointer over many files starts few.
     busy: Arc<()>,
     /// The file before, as drawn: it fades while the next is read.
@@ -55,6 +58,13 @@ pub(super) struct Diff {
     /// Since the file was clicked, until it is read; then its rows come on.
     wait: Option<Clock>,
     come: Option<Clock>,
+}
+
+/// A diff read before its click, of the whole change `change` (`Model::rail_change_id`).
+struct Ahead {
+    of: Reads,
+    change: u64,
+    read: Reading,
 }
 
 type Reading = Receiver<(Read, Option<RailRead>)>;
@@ -143,47 +153,65 @@ impl Workspace {
         let unread = self.model.rail_diff().is_some_and(|(_, view)| view.read == Read::Reading);
         let diff = &mut self.side_rail.diff;
         if diff.of.as_ref() != Some(&of) || unread && diff.reading.is_none() {
-            // The same file's stays on show until it is read again.
-            if diff.of.as_ref().is_none_or(|was| was.path != of.path) {
-                let (rows, list) = (diff.rows.take(), std::mem::take(&mut diff.list));
-                diff.was = diff.view.take().zip(rows).map(|(view, rows)| (view, rows, list));
-                diff.bars = Bars::default();
+            // Read again as its change moved, the same file's stays on show; opened, it is waited for.
+            if unread {
+                if let Some((view, rows)) = diff.view.take().zip(diff.rows.take()) {
+                    diff.was = Some((view, rows, std::mem::take(&mut diff.list)));
+                }
+                (diff.list, diff.bars) = Default::default();
                 let mut wait = Clock::new(Anim::RailWait, None, WAIT);
                 wait.begin(Instant::now());
                 (diff.wait, diff.come) = (Some(wait), None);
             }
-            let ahead = diff.ahead.iter().position(|(ahead, _)| *ahead == of).map(|at| diff.ahead.remove(at).1);
+            let id = self.model.rail_change_id();
+            diff.ahead.retain(|ahead| ahead.change == id);
+            let ahead = diff.ahead.iter().position(|ahead| ahead.of == of).map(|at| diff.ahead.remove(at).read);
+            diff.early = ahead.is_some();
             let read = ahead.unwrap_or_else(|| read_of(of.clone(), self.model.checkout_roots(), Default::default()));
             (diff.reading, diff.of) = (Some(read), Some(of.clone()));
             cx.notify();
         }
+        if Arc::strong_count(&diff.busy) <= AT_ONCE
+            && let Some(due) = diff.due.take()
+        {
+            self.rail_ahead(due);
+        }
+        let diff = &mut self.side_rail.diff;
         let Some(Ok((read, rows))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
+        // git failed ahead of the click: asked again now.
+        if std::mem::take(&mut diff.early) && read == Read::Unreadable {
+            diff.reading = Some(read_of(of, self.model.checkout_roots(), Default::default()));
+            return;
+        }
         diff.reading = None;
         diff.rows = rows.map(|(patch, marks)| (Rc::new(patch), Rc::new(marks)));
         if let Some(mut wait) = diff.wait.take() {
             wait.end();
-            let mut come = Clock::new(Anim::RailDiff, None, COME).fades();
+            let mut come = Clock::new(Anim::RailDiff, None, COME);
             come.begin(Instant::now());
             (diff.come, diff.was) = (Some(come), None);
         }
         self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
         if let Some(next) = self.model.rail_next().map(String::from) {
-            self.rail_ahead(&next);
+            self.rail_ahead(next);
         }
         cx.notify();
     }
 
-    /// File `path`'s diff read before its click.
-    fn rail_ahead(&mut self, path: &str) {
-        let Some(of) = self.model.rail_reads_of(path) else { return };
+    /// File `path`'s diff read before its click; with too many on their way, once one is done.
+    fn rail_ahead(&mut self, path: String) {
+        let (of, change) = (self.model.rail_reads_of(&path), self.model.rail_change_id());
         let diff = &mut self.side_rail.diff;
-        if Arc::strong_count(&diff.busy) > AT_ONCE
-            || diff.of.as_ref() == Some(&of)
-            || diff.ahead.iter().any(|(ahead, _)| *ahead == of)
-        {
+        let Some(of) = of.filter(|of| diff.of.as_ref() != Some(of)) else { return };
+        if diff.ahead.iter().any(|ahead| ahead.of == of && ahead.change == change) {
             return;
         }
-        diff.ahead.push((of.clone(), read_of(of, self.model.checkout_roots(), diff.busy.clone())));
+        if Arc::strong_count(&diff.busy) > AT_ONCE {
+            diff.due = Some(path);
+            return;
+        }
+        let read = read_of(of.clone(), self.model.checkout_roots(), diff.busy.clone());
+        diff.ahead.push(Ahead { of, change, read });
         if diff.ahead.len() > AHEAD {
             diff.ahead.remove(0);
         }
@@ -243,30 +271,24 @@ impl Workspace {
         // How far the city is into the map (0: the whole display), once the card over it has faded.
         let calm = crate::dial::calm().then_some(Why::ReduceMotion);
         let files_shown = page != Page::City;
-        let slide = match page {
-            Page::Files { map: false } => None,
-            _ => Some(
-                self.side_rail
-                    .map
-                    .get_or_insert_with(|| if files_shown { Slide::rested(MAP_MS) } else { Slide::default() }),
-            ),
-        };
-        let (share, moves) =
-            slide.map_or((1., false), |slide| slide.frame(Anim::RailMap, files_shown, calm, MAP_MS, window));
-        if page == (Page::Files { map: false }) {
+        let hidden = page == Page::Files { map: false };
+        let (share, moves) = if hidden {
             self.side_rail.map = None;
-        }
+            (1., false)
+        } else {
+            let new = || if files_shown { Slide::rested(MAP_MS) } else { Slide::default() };
+            self.side_rail.map.get_or_insert_with(new).frame(Anim::RailMap, files_shown, calm, MAP_MS, window)
+        };
         let into = ((share - CARD_SHARE) / (1. - CARD_SHARE)).max(0.);
         let whole = share < CARD_SHARE;
         let map_size = gpui::size(px(COLUMN - 1.), px(MAP - 1.));
         self.city_goal(moves.then_some(if files_shown { map_size } else { area }));
-        let map = match page {
-            Page::City | Page::Files { map: true } => {
-                let floor = crate::home::Floor::Rail;
-                Some(self.render_city(floor, At::Rail, div().into_any_element(), cx))
-            }
-            Page::Files { map: false } => None,
-        };
+        let map = (!hidden).then(|| {
+            let city = self.render_city(crate::home::Floor::Rail, At::Rail, div().into_any_element(), cx);
+            // On its way it takes no click, nor what is under it: neither is where it will be.
+            let still = moves.then(|| div().absolute().inset_0().occlude());
+            div().absolute().inset_0().child(city).children(still)
+        });
         let line = |d: gpui::Div| d.border_color(rgb(theme::BORDER));
         if whole {
             let tall = (lines.len() as f32 * ROW).min(LIST);
@@ -277,7 +299,7 @@ impl Workspace {
             let card = line(card.rounded(px(9.)).border_1()).bg(rgb(theme::RAISED));
             let card = card.child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files)).children(list);
             let card = card.opacity(1. - share / CARD_SHARE);
-            return div().absolute().inset_0().child(div().absolute().inset_0().children(map)).child(card).into_any();
+            return div().absolute().inset_0().children(map).child(card).into_any();
         }
         let map = map.map(|city| {
             let button = |id: &'static str, icon, tip: &'static str, step: Step| {
@@ -304,7 +326,7 @@ impl Workspace {
             let map = line(div().absolute().top_0().overflow_hidden().border_b_1());
             let map = if side == Side::Left { map.right_0().border_l_1() } else { map.left_0().border_r_1() };
             let map = map.w(between(area.width, px(COLUMN))).h(between(area.height, px(MAP)));
-            map.child(div().absolute().inset_0().child(city)).child(buttons)
+            map.child(city).child(buttons)
         });
         let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col().bg(rgb(theme::RAISED)));
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
@@ -315,7 +337,7 @@ impl Workspace {
             .child(self.rail_counts(&files));
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
-        let page = page.child(column.child(list)).child(self.rail_diff_view(side, &files, moves, window, cx));
+        let page = page.child(column.child(list)).child(self.rail_diff_view(side, &files, window, cx));
         page.children(map).into_any_element()
     }
 
@@ -439,7 +461,7 @@ impl Workspace {
                         let path = path.clone();
                         move |this, over: &bool, _, _| {
                             if *over {
-                                this.rail_ahead(&path)
+                                this.rail_ahead(path.clone())
                             }
                         }
                     }))
@@ -453,21 +475,15 @@ impl Workspace {
     }
 
     /// The open file's name, its lines and its box, over its diff.
-    fn rail_diff_view(
-        &mut self,
-        side: Side,
-        files: &[File],
-        moves: bool,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn rail_diff_view(&mut self, side: Side, files: &[File], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
         let said = |says: &'static str| {
             let place = div().flex_1().flex().items_center().justify_center().p_4().text_sm();
             place.text_color(rgb(theme::MUTED)).child(says)
         };
         let Some((path, view)) = self.model.rail_diff() else {
-            if moves {
+            // The city on its way over it.
+            if self.model.rail_page() == Some(Page::City) {
                 return pane.into_any_element();
             }
             let says = if files.is_empty() { "Nothing to read here yet" } else { "Choose a file to read its change" };
@@ -494,16 +510,16 @@ impl Workspace {
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(lines)
             .child(tick);
-        let act = |of: fn(u32) -> Step| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
-            let ws = cx.weak_entity();
-            Rc::new(move |at, window, cx| drop(ws.update(cx, |this, cx| this.rail_step(of(at), window, cx))))
-        };
-        let (turn, go) = (act(|at| Step::Fold { at }), act(|at| Step::Moved { at }));
-        // Another window's places: never labels of sneak mode in ottospace's.
-        let controls = if test_run() { self.controls.clone() } else { Default::default() };
-        let diff = &mut self.side_rail.diff;
-        let body = match (&view.read, diff.rows.clone()) {
+        let body = match (&view.read, self.side_rail.diff.rows.clone()) {
             (Read::Diff { .. }, Some(rows)) => {
+                let act = |of: fn(u32) -> Step| -> Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> {
+                    let ws = cx.weak_entity();
+                    Rc::new(move |at, window, cx| drop(ws.update(cx, |this, cx| this.rail_step(of(at), window, cx))))
+                };
+                let (turn, go) = (act(|at| Step::Fold { at }), act(|at| Step::Moved { at }));
+                // Another window's places: never labels of sneak mode in ottospace's.
+                let controls = if test_run() { self.controls.clone() } else { Default::default() };
+                let diff = &mut self.side_rail.diff;
                 let shown = diff.come.as_mut().and_then(|come| come.frame(window)).unwrap_or(1.);
                 diff.view = Some(view.clone());
                 let list = viewer::rail_rows(&view, rows, turn, go, controls).track_scroll(diff.list.clone());
@@ -513,11 +529,19 @@ impl Workspace {
                 div().flex_1().min_h_0().flex().flex_col().opacity(shown).child(list)
             }
             (Read::Reading | Read::Diff { .. }, _) => {
-                // Read within a blink, most often: nothing says so before it takes longer.
-                match diff.wait.as_mut().and_then(|wait| wait.frame(window)).map(|s| s * WAIT.as_millis() as f32) {
+                let diff = &mut self.side_rail.diff;
+                // Clicked, the next tick asks for it: the file before stays until then.
+                let ms = match diff.wait.as_mut() {
+                    None => Some(0.),
+                    Some(wait) => wait.frame(window).map(|share| share * WAIT.as_millis() as f32),
+                };
+                let kept = || Some((diff.view.clone()?, diff.rows.clone()?, diff.list.clone()));
+                let was = diff.was.clone().or_else(kept);
+                match ms {
                     None => said("Reading the diff…"),
+                    // Read within a blink, most often: nothing says so before it takes longer.
                     Some(ms) => {
-                        let was = diff.was.clone().filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
+                        let was = was.filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
                             let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
                             viewer::rail_rows(&was, rows, nothing.clone(), nothing, Default::default())
                                 .track_scroll(list)

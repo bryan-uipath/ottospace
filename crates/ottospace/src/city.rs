@@ -845,14 +845,11 @@ pub(crate) fn place_id(at: At) -> String {
 
 /// `bounds` grown about its middle to the shape of a picture of `size`.
 fn covering(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
-    let (room_w, room_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let scale = (room_w / w.max(1) as f32).max(room_h / h.max(1) as f32);
-    let size = gpui::size(px(w as f32 * scale), px(h as f32 * scale));
+    let made = gpui::size(gpui::DevicePixels(w.max(1) as i32), gpui::DevicePixels(h.max(1) as i32));
+    let over = gpui::ObjectFit::Cover.get_bounds(bounds, made);
     // As made, to the pixel's rounding: where it is.
-    if (size.width - bounds.size.width).abs() < px(1.) && (size.height - bounds.size.height).abs() < px(1.) {
-        return bounds;
-    }
-    Bounds { origin: bounds.center() - point(size.width / 2., size.height / 2.), size }
+    let off = (over.size.width - bounds.size.width).max(over.size.height - bounds.size.height);
+    if off < px(1.) { bounds } else { over }
 }
 
 /// The pane a floor is.
@@ -947,7 +944,8 @@ impl Place {
 
     /// `at` is on the picture and not over the new-task box's room.
     fn hit(&self, at: Point<Pixels>) -> bool {
-        self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
+        // On its way to another size it is drawn past its bounds, and moves: nothing is under the pointer.
+        self.goal.is_none() && self.bounds.contains(&at) && at.y < self.bounds.bottom() - self.foot
     }
 
     /// Its standing picture made: that one is its newest, no older one. Kept as newest, it is
@@ -3666,8 +3664,8 @@ impl Workspace {
         self.city_drawn.borrow_mut().places.entry(Floor::Rail).or_default().goal = goal;
     }
 
-    /// Whether commits may stand behind the city at `at`, and its layers menu open: not one behind panes, nor
-    /// the side rail's (its menu would be in ottospace's window).
+    /// Whether the city at `at` has a layers menu, and commits behind it: not one behind panes, nor the side
+    /// rail's (a window of its own, no menus; its commits: `city_ranged`).
     pub(super) fn city_ranges_fit(&self, at: At) -> bool {
         let behind = matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab));
         !behind && at != At::Rail

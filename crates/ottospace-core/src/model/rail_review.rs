@@ -3,6 +3,7 @@
 //! nothing in ottospace's window moves for it. Design: `docs/ai/side-rail/plan.md`.
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
@@ -152,9 +153,17 @@ impl Model {
 
     /// What `rail_reads` would be with file `path` opened: read ahead of the click.
     pub fn rail_reads_of(&self, path: &str) -> Option<Reads> {
-        let (root, _) = self.rail_change()?;
         let base = self.city_diff_base(At::Rail, path)?;
-        Some(Reads { path: joined(root, path), base, seen: self.rail_seen(path) })
+        Some(Reads { path: joined(&base.root, path), base, seen: self.rail_seen(path) })
+    }
+
+    /// The whole change as listed, as a number: a diff's moved code is found over all of it.
+    pub fn rail_change_id(&self) -> u64 {
+        let mut hasher = std::hash::DefaultHasher::new();
+        for file in self.rail_change().into_iter().flat_map(|(_, files)| files) {
+            (&file.path, &file.seen).hash(&mut hasher);
+        }
+        hasher.finish()
     }
 
     /// The change's files as listed there, whatever is closed.
@@ -169,10 +178,9 @@ impl Model {
     /// The file after the open one not read yet: most likely the next.
     pub fn rail_next(&self) -> Option<&str> {
         let (open, (root, files)) = (self.rail_open()?, self.rail_change()?);
-        let mut order =
-            self.rail_order(files).into_iter().map(|at| &files[at]).skip_while(|file| file.path != open.path);
-        order.next()?;
-        order.find(|file| !self.done.contains(&Self::rail_tick(root, file))).map(|file| file.path.as_str())
+        let order = self.rail_order(files).into_iter().map(|at| &files[at]);
+        let mut after = order.skip_while(|file| file.path != open.path).skip(1);
+        after.find(|file| !self.done.contains(&Self::rail_tick(root, file))).map(|file| file.path.as_str())
     }
 
     fn rail_shown_tick(&self) -> Option<Done> {
@@ -619,6 +627,10 @@ mod tests {
         let ahead = m.rail_reads_of(&order[1]);
         open(&mut m, &order[1]);
         assert_eq!(m.rail_reads(), ahead);
+        // Another file changed again: moved code may be elsewhere now.
+        let was = m.rail_change_id();
+        listed(&mut m, vec![File { seen: "2".into(), ..file("z.md") }]);
+        assert_ne!(m.rail_change_id(), was);
     }
 
     #[test]
