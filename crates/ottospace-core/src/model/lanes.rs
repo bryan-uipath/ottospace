@@ -511,6 +511,7 @@ mod tests {
             repo: None,
             place: None,
             elsewhere: false,
+            win: None,
             now: 2_000,
             calm: false,
             still: true,
