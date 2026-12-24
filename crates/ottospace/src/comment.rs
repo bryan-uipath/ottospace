@@ -522,6 +522,13 @@ impl Workspace {
         // A made-up window's filled tree once its made-up mode filled.
         let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
         let own = self.comments.known.as_ref().filter(|k| k.id == id && k.live);
+        let frame = self.comments.known.as_ref().filter(|k| k.id == id).map_or(Frame::default(), |k| k.frame);
+        // Its title may be another since it was last looked at (a tab, a chat): the rules are asked
+        // again before the read, and after it, or its tree is dropped.
+        let kept = move || match read_under(Listed { id, pid, layer: 0, frame }).0.ignored {
+            true => Err(()),
+            false => Ok(()),
+        };
         let fixture = match own {
             Some(known) => Some(Some(self.own_tree(known.frame, window))),
             None => self.comments.fixture.as_ref().map(|windows| {
@@ -537,6 +544,7 @@ impl Workspace {
             let tree = match fixture {
                 Some(tree) => tree.map(|root| (root, false)),
                 None => {
+                    kept()?;
                     let read = ax_debug::read_window(pid, id).ok();
                     let cut = read.as_ref().map(|(_, tree)| tree.truncated);
                     let truncated = cut.is_some_and(|cut| cut.depth || cut.nodes || cut.timeout);
@@ -547,20 +555,32 @@ impl Workspace {
                         "truncated": truncated,
                     });
                     crate::event_log::event("comment_read", fields);
+                    kept()?;
                     read.map(|(_, tree)| (tree.root, truncated))
                 }
             };
             // Not read is not the same as nothing there: a box drawn on it says its text is cut.
-            tree.unwrap_or_else(|| (Node::default(), true))
+            Ok(tree.unwrap_or_else(|| (Node::default(), true)))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (root, truncated) = work.await;
-            let action = Action::CommentTree { window: id, read, root, truncated };
+            let answer: Result<(Node, bool), ()> = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.comments.session == session {
-                    this.comments.reads = this.comments.reads.saturating_sub(1);
-                    this.dispatch(action, Origin::System, window, cx);
-                    this.comment_drawn(cx);
+                if this.comments.session != session {
+                    return;
+                }
+                this.comments.reads = this.comments.reads.saturating_sub(1);
+                match answer {
+                    Ok((root, truncated)) => {
+                        let action = Action::CommentTree { window: id, read, root, truncated };
+                        this.dispatch(action, Origin::System, window, cx);
+                        this.comment_drawn(cx);
+                    }
+                    // Ignored now, or it may be: no window found till its facts are asked anew.
+                    Err(()) => {
+                        this.comments.known.take_if(|k| k.id == id);
+                        this.comments.since = LOOK_AGAIN;
+                        cx.notify();
+                    }
                 }
             });
         })
