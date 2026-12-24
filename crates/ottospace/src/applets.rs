@@ -153,8 +153,10 @@ impl Workspace {
             }
             // A version loaded in Design: it drew, or why not.
             match (&ask.call, ask.load) {
-                (Ok(Call::Ready), Some(n)) => self.design_loaded(n, None, window, cx),
-                (Ok(Call::Broke { why }), Some(n)) => self.design_loaded(n, Some(why.clone()), window, cx),
+                (Ok(Call::Ready), Some(n)) => self.design_loaded(pane, n, None, window, cx),
+                (Ok(Call::Broke { why }), Some(n)) => {
+                    self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
+                }
                 _ => {}
             }
             if let Some(dir) = config::applet_data(&id) {

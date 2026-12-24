@@ -7,6 +7,7 @@
 //! One thread does the disk's and git's work in the order asked (`Bench`); what it says comes back to
 //! the main thread, which loads each version in the pane, the last picture up until it drew.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -35,6 +36,8 @@ const DRAFT: &str = "refs/ottospace/draft";
 const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
 const BAR: [&str; 5] = ["line", "undo", "before", "discard", "keep"];
+/// How long one git command may take.
+const WITHIN: Duration = Duration::from_secs(20);
 /// How long a version may take to draw (`otto.ready`).
 const DRAWS: Duration = Duration::from_secs(2);
 
@@ -60,7 +63,6 @@ enum Told {
 /// A version loading in its pane, its last picture still up.
 struct Loading {
     n: u64,
-    pane: PaneId,
     /// A draft being tried: its bytes. None: one that drew before.
     tried: Option<Vec<u8>>,
 }
@@ -82,22 +84,24 @@ pub(crate) struct Designs {
     jobs: Sender<(u64, u64, DesignJob)>,
     told: Receiver<(u64, Told)>,
     shown: Option<Shown>,
-    loading: Option<Loading>,
+    /// By pane: one left may still load as another opens.
+    loading: HashMap<PaneId, Loading>,
     loads: u64,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Designs {
     pub(super) fn new() -> Self {
         let (jobs, asked) = channel::<(u64, u64, DesignJob)>();
         let (tell, told) = channel();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let mut bench: Option<Bench> = None;
             while let Ok((id, turn, job)) = asked.recv() {
                 Bench::work(&mut bench, id, turn, job, &tell);
                 web::PAINTED.ring();
             }
         });
-        Self { jobs, told, shown: None, loading: None, loads: 0 }
+        Self { jobs, told, shown: None, loading: HashMap::new(), loads: 0, thread: Some(thread) }
     }
 }
 
@@ -105,12 +109,22 @@ impl Designs {
 struct Files {
     app: PathBuf,
     draft: PathBuf,
+    /// The hooks its git config names (git 2.54), kept off.
+    hooks: Vec<String>,
 }
 
 impl Files {
     fn git(&self) -> Command {
         let mut git = child::git_read(&self.app);
         git.env("GIT_DIR", self.app.join(".git")).env("GIT_WORK_TREE", &self.app);
+        // A missing object is an error, never fetched by a program the repository's config names.
+        git.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "protocol.allow=never"]);
+        // By the environment: a hook's name may hold a `=`.
+        git.env("GIT_CONFIG_COUNT", self.hooks.len().to_string());
+        for (n, hook) in self.hooks.iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{n}"), format!("{hook}.enabled"));
+            git.env(format!("GIT_CONFIG_VALUE_{n}"), "false");
+        }
         for who in ["AUTHOR", "COMMITTER"] {
             git.env(format!("GIT_{who}_NAME"), "ottospace").env(format!("GIT_{who}_EMAIL"), "ottospace@localhost");
         }
@@ -124,13 +138,13 @@ impl Files {
 
     fn run(&self, mut git: Command, args: &[&str], input: &str) -> Said<String> {
         git.args(args);
-        let said = child::run_with(git, input.into(), Duration::from_secs(20), web::MAX_PAGE + 1)?;
+        let said = child::run_with(git, input.into(), WITHIN, web::MAX_PAGE + 1)?;
         if said.ok { Ok(said.out) } else { Err(ottospace_core::repos::git_said(&said.err)) }
     }
 
-    /// The commit `name` is at, if it is there.
-    fn commit_at(&self, name: &str) -> Option<String> {
-        self.ask(&["rev-parse", "-q", "--verify", &format!("{name}^{{commit}}")], "").ok()
+    /// The object `name` is, if it is there.
+    fn at(&self, name: &str) -> Option<String> {
+        self.ask(&["rev-parse", "-q", "--verify", name], "").ok()
     }
 
     /// `index.html` in commit `at`.
@@ -148,140 +162,136 @@ impl Files {
         config::write_private(dir, FILE, bytes).map_err(|why| format!("index.html was not written: {why}"))
     }
 
-    fn blob(&self, bytes: &[u8]) -> Said<String> {
-        self.ask(&["hash-object", "-w", "--stdin"], &String::from_utf8_lossy(bytes))
-    }
-
-    /// A commit of `files` over `parent`'s own, on `parent`.
+    /// A commit of `files` over `parent`'s own, on `parent`. No index: what the user staged stays.
     fn commit(&self, parent: Option<&str>, files: &[(&str, &[u8])], words: &str) -> Said<String> {
-        // An index of its own: what the user staged stays.
-        let index = self.draft.with_extension("index");
-        let _ = std::fs::remove_file(&index);
-        let own = |args: &[&str]| {
-            let mut git = self.git();
-            git.env("GIT_INDEX_FILE", &index);
-            self.run(git, args, "").map(|out| out.trim().to_string())
-        };
-        own(&["read-tree", parent.unwrap_or("--empty")])?;
+        let tree = parent.map(|parent| self.ask(&["ls-tree", parent], "")).transpose()?.unwrap_or_default();
+        let others = |line: &&str| !files.iter().any(|(name, _)| line.ends_with(&format!("\t{name}")));
+        let mut tree: Vec<String> = tree.lines().filter(others).map(String::from).collect();
         for (name, bytes) in files {
-            let entry = format!("100644,{},{name}", self.blob(bytes)?);
-            own(&["update-index", "--add", "--cacheinfo", &entry])?;
+            let blob = self.ask(&["hash-object", "-w", "--stdin"], &String::from_utf8_lossy(bytes))?;
+            tree.push(format!("100644 blob {blob}\t{name}"));
         }
-        let tree = own(&["write-tree"])?;
-        let _ = std::fs::remove_file(&index);
-        self.commit_tree(&tree, parent, words)
-    }
-
-    fn commit_tree(&self, tree: &str, parent: Option<&str>, words: &str) -> Said<String> {
-        let mut args = vec!["commit-tree", tree];
+        let tree = self.ask(&["mktree", "--missing"], &(tree.join("\n") + "\n"))?;
+        let mut args = vec!["commit-tree", &tree];
         args.extend(parent.iter().flat_map(|parent| ["-p", parent]));
         self.ask(&args, words)
     }
 
-    /// The app's branch goes from `old` to `new`, which changed `files`; the user's index follows.
-    fn advance(&self, new: &str, old: Option<&str>, files: &[(&str, &[u8])]) -> Said<()> {
+    /// The app's branch goes from `old` to `new`, if it is still at `old`.
+    fn advance(&self, new: &str, old: Option<&str>) -> Said<()> {
         // `""`: no commit yet.
-        self.ask(&["update-ref", "-m", "ottospace: Design", "HEAD", new, old.unwrap_or("")], "")?;
-        for (name, bytes) in files {
-            let entry = format!("100644,{},{name}", self.blob(bytes)?);
-            self.ask(&["update-index", "--add", "--cacheinfo", &entry], "")?;
+        self.ask(&["update-ref", "-m", "ottospace: Design", "HEAD", new, old.unwrap_or("")], "").map(drop)
+    }
+
+    /// The user's index follows from `old` to `new` in `names`, but for what they staged. It may be
+    /// locked: then git shows the file as changed, no more.
+    fn follow(&self, new: &str, old: Option<&str>, names: &[&str]) {
+        for name in names {
+            let was = old.and_then(|old| self.at(&format!("{old}:{name}")));
+            let staged = self.at(&format!(":{name}"));
+            if let Some(blob) = self.at(&format!("{new}:{name}")).filter(|_| staged == was) {
+                let _ = self.ask(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{name}")], "");
+            }
         }
-        Ok(())
     }
 
     /// The draft ready to change: the app's repository made if it has none, what changed outside Design
     /// committed first (the draft starts from the app as it runs), the draft of last time found.
-    fn open(&self) -> Said<(Vec<u8>, Vec<u8>, usize)> {
+    fn open(&mut self) -> Said<(Vec<u8>, Vec<u8>, usize)> {
         let kept = Self::read(&self.app)?;
-        // First: `commit`'s index is beside its folder.
-        Self::write(&self.draft, &kept)?;
         if !self.app.join(".git").exists() {
-            let mut git = child::git_read(&self.app);
-            git.args(["init", "-q", "--template="]);
-            let said = child::run(git, Duration::from_secs(20), 1024)?;
-            if !said.ok {
-                return Err(ottospace_core::repos::git_said(&said.err));
-            }
+            self.run(child::git_read(&self.app), &["init", "-q", "--template="], "")?;
         }
-        let head = match self.commit_at("HEAD") {
-            Some(head) if self.file_at(&head).is_ok_and(|bytes| bytes == kept) => head,
-            before => {
-                let about = crate::collect::read_plain(&self.app.join("app.json"), 1 << 20).unwrap_or_default();
-                let mut files = vec![(FILE, &kept[..])];
-                if before.is_none() {
-                    files.push(("app.json", &about[..]));
-                }
-                let head = self.commit(before.as_deref(), &files, "Before Design")?;
-                self.advance(&head, before.as_deref(), &files)?;
-                head
+        self.hooks = ottospace_moves::git::programs(&self.app, WITHIN)?;
+        self.hooks.retain(|name| name.starts_with("hook."));
+        let head = self.at("HEAD^{commit}");
+        if !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
+            let about = crate::collect::read_plain(&self.app.join("app.json"), 1 << 20).unwrap_or_default();
+            let mut files = vec![(FILE, &kept[..])];
+            if head.is_none() {
+                files.push(("app.json", &about[..]));
             }
-        };
-        let steps = self.steps(&head);
-        let draft = if steps > 0 { self.file_at(DRAFT)? } else { kept.clone() };
+            let new = self.commit(head.as_deref(), &files, "Before Design")?;
+            self.advance(&new, head.as_deref())?;
+            self.follow(&new, head.as_deref(), &files.iter().map(|(name, _)| *name).collect::<Vec<_>>());
+        }
+        let steps = self.steps()?;
         if steps == 0 {
             self.forget()?;
         }
-        Self::write(&self.draft, &draft)?;
-        Ok((kept, draft, steps))
+        Ok((kept, self.back()?, steps))
     }
 
-    /// The changes in the draft over the app's commit `head`.
-    fn steps(&self, head: &str) -> usize {
-        let count = self.ask(&["rev-list", "--count", DRAFT, &format!("^{head}")], "");
-        count.ok().and_then(|n| n.parse().ok()).unwrap_or(0)
+    /// The changes in the draft over the app's commit.
+    fn steps(&self) -> Said<usize> {
+        // An error is no draft gone: only a ref that is not there is.
+        if self.ask(&["for-each-ref", "--format=%(objectname)", DRAFT], "")?.is_empty() {
+            return Ok(0);
+        }
+        let count = self.ask(&["rev-list", "--count", DRAFT, "^HEAD"], "")?;
+        count.parse().map_err(|_| "git gave no count".into())
     }
 
-    /// The draft's changes go.
+    /// The draft's changes go: it is at the app's commit, which its next change is on.
     fn forget(&self) -> Said<()> {
-        self.ask(&["update-ref", "-d", DRAFT], "").map(drop)
+        self.ask(&["update-ref", DRAFT, "HEAD"], "").map(drop)
     }
 
     /// The draft's file as one more change.
     fn change(&self, words: &str) -> Said<()> {
         let bytes = Self::read(&self.draft)?;
-        let parent = self.commit_at(DRAFT).or_else(|| self.commit_at("HEAD"));
-        let new = self.commit(parent.as_deref(), &[(FILE, &bytes)], words)?;
-        self.ask(&["update-ref", DRAFT, &new], "").map(drop)
+        let parent = self.at(DRAFT).ok_or("the draft is gone: open Design again")?;
+        let new = self.commit(Some(&parent), &[(FILE, &bytes)], words)?;
+        self.ask(&["update-ref", DRAFT, &new, &parent], "").map(drop)
     }
 
-    /// The last change goes.
-    fn undo(&self) -> Said<()> {
-        let before = self.commit_at(&format!("{DRAFT}~1")).ok_or("the draft has no change to take back")?;
-        self.ask(&["update-ref", DRAFT, &before], "").map(drop)
+    /// The last change goes, `left` staying.
+    fn undo(&self, left: usize) -> Said<()> {
+        if self.steps()? <= left {
+            return Ok(());
+        }
+        self.ask(&["update-ref", DRAFT, &format!("{DRAFT}~1")], "").map(drop)
     }
 
     /// The draft's file as its last change left it.
     fn back(&self) -> Said<Vec<u8>> {
-        let at = if self.commit_at(DRAFT).is_some() { DRAFT } else { "HEAD" };
-        let bytes = self.file_at(at)?;
+        let bytes = self.file_at(DRAFT)?;
         Self::write(&self.draft, &bytes).map(|()| bytes)
     }
 
     /// The draft becomes the app, one commit named by its comments. Refused if the app changed since.
     fn keep(&self) -> Said<()> {
-        let head = self.commit_at("HEAD").ok_or("the app has no version yet")?;
-        let own = self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_ok();
-        if !own || Self::read(&self.app)? != self.file_at(&head)? {
-            return Err("The app changed outside Design since: discard the draft, or put the app back".into());
+        let changed = || "The app changed outside Design since: discard the draft, or put the app back".to_string();
+        let head = self.at("HEAD^{commit}").ok_or("the app has no version yet")?;
+        let was = self.file_at(&head)?;
+        if self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_err() || Self::read(&self.app)? != was {
+            return Err(changed());
         }
-        let said = self.ask(&["log", "--reverse", "--format=%s", DRAFT, &format!("^{head}")], "")?;
+        let log = ["log", "--reverse", "--no-show-signature", "--format=%s", DRAFT, &format!("^{head}")];
+        let said = self.ask(&log, "")?;
         let words = match said.lines().count() {
             1 => said,
             n => format!("{n} changes\n\n{}", said.lines().map(|line| format!("- {line}\n")).collect::<String>()),
         };
         let bytes = self.file_at(DRAFT)?;
-        let new = self.commit_tree(&format!("{DRAFT}^{{tree}}"), Some(&head), &words)?;
-        // The file first: stopped here, the next Design finds it changed and commits it.
-        Self::write(&self.app, &bytes)?;
-        self.advance(&new, Some(&head), &[(FILE, &bytes)])?;
+        let new = self.commit(Some(&head), &[(FILE, &bytes)], &words)?;
+        // The branch first, which moves only from `head`; the file only if it is still as looked at.
+        self.advance(&new, Some(&head))?;
+        let now = Self::read(&self.app).and_then(|now| if now == was { Ok(()) } else { Err(changed()) });
+        if let Err(why) = now.and_then(|()| Self::write(&self.app, &bytes)) {
+            self.advance(&head, Some(&new))?;
+            return Err(why);
+        }
+        self.follow(&new, Some(&head), &[FILE]);
         self.forget()
     }
 }
 
-/// The draft's builder: its process, and whether its output ended.
+/// The draft's builder: its process, whether its output ended, and whether it owes an answer.
 struct Builder {
     process: Lined,
     gone: Arc<AtomicBool>,
+    owes: Arc<AtomicBool>,
 }
 
 impl Builder {
@@ -298,8 +308,8 @@ impl Builder {
         };
         let mut process = Lined::start(command).map_err(|why| format!("it did not start: {why}"))?;
         let lines = std::mem::replace(&mut process.lines, channel().1);
-        let gone = Arc::new(AtomicBool::new(false));
-        let (ends, tell, draft) = (gone.clone(), tell.clone(), draft.to_path_buf());
+        let (gone, owes) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (ends, owed, tell, draft) = (gone.clone(), owes.clone(), tell.clone(), draft.to_path_buf());
         std::thread::spawn(move || {
             let told = |heard| {
                 let _ = tell.send((id, Told::Built { turn, heard }));
@@ -309,14 +319,27 @@ impl Builder {
                 match build::heard(&line) {
                     // Read now, between two tools: never a file half written.
                     Some(Heard::Worked) => drop(Files::read(&draft).map(|bytes| told(Ok(bytes)))),
-                    Some(Heard::Ended(said)) => told(Err(said)),
+                    Some(Heard::Ended(said)) => {
+                        owed.store(false, SeqCst);
+                        told(Err(said));
+                    }
                     None => {}
                 }
             }
-            told(Err(Err("it ended".into())));
             ends.store(true, SeqCst);
+            // After its answer it may end: the next comment starts another.
+            if owed.swap(false, SeqCst) {
+                told(Err(Err("it ended".into())));
+            }
         });
-        Ok(Self { process, gone })
+        Ok(Self { process, gone, owes })
+    }
+
+    /// It is asked `words`. `false`: it ended first, and nobody else says so.
+    fn ask(&self, words: &str) -> bool {
+        self.owes.store(true, SeqCst);
+        let _ = self.process.asks.send(ottospace_agents::say::turn(words));
+        !(self.gone.load(SeqCst) && self.owes.swap(false, SeqCst))
     }
 }
 
@@ -337,7 +360,7 @@ impl Bench {
             else {
                 return told(Told::News(DesignNews::Shut { why: "there is no home".into() }));
             };
-            let files = Files { app, draft };
+            let mut files = Files { app, draft, hooks: Vec::new() };
             return match files.open() {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
@@ -351,9 +374,11 @@ impl Bench {
         let Some(at) = bench.as_mut().filter(|bench| bench.id == id) else { return };
         // A step that failed says so, with the changes there are.
         let failed = |at: &Bench, why| {
-            let steps = at.files.commit_at("HEAD").map_or(0, |head| at.files.steps(&head));
+            let steps = at.files.steps().unwrap_or(0);
             told(Told::News(DesignNews::Failed { steps, why }))
         };
+        // No change left: from the app as it is now, whatever was done to it meanwhile.
+        let anew = |at: &mut Bench| at.files.open().map(|(kept, draft, steps)| told(Told::Open { kept, draft, steps }));
         let back = |at: &Bench| at.files.back().map(|bytes| told(Told::Back(bytes)));
         let done = match job {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
@@ -364,8 +389,9 @@ impl Bench {
                         Err(why) => return told(Told::Built { turn, heard: Err(Err(why)) }),
                     }
                 }
-                // Its writer gone: its output ended too, and says so.
-                let _ = at.builder.as_ref().map(|b| b.process.asks.send(ottospace_agents::say::turn(&words)));
+                if at.builder.as_ref().is_some_and(|builder| !builder.ask(&words)) {
+                    told(Told::Built { turn, heard: Err(Err("it ended".into())) });
+                }
                 Ok(())
             }
             DesignJob::Stop => {
@@ -376,10 +402,9 @@ impl Bench {
                 done
             }
             DesignJob::Commit { words } => at.files.change(&words),
-            DesignJob::Undo => at.files.undo().and_then(|()| back(at)),
-            DesignJob::Discard => at.files.forget().and_then(|()| back(at)).map(|()| {
-                told(Told::News(DesignNews::Opened { steps: 0 }));
-            }),
+            DesignJob::Undo { left: 0 } => at.files.undo(0).and_then(|()| anew(at)),
+            DesignJob::Undo { left } => at.files.undo(left).and_then(|()| back(at)),
+            DesignJob::Discard => at.files.forget().and_then(|()| anew(at)),
             DesignJob::Keep => at.files.keep().map(|()| told(Told::News(DesignNews::Kept))),
             DesignJob::Close => {
                 *bench = None;
@@ -403,7 +428,7 @@ impl Workspace {
             DesignJob::Show { kept } => {
                 if let Some(shown) = &self.applets.designs.shown {
                     let bytes = if *kept { shown.kept.clone() } else { shown.draft.clone() };
-                    self.design_load(shown.pane, bytes, false, window, cx);
+                    self.design_load(shown.pane, bytes, false, false, window, cx);
                 }
             }
             DesignJob::Stop => {
@@ -415,7 +440,7 @@ impl Workspace {
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
                 // The pane may be gone, or never have shown a draft.
                 if let Some(shown) = shown.filter(|s| !s.kept.is_empty() && (s.draft != s.kept || s.tried != s.kept)) {
-                    self.design_load(shown.pane, shown.kept, false, window, cx);
+                    self.design_load(shown.pane, shown.kept, false, false, window, cx);
                 }
             }
             _ => {}
@@ -425,53 +450,103 @@ impl Workspace {
     }
 
     /// Version `bytes` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.
-    fn design_load(&mut self, pane: PaneId, bytes: Vec<u8>, tried: bool, window: &Window, cx: &mut Context<Self>) {
+    /// `anew`: in a page opened anew, the one there crashed or hangs.
+    fn design_load(
+        &mut self,
+        pane: PaneId,
+        bytes: Vec<u8>,
+        tried: bool,
+        anew: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let designs = &mut self.applets.designs;
         designs.loads += 1;
         let n = designs.loads;
-        designs.loading = Some(Loading { n, pane, tried: tried.then(|| bytes.clone()) });
+        designs.loading.insert(pane, Loading { n, tried: tried.then(|| bytes.clone()) });
         self.applet_reopened(pane);
-        self.web.applet_show(pane, bytes, n);
+        self.web.applet_show(pane, bytes, n, anew);
+        self.design_due(pane, n, w, cx);
+    }
+
+    /// Load `n` has its time to draw, while its pane is on show: hidden, a page draws no frame.
+    fn design_due(&self, pane: PaneId, n: u64, window: &Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(DRAWS).await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if !this.applets.designs.loading.get(&pane).is_some_and(|loading| loading.n == n) {
+                    return;
+                }
+                if this.model.pane(pane).is_some() && !this.model.shown_panes().contains(&pane) {
+                    return this.design_due(pane, n, window, cx);
+                }
                 let late = format!("it did not call otto.ready() in {} seconds", DRAWS.as_secs());
-                this.design_loaded(n, Some(late), window, cx);
+                this.design_loaded(pane, n, Some((late, true)), window, cx);
             });
         })
         .detach();
     }
 
-    /// Load `n` drew, or `broke`. A broken draft is never shown: the last good one is loaded over it.
-    pub(super) fn design_loaded(&mut self, n: u64, broke: Option<String>, window: &Window, cx: &mut Context<Self>) {
-        let Some(loading) = self.applets.designs.loading.take_if(|loading| loading.n == n) else { return };
-        let Some(tried) = loading.tried else { return self.web.applet_shown(loading.pane) };
-        let Some(shown) = self.applets.designs.shown.as_mut().filter(|shown| shown.pane == loading.pane) else {
-            return self.web.applet_shown(loading.pane);
+    /// Pane `pane` says load `n` drew, or why it broke and whether its page is lost with it. A broken draft
+    /// is never shown: the last good one is loaded over it.
+    pub(super) fn design_loaded(
+        &mut self,
+        pane: PaneId,
+        n: u64,
+        broke: Option<(String, bool)>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let designs = &mut self.applets.designs;
+        if !designs.loading.get(&pane).is_some_and(|loading| loading.n == n) {
+            return;
+        }
+        let tried = designs.loading.remove(&pane).and_then(|loading| loading.tried);
+        let (Some(tried), Some(shown)) = (tried, designs.shown.as_mut().filter(|shown| shown.pane == pane)) else {
+            return self.web.applet_shown(pane);
         };
         let id = shown.id;
-        if broke.is_none() {
-            shown.draft = tried;
-            self.web.applet_shown(loading.pane);
-        } else {
+        if let Some((_, lost)) = &broke {
             let good = shown.draft.clone();
-            self.design_load(loading.pane, good, false, window, cx);
+            self.design_load(pane, good, false, *lost, window, cx);
+        } else {
+            shown.draft = tried;
+            self.web.applet_shown(pane);
         }
-        let news = DesignNews::Tried { n, broke };
+        let news = DesignNews::Tried { n, broke: broke.map(|(why, _)| why) };
         self.dispatch(Action::DesignSaid { id, news }, Origin::System, window, cx);
+    }
+
+    /// The app quits: its builder ends first, or it would write on.
+    pub(crate) fn design_quit(&mut self) {
+        let designs = &mut self.applets.designs;
+        // No more jobs: the thread ends, its builder with it.
+        designs.jobs = channel().0;
+        let until = std::time::Instant::now() + Duration::from_secs(1);
+        while designs.thread.as_ref().is_some_and(|thread| !thread.is_finished()) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// What the thread said since the last look.
     pub(super) fn design_heard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let crashed = |(pane, loading): (&PaneId, &Loading)| {
+            (loading.tried.is_some() && self.web.stopped(*pane).is_some()).then_some((*pane, loading.n))
+        };
+        let crashed: Vec<_> = self.applets.designs.loading.iter().filter_map(crashed).collect();
+        for (pane, n) in crashed {
+            self.design_loaded(pane, n, Some(("its page crashed".into(), true)), window, cx);
+        }
         while let Ok((id, told)) = self.applets.designs.told.try_recv() {
             let Some(shown) = self.applets.designs.shown.as_mut().filter(|shown| shown.id == id) else { continue };
             let pane = shown.pane;
             let news = match told {
                 Told::Open { kept, draft, steps } => {
-                    let load = (draft != kept).then(|| draft.clone());
+                    // First opened, the pane shows the kept version already.
+                    let load = (!shown.kept.is_empty() || draft != kept).then(|| draft.clone());
                     (shown.kept, shown.tried, shown.draft) = (kept, draft.clone(), draft);
                     if let Some(draft) = load {
-                        self.design_load(pane, draft, false, window, cx);
+                        self.design_load(pane, draft, false, false, window, cx);
                     }
                     DesignNews::Opened { steps }
                 }
@@ -481,13 +556,16 @@ impl Workspace {
                         continue;
                     }
                     shown.tried = bytes.clone();
-                    self.design_load(pane, bytes, true, window, cx);
+                    self.design_load(pane, bytes, true, false, window, cx);
                     DesignNews::Trying { n: self.applets.designs.loads }
                 }
                 Told::Built { heard: Err(said), .. } => DesignNews::Ended { said },
                 Told::Back(bytes) => {
                     (shown.draft, shown.tried) = (bytes.clone(), bytes.clone());
-                    self.design_load(pane, bytes, false, window, cx);
+                    // Before pressed meanwhile: the kept version stays.
+                    if !self.model.design.as_ref().is_some_and(|design| design.before) {
+                        self.design_load(pane, bytes, false, false, window, cx);
+                    }
                     continue;
                 }
                 Told::News(news) => {
@@ -621,7 +699,7 @@ impl Workspace {
         Some(serde_json::json!({
             "rects": rects,
             "pane": design.pane, "open": design.open, "steps": design.steps, "making": design.is_making(),
-            "waiting": design.waits(), "before": design.before, "loading": self.applets.designs.loading.is_some(),
+            "waiting": design.waits(), "before": design.before, "loading": self.applets.designs.loading.contains_key(&design.pane),
         }))
     }
 }
@@ -639,7 +717,7 @@ mod tests {
 
     fn made(name: &str) -> (Temp, Files) {
         let temp = Temp(std::env::temp_dir().join(format!("ottospace-design-{name}-{}", std::process::id())));
-        let files = Files { app: temp.0.join("app"), draft: temp.0.join("drafts/app") };
+        let files = Files { app: temp.0.join("app"), draft: temp.0.join("drafts/app"), hooks: Vec::new() };
         std::fs::create_dir_all(&files.app).unwrap();
         std::fs::write(files.app.join("app.json"), r#"{"name":"Made up"}"#).unwrap();
         std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
@@ -657,7 +735,7 @@ mod tests {
 
     #[test]
     fn a_draft_is_kept_as_one_version_named_by_its_comments_and_the_folder_stays_clean() {
-        let (_temp, files) = made("keep");
+        let (_temp, mut files) = made("keep");
         assert_eq!(files.open().unwrap(), (b"one\r\n".to_vec(), b"one\r\n".to_vec(), 0));
         change(&files, "two", "Bigger");
         change(&files, "three", "Red\nand bold");
@@ -678,14 +756,15 @@ mod tests {
 
     #[test]
     fn undo_goes_back_a_change_at_a_time_and_a_forgotten_draft_is_the_app() {
-        let (_temp, files) = made("undo");
+        let (_temp, mut files) = made("undo");
         files.open().unwrap();
         change(&files, "two", "Bigger");
         change(&files, "three", "Red");
-        files.undo().unwrap();
-        assert_eq!(files.back().unwrap(), b"two");
+        files.undo(1).unwrap();
+        files.undo(1).unwrap();
+        assert_eq!(files.back().unwrap(), b"two", "one that was not written takes no other with it");
         assert_eq!(std::fs::read(files.draft.join(FILE)).unwrap(), b"two");
-        files.undo().unwrap();
+        files.undo(0).unwrap();
         assert_eq!((files.back().unwrap(), files.open().unwrap().2), (b"one\r\n".to_vec(), 0));
         change(&files, "two", "Bigger");
         files.forget().unwrap();
@@ -694,7 +773,7 @@ mod tests {
 
     #[test]
     fn an_app_changed_outside_is_committed_first_and_never_kept_over() {
-        let (_temp, files) = made("outside");
+        let (_temp, mut files) = made("outside");
         files.open().unwrap();
         change(&files, "two", "Bigger");
         std::fs::write(files.app.join(FILE), "mine").unwrap();
@@ -705,11 +784,39 @@ mod tests {
         assert!(files.keep().is_err());
         files.forget().unwrap();
         assert_eq!(files.open().unwrap(), (b"mine".to_vec(), b"mine".to_vec(), 0));
+
+        // Committed outside with no change in the draft yet: the change is on what it was made from.
+        let head = files.at("HEAD").unwrap();
+        let theirs = files.commit(Some(&head), &[(FILE, b"theirs")], "Theirs").unwrap();
+        files.advance(&theirs, Some(&head)).unwrap();
+        Files::write(&files.app, b"theirs").unwrap();
+        change(&files, "two", "Bigger");
+        assert!(files.keep().unwrap_err().contains("changed outside Design"));
+        assert_eq!((app(&files), files.at("HEAD").unwrap()), ("theirs".into(), theirs));
+        // Undone: the next change starts from theirs.
+        files.undo(0).unwrap();
+        assert_eq!(files.open().unwrap().1, b"theirs");
+    }
+
+    #[test]
+    fn what_the_user_staged_stays_and_a_locked_index_stops_nothing() {
+        let (_temp, mut files) = made("staged");
+        files.open().unwrap();
+        let staged = files.ask(&["hash-object", "-w", "--stdin"], "staged").unwrap();
+        files.ask(&["update-index", "--cacheinfo", &format!("100644,{staged},{FILE}")], "").unwrap();
+        change(&files, "two", "Bigger");
+        files.keep().unwrap();
+        assert_eq!(files.at(&format!(":{FILE}")).unwrap(), staged);
+        let lock = files.app.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        change(&files, "three", "Red");
+        files.keep().unwrap();
+        assert_eq!((app(&files).as_str(), files.steps().unwrap()), ("three", 0));
     }
 
     #[test]
     fn git_runs_no_hook_or_filter_of_the_apps() {
-        let (temp, files) = made("hooks");
+        let (temp, mut files) = made("hooks");
         files.open().unwrap();
         let ran = temp.0.join("ran");
         let hook = files.app.join(".git/hooks/reference-transaction");
@@ -722,8 +829,42 @@ mod tests {
         .unwrap();
         files.ask(&["config", "filter.x.clean", &format!("touch '{}'; cat", ran.display())], "").unwrap();
         std::fs::write(files.app.join(".gitattributes"), "* filter=x\n").unwrap();
+        // Nor what checks a signature, nor what would fetch an object that is missing.
+        let program = temp.0.join("program");
+        config::write_mode(
+            &temp.0,
+            "program",
+            format!("#!/bin/sh\ntouch '{}'\n", ran.display()).as_bytes(),
+            Some(0o755),
+        )
+        .unwrap();
+        let named = program.to_str().unwrap();
+        for (key, value) in [
+            ("hook.made=up.event", "reference-transaction"),
+            ("hook.made=up.command", named),
+            ("log.showSignature", "true"),
+            ("gpg.program", named),
+            ("core.sshCommand", named),
+            ("remote.origin.url", "ssh://made.up/app"),
+            ("remote.origin.promisor", "true"),
+            ("extensions.partialClone", "origin"),
+            ("core.repositoryFormatVersion", "1"),
+        ] {
+            files.ask(&["config", key, value], "").unwrap();
+        }
+        files.open().unwrap();
         change(&files, "two", "Bigger");
+        // Signed, as far as git can tell.
+        let commit = files.ask(&["cat-file", "commit", DRAFT], "").unwrap();
+        let signed = commit.replacen(
+            "\n\n",
+            "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n made up\n -----END PGP SIGNATURE-----\n\n",
+            1,
+        );
+        let signed = files.ask(&["hash-object", "-t", "commit", "-w", "--stdin"], &signed).unwrap();
+        files.ask(&["update-ref", DRAFT, &signed], "").unwrap();
         files.keep().unwrap();
+        assert!(files.file_at(&"1".repeat(40)).is_err());
         assert!(!ran.exists());
     }
 }

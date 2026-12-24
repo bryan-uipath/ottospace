@@ -219,6 +219,8 @@ What differs from the above, 2026-12-24:
 - One line at the pane's foot; no pointing yet, nor a voice gesture.
 - **No copy of the data as you enter:** a draft writes the app's real store, and Discard does not put it back.
   It comes with slice 8.
+- Only what you changed yourself is held over a change: typed text, opened details, scroll. A tick is held by its
+  element's id alone. After a draft that hung or crashed, nothing is: its page is opened anew.
 - Before is a press, not a hold. Every change loads the page again, style alone too.
 - A commit a comment, once its turn is over and it drew, at `refs/ottospace/draft`: no branch of yours.
 - The builder is `claude` on Sonnet with Read, Edit and Write alone, in a folder with the draft's file alone.

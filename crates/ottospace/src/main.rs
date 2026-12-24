@@ -2762,6 +2762,7 @@ impl Workspace {
         // The layout first, while its panes and terminals are all there.
         self.store_layout(true);
         self.unsaved_quit();
+        self.design_quit();
         self.store_key_use(true);
         // A transcript's file gets its end now: lines were written as they came.
         self.listen_quit();

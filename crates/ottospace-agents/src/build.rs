@@ -42,8 +42,11 @@ pub fn heard(line: &str) -> Option<Heard> {
             record["message"]["content"].as_array()?.iter().any(done).then_some(Heard::Worked)
         }
         "result" => {
-            let said = record["result"].as_str().unwrap_or("its turn failed").to_string();
-            Some(Heard::Ended(if record["is_error"] == true { Err(said) } else { Ok(said) }))
+            let said = record["result"].as_str().map(String::from);
+            Some(Heard::Ended(match said {
+                Some(said) if record["is_error"] != true => Ok(said),
+                said => Err(said.unwrap_or_else(|| "its turn failed".into())),
+            }))
         }
         _ => None,
     }
@@ -74,6 +77,8 @@ mod tests {
         assert_eq!(heard(r#"{"type":"result","result":"Done."}"#), Some(Heard::Ended(Ok("Done.".into()))));
         let failed = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
         assert_eq!(heard(failed), Some(Heard::Ended(Err("Not logged in".into()))));
+        let silent = r#"{"type":"result","subtype":"error_during_execution"}"#;
+        assert_eq!(heard(silent), Some(Heard::Ended(Err("its turn failed".into()))));
         assert_eq!((heard("not json"), heard(r#"{"type":"assistant"}"#)), (None, None));
     }
 }

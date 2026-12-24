@@ -404,6 +404,8 @@ impl Model {
             Some(("address", _)) => true,
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
+            // Nor what the user asks of an app in Design.
+            Some(("design", _)) => true,
             // Its draft's chat: also an ended one the composer goes on with.
             // A Deny's words (`chat.deny`): the user's, for the agent alone.
             Some(("talk", _)) => {

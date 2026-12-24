@@ -2392,7 +2392,8 @@ mod cef_pages {
                 self.by_user(pane, false);
             }
             let Pages::Running(pages) = self else { return };
-            if let Some(page) = pages.get(&pane) {
+            // Another version loads under the last picture: a click on what is seen is not for it.
+            if let Some(page) = pages.get(&pane).filter(|page| !page.frame.borrow().held) {
                 press(page, at, pointer, modifiers);
             }
         }
@@ -2487,14 +2488,27 @@ mod cef_pages {
         }
 
         /// App pane `pane` loads `bytes`, as load `n` of Design; its picture stays until `applet_shown`.
-        pub(crate) fn applet_show(&self, pane: PaneId, bytes: Vec<u8>, n: u64) {
+        /// `anew`: in a page opened anew, as the one there crashed or hangs.
+        pub(crate) fn applet_show(&mut self, pane: PaneId, bytes: Vec<u8>, n: u64, anew: bool) {
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
-            let Some(url) = page.local.as_ref().filter(|url| super::is_app(url)) else { return };
+            let Some(url) = page.local.clone().filter(|url| super::is_app(url)) else { return };
             if let Ok(mut served) = SERVED.lock()
                 && let Some(served) = served.as_mut()
             {
                 served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n) });
+            }
+            if anew {
+                if let Some(host) = page.browser.host() {
+                    host.close_browser(1);
+                }
+                match local_context()
+                    .and_then(|of| open_in(&url, Some(of), None, Opened::Local(url.clone(), false, true)))
+                {
+                    Some(page) => pages.insert(pane, page),
+                    None => pages.remove(&pane),
+                };
+                return;
             }
             page.frame.borrow_mut().held = true;
             // Where it is scrolled and what is typed in it, for the next version to take up.

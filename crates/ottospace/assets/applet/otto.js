@@ -57,14 +57,26 @@
   };
   const placed = ([id, steps]) => steps.reduce((at, n) => at?.children[n], id ? document.getElementById(id) : document.body);
   const typed = at => at.matches("input:not([type=file],[type=password]),textarea,select");
+  const ticks = at => at.matches("[type=checkbox],[type=radio]");
+  // What the user changed here: only that is held, else an old default would undo the change asked for.
+  const mine = new WeakSet();
+  addEventListener("input", e => e.isTrusted && mine.add(e.target), true);
+  addEventListener("click", e => {
+    const of = e.isTrusted && e.target.closest?.("summary")?.parentElement;
+    if (of) mine.add(of);
+  }, true);
+  // Nothing taken up here yet (it broke, or another edit came first): what was held stays.
+  let drew = false;
   // Before another version loads: what is scrolled, typed and open here.
   fixed("__ottoHold", () => {
+    if (!drew && sessionStorage.getItem(view)) return;
     const kept = [];
     for (const at of document.body.querySelectorAll("*")) {
       const of = { at: null, tag: at.tagName };
       if (at.scrollTop || at.scrollLeft) of.scroll = [at.scrollLeft, at.scrollTop];
-      if (typed(at)) [of.value, of.checked] = [at.value, at.checked];
-      if (at.tagName === "DETAILS") of.open = at.open;
+      // A tick by its own id alone: by its place, another row would be ticked once the list is sorted.
+      if (mine.has(at) && typed(at) && (!ticks(at) || at.id)) [of.value, of.checked] = [at.value, at.checked];
+      if (mine.has(at) && at.tagName === "DETAILS") of.open = at.open;
       if (Object.keys(of).length > 2) kept.push({ ...of, at: place(at) });
     }
     sessionStorage.setItem(view, JSON.stringify({ page: [scrollX, scrollY], kept }));
@@ -78,18 +90,24 @@
     for (const of of kept) {
       const at = placed(of.at);
       if (at?.tagName !== of.tag) continue;
+      if (of.open !== undefined || of.value !== undefined) mine.add(at);
       if (of.open !== undefined) at.open = of.open;
       if (of.value !== undefined && typed(at) && (at.value !== of.value || at.checked !== of.checked)) {
         [at.value, at.checked] = [of.value, of.checked];
-        for (const name of ["input", "change"]) at.dispatchEvent(new Event(name, { bubbles: true }));
+        // No `change` for text: the user is not done typing it.
+        const said = ticks(at) || at.tagName === "SELECT" ? ["input", "change"] : ["input"];
+        for (const name of said) at.dispatchEvent(new Event(name, { bubbles: true }));
       }
       if (of.scroll) at.scrollTo(...of.scroll);
     }
     scrollTo(...page);
   };
   fixed("otto", Object.freeze({
-    ready: () => {
-      if (load) resume();
+    ready: async () => {
+      if (load && !drew) resume();
+      drew = true;
+      // In Design after what else runs now: an error right behind it comes first.
+      if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
     store: Object.freeze({

@@ -81,8 +81,10 @@ pub enum DesignJob {
     Commit {
         words: String,
     },
-    /// The last change goes.
-    Undo,
+    /// The last change goes, `left` staying: none, if the draft has no more (one was not written).
+    Undo {
+        left: usize,
+    },
     /// The pane shows the kept version, or the draft.
     Show {
         kept: bool,
@@ -124,6 +126,8 @@ pub struct Design {
     pub discards: bool,
     /// Keep or Discard is on its way to disk: nothing else starts.
     pub(crate) closing: bool,
+    /// The user left meanwhile: Design ends once Keep is done, and shows what was kept.
+    leaving: bool,
     /// The builder's last answer, or what went wrong. Drawn, never in the state.
     pub said: Option<String>,
     /// The draft went back since the builder last read it.
@@ -195,7 +199,9 @@ impl Model {
     pub(crate) fn design_act(&mut self, pane: PaneId, act: DesignAct, effects: &mut Vec<Effect>) {
         if act == DesignAct::Toggle {
             let again = self.design.as_ref().is_some_and(|d| d.pane == pane);
-            self.design_close(effects);
+            if self.design_leave(effects) {
+                return;
+            }
             if !again {
                 self.design_open(pane, effects);
             }
@@ -221,7 +227,7 @@ impl Model {
                     Some(_) => DesignJob::Stop,
                     None => {
                         design.steps -= 1;
-                        DesignJob::Undo
+                        DesignJob::Undo { left: design.steps }
                     }
                 }
             }
@@ -262,6 +268,7 @@ impl Model {
             before: false,
             discards: false,
             closing: false,
+            leaving: false,
             said: None,
             stale: false,
             typed: String::new(),
@@ -289,8 +296,21 @@ impl Model {
     /// Esc in Design's line: out, the draft kept.
     pub(crate) fn design_escape(&mut self, effects: &mut Vec<Effect>) {
         if matches!(self.mark_input, Some(MarkInput::Design { .. })) {
-            self.design_close(effects);
+            self.design_leave(effects);
         }
+    }
+
+    /// The user's way out. `true`: Keep or Discard is on its way to disk, and Design ends after it.
+    fn design_leave(&mut self, effects: &mut Vec<Effect>) -> bool {
+        match &mut self.design {
+            Some(design) if design.closing => design.leaving = true,
+            _ => {
+                self.design_close(effects);
+                return false;
+            }
+        }
+        self.mark_input = None;
+        true
     }
 
     /// ↵: the comment goes to the builder, or waits its turn. The line is empty for the next.
@@ -324,7 +344,12 @@ impl Model {
     pub(crate) fn design_news(&mut self, id: u64, news: DesignNews, effects: &mut Vec<Effect>) {
         let Some(design) = self.design.as_mut().filter(|d| d.id == id) else { return };
         match news {
-            DesignNews::Opened { steps } => (design.open, design.steps) = (true, steps),
+            DesignNews::Opened { steps } => {
+                (design.open, design.steps, design.closing) = (true, steps, false);
+                if design.leaving {
+                    self.design_close(effects);
+                }
+            }
             DesignNews::Shut { why } => {
                 effects.push(Effect::Notice { text: format!("Design can't open: {}", line_of(&why)) });
                 return self.design_close(effects);
@@ -357,9 +382,13 @@ impl Model {
             DesignNews::Kept => {
                 (design.closing, design.steps) = (false, 0);
                 design.said = Some("Kept".into());
+                if design.leaving {
+                    self.design_close(effects);
+                }
             }
             DesignNews::Failed { steps, why } => {
-                (design.closing, design.steps) = (false, steps);
+                // It stays, to say why.
+                (design.closing, design.leaving, design.steps) = (false, false, steps);
                 design.said = Some(line_of(&why));
             }
         }
@@ -526,7 +555,7 @@ mod tests {
         assert_eq!(act(&mut m, pane, DesignAct::Undo), [], "two never starts");
         assert_eq!(act(&mut m, pane, DesignAct::Undo), [DesignJob::Stop]);
         assert_eq!(news(&mut m, ended("late")), [], "what it said after is no change");
-        assert_eq!(act(&mut m, pane, DesignAct::Undo), [DesignJob::Undo]);
+        assert_eq!(act(&mut m, pane, DesignAct::Undo), [DesignJob::Undo { left: 0 }]);
         assert_eq!(m.design.as_ref().unwrap().steps, 0);
         assert_eq!(act(&mut m, pane, DesignAct::Undo), [], "nothing left");
     }
@@ -556,6 +585,26 @@ mod tests {
         let (mut m, pane) = designing(1);
         act(&mut m, pane, DesignAct::Before);
         assert_eq!(act(&mut m, pane, DesignAct::Keep), [DesignJob::Show { kept: false }, DesignJob::Keep]);
+        // Left before it is kept: it ends after, so the pane shows what was kept.
+        assert_eq!(jobs(m.update(Action::MarkCancel)), []);
+        assert!(m.design.is_some() && m.field().is_none());
+        assert_eq!(news(&mut m, DesignNews::Kept), [DesignJob::Close]);
+
+        // Refused: it stays, to say why.
+        let (mut m, pane) = designing(1);
+        act(&mut m, pane, DesignAct::Keep);
+        assert_eq!(act(&mut m, pane, DesignAct::Toggle), []);
+        assert_eq!(news(&mut m, DesignNews::Failed { steps: 1, why: "it changed".into() }), []);
+        assert_eq!(line(&m), "it changed");
+
+        // Discarded: the next comment starts.
+        act(&mut m, pane, DesignAct::Discard);
+        assert_eq!(act(&mut m, pane, DesignAct::Discard), [DesignJob::Discard]);
+        news(&mut m, DesignNews::Opened { steps: 0 });
+        act(&mut m, pane, DesignAct::Type);
+        assert!(m.field_hidden(), "never in the state");
+        m.update(Action::FieldEdit { edit: Edit::Insert("bigger".into()) });
+        assert!(matches!(jobs(m.update(Action::MarkSubmit))[..], [DesignJob::Ask { .. }]));
     }
 
     #[test]
