@@ -20,10 +20,10 @@ under it). `ottospace_core::act` decides where it is; `ghost.rs` draws it.
 | Between acts | It waits where it acted: 4 s from its mark's end or the task's last use of the pane (a read, a wait as long as it lasts), then fades there in 0.3 s |
 | After it faded | The next act fades it in at its last place, not at the robot |
 | Another task's act | Its own cursor, from the robot; the other's fades where it was |
-| A use of the whole page (a read, a look, a wait, a scroll, `web_eval`..) | The page outlined, just inside its edge. The cursor stays where it is; none there, it comes in at the top right corner. One after another keep one outline |
+| A use of the whole page (a read, a look, a wait, a scroll, `web_eval`..) | The page outlined, just inside its edge. The cursor stays where it is; none there, it comes in at the top right corner. One after another keep one outline; one right after an act (under 1 s) leaves the act's mark and words |
 | The clicked thing gone | A point where it clicked. Typed text's field gone: the header, as before |
 | `web_go` | The header's address, as before |
-| App panes | The same cursor: the control's box as last read, over the mirrored window, less its cropped title bar. Past what shows: the header |
+| App panes | The same cursor: the control's box as last read, over the mirrored window, less its cropped title bar. Partly past what shows: the part that does; wholly: the header |
 | Reduce Motion | There at once, gone at once |
 
 Its pointer is a plain triangle in the task's colour, rounded, with a soft shadow, a faint glow of

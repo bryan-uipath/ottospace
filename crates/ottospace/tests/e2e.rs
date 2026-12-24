@@ -25444,6 +25444,14 @@ fn agent_mode_ghost_cursor_replays_a_tasks_acts_on_a_web_page() {
             entries.iter().any(|entry| entry["kind"] == "notice" && entry["images_read"] == 1).then_some(())
         });
         assert_eq!(use_rows(&otto), read, "the look joined it");
+        // A list's status is said with a step of the whole page too.
+        otto.wait_for("the cursor gone", |o| ghost(o).is_null().then_some(()));
+        let steps = json!([{"do": "read"}]);
+        let list = json!({"cmd": "web_steps", "pane": page, "steps": steps, "status": "Checking it", "pass": pass});
+        let listed = otto.raw(&list.to_string());
+        assert_eq!(listed["ok"], true, "{listed}");
+        let said = otto.wait_for("the list's cursor", |o| Some(ghost(o)).filter(|g| !g.is_null()));
+        assert_eq!(said["status"], true, "{said}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -667,11 +667,11 @@ impl Workspace {
                 // Its window is drawn unscaled from the pane's top left, less the title bar cropped off it.
                 // Past what shows of it: the header, never a mark no one sees.
                 let aim = this.hosted.get(&pane).and_then(|hosted| {
-                    let at = ottospace_core::ax::Frame { y: aim.y - hosted.crop, ..aim };
-                    let (w, h) = (hosted.shown.width, hosted.shown.height);
-                    let shows = at.x + at.w > 0. && at.y + at.h > 0. && at.x < w && at.y < h;
+                    let page = Frame::new(0., 0., hosted.shown.width, hosted.shown.height);
+                    let window = Frame { h: page.h + hosted.crop, ..page };
+                    let at = ottospace_core::ax::on_pane(aim, window, hosted.crop, page)?;
                     let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
-                    shows.then_some(ottospace_core::Rect { x, y, w, h })
+                    Some(ottospace_core::Rect { x, y, w, h })
                 });
                 let act = this.ghosts.next_act();
                 this.ghost_act(pane, (task, act), tells, aim, refused.is_none(), window, cx);
@@ -1096,7 +1096,11 @@ impl Workspace {
     ) {
         let at = now_ms();
         let caller = self.caller(pass.as_ref());
-        let access = self.model.app_access(pane, caller, AppUse::Wait, at);
+        // One wait a pane: each reads the whole page every second.
+        let access = self.model.app_access(pane, caller, AppUse::Wait, at).and_then(|task| {
+            let waits = WAITING.with_borrow(|waiting| waiting.contains(&pane));
+            (!waits).then_some(task).ok_or_else(|| ALREADY_WAITED.to_string())
+        });
         if let Caller::Task(task) = caller {
             let refused = access.as_ref().err().cloned();
             self.dispatch(Action::AppUsed { task, pane, what: AppUse::Wait, refused, at }, Origin::System, window, cx);
@@ -1124,10 +1128,7 @@ impl Workspace {
         if let Err(why) = pick.check() {
             return drop(reply.send(control::error(&why)));
         }
-        // One wait a pane: each reads the whole page every second.
-        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
-            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
-        }
+        WAITING.with_borrow_mut(|waiting| waiting.insert(pane));
         let limit = std::time::Duration::from_millis(timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS));
         let limits = Limits::default();
         let area = self.cells.get(&pane).map(|cell| rect(cell.get())).unwrap_or_default();
@@ -1189,9 +1190,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if !WAITING.with_borrow_mut(|waiting| waiting.insert(pane)) {
-            return drop(reply.send(control::error("this page is already waited on: try again when that wait ends")));
-        }
+        WAITING.with_borrow_mut(|waiting| waiting.insert(pane));
         let limit = timeout_ms.unwrap_or(10_000).min(WAIT_MOST_MS);
         let quiet_ms = quiet_ms.unwrap_or(500).min(limit);
         cx.spawn_in(window, async move |this, cx| {
@@ -1665,12 +1664,14 @@ async fn ask(
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
+/// Why a second wait on a page is refused.
+const ALREADY_WAITED: &str = "this page is already waited on: try again when that wait ends";
+
 /// Where the ghost cursor aims an act, in the page's CSS pixels (one to a point from the pane's
-/// top left: no page zoom): a box known when sent; a node's box after the act (gone or moved
+/// top left: no page zoom): a node's box after the act (gone or moved
 /// since: the middle of the one it had when sent, if known, else the header); what has the keys
 /// after it (else the page); or nothing (the header).
 enum Aim {
-    Css([f64; 4]),
     After(u64, Option<[f64; 4]>),
     Focused,
     Nothing,
@@ -1760,7 +1761,7 @@ fn keep_ghost(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncWindowCont
     let _ = this.update_in(cx, |this, window, cx| {
         let at = now_ms();
         if this.model.acts.get(&pane).is_some_and(|act| act.task == task && act.used + 1_000 <= at) {
-            this.dispatch(Action::ActKept { pane, task, at }, Origin::System, window, cx);
+            this.dispatch(Action::ActKept { pane, task, status: None, at }, Origin::System, window, cx);
         }
     });
 }
@@ -1774,7 +1775,6 @@ async fn aimed(
     aim: Aim,
 ) -> Option<ottospace_core::Rect> {
     let css = match aim {
-        Aim::Css(css) => Some(css),
         Aim::After(node, before) => {
             let now = node_quad(this, cx, pane, who, node).await.ok().and_then(|quad| quad_box(&quad));
             let stayed = |now: &[f64; 4]| before.is_none_or(|b| b.iter().zip(now).all(|(a, b)| (a - b).abs() <= 2.));
@@ -1949,7 +1949,7 @@ async fn web_act(
             let event = json!({ "type": "mouseWheel", "x": w / 2., "y": h / 2., "deltaX": 0, "deltaY": dy });
             let act = stamp(this, cx, may)?;
             let wheeled = ask(this, cx, pane, who, "Input.dispatchMouseEvent", event).await;
-            *sent = mark_sent(&wheeled, act, Aim::Css([0., 0., w, h]));
+            *sent = mark_sent(&wheeled, act, Aim::Nothing);
             wheeled?;
         }
         WebAct::Go(url) => {

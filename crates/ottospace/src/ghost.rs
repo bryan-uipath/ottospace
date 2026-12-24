@@ -125,8 +125,8 @@ fn at(origin: gpui::Point<Pixels>, p: Point) -> gpui::Point<Pixels> {
 }
 
 impl Workspace {
-    /// Each shown pane's cursor now, a layer its pane draws over itself (under the overlays); none
-    /// at rest.
+    /// Each shown pane's cursor now, a layer its pane draws over itself (under the overlays); no
+    /// frames at rest.
     pub(crate) fn render_ghosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ghosts.drawn.borrow_mut().clear();
         self.ghosts.layers.borrow_mut().clear();
@@ -135,7 +135,7 @@ impl Workspace {
             return;
         }
         let (now, calm, shown) = (crate::now_ms(), crate::dial::calm(), self.model.shown_panes());
-        let (mut moving, mut wake) = (false, None::<u64>);
+        let (mut moving, mut unplaced, mut wake) = (false, false, None::<u64>);
         // A tag no longer drawn starts anew.
         let mut tags = self.ghosts.tags.take();
         for (pane, act) in self.model.acts.iter().filter(|(pane, _)| shown.contains(pane)) {
@@ -144,7 +144,7 @@ impl Workspace {
                 self.frames.get(pane).map(|c| c.get()),
                 self.controls.bounds(&format!("header:{pane}")),
             ) else {
-                moving |= self.ghosts.unplaced.borrow_mut().insert(*pane);
+                unplaced |= self.ghosts.unplaced.borrow_mut().insert(*pane);
                 continue;
             };
             self.ghosts.unplaced.borrow_mut().remove(pane);
@@ -200,7 +200,7 @@ impl Workspace {
                 });
                 self.ghosts.drawn.borrow_mut().insert(*pane, drawn);
             }
-            let place = Placed { whole, page, address, origin };
+            let place = Placed { whole, page, address };
             let mut layers = Vec::new();
             if let Some((other, ghost)) = &leaving {
                 let tag = self.ghost_tag(other, now);
@@ -223,8 +223,9 @@ impl Workspace {
             let layer = div().absolute().top_0().left_0().size_full().children(layers).into_any_element();
             self.ghosts.layers.borrow_mut().insert(*pane, layer);
         }
-        if moving {
-            self.ghosts.frames.set(self.ghosts.frames.get() + 1);
+        if moving || unplaced {
+            // One to draw a new pane's once it is laid out is no animation's.
+            self.ghosts.frames.set(self.ghosts.frames.get() + u64::from(moving));
             window.request_animation_frame();
         } else if let Some(wake) = wake.filter(|wake| self.ghosts.wake.get() != Some(*wake)) {
             // At rest until the mark's stay ends: one wake then, no frames meanwhile.
@@ -264,7 +265,8 @@ impl Workspace {
             own: own.map(str::to_string),
             picture: runner.map(|runner| runner.spec().icon),
             number: ottospace_core::tasks::number(act.task),
-            about: act.said(now).or(task.map(|task| task.title.as_str())).unwrap_or_default().to_string(),
+            // On one line: a title filed by a client may hold a break, which cannot be shaped.
+            about: act.said(now).or(task.map(|task| task.title.as_str())).unwrap_or_default().replace('\n', " "),
             doing: act.doing(),
             colour: colour(ground),
             ink: colour(ink),
@@ -324,7 +326,6 @@ struct Placed {
     whole: Bounds<Pixels>,
     page: Bounds<Pixels>,
     address: gpui::Point<Pixels>,
-    origin: gpui::Point<Pixels>,
 }
 
 /// How a tag is to be drawn with its cursor's tip at `tip`: as wide as its words, and over the cursor
@@ -332,9 +333,10 @@ struct Placed {
 fn tag_look(task: ottospace_core::tasks::TaskId, tag: &Tag, place: &Placed, tip: Point, window: &Window) -> TagLook {
     let width = |text: &str| crate::status_bar::width_at(window, text, gpui::rems(0.75)).min(TAG_WORDS);
     // A little over the measured: the number is bolder than what was measured.
-    let first = TAG_ICON + 4. + width(&tag.number) + 6. + width(&tag.about);
+    let icon = tag.own.as_deref().map_or(TAG_ICON, width);
+    let first = icon + 4. + width(&tag.number) + 6. + width(&tag.about);
     let wide = (first.max(width(&tag.doing)) + 2. * TAG_PAD.0 + 2.).ceil();
-    let foot = f32::from(at(place.origin, tip).y) + TAG_UNDER + TAG_HIGH;
+    let foot = f32::from(at(place.page.origin, tip).y) + TAG_UNDER + TAG_HIGH;
     let over = if foot > f32::from(place.whole.bottom()) - 4. { 1. } else { 0. };
     TagLook { task, words: [tag.about.clone(), tag.doing.clone()], place: [wide, over] }
 }
@@ -348,8 +350,8 @@ fn mark_layer(
     act_colour: Hsla,
 ) -> AnyElement {
     let local = |p: gpui::Point<Pixels>| p - place.whole.origin;
-    let tip = at(place.origin, tip);
-    let target = of.map(|r| Bounds::new(at(place.origin, Point { x: r.x, y: r.y }), gpui::size(px(r.w), px(r.h))));
+    let tip = at(place.page.origin, tip);
+    let target = of.map(|r| Bounds::new(at(place.page.origin, Point { x: r.x, y: r.y }), gpui::size(px(r.w), px(r.h))));
     let (ring, fill) = match mark {
         Mark::Cross => (colour(theme::ERROR), colour(theme::ERROR).opacity(0.12)),
         _ => (act_colour, act_colour.opacity(0.10)),
@@ -427,7 +429,7 @@ fn ghost_layer(
     (motion, now): (&TagMotion, u64),
 ) -> AnyElement {
     let (whole, act_colour) = (place.whole, tag.colour);
-    let tip = at(place.origin, ghost.at);
+    let tip = at(place.page.origin, ghost.at);
     // The last act's mark, going where it was, then this one's.
     let left = ghost.left.map(|left| mark_layer(place, left, None, act_colour));
     let mark = ghost.mark.map(|mark| ((mark, target, ghost.lit), ghost.at));
@@ -436,7 +438,7 @@ fn ghost_layer(
     // Its trail, as the editor's caret's: a streak from its tail, thin and faint, to the pointer.
     let trail = ghost.trail.map(|tail| {
         let middle = point(px(MIDDLE), px(MIDDLE));
-        let (from, to) = (at(place.origin, tail) + middle, tip + middle);
+        let (from, to) = (at(place.page.origin, tail) + middle, tip + middle);
         canvas(|_, _, _| {}, move |_, _, window: &mut Window, _| paint_trail(from, to, act_colour, window))
             .absolute()
             .size_full()

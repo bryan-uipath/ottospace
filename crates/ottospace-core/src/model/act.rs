@@ -26,9 +26,12 @@ impl Model {
                     act.end(ok, at);
                 }
             }
-            Action::ActKept { pane, task, at } => {
+            Action::ActKept { pane, task, status, at } => {
                 if let Some(act) = self.acts.get_mut(&pane).filter(|act| act.task == task) {
                     act.touch(at);
+                    if let Some(status) = status {
+                        act.said = act::status_line(&status).map(|status| (status, at));
+                    }
                 }
             }
             _ => {}
@@ -39,7 +42,11 @@ impl Model {
     pub(super) fn act_whole(&mut self, pane: super::PaneId, task: crate::tasks::TaskId, what: AppUse, at: u64) {
         // The shell tells of these as they start (`ActStarted`).
         let told = matches!(what, AppUse::Scroll | AppUse::Eval);
-        if self.features.on(Feature::GhostCursor) && what.whole() && !told && self.acts_on(pane) {
+        // Its act just before (a list's `type`, then `wait`) is seen first: its mark and words stay.
+        let seen = self.acts.get(&pane).is_none_or(|last| {
+            last.task != task || last.kind.whole() || last.marked_until().is_none_or(|until| at >= until)
+        });
+        if self.features.on(Feature::GhostCursor) && what.whole() && !told && seen && self.acts_on(pane) {
             // The last act's number: the next one told is newer.
             let id = self.acts.get(&pane).map_or(0, |last| last.id);
             self.act_new(pane, (id, task), (what, false), (None, None), None, at);
@@ -268,7 +275,7 @@ mod tests {
             assert_eq!(m.acts[&pane].said(at), words, "task {task} at {at}");
         }
         m.update(Action::ActEnded { pane, act: 140, ok: true, at: 150 }.sent_by(Origin::System));
-        let kept = |task, at| Action::ActKept { pane, task, at };
+        let kept = |task, at| Action::ActKept { pane, task, status: None, at };
         assert_eq!(m.refusal(&kept(2, 200), Origin::Socket), Some(crate::act::SHELLS_ALONE));
         for (task, at, used) in [(1, 3_000, 140), (2, 3_000, 3_000), (2, 3_000 + LINGER_MS, 3_000)] {
             m.update(kept(task, at).sent_by(Origin::System));
@@ -282,7 +289,7 @@ mod tests {
         );
         let since = act.at;
         // Still fading over its task's next act, not over a later one.
-        for (at, fades) in [(since + 100, true), (since + 900, false)] {
+        for (at, fades) in [(since + 100, true), (since + 1_100, false)] {
             m.update(Action::AppUsed { task: 2, pane, what: AppUse::Read, refused: None, at }.sent_by(Origin::System));
             assert_eq!(m.acts[&pane].other.is_some(), fades, "at {at}");
         }
@@ -298,20 +305,28 @@ mod tests {
         assert_eq!((act.to(), act.kind, act.ended), (Place::Corner, AppUse::Read, Some((true, 100))));
         m.update(started(pane, 1_000).sent_by(Origin::System));
         m.update(Action::ActEnded { pane, act: 1_000, ok: true, at: 1_000 }.sent_by(Origin::System));
-        m.update(used(AppUse::Wait, 1_500));
+        m.update(used(AppUse::Wait, 1_100));
+        assert_eq!((m.acts[&pane].kind, m.acts[&pane].used), (AppUse::Click, 1_100), "the click is seen first");
+        m.update(used(AppUse::Wait, 2_050));
         let act = &m.acts[&pane];
         assert_eq!((act.to(), act.target), (Place::Target(BOX), None), "where it clicked");
         assert!(act.left.is_some_and(|(mark, of, _)| mark == Mark::Ring && of == Some(BOX)), "the ring goes");
         // An act's own use is no mark of the whole; a refused read, none.
-        m.update(used(AppUse::Click, 1_600));
+        m.update(used(AppUse::Click, 2_100));
         let refused = Some("no".to_string());
-        m.update(Action::AppUsed { task: 1, pane, what: AppUse::Read, refused, at: 1_700 }.sent_by(Origin::System));
+        m.update(Action::AppUsed { task: 1, pane, what: AppUse::Read, refused, at: 2_200 }.sent_by(Origin::System));
         assert_eq!(m.acts[&pane].kind, AppUse::Wait);
         // Again while the outline shows: it stays lit.
         let lit = |m: &Model, at| crate::act::ghost(&m.acts[&pane], at, false, SPOTS).map(|g| (g.mark, g.lit, g.left));
-        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1., None)));
-        m.update(used(AppUse::Read, 2_500));
-        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1., None)));
+        assert_eq!(lit(&m, 2_600), Some((Some(Mark::Whole), 1., None)));
+        m.update(used(AppUse::Read, 2_600));
+        assert_eq!(lit(&m, 2_600), Some((Some(Mark::Whole), 1., None)));
+        // A list's status, said with a use of the whole page; empty: no more.
+        for (status, words) in [("Checking", Some("Checking")), ("", None)] {
+            let status = Some(status.to_string());
+            m.update(Action::ActKept { pane, task: 1, status, at: 2_700 }.sent_by(Origin::System));
+            assert_eq!(m.acts[&pane].said(2_700), words);
+        }
         // Its cursor gone: the corner again.
         m.update(used(AppUse::Read, 60_000));
         assert_eq!(m.acts[&pane].to(), Place::Corner);

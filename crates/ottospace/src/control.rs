@@ -1450,24 +1450,6 @@ pub enum PaneKind {
     Empty,
 }
 
-impl Request {
-    /// What an act's agent says it is doing, if it says.
-    pub(crate) fn act_status(&self) -> Option<&str> {
-        match self {
-            Request::AppPress { status, .. }
-            | Request::AppSet { status, .. }
-            | Request::WebClick { status, .. }
-            | Request::WebType { status, .. }
-            | Request::WebSteps { status, .. }
-            | Request::WebKey { status, .. }
-            | Request::WebScroll { status, .. }
-            | Request::WebGo { status, .. }
-            | Request::ActFixture { status, .. } => status.as_deref(),
-            _ => None,
-        }
-    }
-}
-
 /// A request waiting for the UI thread, where its reply goes, and the pass it carried (a task
 /// agent's, from the file `$OTTOSPACE_TASK_PASS_FILE` names: `pass`).
 pub struct Call {

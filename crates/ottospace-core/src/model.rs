@@ -3870,10 +3870,11 @@ pub enum Action {
         ok: bool,
         at: u64,
     },
-    /// The shell's: `task` still uses `pane` (a wait on it): its ghost cursor stays.
+    /// The shell's: `task` still uses `pane` (a wait on it): its ghost cursor stays. `status`: as `ActStarted`'s.
     ActKept {
         pane: PaneId,
         task: TaskId,
+        status: Option<String>,
         at: u64,
     },
     /// The shell hosted `pane`'s window: its process and the folder names under its bundle's
@@ -19437,7 +19438,7 @@ mod tests {
                 at: 0,
             },
             Action::ActEnded { pane: 1, act: 1, ok: true, at: 0 },
-            Action::ActKept { pane: 1, task: 1, at: 0 },
+            Action::ActKept { pane: 1, task: 1, status: None, at: 0 },
             Action::RoutineArmsChanged,
             Action::RoutineVerdict { task: 1, text: None, report: None },
             Action::RestoreProjects { placed: Vec::new(), used: Vec::new() },

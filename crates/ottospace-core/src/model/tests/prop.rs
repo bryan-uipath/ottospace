@@ -3920,7 +3920,12 @@ const MAKERS: &[Make] = &[
         let act = id.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.pick(&[0, 1, 2]));
         Action::ActEnded { pane, act, ok: g.rng.coin(), at: g.time() }
     },
-    |g| Action::ActKept { pane: g.app_pane(), task: g.task(), at: g.time() },
+    |g| Action::ActKept {
+        pane: g.app_pane(),
+        task: g.task(),
+        status: g.rng.coin().then(|| g.name(&["", "Checking"])),
+        at: g.time(),
+    },
     |g| Action::AppPictured {
         task: g.task(),
         pane: g.app_pane(),

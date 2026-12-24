@@ -4241,8 +4241,6 @@ impl Workspace {
                 continue;
             }
             let caller = self.caller(pass.as_ref());
-            // What its agent says it is doing there, on its ghost cursor (`ghost_cursor`).
-            let status = request.act_status().map(str::to_string);
             // A test's `"as":"user"`: the event is the user's, and nothing kept from a client applies.
             let sender = |by: &Option<control::By>| by.map_or(Origin::Socket, |control::By::User| Origin::User);
             // Keys go through GPUI's own dispatch, after this update: their handlers update `self`.
@@ -5209,11 +5207,11 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, a task acts on an app pane (agent mode): its pass says who asks.
-                Request::AppPress { pane, node, .. } => {
+                Request::AppPress { pane, node, status } => {
                     self.serve_app_act(pane, node, None, status, pass, reply, window, cx);
                     continue;
                 }
-                Request::AppSet { pane, node, value, .. } => {
+                Request::AppSet { pane, node, value, status } => {
                     self.serve_app_act(pane, node, Some(value), status, pass, reply, window, cx);
                     continue;
                 }
@@ -5228,11 +5226,11 @@ impl Workspace {
                     continue;
                 }
                 // At See and act, the page's task acts on it (agent mode): its pass says who asks.
-                Request::WebClick { pane, node, button, .. } => {
+                Request::WebClick { pane, node, button, status } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Click(node, button), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebType { pane, node, text, replace, .. } => {
+                Request::WebType { pane, node, text, replace, status } => {
                     self.serve_web_act(
                         pane,
                         agent_mode::WebAct::Type { node, text, replace, shown: false },
@@ -5244,19 +5242,19 @@ impl Workspace {
                     );
                     continue;
                 }
-                Request::WebSteps { pane, steps, timeout_ms, .. } => {
+                Request::WebSteps { pane, steps, timeout_ms, status } => {
                     self.serve_web_steps(pane, steps, timeout_ms, status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebKey { pane, key, .. } => {
+                Request::WebKey { pane, key, status } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Key(key), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebScroll { pane, dy, .. } => {
+                Request::WebScroll { pane, dy, status } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Scroll(dy), status, pass, reply, window, cx);
                     continue;
                 }
-                Request::WebGo { pane, url, .. } => {
+                Request::WebGo { pane, url, status } => {
                     self.serve_web_act(pane, agent_mode::WebAct::Go(url), status, pass, reply, window, cx);
                     continue;
                 }
@@ -5416,7 +5414,7 @@ impl Workspace {
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
                     None
                 }
-                Request::ActFixture { pane, target: [x, y, w, h], text, .. } => {
+                Request::ActFixture { pane, target: [x, y, w, h], text, status } => {
                     let what = if text.is_some() { AppUse::Set } else { AppUse::Press };
                     match caller {
                         ottospace_core::tasks::Caller::Task(task) => {

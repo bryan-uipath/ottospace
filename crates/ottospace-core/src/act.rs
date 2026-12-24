@@ -1,6 +1,5 @@
-//! The ghost cursor (`ghost_cursor` flag; docs/ai/remote-workers/plan.md §6): a replay of an
-//! agent's act on a pane. The shell sends `ActStarted` once the act is sent and `ActEnded` once it
-//! lands; the model keeps one act a pane, a newer one replacing it. Where the cursor is and what it
+//! The ghost cursor (`ghost_cursor` flag; docs/ai/ghost-cursor.md): a replay of an agent's act on a
+//! pane. The shell sends `ActStarted` and `ActEnded` once the act is over (a script's as it starts and ends); the model keeps one act a pane, a newer one replacing it. Where the cursor is and what it
 //! marks at a moment is `ghost`, pure: the shell passes the time and where it drew the robot and
 //! the header's address, in the pane's points (the page's top left at 0, 0).
 
@@ -116,7 +115,12 @@ impl Float {
 /// `text` as the tag's second line quotes it: its first characters on one line, e.g.
 /// `Hi Ana, the kickoff moved to Tuesday at…`. None if nothing shows.
 pub(crate) fn typed_line(text: &str) -> Option<String> {
-    let line = crate::capture::plain(text, MAX_TYPED);
+    shown_line(text, MAX_TYPED)
+}
+
+/// `text` on one line of at most `most` characters that show; none if empty.
+fn shown_line(text: &str, most: usize) -> Option<String> {
+    let line = crate::capture::plain(text, most);
     (!line.is_empty()).then_some(line)
 }
 
@@ -124,8 +128,8 @@ pub(crate) fn typed_line(text: &str) -> Option<String> {
 pub type Marked = (Mark, Option<Rect>, f32);
 
 /// What the cursor marks once there: a ring for a press, a wash for typing, the whole page for a read, a
-/// wait, a scroll, a key cap for a key, the header's address for a navigation; the act's words at the header for
-/// a target it could not aim at; a cross for a failure.
+/// wait, a scroll, a key cap for a key, the header's address for a navigation; nothing for
+/// a target it could not aim at (its tag says the act); a cross for a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Ring,
@@ -153,8 +157,7 @@ impl Mark {
 
 /// `text` as an agent's status is kept: one line of at most `MAX_STATUS` characters that show; none if empty.
 pub(crate) fn status_line(text: &str) -> Option<String> {
-    let line = crate::capture::plain(text, MAX_STATUS);
-    (!line.is_empty()).then_some(line)
+    shown_line(text, MAX_STATUS)
 }
 
 /// The cursor at a moment: its tip, its mark (none while it moves or waits), and whether it moves or fades (the shell asks for frames only then).
@@ -180,7 +183,7 @@ pub struct Ghost {
     pub wake: Option<u64>,
 }
 
-/// Where the shell drew the robot and the header's address, in the pane's points.
+/// Where the shell drew the robot and the header's address, and the page's top corner, in the pane's points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spots {
     pub robot: Point,

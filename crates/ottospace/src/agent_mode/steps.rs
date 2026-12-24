@@ -208,6 +208,11 @@ impl Run {
             this.dispatch(used, Origin::System, window, cx);
             may?;
             this.page_used(self.pane, self.task, window, cx);
+            // A click's own act says the status; a use of the whole page has none.
+            if what.whole() && self.status.is_some() {
+                let kept = Action::ActKept { pane: self.pane, task: self.task, status: self.status.clone(), at };
+                this.dispatch(kept, Origin::System, window, cx);
+            }
             Ok::<_, String>(())
         });
         closing(begun)?.map_err(Miss::never)?;
