@@ -1314,7 +1314,7 @@ impl RowAct {
 }
 
 /// `token` as the page reads it, `#rrggbb`.
-fn css(token: crate::theme::Token) -> String {
+pub fn css(token: crate::theme::Token) -> String {
     format!("#{:06x}", crate::theme::Theme::DARK.hex(token))
 }
 

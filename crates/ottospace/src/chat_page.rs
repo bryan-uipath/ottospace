@@ -57,7 +57,7 @@ fn theme_vars() -> String {
         ("app", theme::APP),
         ("merged", theme::MERGED),
     ];
-    vars.map(|(name, token)| format!("--{name}:#{:06x};", crate::look::hex(token))).concat()
+    vars.map(|(name, token)| format!("--{name}:{};", chat_page::css(token))).concat()
 }
 
 /// The page: its HTML with the mockup's look (`mockup.css`), its layout and its script,
@@ -65,7 +65,7 @@ fn theme_vars() -> String {
 fn document(nonce: &str) -> String {
     include_str!("../assets/conversation/page.html")
         .replace("{{TOOL_ICONS}}", &tool_icons())
-        .replace("{{THEME}}", &format!(":root{{{}}}", theme_vars()))
+        .replace("{{THEME}}", &theme_vars())
         .replace("{{MOCKUP_CSS}}", include_str!("../assets/conversation/mockup.css"))
         .replace("{{PAGE_CSS}}", include_str!("../assets/conversation/page.css"))
         .replace("{{PAGE_JS}}", include_str!("../assets/conversation/page.js"))
@@ -292,10 +292,7 @@ fn runs_json(text: &str, marks: &[crate::highlight::Mark]) -> Value {
     let (mut runs, mut at) = (Vec::new(), 0);
     for (range, token) in marks {
         runs.push(json!([text.get(at..range.start), null]));
-        runs.push(json!([
-            text.get(range.clone()),
-            format!("#{:06x}", crate::look::hex(crate::highlight::colour(*token)))
-        ]));
+        runs.push(json!([text.get(range.clone()), chat_page::css(crate::highlight::colour(*token))]));
         at = range.end;
     }
     runs.push(json!([text.get(at..), null]));
@@ -2520,13 +2517,16 @@ mod tests {
         assert!(page.contains("default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'"));
         assert!(!page.contains("{{"), "every part filled in");
         // Its colours are the theme's (`theme_vars`): a stylesheet writes only the wins' neon.
-        let css = [include_str!("../assets/conversation/mockup.css"), include_str!("../assets/conversation/page.css")];
-        let own =
-            css.iter().flat_map(|css| css.lines()).filter(|line| !line.contains("--w:") && !line.contains("#eafcff"));
-        for line in own {
-            let hex = |rest: &str| rest.len() >= 6 && rest.bytes().take(6).all(|b| b.is_ascii_hexdigit());
-            assert!(!line.split('#').skip(1).any(hex), "a colour by value: {line}");
-        }
+        let css =
+            concat!(include_str!("../assets/conversation/mockup.css"), include_str!("../assets/conversation/page.css"));
+        let code: String = css.split("/*").map(|part| part.split_once("*/").map_or(part, |(_, code)| code)).collect();
+        let hex = |rest: &'static str| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').unwrap_or(rest.len());
+            let word = &rest[..end];
+            (matches!(word.len(), 3 | 4 | 6 | 8) && word.bytes().all(|b| b.is_ascii_hexdigit())).then_some(word)
+        };
+        let own: Vec<_> = code.leak().split('#').skip(1).filter_map(hex).collect();
+        assert_eq!(own, ["22e6ff", "eafcff", "a45cff", "ff2e97"], "a colour by value: name it in `theme_vars`");
         for used in page.split("var(--").skip(1) {
             let name = used.split([')', ',']).next().unwrap();
             assert!(page.contains(&format!("--{name}:")), "--{name} has no value");

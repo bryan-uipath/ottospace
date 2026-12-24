@@ -134,6 +134,7 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .think.waits .what { color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .think.waits .meta { flex: none; }
 .think.asleep .elapsed, .think.asleep a { flex: none; }
+.think.asleep .glyph { color: var(--brand-hi); text-shadow: 0 0 8px color-mix(in srgb, var(--brand-hi) 70%, transparent); }
 .think.asleep a { cursor: pointer; color: var(--brand-hi); }
 .think.asleep a:hover { text-decoration: underline; }
 /* The composer's dock (mockup §3 to §5): the offer line, the brief, the composer. */
@@ -394,7 +395,7 @@ body.box .composer:not(:has(.collapsed)) { padding: 12px; border-radius: 12px; }
   font: 700 10px/1 var(--mono); color: var(--surface); background: var(--ok); }
 .seal.no { background: var(--subtle); }
 .seal.in { animation: seal .5s cubic-bezier(.2,1.4,.4,1); }
-@keyframes seal { 0% { transform: scale(.3); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 90%, transparent); } 60% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--ok) 0%, transparent); } 100% { transform: scale(1); box-shadow: 0 0 0 9px color-mix(in srgb, var(--ok) 0%, transparent); } }
+@keyframes seal { 0% { transform: scale(.3); box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 90%, transparent); } 60% { box-shadow: 0 0 0 9px transparent; } 100% { transform: scale(1); box-shadow: 0 0 0 9px transparent; } }
 body.still .seal.in { animation: none; }
 /* Your last answer's mark: neon, each in a run brighter than the last; one ring out as it lands. */
 .win { --w: #22e6ff; --g: 5px; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
