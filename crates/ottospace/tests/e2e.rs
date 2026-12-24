@@ -9556,10 +9556,18 @@ fn a_feature_that_is_off_is_absent_and_features_turns_it_on_live() {
     // The first row drawn, the best match: `palette.features` keeps the flags' own order.
     let first = &listed["palette_rows"][0];
     assert_eq!((&first["name"], &first["on"]), (&json!("Side questions (btw)"), &json!(false)), "{listed}");
-    let on = otto.user_key("enter");
-    assert_eq!(on["state"]["features"], json!(["side_questions"]));
+    // Space turns it, the list left open on it, its row On; again off, ↵ on.
+    let on = otto.user_key("space");
+    assert_eq!((&on["state"]["features"], &on["palette_rows"][0]["on"]), (&json!(["side_questions"]), &json!(true)));
+    assert_eq!(on["state"]["palette"]["query"], "btw");
+    // Held, it turns once.
+    let held = otto.call(json!({"cmd": "key", "keys": "space", "as": "user", "repeat": true}));
+    assert_eq!(held["state"]["features"], json!(["side_questions"]));
+    assert_eq!(otto.user_key("space")["state"]["features"], json!([]));
+    assert_eq!(otto.user_key("enter")["state"]["features"], json!(["side_questions"]));
     let settings: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["features"], json!({"side_questions": true}));
+    assert_eq!(otto.user_key("escape")["mode"], "normal");
     // A client's palette is refused, so no client turns a flag.
     assert!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-p"}"#)["state"]["palette"].is_null());
 }
@@ -9572,10 +9580,12 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     let home = user_folder("flag-rows", r#"{"repos": [], "restore_layout": false}"#);
     let otto = Otto::launch_with("flag-rows", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
-    // A one-line list: the commands, each with its group column.
+    // The commands, each with its group column and one line on what it does.
     let commands = otto.user_key("cmd-shift-p");
     let one = rect(&commands["palette_rows"][0]["rect"])[3];
-    assert!(commands["palette_rows"][0]["group_rect"].is_array(), "{}", commands["palette_rows"][0]);
+    let first = &commands["palette_rows"][0];
+    assert!(first["group_rect"].is_array() && first["text_rect"].is_array(), "{first}");
+    assert_eq!(first["description"], "A new terminal beside this pane");
     otto.user_key("f e a t u r e s enter");
     let reply = otto.call(json!({"cmd": "state"}));
     let rows = reply["palette_rows"].as_array().expect("rows").clone();
@@ -9587,7 +9597,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
         let rows = reply["palette_rows"].as_array().expect("rows");
         // A flask for an Experimental flag only: the first, Short task names, is Preview.
         let flask = rows[0]["stage_rect"].is_array() == (rows[0]["stage"] == "Experimental");
-        assert!(rect(&rows[0]["rect"])[3] > 1.5 * one && flask, "{rows:?} against {one}");
+        assert!(rect(&rows[0]["rect"])[3] > one + 10. && flask, "{rows:?} against {one}");
         // Every flag left has a two-line description: no one-line row to set beside them.
         for pair in rows.windows(2).take_while(|pair| pair[1]["rect"].is_array()) {
             let (row, text) = (rect(&pair[0]["rect"]), rect(&pair[0]["text_rect"]));
@@ -9612,7 +9622,7 @@ fn features_lists_each_flag_on_two_lines_and_finds_it_by_id_or_name() {
     // An Experimental flag, found first, has its flask.
     let side = &otto.user_key("s i d e _ q u e s t i o n s")["palette_rows"][0];
     assert_eq!((&side["stage"], side["stage_rect"].is_array()), (&json!("Experimental"), true), "{side}");
-    for query in ["w h i s p e r", "w h i s p e r space s p"] {
+    for query in ["w h i s p e r", "w h i s p e r s p"] {
         let found = otto.user_key(&format!("cmd-a backspace {query}"));
         let first = &found["palette_rows"][0]["name"];
         assert_eq!(first, "Whisper speech to text", "{query}: {}", found["palette_rows"]);
