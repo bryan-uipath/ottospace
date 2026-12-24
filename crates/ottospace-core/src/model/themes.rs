@@ -11,6 +11,9 @@ use crate::theme_vscode::{self, File, Installed, Kind};
 /// Its own name for the theme it ships with.
 const OURS: &str = "ottospace";
 
+/// Our own on white.
+const LIGHT: &str = "ottospace light";
+
 /// How the ids of VS Code's own start.
 const VSCODE: &str = "vscode.";
 
@@ -52,11 +55,14 @@ impl Choice {
 
 /// The themes that come with ottospace, ours first.
 fn names() -> impl Iterator<Item = &'static str> {
-    [OURS].into_iter().chain(BUNDLED.map(|(name, _)| name))
+    [OURS, LIGHT].into_iter().chain(BUNDLED.map(|(name, _)| name))
 }
 
 /// A theme of ours by its name.
 fn named(name: &str) -> Theme {
+    if name == LIGHT {
+        return Theme::LIGHT;
+    }
     let bundled = BUNDLED.iter().find(|(known, _)| *known == name);
     bundled.and_then(|(_, text)| File::parse(text).ok()?.theme(None).ok()).unwrap_or(Theme::DARK)
 }
@@ -121,6 +127,11 @@ impl Default for Themes {
 }
 
 impl Model {
+    /// Whether what is drawn is light.
+    pub(super) fn theme_light(&self) -> bool {
+        self.themes.drawn.is_light()
+    }
+
     /// The name of the theme in use, or its file as the settings write it.
     pub fn theme_name(&self) -> &str {
         &self.themes.name
@@ -238,7 +249,7 @@ impl Model {
         });
         let mut rows: Vec<ThemeChoice> = ours.chain(installed).collect();
         if rows.iter().all(|row| !row.on) {
-            rows.insert(1 + BUNDLED.len(), choice(on.clone(), on.name(), None));
+            rows.insert(names().count(), choice(on.clone(), on.name(), None));
         }
         rows
     }
@@ -328,10 +339,15 @@ mod tests {
         assert_eq!(m.theme_name(), "Dark Modern");
         assert_eq!((ground(&turn(&mut m, false)), m.theme_name()), (Some(0x09090b), OURS));
         assert_eq!(ground(&turn(&mut m, true)), Some(0x1f1f1f));
+        assert_eq!(ground(&read(&mut m, r#"{"theme": "ottospace light"}"#)), Some(0xffffff));
+        assert!(m.theme_light());
         assert_eq!(ground(&read(&mut m, "{}")), Some(0x09090b));
         assert_eq!(read(&mut m, r#"{"theme": "Drakula"}"#), []);
         let said = m.settings_line().unwrap();
-        assert!(said.contains(r#"theme: must be "ottospace", "Dark Modern", "Dracula", {"#), "{said}");
+        assert!(
+            said.contains(r#"theme: must be "ottospace", "ottospace light", "Dark Modern", "Dracula", {"#),
+            "{said}"
+        );
     }
 
     #[test]
@@ -384,7 +400,7 @@ mod tests {
         assert!(m.update(Action::PaletteThemes.sent_by(Origin::Socket)).is_empty() && m.palette.is_none());
         assert_eq!(ground(&user(&mut m, Action::PaletteThemes)), None, "the one in use is highlighted");
         let names: Vec<&str> = m.palette.as_ref().unwrap().theme_matches().iter().map(|c| c.theme.name()).collect();
-        assert_eq!(names, [OURS, "Dark Modern", "Dracula"]);
+        assert_eq!(names, [OURS, LIGHT, "Dark Modern", "Dracula"]);
         assert_eq!(ground(&user(&mut m, Action::PaletteMove { delta: -1 })), Some(0x1f1f1f));
         assert_eq!(m.theme_name(), "Dracula", "drawn, not in use");
         // Settings saved meanwhile: the highlighted one stays drawn.
@@ -400,7 +416,7 @@ mod tests {
         assert_eq!((m.theme_name(), m.palette.is_none()), (OURS, true), "in use once it is written");
         // Not written (no answer): choosing it again writes it again.
         user(&mut m, Action::PaletteThemes);
-        assert!(user(&mut m, Action::PaletteChoose { index: Some(2) }).contains(&write));
+        assert!(user(&mut m, Action::PaletteChoose { index: Some(3) }).contains(&write));
         assert_eq!((ground(&read(&mut m, r#"{"theme": "Dracula"}"#)), m.theme_name()), (Some(0x282a36), "Dracula"));
 
         // The flag off: the list goes with its preview, and opens no more.
@@ -434,7 +450,7 @@ mod tests {
         assert_eq!(rows(&m), ("~/old.json".into(), "~/old.json".into()));
         read(&mut m, r#"{"theme": {"file": "~/mine.json"}}"#);
         assert_eq!(rows(&m), ("~/mine.json".into(), "~/mine.json".into()));
-        assert_eq!(m.palette.as_ref().unwrap().count(), 4);
+        assert_eq!(m.palette.as_ref().unwrap().count(), 5);
         read(&mut m, r#"{"theme": "Dark Modern"}"#);
         assert_eq!(rows(&m), ("Dark Modern".into(), "Dark Modern".into()));
     }
@@ -467,11 +483,11 @@ mod tests {
         ];
         assert_eq!(ours(&mut m, Action::ThemesListed { themes }), []);
         let from = |name: &str, from: &str| (name.to_string(), Some(from.to_string()));
-        assert_eq!(rows(&m)[3..], [from("Harbor", "made.up"), from("Red", "VS Code")]);
+        assert_eq!(rows(&m)[4..], [from("Harbor", "made.up"), from("Red", "VS Code")]);
 
         // Highlighted: read, then drawn; what is drawn stays till then.
         let read_it = Effect::ReadTheme { theme: harbor.clone() };
-        assert_eq!(user(&mut m, Action::PaletteMove { delta: 3 }), [read_it.clone()]);
+        assert_eq!(user(&mut m, Action::PaletteMove { delta: 4 }), [read_it.clone()]);
         let answer = Action::ThemeRead { of: harbor.clone(), theme: made("#101820") };
         assert_eq!(ground(&ours(&mut m, answer.clone())), Some(0x101820));
         assert_eq!(m.theme_name(), OURS);
@@ -481,12 +497,12 @@ mod tests {
         let red = Choice::Installed("vscode.theme-red/Red".into());
         let refused = ours(&mut m, Action::ThemeRead { of: red, theme: Err("not JSON".into()) });
         assert_eq!((ground(&refused), m.settings_line()), (Some(0x09090b), None));
-        assert_eq!(rows(&m)[4], from("Red", "broken"));
+        assert_eq!(rows(&m)[5], from("Red", "broken"));
 
         // Listed again meanwhile: it still says so. ↵ on it writes nothing, the list stays.
         let red = one("vscode.theme-red/Red", "Red", Kind::Dark);
         ours(&mut m, Action::ThemesListed { themes: vec![red, one("made.up/Harbor", "Harbor", Kind::Dark)] });
-        assert_eq!(rows(&m)[4], from("Red", "broken"));
+        assert_eq!(rows(&m)[5], from("Red", "broken"));
         assert_eq!(user(&mut m, Action::PaletteChoose { index: None }), []);
         assert!(m.palette.is_some());
 
@@ -500,11 +516,11 @@ mod tests {
         // Uninstalled since: still listed, as the one in use.
         user(&mut m, Action::PaletteThemes);
         ours(&mut m, Action::ThemesListed { themes: Vec::new() });
-        assert_eq!(rows(&m)[3], ("made.up/Harbor".into(), None));
-        assert!(m.palette.as_ref().unwrap().theme_matches()[3].on);
+        assert_eq!(rows(&m)[4], ("made.up/Harbor".into(), None));
+        assert!(m.palette.as_ref().unwrap().theme_matches()[4].on);
         read(&mut m, r#"{"theme": "made.up/Harbor"}"#);
         ours(&mut m, Action::ThemeRead { of: harbor.clone(), theme: Err("gone".into()) });
-        assert_eq!(rows(&m)[3], from("made.up/Harbor", "broken"), "not in use");
+        assert_eq!(rows(&m)[4], from("made.up/Harbor", "broken"), "not in use");
         user(&mut m, Action::ClosePalette);
 
         // Opened again: read again, it may be another now.

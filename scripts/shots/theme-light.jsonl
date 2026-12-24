@@ -1,0 +1,33 @@
+# The light theme (`themes` flag): a workspace, the new-task box, the palette, home, and the components.
+# Its fixtures are chat-page's.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes"}}
+{"cmd":"task_new","line":"record the task fill >app"}
+{"cmd":"task_new","line":"tidy the notes"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.rows.groups","is":2}
+{"cmd":"split","axis":"down","kind":"terminal"}
+{"cmd":"wait","pane":3,"pattern":"^\\$"}
+{"cmd":"type","pane":3,"text":"clear; for i in 0 1 2 3 4 5 6 7; do printf '\\033[3%sm text %s \\033[9%sm bright \\033[0m\\n' $i $i $i; done; echo done\r"}
+{"cmd":"wait","pane":3,"pattern":"^done$"}
+{"cmd":"open_file","path":"{REPO}/crates/ottospace/tests/fixtures/code/seeds.rs"}
+{"settle":2500}
+{"write": "home/settings.json", "text": "{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"restore_layout\": false, \"theme\": \"ottospace light\"}"}
+{"until": "theme.name", "is": "ottospace light"}
+{"settle":1200}
+{"shot":"workspace"}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"settle":500}
+{"shot":"palette"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"key","keys":"cmd-n","as":"user"}
+{"settle":700}
+{"shot":"new-task"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"cmd":"ui_gallery","on":true}
+{"settle":400}
+{"shot":"gallery"}
+{"cmd":"ui_gallery","on":true,"page":"dialogs"}
+{"settle":400}
+{"shot":"dialogs"}

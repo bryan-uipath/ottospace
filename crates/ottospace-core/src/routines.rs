@@ -823,7 +823,9 @@ pub fn report_vars(theme: &Theme) -> String {
             .then(|| var(format!("{name}-bg"), crate::strata::mix(hex, ground, 0.85)));
         var(name.into(), hex) + &fill.unwrap_or_default()
     });
-    format!(":root{{{}}}", inks.concat())
+    // Ours are written for dark: a card's fill is white at 6 %.
+    let light = if theme.is_light() { "color-scheme:light!important;--raised:#0000000a!important;" } else { "" };
+    format!(":root{{{}{light}}}", inks.concat())
 }
 
 impl Routine {

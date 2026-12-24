@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, KeyDownEvent, MouseButton, SharedString, Stateful, Styled, Window,
-    black, div, point, prelude::*, px,
+    div, point, prelude::*, px,
 };
 use ottospace_core::keys::{self, FilterKey};
 use ottospace_core::{Action, theme};
@@ -29,7 +29,7 @@ pub fn lift() -> Vec<BoxShadow> {
 /// Each layer's opacity, drop and blur.
 fn layers(layers: [(f32, f32, f32); 2]) -> Vec<BoxShadow> {
     let layer = |(opacity, y, blur)| BoxShadow {
-        color: black().opacity(opacity),
+        color: crate::look::veil().opacity(opacity),
         offset: point(px(0.), px(y)),
         blur_radius: px(blur),
         spread_radius: px(0.),
@@ -53,7 +53,7 @@ pub fn floating(width: f32) -> Div {
 
 /// The window, dimmed by `dim`, under a panel: it takes every click, and one on it sends `close`.
 pub fn backdrop(id: &'static str, dim: f32, close: Action, cx: &mut Context<Workspace>) -> Stateful<Div> {
-    div().id(id).absolute().top_0().left_0().size_full().bg(black().opacity(dim)).occlude().on_mouse_down(
+    div().id(id).absolute().top_0().left_0().size_full().bg(crate::look::veil().opacity(dim)).occlude().on_mouse_down(
         MouseButton::Left,
         cx.listener(move |this, _, window, cx| drop(this.dispatch(close.clone(), this.input, window, cx))),
     )

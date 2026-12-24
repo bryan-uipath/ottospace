@@ -23,8 +23,8 @@ use gpui::{
     AnyElement, AnyView, App, Application, AssetSource, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask,
     Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
-    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, black, canvas, div,
-    fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
+    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, fill,
+    img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -12179,7 +12179,7 @@ fn zone_shadow(width: f32, left: bool) -> Div {
 /// A side's shadow onto the workspace: to the right from the left side (`left`), else to the left.
 fn side_shadow(left: bool) -> Vec<BoxShadow> {
     vec![BoxShadow {
-        color: black().opacity(0.65),
+        color: crate::look::veil().opacity(0.65),
         offset: point(px(if left { 8. } else { -8. }), px(0.)),
         blur_radius: px(16.),
         spread_radius: px(-6.),
@@ -12189,7 +12189,7 @@ fn side_shadow(left: bool) -> Vec<BoxShadow> {
 /// The title strip's shadow, down onto everything under it.
 fn title_shadow() -> Div {
     div().absolute().left_0().top(px(TOP_BAR - 1.)).w_full().h(px(1.)).shadow(vec![BoxShadow {
-        color: black().opacity(0.7),
+        color: crate::look::veil().opacity(0.7),
         offset: point(px(0.), px(8.)),
         blur_radius: px(14.),
         spread_radius: px(-8.),
@@ -12204,7 +12204,7 @@ pub(crate) fn inner_shade(top: bool, depth: f32) -> Div {
 
 /// `inner_shade`, `strength` its darkest opacity: a well's is softer.
 pub(crate) fn shade(top: bool, depth: f32, strength: f32) -> Div {
-    let (dark, clear) = (black().opacity(strength), black().opacity(0.));
+    let (dark, clear) = (crate::look::veil().opacity(strength), crate::look::veil().opacity(0.));
     let (from, to) = if top { (dark, clear) } else { (clear, dark) };
     let shade = gpui::linear_gradient(180., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.));
     let edge = div().absolute().left_0().right_0().h(px(depth)).bg(shade);
@@ -12508,7 +12508,7 @@ fn cut_drawn(text: &str, within: Option<Bounds<Pixels>>) -> serde_json::Value {
 /// `selected`: list mode's keys act on this row.
 fn list_button(id: impl Into<ElementId>, selected: bool) -> Stateful<Div> {
     let lifted = BoxShadow {
-        color: black().opacity(0.7),
+        color: crate::look::veil().opacity(0.7),
         offset: point(px(0.), px(3.)),
         blur_radius: px(10.),
         spread_radius: px(0.),

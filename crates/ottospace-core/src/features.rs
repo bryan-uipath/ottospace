@@ -242,7 +242,7 @@ impl Feature {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
             Feature::Themes => {
-                "The `theme` setting changes the app's colours: Dark Modern, Dracula, an installed VS Code theme or a theme's file, dark ones only, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, an installed VS Code theme or a theme's file (VS Code's dark ones only), switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
             }
         }
     }

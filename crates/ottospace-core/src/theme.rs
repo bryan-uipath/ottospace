@@ -138,10 +138,14 @@ impl Theme {
     /// `token`'s colour as a ground, its hue kept, and light words that read on it (4.5:1): a ghost
     /// cursor's tag. Light in a light theme too: its background's colour there.
     pub fn light_on(&self, token: Token) -> (u32, u32) {
-        let light = |ink: Token| crate::theme_vscode::contrast(self.hex(ink), 0);
-        let words = self.hex(if light(TEXT) > light(BACKGROUND) { TEXT } else { BACKGROUND });
+        let words = self.hex(if self.is_light() { BACKGROUND } else { TEXT });
         let colour = self.hex(token);
         (crate::theme_vscode::readable(colour, &[words], 4.5).unwrap_or(colour), words)
+    }
+
+    /// Dark words on a light ground.
+    pub fn is_light(&self) -> bool {
+        crate::theme_vscode::contrast(self.hex(BACKGROUND), 0) > crate::theme_vscode::contrast(self.hex(TEXT), 0)
     }
 
     pub(crate) fn set(&mut self, token: Token, hex: u32) {
