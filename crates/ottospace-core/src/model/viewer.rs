@@ -9,6 +9,7 @@ use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
 use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
+use crate::wraps::{Wrap, Wraps};
 
 /// Why a client's report of what was read or drawn of a file is refused.
 pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
@@ -39,8 +40,12 @@ impl Model {
         self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
     }
 
-    /// The focused viewer, while ottospace has the keyboard: its keys move it.
+    /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
     pub fn keyboard_viewer(&self) -> Option<PaneId> {
+        // The editor on a message is one, of no pane.
+        if self.editor_keys() {
+            return Some(super::editor::DRAFT);
+        }
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys)?;
         matches!(self.pane(id)?.kind, Kind::File { .. }).then_some(id)
     }
@@ -452,6 +457,10 @@ impl Model {
     /// A key in the focused viewer: a count, a move (`10j`, `3G`), a diff's `]c` or `[c`, or ⌃G.
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_viewer() else { return };
+        // A message's: ⌃G and ⌘S put it back, whatever vim waits for.
+        if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {
+            return self.editor_open(effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // Only `]c` again goes past the last change.
         if !matches!(key, "]" | "[" | "c") {
@@ -587,6 +596,24 @@ impl Model {
                 if let Some((view, doc)) = self.view_doc(id)
                     && let Some(caret) = &view.caret
                 {
+                    // Wrapped, by its lines' rows.
+                    if !view.wraps.is_empty() {
+                        let buffer = &doc.buffer;
+                        let at = view.caret_row(buffer, caret.head) as i64;
+                        let end = view.caret_row(buffer, buffer.text().len());
+                        let last = top.saturating_add(page.max(1) - 1).min(end).max(top);
+                        let by = (at + top as i64 - was as i64).clamp(top as i64, last as i64) - at;
+                        let moved = view.wraps.stepped(buffer, caret.head, caret.goal, by, buffer.lines() - 1);
+                        if let Some((head, goal)) = moved {
+                            let visual = view.vim.as_ref().is_some_and(|vim| vim.mode.visual());
+                            let anchor = if visual { caret.anchor } else { head };
+                            view.caret = Some(crate::caret::Caret::span(anchor, head, Some(goal)));
+                        }
+                        effects.extend(
+                            view.follow_caret(buffer, [0, 0]).map(|top| Effect::ViewerScroll { pane: id, top }),
+                        );
+                        return;
+                    }
                     // By rows on show; in an inset, the nearest line on show the way it goes.
                     let end = doc.buffer.lines() as u32 - 1;
                     let rows = [top, (top + page.max(1) - 1).min(end.saturating_add(view.insets.rows()).max(top))];
@@ -786,6 +813,35 @@ impl Model {
         // Typed in, its field grew: still on show.
         if view.insets.rows() > was && typed.is_some_and(|id| view.insets.span(id).is_some()) {
             view.reveal = typed;
+        }
+    }
+
+    /// The lines too long for the editor on a message, as the shell broke them, and its rows on show. The
+    /// caret stays on show where it was, or comes there: the text was edited, or the view just opened.
+    pub(super) fn viewer_wraps(
+        &mut self,
+        wraps: Vec<Wrap>,
+        [most, page]: [u32; 2],
+        edited: bool,
+        effects: &mut Vec<Effect>,
+    ) {
+        let pane = super::editor::DRAFT;
+        let clear = self.viewer_clear(pane);
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        let (was, shown) = (view.top, view.top..view.top.saturating_add(view.page));
+        let on = view.caret.as_ref().is_some_and(|caret| shown.contains(&view.caret_row(&doc.buffer, caret.head)));
+        let follows = on || edited || view.page == 0;
+        view.wraps = Wraps::new(wraps);
+        // Wrapped, a line's next rows are held as an inset under it.
+        let insets = view.wraps.insets();
+        self.viewer_insets(pane, insets);
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        (view.most, view.page, view.top) = (Some(most), page, view.top.min(most));
+        if follows {
+            view.follow_caret(&doc.buffer, clear);
+        }
+        if view.top != was {
+            effects.push(Effect::ViewerScroll { pane, top: view.top });
         }
     }
 
@@ -1076,7 +1132,9 @@ impl Model {
                 _ => None,
             })
             .collect();
-        self.viewers.retain(|id, _| files.iter().any(|(file, _)| file == id));
+        let editing = self.editing.is_some();
+        let kept = |id: PaneId| (editing && id == super::editor::DRAFT) || files.iter().any(|(file, _)| *file == id);
+        self.viewers.retain(|id, _| kept(*id));
         for (id, path) in &files {
             if !self.viewers.contains_key(id) {
                 self.viewers.insert(*id, Viewer::new(path, 0, None));
