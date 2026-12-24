@@ -405,7 +405,6 @@ impl Model {
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
                 continue;
             }
-            let line = buffer.line_of(now.head) as u32;
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
             // The next `x` is the text's, though the caret is still on a thread's byte.
             view.thread = None;
@@ -413,7 +412,7 @@ impl Model {
             if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
                 vim.mode = crate::vim_edit::Mode::Normal;
             }
-            if let Some(top) = view.follow_to_end(line, buffer.lines() as u32 - 1, clear) {
+            if let Some(top) = view.follow_caret(buffer, clear) {
                 effects.push(Effect::ViewerScroll { pane: id, top });
             }
         }
@@ -568,14 +567,17 @@ impl Model {
     /// Each file with unsaved text, for the shell to keep in case this run ends without a quit: its
     /// path, its text, the stamp its changes were made on, and a number that moves with the text.
     pub fn unsaved_texts(&self) -> impl Iterator<Item = (&str, &str, Stamp, u64)> {
-        let dirty = self.buffers.iter().filter(|(_, doc)| doc.buffer.dirty());
+        // A message's is no file: it is never written.
+        let dirty = self.buffers.iter().filter(|(file, doc)| doc.buffer.dirty() && *file != super::editor::DRAFT_FILE);
         dirty.map(|(file, doc)| (file.as_str(), doc.buffer.text(), doc.base, doc.buffer.version()))
     }
 
     /// The files whose text could take back what a run before left unsaved, with it: open, and as
     /// they are on disk.
     pub fn settled_texts(&self) -> impl Iterator<Item = (&str, &str)> {
-        let settled = self.buffers.iter().filter(|(file, doc)| doc.settled() && !self.file_viewers(file).is_empty());
+        let settled = self.buffers.iter().filter(|(file, doc)| {
+            doc.settled() && *file != super::editor::DRAFT_FILE && !self.file_viewers(file).is_empty()
+        });
         settled.map(|(file, doc)| (file.as_str(), doc.buffer.text()))
     }
 
@@ -633,6 +635,10 @@ impl Model {
     /// The gutter's + on viewer `pane`'s `line`: a comment on the
     /// caret's selected lines, if `line` is one of them, else on that line; one there goes in focus.
     pub(super) fn viewer_comment(&mut self, pane: PaneId, line: u32, effects: &mut Vec<Effect>) {
+        // A message in the editor is no file's: nothing to comment on.
+        if self.pane(pane).is_none() {
+            return;
+        }
         let selection = self.viewer_selection(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let Some(caret) = view.caret.as_ref().filter(|_| view.selectable() && line < view.rows()) else { return };

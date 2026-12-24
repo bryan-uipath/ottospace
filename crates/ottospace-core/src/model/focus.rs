@@ -235,7 +235,7 @@ mod tests {
                 modified: 0,
             })
             .collect();
-        m.update(Action::SetProjects { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
     }
 
     #[test]
@@ -283,7 +283,7 @@ mod tests {
         m.update(Action::FocusEditToggle { row: Some(1) });
         m.update(Action::FocusEditSave { at: 1 });
         // Opened again before the folder is read: the area kept as is, ticked; read, it is its entry.
-        m.update(Action::SetProjects { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new() }.sent_by(Origin::System));
         m.update(Action::FocusEditOpen);
         assert_eq!(m.focus_edit.as_ref().map(|e| (e.count, e.ticked.clone())), Some((1, vec![0])));
         projects(&mut m, &["atlas", "beacon", "cobalt"]);
