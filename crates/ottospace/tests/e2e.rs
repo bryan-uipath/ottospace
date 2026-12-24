@@ -8100,8 +8100,9 @@ fn an_effort_is_picked_for_a_model_that_takes_one_and_given_to_its_agent() {
     otto.user_key("escape escape");
     assert_eq!(effort(&otto.call(json!({"cmd": "compose", "text": "one @claude-opus-5-6 "}))), "max effort");
     // Its list: the worker's level first, then the levels Opus takes; ↓ ↓ ↵ takes `high`.
-    let box_ = otto.call(json!({"cmd": "state"}));
-    let open = otto.user_click(at(rect(&box_["compose_rects"]["picker:!"]), 0.5, 0.5));
+    otto.user_click(at(otto.box_control("picker:!"), 0.5, 0.5));
+    let open = otto
+        .wait_for("its list", |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| s["compose_picker"]["mark"] == "!"));
     let rows = open["compose_picker"]["rows"].as_array().cloned().unwrap_or_default();
     let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
     assert_eq!(names, ["default · max", "low", "high", "max"]);
@@ -8453,8 +8454,13 @@ fn the_boxs_pickers_show_the_choice_and_its_rows_hold_their_controls() {
         );
         // Tags typed fill their pickers.
         otto.user_key("f i x space i t space > f l o w - a p p space # a - p r o j e c t - w i t h - a - v e r y - l o n g - n a m e space");
-        let typed = otto.wait_for("the tags to be read", |o| {
-            Some(o.call(json!({"cmd": "state"}))).filter(|r| r["compose_read"] == true)
+        otto.wait_for("the tags to be read", |o| {
+            (o.call(json!({"cmd": "state"}))["compose_read"] == true).then_some(())
+        });
+        let ids =
+            ["compose-edge", "compose-tags", "compose-attach", "compose-start", "picker:#", "picker:>", "picker:@"];
+        let typed = otto.wait_for("its controls drawn", |o| {
+            Some(o.drawn()).filter(|s| ids.iter().all(|id| s["compose_rects"][id].is_array()))
         });
         let choices = &typed["compose_choices"];
         assert_eq!(choices["project"], "a-project-with-a-very-long-name", "{choices}");
@@ -11276,7 +11282,8 @@ impl Otto {
     /// The frame `[x, y, w, h]` of the control `id` as drawn, read from sneak mode's labels.
     /// A page reports its controls a moment after the state has them: those are waited for, 5 s.
     fn control(&self, id: &str) -> [f64; 4] {
-        let paged = id.starts_with("talk:") || id.starts_with("chat-");
+        let boxed = id == "place-box" || ottospace_core::sneak::in_compose(id);
+        let paged = boxed || id.starts_with("talk:") || id.starts_with("chat-");
         let until = Instant::now() + Duration::from_secs(if paged { 5 } else { 0 });
         let mut controls = self.controls();
         while !controls.iter().any(|(i, _)| i == id) && Instant::now() < until {
@@ -12397,6 +12404,10 @@ fn sneak_over_the_quick_note_leaves_a_pill_out() {
     let has_front =
         |reply: &Value| reply["quick_pills"].as_array().is_some_and(|pills| pills.contains(&json!("front")));
     assert!(has_front(&otto.user_key("cmd-shift-n")));
+    // Until its page has drawn it, the box takes no ⌘;.
+    otto.wait_for("the box drawn", |o| {
+        (o.call(json!({"cmd": "state"}))["drawer"]["task_box_page"]["shown"] == true).then_some(())
+    });
     let labels = sneak_labels(&otto.user_key("cmd-;"));
     assert_eq!(labels["pill:front"].len(), 2, "{labels:?}");
     let left = otto.user_key(&letters(&labels["pill:front"]));
@@ -36335,7 +36346,8 @@ fn the_new_task_box_picks_a_machine_and_says_when_it_cannot_take_the_line() {
     otto.user_key("escape");
     otto.user_key("cmd-n");
     otto.user_key("cmd-a backspace s a y space h i");
-    otto.user_click(at(rect(&otto.drawn()["compose_rects"]["picker:%"]), 0.5, 0.5));
+    otto.user_click(at(otto.box_control("picker:%"), 0.5, 0.5));
+    otto.wait_for("its list", |o| (box_state(o)["compose_picker"]["mark"] == "%").then_some(()));
     let rows = box_state(otto)["compose_picker"].clone();
     let names: Vec<_> = rows["rows"].as_array().unwrap().iter().map(|r| r["name"].clone()).collect();
     assert_eq!(names, ["this Mac", "atlas"], "{rows}");
