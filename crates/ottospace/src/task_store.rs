@@ -1,8 +1,9 @@
 //! The tasks' files, written on a thread of their own: a sync to disk can take seconds
-//! (`config::save_task`). One writer, so a task's writes land in order; of those waiting only its
-//! newest is written. A task not written is sent again after `AGAIN`, and once more at quit.
+//! (`config::save_task`). A task has one write at a time, so its writes land in order: changed
+//! meanwhile, its newest goes once that ends. A failed one goes again after `AGAIN`, and at quit.
+//! A crash loses what is not written yet, though what an action did (a message sent) stays done.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -22,8 +23,6 @@ type Save = Arc<dyn Fn(&Task) -> io::Result<()> + Send + Sync>;
 /// What the writer did with a task.
 struct Wrote {
     id: TaskId,
-    /// How many sends it stood for.
-    sends: usize,
     took: Duration,
     result: io::Result<()>,
 }
@@ -35,8 +34,8 @@ pub(crate) struct TaskStore {
     /// Those whose last write failed, tried again when `due`.
     failed: BTreeSet<TaskId>,
     pub(crate) due: Option<Instant>,
-    /// Sends the writer has not answered.
-    pub(crate) writing: usize,
+    /// Those at the writer.
+    writing: BTreeSet<TaskId>,
     writer: Option<(Sender<Task>, Receiver<Wrote>, JoinHandle<()>)>,
 }
 
@@ -48,15 +47,21 @@ impl TaskStore {
 
     fn saving<'a>(read: impl Iterator<Item = &'a Task>, save: Save) -> Self {
         let sent = read.map(|task| (task.id, task.clone())).collect();
-        Self { save, sent, failed: BTreeSet::new(), due: None, writing: 0, writer: None }
+        Self { save, sent, failed: BTreeSet::new(), due: None, writing: BTreeSet::new(), writer: None }
     }
 
-    /// Sends each of `tasks` that changed to the writer. One that failed waits until `due`, or
-    /// goes at once with `quitting`.
+    /// How many tasks' files are known to be behind.
+    pub(crate) fn behind(&self) -> usize {
+        self.writing.union(&self.failed).count()
+    }
+
+    /// Sends each of `tasks` that changed to the writer, but one it has already. One that failed
+    /// waits until `due`, or goes at once with `quitting`.
     fn keep<'a>(&mut self, tasks: impl Iterator<Item = &'a Task>, quitting: bool) {
         let waits = !quitting && self.due.is_some_and(|due| due > Instant::now());
         for task in tasks {
-            if self.sent.get(&task.id) == Some(task) || waits && self.failed.contains(&task.id) {
+            let held = self.writing.contains(&task.id) || waits && self.failed.contains(&task.id);
+            if held || self.sent.get(&task.id) == Some(task) {
                 continue;
             }
             self.sent.insert(task.id, task.clone());
@@ -72,9 +77,17 @@ impl TaskStore {
             let (send, tasks) = channel();
             let (say, wrote) = channel();
             let save = self.save.clone();
-            (send, wrote, std::thread::spawn(move || write(&tasks, &*save, &say)))
+            let thread = std::thread::spawn(move || {
+                for task in tasks {
+                    let start = Instant::now();
+                    let result = save(&task);
+                    let _ = say.send(Wrote { id: task.id, took: start.elapsed(), result });
+                    ottospace_mac::wake::nudge();
+                }
+            });
+            (send, wrote, thread)
         });
-        self.writing += 1;
+        self.writing.insert(task.id);
         let _ = send.send(task);
     }
 
@@ -87,7 +100,7 @@ impl TaskStore {
     fn answered(&mut self, wrote: Vec<Wrote>) -> (Vec<Duration>, Option<String>) {
         let (mut took, mut why) = (Vec::new(), None);
         for wrote in wrote {
-            self.writing -= wrote.sends;
+            self.writing.remove(&wrote.id);
             took.push(wrote.took);
             match wrote.result {
                 Ok(()) => {
@@ -97,7 +110,8 @@ impl TaskStore {
                     why = Some(format!("tasks: could not save task {}: {err}", wrote.id));
                     self.sent.remove(&wrote.id);
                     self.failed.insert(wrote.id);
-                    self.due = Some(Instant::now() + AGAIN);
+                    // The first one's time stands: later failures do not put it off.
+                    self.due.get_or_insert_with(|| Instant::now() + AGAIN);
                 }
             }
         }
@@ -113,40 +127,12 @@ impl TaskStore {
     }
 }
 
-/// The writer: each task sent, until the store lets go of it and none waits.
-fn write(tasks: &Receiver<Task>, save: &dyn Fn(&Task) -> io::Result<()>, say: &Sender<Wrote>) {
-    let mut waiting: VecDeque<(Task, usize)> = VecDeque::new();
-    loop {
-        if waiting.is_empty() {
-            let Ok(task) = tasks.recv() else { return };
-            waiting.push_back((task, 1));
-        }
-        // A newer one takes the place of the same task's still waiting.
-        for task in tasks.try_iter() {
-            match waiting.iter_mut().find(|(older, _)| older.id == task.id) {
-                Some((older, sends)) => (*older, *sends) = (task, *sends + 1),
-                None => waiting.push_back((task, 1)),
-            }
-        }
-        let Some((task, sends)) = waiting.pop_front() else { continue };
-        let start = Instant::now();
-        let result = save(&task);
-        let _ = say.send(Wrote { id: task.id, sends, took: start.elapsed(), result });
-        ottospace_mac::wake::nudge();
-    }
-}
-
 impl Workspace {
     /// After every action: sends the tasks it changed to the writer. Timed: it is on the main thread.
     pub(crate) fn store_tasks(&mut self) {
         let start = Instant::now();
-        self.tasks_saved();
         if self.keeping {
-            self.task_store.keep(self.model.tasks.all(), self.quit_done);
-        }
-        // An action after the quit's own flush: nothing else waits for its write.
-        if self.quit_done {
-            self.tasks_quit();
+            self.task_store.keep(self.model.tasks.all(), false);
         }
         let now = Instant::now();
         for (event, fields) in self.task_times.add(now, now - start, self.model.tasks.all().count()) {
@@ -154,21 +140,18 @@ impl Workspace {
         }
     }
 
-    /// Each tick: what the writer did, and what failed sent again once due.
+    /// Each tick: what the writer did, then what changed meanwhile, or failed and is due, is sent.
     pub(crate) fn sync_tasks(&mut self, cx: &mut Context<Self>) {
         let unsaved = self.unsaved.clone();
-        self.tasks_saved();
-        if self.task_store.due.is_some_and(|due| due <= Instant::now()) {
+        let taken = self.task_store.take();
+        let wrote = !taken.0.is_empty();
+        self.tasks_taken(taken);
+        if wrote || self.task_store.due.is_some_and(|due| due <= Instant::now()) {
             self.store_tasks();
         }
         if self.unsaved != unsaved {
             cx.notify();
         }
-    }
-
-    fn tasks_saved(&mut self) {
-        let taken = self.task_store.take();
-        self.tasks_taken(taken);
     }
 
     fn tasks_taken(&mut self, (took, why): (Vec<Duration>, Option<String>)) {
@@ -181,9 +164,9 @@ impl Workspace {
         }
     }
 
-    /// The run ends: every task is written before it does, one that failed tried once more.
+    /// The run ends: every task is written before it does.
     pub(crate) fn tasks_quit(&mut self) {
-        // What failed before is known first.
+        // What failed, or changed while it was written, is known first: sent now.
         let taken = self.task_store.finish();
         self.tasks_taken(taken);
         if self.keeping {
@@ -241,17 +224,19 @@ mod tests {
         // The write of "a" is held at the disk: all below runs on the caller meanwhile.
         assert_eq!(begins.recv().unwrap(), 1);
         store.keep([task(1, "b"), task(2, "x")].iter(), false);
-        store.keep([task(1, "c"), task(2, "x")].iter(), false);
+        let newest = [task(1, "c"), task(2, "x")];
+        store.keep(newest.iter(), false);
         assert!(store.take().0.is_empty() && saved.lock().unwrap().is_empty());
-        assert_eq!(store.writing, 4);
+        assert_eq!(store.behind(), 2);
         drop(go);
-        let (took, why) = store.finish();
-        // "b" was never written: "c" took its place.
-        assert_eq!(*saved.lock().unwrap(), [(1, "a".into()), (1, "c".into()), (2, "x".into())]);
-        assert_eq!((took.len(), why, store.writing), (3, None, 0));
+        assert_eq!(store.finish().0.len(), 2);
+        // As at quit: "c" goes now, "b" never did.
+        store.keep(newest.iter(), true);
+        assert_eq!(store.finish().1, None);
+        assert_eq!(*saved.lock().unwrap(), [(1, "a".into()), (2, "x".into()), (1, "c".into())]);
         // As its file has it: not written again.
-        store.keep([task(1, "c"), task(2, "x")].iter(), false);
-        assert_eq!(store.writing, 0);
+        store.keep(newest.iter(), false);
+        assert_eq!(store.behind(), 0);
     }
 
     #[test]
@@ -265,11 +250,16 @@ mod tests {
         let tasks = [task(1, "a"), task(2, "x")];
         store.keep(tasks.iter(), false);
         assert_eq!(store.finish().1.as_deref(), Some("tasks: could not save task 1: disk full"));
-        assert!(store.due.is_some() && store.failed.contains(&1));
+        let due = store.due;
+        assert_eq!((due.is_some(), store.behind()), (true, 1));
         // Not before it is due; another task's change is.
         store.keep([task(1, "a"), task(2, "y")].iter(), false);
         store.finish();
         assert_eq!(*saved.lock().unwrap(), [(2, "x".into()), (2, "y".into())]);
+        // Another failure does not put it off.
+        store.answered(vec![Wrote { id: 3, took: AGAIN, result: Err(io::Error::other("disk full")) }]);
+        assert_eq!(store.due, due);
+        store.answered(vec![Wrote { id: 3, took: AGAIN, result: Ok(()) }]);
         // Due, and it fails again: due again.
         store.due = Some(Instant::now());
         store.keep([task(1, "a")].iter(), false);
@@ -279,6 +269,6 @@ mod tests {
         store.keep([task(1, "a")].iter(), true);
         assert_eq!(store.finish().1, None);
         assert_eq!(saved.lock().unwrap().last(), Some(&(1, "a".into())));
-        assert!(store.failed.is_empty() && store.due.is_none());
+        assert_eq!((store.behind(), store.due), (0, None));
     }
 }

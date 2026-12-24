@@ -167,16 +167,9 @@ impl Otto {
     /// Before the kill: the tasks still being written reach their files, for the test's next run.
     /// An app that is gone, or does not answer, is not waited for.
     fn last_saves(&self) {
-        let saving = || -> Option<bool> {
-            let mut stream = UnixStream::connect(&self.socket).ok()?;
-            stream.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
-            writeln!(stream, r#"{{"cmd":"state"}}"#).ok()?;
-            let mut reply = String::new();
-            BufReader::new(stream).read_line(&mut reply).ok()?;
-            Some(serde_json::from_str::<Value>(&reply).ok()?["counts"]["task_saves"].as_u64()? > 0)
-        };
+        let saving = || Some(support::ask(&self.socket, r#"{"cmd":"state"}"#)?["counts"]["task_saves"].as_u64()? > 0);
         let start = Instant::now();
-        while !std::thread::panicking() && start.elapsed() < Duration::from_secs(2) && saving() == Some(true) {
+        while !std::thread::panicking() && start.elapsed() < TIMEOUT && saving() == Some(true) {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -6144,7 +6137,7 @@ fn a_slow_disk_holds_no_task_up() {
         otto.call(json!({"cmd": "task_rename", "id": 1, "name": format!("renamed {n}")}));
     }
     let took = start.elapsed();
-    assert_eq!(state(&otto)["counts"]["task_saves"], 11, "still held");
+    assert_eq!(state(&otto)["counts"]["task_saves"], 1, "still held");
     assert!(took < Duration::from_secs(3), "{took:?}");
     assert!(!home.join("tasks/1.json").exists());
     // Read, the held write goes on: a pipe cannot be synced, so it fails, and the newest follows.
@@ -6242,6 +6235,7 @@ fn settings_choose_the_font_the_repos_and_the_tasks_folder() {
     assert_eq!(state["state"]["repos"][0]["name"], "app");
     assert_eq!(state["notice"], Value::Null);
     otto.call(json!({"cmd": "task_add", "title": "kept elsewhere"}));
+    otto.tasks_on_disk();
     assert!(home.join("elsewhere/1.json").is_file(), "a relative tasks folder is inside the user's folder");
     drop(otto);
 

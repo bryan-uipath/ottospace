@@ -2333,6 +2333,7 @@ impl Workspace {
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
+        let task_store = task_store::TaskStore::new(model.tasks.all()); // what was read needs no writing back
         let mut this = Self {
             model,
             hosted: HashMap::new(),
@@ -2565,7 +2566,7 @@ impl Workspace {
             settings_read,
             keeping,
             unsaved: None,
-            task_store: task_store::TaskStore::new(std::iter::empty()),
+            task_store,
             task_times: Default::default(),
             kept_marks: marks::Kept::default(),
             row_menu_spent: false,
@@ -2660,7 +2661,6 @@ impl Workspace {
         config::remove_stale_drafts();
         this.refresh_apps();
         this.offer_installed(cx);
-        this.task_store = task_store::TaskStore::new(this.model.tasks.all()); // what was read needs no writing back
         this.restore_key_use();
         this.restore_marks(cx);
         // The user's folder, for a `~/path` typed in a web address.
@@ -6561,8 +6561,8 @@ impl Workspace {
                 "double_cmds": self.double_cmds,
                 // Stay awake's holds asked for (`awake`): a test run holds no assertion.
                 "awake_holds": self.awake_holds,
-                // Task saves the writer has not ended (`task_store`): 0, the files are as the state.
-                "task_saves": self.task_store.writing,
+                // Tasks whose files are behind the state (`task_store`).
+                "task_saves": self.task_store.behind(),
                 "auth_asks": self.curtain.asks,
                 "curtain_fronts": self.curtain.fronts,
                 "curtain_frames": self.curtain.frames,
