@@ -2422,6 +2422,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 
 /// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
 /// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
+/// On that file a comment for the agent, made a note, is written up for the pull request.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_starts_with_its_pull_requests_description() {
@@ -2461,7 +2462,7 @@ fn a_review_starts_with_its_pull_requests_description() {
         &[
             ("OTTOSPACE_HOME", home.to_str().unwrap()),
             ("OTTOSPACE_GH", gh.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "pr_threads"),
+            ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
         ],
@@ -2497,6 +2498,24 @@ fn a_review_starts_with_its_pull_requests_description() {
         (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
     });
     assert_eq!(row(&otto), Some(json!(true)));
+    // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
+    otto.user_key("g g V j c w h y enter");
+    let kept = |want: Value| {
+        otto.wait_for("the comments", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let to: Vec<Value> = s["state"]["diff_comments"].as_array()?.iter().map(|c| c["to"].clone()).collect();
+            (json!(to) == want).then_some(())
+        })
+    };
+    kept(json!(["agent"]));
+    otto.user_key("tab");
+    kept(json!(["me"]));
+    otto.wait_for("Write up", |o| {
+        let at = &o.drawn()["viewers"][page.to_string()]["threads"]["write_up"];
+        at.is_array().then_some(())
+    });
+    otto.user_key("g p enter");
+    kept(json!(["me", "pr"]));
     let at_row = otto.control(&format!("review-row:{id}:0"));
     otto.user_click([at_row[0] + 14., at_row[1] + at_row[3] / 2.]);
     assert_eq!(row(&otto), Some(json!(false)));
@@ -18974,9 +18993,13 @@ fn a_quit_in_chromium_does_ottospaces_own_work_before_its_shutdown() {
     impl Drop for Held {
         fn drop(&mut self) {
             let _ = Command::new("kill").args(["-KILL", &self.0]).output();
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_DFL) };
         }
     }
     let held = Held(network);
+    // Run by launchd, as CI's runner is, this group gets SIGHUP from the kernel when a helper outlives the
+    // app: orphaned, with a stopped process in it.
+    unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
     assert!(Command::new("kill").args(["-STOP", &held.0]).status().unwrap().success());
     let quit = Instant::now();
     otto.call(json!({"cmd": "quit"}));
@@ -24399,12 +24422,16 @@ fn a_handoff_card_comes_folded_and_opens_on_the_users_click_alone() {
     assert_eq!(card(&otto), json!({"runner": "claude", "replaced": 0, "open": false, "next": "Codex"}));
     let middle = |r: [f64; 4]| [r[0] + r[2] / 2., r[1] + r[3] / 2.];
     otto.click(middle(otto.control("talk:handoff-toggle")), 1);
+    // The page hears a click a moment later.
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(card(&otto)["open"], false, "a client's click");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], true);
+    otto.wait_for("the card open", |o| (card(o)["open"] == true).then_some(()));
+    // Drawn open: its toggle is where it stays.
+    otto.wait_for("its Continue", |o| o.control_opt("talk:handoff-continue"));
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "its words in the state");
     otto.user_click(middle(otto.control("talk:handoff-toggle")));
-    assert_eq!(card(&otto)["open"], false);
+    otto.wait_for("the card folded", |o| (card(o)["open"] == false).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -27698,25 +27725,28 @@ fn a_replys_seq_and_frame_rise_the_same_whether_someone_speaks_or_not() {
     otto.call(json!({"cmd": "split"}));
     otto.user_key("cmd-ctrl-t");
     otto.listen_finals(1);
-    // How far `seq` and `frame.number` move in 2 seconds.
+    // How far `seq` and `frame.number` move in 2 seconds, and the lines heard meanwhile.
     let rise = || {
         let at = |o: &Otto| {
-            let frame = o.call(json!({"cmd": "state"}))["frame"].clone();
-            (frame["seq"].as_u64().unwrap(), frame["number"].as_u64().unwrap())
+            let state = o.call(json!({"cmd": "state"}));
+            let finals = state["listen_lines"].as_array().unwrap().iter().filter(|l| l["final"] == true).count();
+            (state["frame"]["seq"].as_u64().unwrap(), state["frame"]["number"].as_u64().unwrap(), finals)
         };
         let before = at(&otto);
         std::thread::sleep(Duration::from_secs(2));
         let after = at(&otto);
-        (after.0 - before.0, after.1 - before.1)
+        (after.0 - before.0, after.1 - before.1, after.2 - before.2)
     };
     // While lines come: about 20 of them.
     let speaking = rise();
     let heard = otto.listen_finals(30).as_array().unwrap().len();
     assert_eq!(heard, 30);
     let silent = rise();
+    assert!(speaking.2 >= 15, "too few lines to tell a redraw for each: {speaking:?}");
     // One dispatch per line would add 20; a batch per tick adds none. A tick's jitter is the slack.
     assert!(speaking.0.abs_diff(silent.0) <= 2, "seq rose {} speaking, {} silent", speaking.0, silent.0);
-    assert!(speaking.1.abs_diff(silent.1) <= 3, "frames rose {} speaking, {} silent", speaking.1, silent.1);
+    // A new line may draw a frame between two ticks: on CI's runner a few, never one a line.
+    assert!(speaking.1.abs_diff(silent.1) <= 8, "frames rose {} speaking, {} silent", speaking.1, silent.1);
     assert!(silent.0 >= 6, "a batch every tick, even empty: {silent:?}");
 }
 
@@ -29230,7 +29260,7 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(thread(&otto.user_key("g g ] n r t w o enter"), "said"), 4);
     // Who sees it: a click while it is typed in, ⇥ in focus.
     otto.user_key("g g ] n r");
-    otto.user_click(control("only_me"));
+    otto.user_click(control("note"));
     otto.user_key("m i n e enter");
     let reply = look(&otto);
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));
@@ -36009,8 +36039,9 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         ("FAKE_SAY_PASS", "1".to_string()),
     ];
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let there = vec![rig_init(), rig_text("Going on from atlas."), rig_result()];
-    let rig = Rig::with_env("machines-move", &[("turn1.jsonl", there)], json!({"workers": true}), "native", &env);
+    let turn = |words: &str| vec![rig_init(), rig_text(words), rig_result()];
+    let there = [("turn1.jsonl", turn("Going on from atlas.")), ("turn2.jsonl", turn("nearly there-5b2e"))];
+    let rig = Rig::with_env("machines-move", &there, json!({"workers": true}), "native", &env);
     // One history: the worker's folder is a clone, then a commit, a change and a new file here.
     let app = rig.app.clone();
     let commit = |words: &str| {
@@ -36059,17 +36090,23 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     otto.user_click(at(otto.control(&button("stay")), 0.5, 0.5));
     otto.wait_for("it gone", |o| o.control_opt(&button("move")).is_none().then_some(()));
     // The user's pick in its row's menu.
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    let p = at(otto.control("task:1"), 0.3, 0.3);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
-    }
-    let item = otto.wait_for("Move to atlas", |o| {
-        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
-        items.into_iter().find(|i| i["label"] == "Move to atlas" && i["rect"].is_array())
-    });
-    assert!(item["why"].is_null(), "{item}");
-    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let pick = |label: &str| {
+        // Shown already, it would close.
+        if otto.control_opt("task:1").is_none() {
+            otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+        let p = at(otto.control("task:1"), 0.3, 0.3);
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let item = otto.wait_for(label, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            items.into_iter().find(|i| i["label"] == label && i["rect"].is_array())
+        });
+        assert!(item["why"].is_null(), "{item}");
+        otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    };
+    pick("Move to atlas");
     otto.wait_for("the handoff asked for", |_| {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
@@ -36104,6 +36141,32 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     });
     assert_eq!(moves, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]), "{entries:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
+
+    // Back: its agent there says a handoff and ends; what it did is in a new worktree here, where one goes on.
+    std::fs::write(tree.join("d.txt"), "made there\n").unwrap();
+    std::fs::write(tree.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::remove_file(record.join("stdin")).unwrap();
+    pick("Bring back to this Mac");
+    let stdin = otto.wait_for("the agent here told", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("<handoff>"))
+    });
+    assert!(stdin.contains("nearly there-5b2e") && stdin.contains("fix it"), "{stdin}");
+    assert!(rig.tasks()[0]["machine"].is_null(), "this Mac's again");
+    let back = rig.home.join("worktrees/app/fix-it");
+    let read = |file: &str| std::fs::read_to_string(back.join(file)).unwrap_or_default();
+    assert_eq!((read("a.txt"), read("d.txt")), ("one\ntwo\nthree\n".into(), "made there\n".into()));
+    let here = status(&back);
+    assert!(here.contains(" M a.txt") && here.contains("?? d.txt") && !here.contains("c.txt"), "{here}");
+    assert_eq!(status(&app), before, "the checkout it left as it was");
+    assert!(tree.join("d.txt").exists(), "nothing there removed");
+    let moves = otto.wait_for("its reply here, after its way back", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let back = entries.iter().position(|e| e["notice"] == "move" && e["stage"]["at"] == "back")?;
+        entries[back..].iter().find(|e| e["kind"] == "assistant")?;
+        Some(json!(entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone()).collect::<Vec<_>>()))
+    });
+    let last = &moves.as_array().unwrap()[2..];
+    assert_eq!(last, [json!({"at": "back_asking"}), json!({"at": "back", "commits": 0, "files": 3})], "{moves}");
 }
 
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let

@@ -1470,7 +1470,7 @@ says so.
   it writes that one again, or answers it once sent); kept, it shows in an inset: the document opens under its rows (on a spring; at once under Reduce Motion), a bracket in the gutter beside them, and moves pass over it. `]n` / `[n` select the next
   and previous comment, `dc` closes the selected one, `o` moves its other end. Each is its workspace's, back after a restart ([Restoring the layout](#restoring-the-layout)).
   One just kept, gone to, or clicked, is a thread in focus: **r** or its box answers it (**⇧↵** a new line, **⌃G** a bigger box and back), **⇥** says who sees it
-  (**Agent**, or **Only me**: never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
+  (**Agent**, or **Note**: only you see it, never sent; fixed once sent), **Collapse** (`za`) folds it to a chip on its
   line, **x** closes it (**Undo** for a few seconds). Only you close one: sent, it stays. The
   viewer's foot then holds a tray: their count and files, **Send to agent ⌘↵** (all of them as one
   message to the workspace's task's agent, queued while it works; with no agent, into the new-task
@@ -1485,7 +1485,8 @@ says so.
   resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
-  default on another's pull request, the agent on your own). Each stays on this Mac, `draft`, until **Submit review…** in the
+  default on another's pull request, the agent on your own and on Review's pages). **gp** (or **Write up**) on a
+  thread the agent answered, or on a note, starts one with those words, to edit; the thread stays. Each stays on this Mac, `draft`, until **Submit review…** in the
   viewer's foot: it names the pull request, the repository and each comment, and ⌘↵ there posts them all as one
   review under your GitHub account. `x` takes an answer back, Discard all of them, each with Undo. Nothing goes
   if the pull request has new commits (open its diff again: comments still on their lines go with it), if you have an
@@ -2272,6 +2273,17 @@ its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, o
 the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
 agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
 its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
+
+**Bring it back.** **Bring back to this Mac**, in the menu of a task that ran on a worker, whether its agent there still
+runs or has ended. The agent there says a handoff and stops; its work comes over the same link, as it went: commits,
+changes not committed and new files, never ignored ones. Here it is a new branch and worktree in `worktrees_dir`, never
+over the checkout it left, and an agent goes on there from the handoff. The conversation says each step, then **Back from
+atlas**. Nothing on the machine is removed. No filter runs as they are
+written here: Git LFS's stay pointers until your `git lfs pull`. If a step fails or you stop it, the task and its work stay there and the row
+says why. Its changes may reach what an agent here runs by itself: its hooks, settings, MCP servers or instructions
+(`.claude`, `.codex`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`), or scripts those run. Then none starts: the row names them, and the task needs you
+to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.md`) is not among them. Not brought back: a changed file a filter there stores in another form (Git LFS), a submodule with
+files, a sparse checkout. A worker an older ottospace installed: Set up again… first. Only you bring a task back.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs

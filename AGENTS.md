@@ -391,7 +391,7 @@ Design note: `docs/ai/attention/plan.md`.
     line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
     (drawn). Null outside a test run.
   - State field `viewers[n].threads`: where the controls of the comment thread in focus were drawn in
-    the focused viewer (`reply`, `collapse`, `close`; `agent`, `only_me` while it is typed in), and each
+    the focused viewer (`reply`, `collapse`, `close`, `write_up`; `agent`, `note` while it is typed in), and each
     folded one's chip by its id (`chips`); never its words. Null outside a test run.
   - State field `city`: the code city of the first empty place on show that draws one:
     `on` (`"tab"`, `{"pane": id}` or `"rail"`, the side rail's code backdrop), `pictures` (kept, one per folder, lit files and
