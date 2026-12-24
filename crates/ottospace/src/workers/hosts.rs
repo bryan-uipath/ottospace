@@ -58,6 +58,9 @@ const SIGN_IN: &str = r#""$b" login claude"#;
 /// By a code typed on GitHub's page; `gh` then asks whether `git` there may use it too.
 const SIGN_IN_GITHUB: &str = "gh auth login --hostname github.com --git-protocol https --web";
 const CLONE: &str = r#""$b" clone"#;
+/// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
+const FULL: &str = r#""$b" access full"#;
+const ASK: &str = r#""$b" access ask"#;
 const CARRY: &str = r#"exec "$b" carry"#;
 
 pub(crate) enum News {
@@ -101,6 +104,15 @@ pub(crate) struct Machines {
     forwards: Vec<Forward>,
 }
 
+/// Why a machine's worker refused, for its row.
+fn worker_said(why: String) -> String {
+    match why.contains("usage: ottospace-worker") {
+        true => "its worker is an older one: Set up again… first".into(),
+        // Its program's name says nothing here.
+        false => why.strip_prefix("ottospace-worker: ").unwrap_or(&why).to_string(),
+    }
+}
+
 impl Default for Machines {
     fn default() -> Self {
         let (tx, rx) = channel();
@@ -131,7 +143,7 @@ impl Machines {
             let (argv, within) = match &ask {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
-                Ask::Connect(_) | Ask::Remove(_) => return,
+                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
@@ -149,12 +161,18 @@ impl Machines {
             let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
             let done = ssh(&provider, &host, &alive, CLONE);
             let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
-            let done = done.map(drop).map_err(|why| match why.contains("usage: ottospace-worker") {
-                true => "its worker is an older one: Set up again… first".into(),
-                // Its program's name says nothing here.
-                false => why.strip_prefix("ottospace-worker: ").unwrap_or(&why).to_string(),
-            });
-            let _ = tx.send(News::Cloned(host, done));
+            let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
+            ottospace_mac::wake::post();
+        });
+    }
+
+    /// `host`'s worker told whether agents there may do anything.
+    pub(crate) fn access(&self, host: HostId, full: bool, provider: Provider) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let done = unattended(&provider, &host, &[], if full { FULL } else { ASK });
+            let done = done.and_then(|run_it| run(run_it, &[], TIMEOUT)).map(drop).map_err(worker_said);
+            let _ = tx.send(News::Done(Ask::Access(host, full), done));
             ottospace_mac::wake::post();
         });
     }

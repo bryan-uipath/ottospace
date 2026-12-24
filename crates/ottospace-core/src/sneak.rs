@@ -33,12 +33,12 @@ pub fn sneak_key(key: &str) -> Option<SneakKey> {
     }
 }
 
-/// A control that ends something: a pane's, a tab's or a mark's ×, the box's × (it drops the line) or
+/// A control that ends something: a pane's, a tab's or a mark's ×, or
 /// the × of what its line points at (a snapshot, an image, a pill, its folder, its project).
 /// Its label always has two letters, so one stray key cannot close a shell. `id` is the shell's name for
 /// the control, e.g. `tab-close:2`.
 pub fn destructive(id: &str) -> bool {
-    matches!(id, "drawer:close" | "compose-folder-clear" | "quick-project-off")
+    matches!(id, "compose-folder-clear" | "quick-project-off")
         || ["close:", "tab-close:", "pane-tab-close:", "mark-remove:", "snapshot:", "compose-image:", "pill:"]
             .iter()
             .any(|of| id.starts_with(of))
@@ -61,7 +61,6 @@ pub fn in_compose(id: &str) -> bool {
         "compose-start",
         "compose-switch",
         "pick:worktree",
-        "drawer:close",
     ];
     let off = ["compose-folder-clear", "quick-project-off"];
     cap || fixed.contains(&id)

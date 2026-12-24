@@ -713,7 +713,6 @@ impl Workspace {
             ("talk", "view-chat", _) => Action::TalkView { shows: ottospace_core::transcript::View::Native },
             ("talk", "view-terminal", _) => Action::TalkView { shows: ottospace_core::transcript::View::Terminal },
             ("talk", "", _) => Action::TalkKeys { on: true },
-            ("drawer", "close", _) => Action::CloseCompose,
             ("home", "open_app", _) => {
                 self.open_picker(Axis::Right, false, window, cx);
                 return true;
@@ -1610,26 +1609,15 @@ impl Workspace {
         Some(row.border_color(rgb(theme::BORDER)).child(btw).child(drawer).into_any_element())
     }
 
-    /// The drawer, if it shows: the new task being written (or, with nothing open yet, the one
-    /// to write), else the conversation. Its left edge
-    /// drags to set its width.
+    /// The drawer, if it shows: the conversation. Its left edge drags to set its width.
     pub(crate) fn render_drawer(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The box centred over the panes: the drawer is drawn again once it leaves.
-        // Nor while its ✎ marks up: the panes are what is marked.
-        // Nor while it is beside the side rail.
-        if self.model.compose_centred() || self.model.pen_marking() || self.model.side_rail_box() {
+        // The new-task box open: the drawer is drawn again once it leaves. With tabs in panes it is
+        // drawn in its pane.
+        let in_pane = self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some());
+        if self.model.compose.is_some() || in_pane {
             return None;
         }
-        let drawer = if self.model.editor_shown() && self.model.compose.is_some() {
-            self.render_compose_editor(width, cx)
-        } else if self.model.compose.is_some() || self.model.welcome_shown() {
-            self.render_new_task(width, cx).into_any_element()
-        } else if self.model.talk.as_ref().is_some_and(|talk| self.model.talk_pane(&talk.task).is_some()) {
-            // With tabs in panes it is drawn in its pane.
-            return None;
-        } else {
-            self.render_talk(Some(width), cx)?
-        };
+        let drawer = self.render_talk(Some(width), cx)?;
         let edge = div().id("drawer-edge").absolute().top_0().bottom_0().left(px(-3.)).w(px(6.));
         let edge = edge.cursor(CursorStyle::ResizeLeftRight).on_drag(DraggedEdge, |_, _, _, cx| cx.new(|_| EmptyView));
         // Pulled out, its edge is not dragged: the width it goes back to stays as it was.
