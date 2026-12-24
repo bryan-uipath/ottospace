@@ -2865,6 +2865,7 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
             ThreadAct::Tall,
+            ThreadAct::WriteUp,
         ]);
         Action::Thread { pane: g.file_pane(), thread: 1 + g.rng.below(4) as u32, act }
     },

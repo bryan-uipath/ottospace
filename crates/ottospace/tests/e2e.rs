@@ -29011,7 +29011,7 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     assert_eq!(thread(&otto.user_key("g g ] n r t w o enter"), "said"), 4);
     // Who sees it: a click while it is typed in, ⇥ in focus.
     otto.user_key("g g ] n r");
-    otto.user_click(control("only_me"));
+    otto.user_click(control("note"));
     otto.user_key("m i n e enter");
     let reply = look(&otto);
     assert_eq!((thread(&reply, "said"), thread(&reply, "to")), (json!(5), json!("me")));

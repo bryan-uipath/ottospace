@@ -2578,6 +2578,7 @@ impl Workspace {
             };
             let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
             let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
+            let write = on.is_some_and(|c| self.model.written_up(id, c).is_some());
             return div()
                 .flex()
                 .items_center()
@@ -2586,6 +2587,7 @@ impl Workspace {
                 .child(button(0, reply).on_click(act(ThreadAct::Reply)))
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
+                .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
                 .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
         };
@@ -2604,7 +2606,7 @@ impl Workspace {
         });
         let seen = match typed.to {
             Audience::Agent => "⌘↵ sends it once kept",
-            Audience::Me => "never sent",
+            Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
         };
         let size = if typed.tall { "smaller" } else { "bigger" };
@@ -2970,7 +2972,7 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "agent": foot(3), "only_me": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
@@ -3501,7 +3503,7 @@ const AGENT: &str = "Agent";
 fn named(to: Audience, pr: Option<u32>) -> SharedString {
     match to {
         Audience::Agent => AGENT.into(),
-        Audience::Me => "Only me".into(),
+        Audience::Me => "Note".into(),
         Audience::Pr => pr.map_or("GitHub".into(), |n| format!("PR #{n}").into()),
     }
 }

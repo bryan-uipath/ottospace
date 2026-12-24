@@ -1000,7 +1000,7 @@ enum Mark {
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
-    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Only me; and all of that foot.
+    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Note; and all of that foot.
     ThreadFoot(u8),
     ThreadTyped,
     /// A folded thread's chip.

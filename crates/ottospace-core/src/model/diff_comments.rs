@@ -345,7 +345,7 @@ impl Model {
             // Vim's `o`: the other end moves next.
             ("o", Some([anchor, cursor])) => view.select = Some([cursor, anchor]),
             ("c", Some(_)) => effects = self.comment_open(id, false),
-            // `gb`, `gw` and `gs` leave the thread in focus: not yet known.
+            // `gb`, `gw`, `gs` and `gp` leave the thread in focus: not yet known.
             ("g", Some(_)) if view.thread.is_some() && !view.pending.after_g() => return None,
             // A thread in focus is left by a move, never extended from.
             (_, Some(_)) if view.thread.is_some() => {
@@ -446,8 +446,13 @@ impl Model {
             let spot = self.comment_spot(pane, on);
             self.comment_quote = Some(Quote { pane, rows, quote, lines, spot });
             let first = on.is_some() && self.posts_first(pane);
-            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut().filter(|_| first) {
-                *to = Audience::Pr;
+            if let Some(MarkInput::Comment { comment: None, to, .. }) = self.mark_input.as_mut() {
+                match (first, on) {
+                    (true, _) => *to = Audience::Pr,
+                    // Written up (`gp`), but its lines are the pull request's no more.
+                    (_, None) if *to == Audience::Pr => *to = Audience::Me,
+                    _ => {}
+                }
             }
         }
     }
