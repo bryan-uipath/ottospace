@@ -374,13 +374,14 @@ fn standing(scene: &Scene, synthwave: bool, aspect: f32) -> Vec<Standing> {
     let ink = |token| rgb(crate::look::hex(token));
     let (pink, cyan, violet) = (ink(Token::SkylineOld), ink(Token::SkylineNew), ink(Token::SkylineCommits));
     let quiet = if synthwave { 1. } else { 0.6 };
+    let lit = ranges.lines.iter().any(|bar| bar.related > 0);
     let row = |bars: &[Bar], gap: f32, look: &dyn Fn(f32, &Bar) -> ([f32; 3], f32)| -> Vec<Standing> {
         let step = 1. / bars.len() as f32;
         (bars.iter().enumerate().filter(|(_, bar)| bar.height > 0.))
             .map(|(i, bar)| {
                 let (colour, strength) = look(i as f32 * step, bar);
                 // With a change on show, the commits that touched it stand out of the rest.
-                let strength = match (ranges.lit, bar.related > 0) {
+                let strength = match (lit, bar.related > 0) {
                     (false, _) => strength,
                     (true, true) => strength * RELATED,
                     (true, false) => strength * UNRELATED,

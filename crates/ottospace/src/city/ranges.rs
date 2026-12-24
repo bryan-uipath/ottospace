@@ -27,7 +27,7 @@ impl Commits {
         let mut known = Known::default();
         let (jobs, reads) = latest_each(
             |job: &Job| job.0.clone(),
-            move |(dir, roots)| read(Path::new(dir), roots, &mut known),
+            move |(dir, roots)| read(Path::new(dir), roots, &mut known).unwrap_or_default(),
             ottospace_mac::wake::post,
         );
         Self { jobs, reads, asked: HashSet::new(), held: HashMap::new() }
@@ -70,18 +70,13 @@ impl Commits {
             return ranges.clone();
         }
         let files: Vec<&[String]> = held.commits.iter().map(|(_, counted)| &counted.files[..]).collect();
-        let paths: Vec<&str> = changes
-            .files
-            .iter()
-            .flat_map(|file| [Some(&file.path), file.from.as_ref()])
-            .flatten()
-            .map(|path| path.as_str())
-            .collect();
-        let related = ranges::touching(&files, &paths);
+        let paths: Vec<&str> =
+            changes.files.iter().flat_map(|f| f.from.iter().chain([&f.path])).map(String::as_str).collect();
+        let (related, by_folder) = ranges::touching(&files, &paths);
         let commits: Vec<Commit> = (held.commits.iter().zip(related))
             .map(|((at, of), related)| Commit { at: *at, added: of.added, removed: of.removed, related })
             .collect();
-        let ranges = ranges::ranges(&commits).map(Arc::new);
+        let ranges = ranges::ranges(&commits).map(|ranges| Arc::new(Ranges { by_folder, ..ranges }));
         *made = Some((changes.clone(), ranges.clone()));
         ranges
     }
@@ -98,11 +93,7 @@ const LIMIT: Duration = Duration::from_secs(20);
 
 /// The newest commits of the checkout at `dir`, of the past year; none where git fails. Only those not known yet
 /// have their lines counted (the slow part: git reads each of their files).
-fn read(dir: &Path, roots: &[String], known: &mut Known) -> Vec<Counts> {
-    commits(dir, roots, known).unwrap_or_default()
-}
-
-fn commits(dir: &Path, roots: &[String], known: &mut Known) -> Option<Vec<Counts>> {
+fn read(dir: &Path, roots: &[String], known: &mut Known) -> Option<Vec<Counts>> {
     let top = crate::explorer_pane::listed_top(dir.to_str()?, roots)?;
     let git = |args: &[&str]| {
         let mut git = crate::child::git_read(&top);
@@ -142,7 +133,7 @@ fn commits(dir: &Path, roots: &[String], known: &mut Known) -> Option<Vec<Counts
     // A few at a time, each kept: one read too long or cut short leaves the next less to count.
     while !new.is_empty() && Instant::now() < until {
         let batch = &new[..new.len().min(BATCH)];
-        let count = ["-c", "core.quotePath=false", "log", "--no-walk=unsorted", "--stdin", "--numstat", "--no-renames"];
+        let count = ["log", "-z", "--no-walk=unsorted", "--stdin", "--numstat", "--no-renames"];
         let plain = [
             "--relative",
             "--format=%x01%H",
@@ -172,7 +163,7 @@ fn commits(dir: &Path, roots: &[String], known: &mut Known) -> Option<Vec<Counts
     Some(list.iter().map(|(hash, at, _)| (*at, known.get(&key(hash)).cloned().unwrap_or_default())).collect())
 }
 
-/// A checkout's ranges as a picture's key holds them (compared by where they are, one read each), and
+/// A checkout's ranges as a picture's key holds them (compared by where they are: made once a read and a change), and
 /// whether the repository's mark stands over them.
 #[derive(Clone)]
 pub(super) struct Ranged(pub(super) Arc<Ranges>, pub(super) bool);
@@ -238,7 +229,7 @@ pub(super) fn name_bar(
         Hsla::from(rgb(crate::city_gpu::tone(bar.tone()))).opacity(0.4),
     ));
     let (from, to) = ranges.time(hit);
-    let line = format!("{}  {}", when(from, to), said(bar.commits, bar.added, bar.removed, bar.related));
+    let line = format!("{}  {}", when(from, to), said(&bar, ranges.by_folder));
     let line = shape(&line, rgb(theme::TEXT).into(), theme::TEXT_XS, window);
     let size = gpui::size(line.width + px(12.), px(20.));
     // After the bar; before it where that would cover the hints or leave the city.
@@ -252,13 +243,15 @@ pub(super) fn name_bar(
     Some(hit)
 }
 
-/// `3 commits  +120 −8  2 touch this change`; no lines for none, or where they are not known.
-fn said(commits: u32, added: u64, removed: u64, related: u32) -> String {
+/// `3 commits  +120 −8  2 touch this change` (or `its folders`); no lines for none, or where they are not known.
+fn said(bar: &ranges::Bar, by_folder: bool) -> String {
+    let ranges::Bar { commits, added, removed, related, .. } = *bar;
+    let what = if by_folder { "this change's folders" } else { "this change" };
     let lines = if (added, removed) == (0, 0) { String::new() } else { format!("  +{added} −{removed}") };
     let related = match related {
         0 => String::new(),
-        1 => "  1 touches this change".into(),
-        n => format!("  {n} touch this change"),
+        1 => format!("  1 touches {what}"),
+        n => format!("  {n} touch {what}"),
     };
     match commits {
         0 => "no commits".into(),
@@ -299,6 +292,14 @@ mod tests {
     }
 
     #[test]
+    fn a_bar_says_what_its_commits_touched() {
+        let bar = |related| ranges::Bar { commits: 3, added: 12, removed: 8, related, height: 1. };
+        assert_eq!(said(&bar(0), false), "3 commits  +12 −8");
+        assert_eq!(said(&bar(1), false), "3 commits  +12 −8  1 touches this change");
+        assert_eq!(said(&bar(2), true), "3 commits  +12 −8  2 touch this change's folders");
+    }
+
+    #[test]
     fn a_bar_across_the_clocks_change_has_a_label() {
         // Half an hour from each half hour of two years: some zone's changes are among them.
         for half in 0..35_040 {
@@ -327,14 +328,14 @@ mod tests {
         git(0, &["commit", "-qm", "two", "--allow-empty"]);
         let roots = [dir.to_string_lossy().into_owned(), dir.canonicalize().unwrap().to_string_lossy().into_owned()];
         let count = |dir: &Path| {
-            let read = read(dir, &roots, &mut Known::default());
+            let read = read(dir, &roots, &mut Known::default()).unwrap_or_default();
             (read.len() > 1).then(|| (read.len(), read.iter().map(|(_, of)| of.added).sum::<u64>()))
         };
         assert_eq!(count(&dir), Some((2, 2)));
         // A file named as the commit is, and a shallow clone's last commit, whose parent is not there.
         std::fs::write(dir.join("HEAD"), "1\n").unwrap();
         assert_eq!(count(&dir), Some((2, 2)));
-        std::fs::write(dir.join("sub/b"), "1\n2\n3\n").unwrap();
+        std::fs::write(dir.join("sub/\"b\""), "1\n2\n3\n").unwrap();
         git(0, &["add", "sub"]);
         git(0, &["commit", "-qm", "three"]);
         let edge =
@@ -347,8 +348,8 @@ mod tests {
         // A listed folder of it: its own files alone, by their paths there, as its city's are.
         let sub = [roots[0].clone() + "/sub", roots[1].clone() + "/sub"];
         git(0, &["config", "--unset", "remote.origin.promisor"]);
-        let files = read(&dir.join("sub"), &sub, &mut Known::default());
-        assert_eq!(files.first().map(|(_, of)| of.files.clone()), Some(vec!["b".to_string()]));
+        let files = read(&dir.join("sub"), &sub, &mut Known::default()).unwrap();
+        assert_eq!(files.first().map(|(_, of)| of.files.clone()), Some(vec!["\"b\"".to_string()]));
 
         let mut commits = Commits::new();
         commits.ask(HashSet::from([roots[0].clone()]), &[], &roots);
