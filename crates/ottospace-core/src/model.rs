@@ -3085,10 +3085,6 @@ pub enum Action {
     /// ⌃G in a composer or the new-task box: its text in the user's editor, in the drawer; while
     /// that runs, the keyboard back to it. Only the user's.
     EditorOpen,
-    /// The keyboard to the drawer's editor (`on`), or to the card shown above it. Only the user's.
-    EditorKeys {
-        on: bool,
-    },
     /// The editor exited: `saved` is what its file held, if it exited 0 and the file could be
     /// read; `more`: the file held more than that. Only the shell's.
     EditorDone {
@@ -4711,7 +4707,6 @@ impl Action {
             | Action::BtwUse { .. }
             | Action::BtwClose
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::SetFeatures { .. }
             | Action::ListenStart { .. }
@@ -5501,7 +5496,6 @@ impl Action {
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
@@ -8832,7 +8826,7 @@ impl Model {
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
-            Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+            Action::EditorOpen => Some(editor::USERS_ALONE),
             Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
@@ -12025,7 +12019,6 @@ impl Model {
             | Action::BtwUse { .. }
             | Action::BtwClose) => self.btw_act(action, effects),
             Action::EditorOpen => self.editor_open(effects),
-            Action::EditorKeys { on } => self.editor_keys_to(on, effects),
             // The shell's report alone: a key or click of the user's is none.
             Action::EditorDone { .. } if self.by_user => {}
             Action::EditorDone { saved, more } => self.editor_done(saved, more, effects),
@@ -18490,7 +18483,6 @@ mod tests {
         Action::BtwUse { .. },
         Action::BtwClose,
         Action::EditorOpen,
-        Action::EditorKeys { .. },
         Action::EditorDone { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
@@ -19257,7 +19249,6 @@ mod tests {
             Action::BtwUse { id: 1 },
             Action::BtwClose,
             Action::EditorOpen,
-            Action::EditorKeys { on: false },
             Action::EditorDone { saved: None, more: false },
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
@@ -20126,7 +20117,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -31230,7 +31221,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }

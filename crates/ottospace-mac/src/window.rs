@@ -665,8 +665,8 @@ pub unsafe fn curtain_spaces(ns_view: *mut c_void, on: bool) {
     }
 }
 
-/// A Curtain window's level (`ottospace_core::curtain::cover_level`): under macOS's sheet while it
-/// asks, else screen-saver level.
+/// A panel's window level: comment mode's overlay's, or a Curtain window's
+/// (`ottospace_core::curtain::cover_level`: under macOS's sheet while it asks, else screen-saver level).
 ///
 /// # Safety
 /// As `curtain_panel`.

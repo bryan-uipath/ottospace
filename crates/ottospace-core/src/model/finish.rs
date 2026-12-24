@@ -1296,6 +1296,18 @@ mod tests {
         assert_eq!(m.finish(&ONE), Some(Buttons { done: true, snooze: false }), "it needs the user now");
     }
 
+    /// So does a member of its call that proposes one (prop seed 209: a step late, by any action).
+    #[test]
+    fn a_snoozed_call_whose_member_proposes_a_setting_comes_back() {
+        let mut m = idle();
+        let member = crate::tasks::Task { id: 9, member_of: Some(1), ..m.tasks.list[0].clone() };
+        m.tasks.members.push(member);
+        m.update(Action::TaskAwait { id: 1, until: None });
+        assert!(m.put_away(1) && m.snoozed(1));
+        propose(&mut m, 9);
+        assert!(!m.put_away(1) && !m.snoozed(1));
+    }
+
     /// Done with its own row still waiting: ⌘J's step never comes back to it.
     #[test]
     fn done_on_the_only_task_that_asks_goes_elsewhere() {
