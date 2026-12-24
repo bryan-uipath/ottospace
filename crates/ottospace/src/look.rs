@@ -107,7 +107,6 @@ mod tests {
         ("city_gpu.rs", 22),
         ("curtain.rs", 6),
         ("field.rs", 1),
-        ("fly.rs", 2),
         ("home.rs", 1),
         ("main.rs", 1),
         ("seal.rs", 6),
