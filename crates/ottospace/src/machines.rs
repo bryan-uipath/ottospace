@@ -269,6 +269,7 @@ impl Workspace {
         let parts: Parts = match pairing {
             Pairing::Code { error } => {
                 let typed = self.workers.code.len();
+                let waits = self.workers.pair_waits.is_some();
                 // Continue: the code tried (a typo is said, the text kept), never sent by itself.
                 let go = ui::dialog::action(
                     "machines:continue",
@@ -289,6 +290,7 @@ impl Workspace {
                         .children(
                             error
                                 .clone()
+                                .filter(|_| !waits)
                                 .map(|e| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::ERROR)).child(e)),
                         ),
                 );
@@ -299,7 +301,10 @@ impl Workspace {
                     Some(purpose.into()),
                     body,
                     None,
-                    Some(format!("{typed} of {CODE_LEN}").into()),
+                    Some(match waits {
+                        true => "Waiting for the Keychain…".into(),
+                        false => format!("{typed} of {CODE_LEN}").into(),
+                    }),
                     vec![cancel, go],
                 )
             }
@@ -551,15 +556,19 @@ impl Workspace {
             let delete = Ask::Delete(host.id.clone());
             let asked = hosts.asked.as_ref() == Some(&connect);
             let ending = hosts.asked.as_ref() == Some(&delete);
+            let access = match &hosts.asked {
+                Some(Ask::Access(of, full)) if *of == host.id => Some(*full),
+                _ => None,
+            };
             let going = hosts.deleting.as_ref() == Some(&host.id);
             let unfit = ottospace_core::hosts::unfit(host, worker, now_ms());
             let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
             let login = self.model.host_login(&host.id);
             let unsigned = hosts.signed.get(&host.id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
             let signing = hosts.signing.as_ref().is_some_and(|(_, at)| *at == host.id);
-            // Its menu's Delete… asks, as a worker's Remove….
+            // Its menu's acts ask, as a worker's Remove….
             let menu = MenuOf::Host(host.id.clone());
-            let more = self.model.host_may(&delete).then(|| {
+            let more = (!self.model.menu_items(&menu).is_empty()).then(|| {
                 self.row_dots(("host-more", at), format!("host-more:{at}"), menu.clone(), cx).into_any_element()
             });
             let mut ends = match (under, asked) {
@@ -569,6 +578,17 @@ impl Workspace {
                     button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
                     button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
                 ],
+                _ if let Some(full) = access => {
+                    let look = match full {
+                        true => ui::Button::Danger("Give full access".into()),
+                        false => ui::Button::Primary("Ask first".into()),
+                    };
+                    let ask = Ask::Access(host.id.clone(), full);
+                    vec![
+                        button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
+                        button("host-access", look, Action::HostDo { ask }, cx),
+                    ]
+                }
                 (None, true) => vec![
                     button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
                     button("host-connect", ui::Button::Primary("Connect".into()), Action::HostDo { ask: connect }, cx),
@@ -580,7 +600,7 @@ impl Workspace {
                 _ => Vec::new(),
             };
             let status = ends.is_empty();
-            ends.extend(more.filter(|_| !asked && !ending));
+            ends.extend(more.filter(|_| !asked && !ending && access.is_none()));
             let row = sidebar_row(("host", at), false)
                 .child(crate::home::dot(if host.ready { theme::DONE } else { theme::MUTED }))
                 .child(cut_text(host.name.clone()).flex_1())
@@ -609,6 +629,19 @@ impl Workspace {
                      Tasks run there as you, with the sign-ins it holds.",
                     host.name
                 )),
+                _ if access == Some(true) => Some(format!(
+                    "Agents on {} then run any command, change any file and use its sign-ins, without asking you. \
+                     A task needs no repository. For a machine kept for agents.",
+                    host.name
+                )),
+                _ if access.is_some() => Some(
+                    "Agents there ask you before each command and change, and work in shared folders alone. \
+                     Tasks running there stop."
+                        .into(),
+                ),
+                (None, false) if hosts.granting.as_ref() == Some(&host.id) => {
+                    Some("Changing what agents there may do…".to_string())
+                }
                 (None, false) if hosts.cloning.as_ref() == Some(&host.id) => {
                     Some("Cloning a repository there… it can take minutes.".to_string())
                 }
@@ -620,6 +653,10 @@ impl Workspace {
                     (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
                         "Set up: a task tagged %{} runs there. Sign in to GitHub for your private repositories: \
                          tasks there can then use it as you.",
+                        w.name
+                    )),
+                    (Some(w), _) if w.full => Some(format!(
+                        "Full access: a task tagged %{} runs there unasked, in its home folder or a repository.",
                         w.name
                     )),
                     (Some(w), _) => Some(format!("Set up: a task tagged %{} runs there.", w.name)),
@@ -643,7 +680,7 @@ impl Workspace {
                 };
                 acts.push(button("host-sign-in", look, Action::HostSignIn { host: host.id.clone(), login }, cx));
             }
-            if !acts.is_empty() && !asked && !ending && under.is_none() {
+            if !acts.is_empty() && !asked && !ending && access.is_none() && under.is_none() {
                 rows.push(
                     div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element(),
                 );

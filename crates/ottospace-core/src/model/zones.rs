@@ -93,7 +93,7 @@ impl Model {
             {
                 Target::Pane(id)
             }
-            None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.drawer_compose() => Target::Drawer,
+            None if self.talk.as_ref().is_some_and(|talk| talk.keys) || self.compose_keys() => Target::Drawer,
             None => self.focused.map_or(Target::Nothing, Target::Pane),
         }
     }
@@ -183,15 +183,10 @@ impl Model {
         }
     }
 
-    /// The new task in the drawer has the keyboard. A capture's draft title is not the drawer's.
-    fn drawer_compose(&self) -> bool {
-        self.compose_keys() && self.compose_host() == Some(super::Host::Drawer)
-    }
-
     /// The new task being typed in the drawer gives up the keyboard: its line is kept for the
     /// box's next opening.
     fn compose_aside(&mut self) {
-        if self.drawer_compose() {
+        if self.compose_keys() {
             self.put_compose_aside();
         }
     }
