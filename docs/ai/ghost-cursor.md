@@ -39,7 +39,7 @@ not read (`Theme::under_text`), with a dialog's shadow. Two lines, each cut to f
 ```
 
 A right click says "right-clicked". Nothing jumps: a mark fades in as its outline settles on the control (160 ms) and
-out (220 ms), the last act's going as the cursor leaves; the tag's width and side ease and its words cross-fade
+out (220 ms), the last act's going as the cursor leaves; the tag's width and side ease and its old words go before the new come
 (200 ms). Reduce Motion: each at once.
 
 - **Icon:** the runner's (`RunnerSpec::icon`), or a saved agent's own: `icon: 🦊` in its file, one character.

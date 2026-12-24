@@ -37,7 +37,9 @@ impl Model {
 
     /// `task` used `pane` as a whole at `at` (a read, a wait): its cursor shows it where it is, else at the corner.
     pub(super) fn act_whole(&mut self, pane: super::PaneId, task: crate::tasks::TaskId, what: AppUse, at: u64) {
-        if self.features.on(Feature::GhostCursor) && what.whole() && what != AppUse::Scroll && self.acts_on(pane) {
+        // The shell tells of these as they start (`ActStarted`).
+        let told = matches!(what, AppUse::Scroll | AppUse::Eval);
+        if self.features.on(Feature::GhostCursor) && what.whole() && !told && self.acts_on(pane) {
             // The last act's number: the next one told is newer.
             let id = self.acts.get(&pane).map_or(0, |last| last.id);
             self.act_new(pane, (id, task), (what, false), (None, None), None, at);
@@ -59,8 +61,11 @@ impl Model {
     ) {
         let last = self.acts.remove(&pane);
         let (last, other) = match last {
-            Some(last) if last.task == task => (Some(last), None),
-            other => (None, other.map(|other| Box::new(Act { other: None, ..other }))),
+            Some(last) if last.task == task => {
+                let other = last.others(at);
+                (Some(last), other)
+            }
+            other => (None, other.map(|other| (Box::new(Act { other: None, ..other }), at))),
         };
         // From where its task's cursor is: a quick run of acts is one path, never back to the robot.
         let (from, shows) = last.as_ref().map_or_else(|| (vec![(Place::Robot, 1.)], 0.), |last| last.onward(at));
@@ -75,24 +80,41 @@ impl Model {
             Some(status) => act::status_line(&status).map(|status| (status, at)),
             None => last.as_ref().and_then(|last| last.said.clone()),
         };
-        let left = last.as_ref().and_then(|last| last.marked(at));
+        let left = last.as_ref().and_then(|last| last.leaves_mark(at));
         let stays = last.as_ref().filter(|last| {
             let marks = last.marked_until().is_none_or(|until| at < until);
-            marks && kind.whole() && last.mark() == act::whole_mark(kind)
+            marks && kind.whole() && last.mark() == act::Mark::Whole
         });
-        let stays = stays.map(|last| (last.from.clone(), last.shows, last.at));
+        let stays = stays.map(|last| (last.from.clone(), last.shows, last.at, last.left));
         let floats = last.map(|last| last.floats).unwrap_or_default();
         let target = act::aimable(target).filter(|_| !kind.whole());
         let typed = typed.as_deref().and_then(act::typed_line);
         let (used, ended) = (at, None);
-        let mut act =
-            Act { id, task, kind, right, target, rest, at, from, shows, used, ended, typed, said, floats, left, other };
+        let mut act = Act {
+            id,
+            task,
+            kind,
+            right,
+            target,
+            rest,
+            at,
+            from,
+            shows,
+            used,
+            held: at,
+            ended,
+            typed,
+            said,
+            floats,
+            left,
+            other,
+        };
         if self.acts_met.insert((pane, task)) {
             act.react(act::Float::Hello, at);
         }
         // One read after another: the page's outline stays, not lit anew.
-        if let Some((from, shows, at)) = stays {
-            act = Act { from, shows, at, left: None, ..act };
+        if let Some((from, shows, at, left)) = stays {
+            act = Act { from, shows, at, left, ..act };
         }
         self.acts.insert(pane, act);
     }
@@ -253,7 +275,17 @@ mod tests {
             assert_eq!(m.acts[&pane].used, used, "task {task} at {at}");
         }
         let act = &m.acts[&pane];
-        assert_eq!((act.target, act.other.as_ref().map(|other| other.task)), (Some(BOX), Some(1)), "the other's fades");
+        assert_eq!(
+            (act.target, act.other.as_ref().map(|(other, _)| other.task)),
+            (Some(BOX), Some(1)),
+            "the other's fades"
+        );
+        let since = act.at;
+        // Still fading over its task's next act, not over a later one.
+        for (at, fades) in [(since + 100, true), (since + 900, false)] {
+            m.update(Action::AppUsed { task: 2, pane, what: AppUse::Read, refused: None, at }.sent_by(Origin::System));
+            assert_eq!(m.acts[&pane].other.is_some(), fades, "at {at}");
+        }
     }
 
     /// Of the whole page: the cursor stays where it is; none there, it comes in at the corner.
@@ -276,10 +308,10 @@ mod tests {
         m.update(Action::AppUsed { task: 1, pane, what: AppUse::Read, refused, at: 1_700 }.sent_by(Origin::System));
         assert_eq!(m.acts[&pane].kind, AppUse::Wait);
         // Again while the outline shows: it stays lit.
-        let lit = |m: &Model, at| crate::act::ghost(&m.acts[&pane], at, false, SPOTS).map(|g| (g.mark, g.lit));
-        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1.)));
+        let lit = |m: &Model, at| crate::act::ghost(&m.acts[&pane], at, false, SPOTS).map(|g| (g.mark, g.lit, g.left));
+        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1., None)));
         m.update(used(AppUse::Read, 2_500));
-        assert_eq!((lit(&m, 2_500), &m.acts[&pane].left), (Some((Some(Mark::Whole), 1.)), &None));
+        assert_eq!(lit(&m, 2_500), Some((Some(Mark::Whole), 1., None)));
         // Its cursor gone: the corner again.
         m.update(used(AppUse::Read, 60_000));
         assert_eq!(m.acts[&pane].to(), Place::Corner);

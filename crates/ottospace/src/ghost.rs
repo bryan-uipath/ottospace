@@ -4,7 +4,7 @@
 //! the core's; this keeps the clock, draws, and asks for frames only while it moves. It takes no click and never moves the real pointer or takes the keyboard.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gpui::{AnyElement, Bounds, Context, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, svg};
 use ottospace_core::act::{self, Ghost, Mark, Marked, Place, Point, Spots};
@@ -42,47 +42,72 @@ pub(crate) struct Ghosts {
     pub(crate) drawn: RefCell<BTreeMap<PaneId, serde_json::Value>>,
     sent: Cell<u64>,
     tags: RefCell<HashMap<PaneId, TagMotion>>,
+    /// Panes with a cursor and no place yet, a frame asked for each: a new pane is laid out by then.
+    unplaced: RefCell<HashSet<PaneId>>,
 }
 
-/// How a tag is drawn: its two lines, its width, and how far it is over the cursor (0 under, 1 over).
-#[derive(Clone)]
+/// How a tag is to be drawn: its two lines, its width, and whether over the cursor (1) or under (0).
 struct TagLook {
     task: ottospace_core::tasks::TaskId,
-    about: String,
-    doing: String,
-    wide: f32,
-    over: f32,
+    words: [String; 2],
+    place: [f32; 2],
 }
 
-/// A pane's tag on its way from one look to the next.
-struct TagMotion {
-    from: TagLook,
-    to: TagLook,
+/// A value on its way to its next, since when.
+struct Turn<T> {
+    from: T,
+    to: T,
     since: u64,
 }
 
-impl TagMotion {
+impl<T: Clone + PartialEq> Turn<T> {
+    fn still(at: T) -> Self {
+        Turn { from: at.clone(), to: at, since: 0 }
+    }
+
     /// How far it is, eased, 0 to 1.
     fn far(&self, now: u64) -> f32 {
         ottospace_core::seal::ease_out((now.saturating_sub(self.since) as f32 / TAG_MS).min(1.))
     }
 
-    /// Its width and side at `now`.
-    fn place(&self, now: u64) -> (f32, f32) {
-        let far = self.far(now);
-        let mix = |a: f32, b: f32| a + (b - a) * far;
-        (mix(self.from.wide, self.to.wide), mix(self.from.over, self.to.over))
+    /// Bound for `to` from `is`, what is drawn at `now`; one already bound there goes on.
+    fn turn(&mut self, to: T, is: T, now: u64) {
+        if self.to != to {
+            *self = Turn { from: is, to, since: now };
+        }
+    }
+}
+
+/// A pane's tag: its words, each line's cross-fading by itself, and its width and side, eased.
+struct TagMotion {
+    task: ottospace_core::tasks::TaskId,
+    words: [Turn<String>; 2],
+    place: Turn<[f32; 2]>,
+}
+
+impl TagMotion {
+    fn still(look: TagLook) -> Self {
+        TagMotion { task: look.task, words: look.words.map(Turn::still), place: Turn::still(look.place) }
     }
 
-    /// Bound for `to` from how it is drawn at `now`.
-    fn turn(&mut self, to: TagLook, now: u64) {
-        let same =
-            (&to.about, &to.doing, to.wide, to.over) == (&self.to.about, &self.to.doing, self.to.wide, self.to.over);
-        if !same {
-            let (wide, over) = self.place(now);
-            self.from = TagLook { wide, over, ..self.to.clone() };
-            (self.to, self.since) = (to, now);
+    /// Its width and side at `now`.
+    fn placed(&self, now: u64) -> [f32; 2] {
+        let far = self.place.far(now);
+        [0, 1].map(|n| self.place.from[n] + (self.place.to[n] - self.place.from[n]) * far)
+    }
+
+    fn turn(&mut self, look: TagLook, now: u64) {
+        let is = self.placed(now);
+        self.place.turn(look.place, is, now);
+        for (line, to) in self.words.iter_mut().zip(look.words) {
+            // Mid-fade: from the words that show more.
+            let is = if line.far(now) < 0.5 { line.from.clone() } else { line.to.clone() };
+            line.turn(to, is, now);
         }
+    }
+
+    fn moving(&self, now: u64) -> bool {
+        self.place.far(now) < 1. || self.words.iter().any(|line| line.far(now) < 1.)
     }
 }
 
@@ -119,8 +144,10 @@ impl Workspace {
                 self.frames.get(pane).map(|c| c.get()),
                 self.controls.bounds(&format!("header:{pane}")),
             ) else {
+                moving |= self.ghosts.unplaced.borrow_mut().insert(*pane);
                 continue;
             };
+            self.ghosts.unplaced.borrow_mut().remove(pane);
             let origin = page.origin;
             let from = |p: gpui::Point<Pixels>| Point { x: f32::from(p.x - origin.x), y: f32::from(p.y - origin.y) };
             // The robot's middle; none drawn (a narrow header): the header's right end.
@@ -160,7 +187,7 @@ impl Workspace {
                     "lit": ghost.lit,
                     "trail": ghost.trail.is_some(),
                     // The last act's mark still going, and another task's cursor.
-                    "left": ghost.left.map(|(mark, ..)| mark.name()),
+                    "left": ghost.left.map(|((mark, ..), _)| mark.name()),
                     "leaving": leaving.is_some(),
                     "number": tag.number,
                     "alpha": ghost.alpha,
@@ -178,19 +205,19 @@ impl Workspace {
             if let Some((other, ghost)) = &leaving {
                 let tag = self.ghost_tag(other, now);
                 let look = tag_look(other.task, &tag, &place, ghost.at, window);
-                let still = TagMotion { from: look.clone(), to: look, since: 0 };
+                let still = TagMotion::still(look);
                 layers.push(ghost_layer(&place, (ghost, other.target), tag, (&still, now)));
             }
             let look = tag_look(act.task, &tag, &place, ghost.at, window);
             // Another task's tag is another tag; under Reduce Motion each look is at once.
-            let motion = match tags.remove(pane).filter(|motion| motion.to.task == act.task && !calm) {
+            let motion = match tags.remove(pane).filter(|motion| motion.task == act.task && !calm) {
                 Some(mut motion) => {
                     motion.turn(look, now);
                     motion
                 }
-                None => TagMotion { from: look.clone(), to: look, since: 0 },
+                None => TagMotion::still(look),
             };
-            moving |= motion.far(now) < 1.;
+            moving |= motion.moving(now);
             layers.push(ghost_layer(&place, (&ghost, act.target), tag, (&motion, now)));
             self.ghosts.tags.borrow_mut().insert(*pane, motion);
             let layer = div().absolute().top_0().left_0().size_full().children(layers).into_any_element();
@@ -305,14 +332,19 @@ fn tag_look(task: ottospace_core::tasks::TaskId, tag: &Tag, place: &Placed, tip:
     let wide = (first.max(width(&tag.doing)) + 2. * TAG_PAD.0 + 2.).ceil();
     let foot = f32::from(at(place.origin, tip).y) + TAG_UNDER + TAG_HIGH;
     let over = if foot > f32::from(place.whole.bottom()) - 4. { 1. } else { 0. };
-    TagLook { task, about: tag.about.clone(), doing: tag.doing.clone(), wide, over }
+    TagLook { task, words: [tag.about.clone(), tag.doing.clone()], place: [wide, over] }
 }
 
 /// A mark round what it is of, in the pane; `lit`: how much of it shows, an outline settling onto its
 /// control as it comes.
-fn mark_layer(place: &Placed, ghost: &Ghost, (mark, of, lit): Marked, act_colour: Hsla) -> AnyElement {
+fn mark_layer(
+    place: &Placed,
+    ((mark, of, lit), tip): (Marked, Point),
+    wash: Option<f32>,
+    act_colour: Hsla,
+) -> AnyElement {
     let local = |p: gpui::Point<Pixels>| p - place.whole.origin;
-    let tip = at(place.origin, ghost.at);
+    let tip = at(place.origin, tip);
     let target = of.map(|r| Bounds::new(at(place.origin, Point { x: r.x, y: r.y }), gpui::size(px(r.w), px(r.h))));
     let (ring, fill) = match mark {
         Mark::Cross => (colour(theme::ERROR), colour(theme::ERROR).opacity(0.12)),
@@ -333,8 +365,6 @@ fn mark_layer(place: &Placed, ghost: &Ghost, (mark, of, lit): Marked, act_colour
             .into_any_element()
     };
     let round = |b: Bounds<Pixels>, fill: Hsla| outline(b, 3. + 6. * (1. - lit), fill);
-    // The whole page, just inside its edge.
-    let page = || outline(place.page, -3., act_colour.opacity(0.04));
     let chip = |text: &'static str| {
         let p = local(tip);
         div()
@@ -361,7 +391,7 @@ fn mark_layer(place: &Placed, ghost: &Ghost, (mark, of, lit): Marked, act_colour
         // The wash: the task's colour behind an edge that crosses the field once, left to right.
         (Mark::Wash, Some(b)) => {
             marks.push(round(b, act_colour.opacity(0.)));
-            if let Some(far) = ghost.wash {
+            if let Some(far) = wash {
                 let (at, wide) = (local(b.origin), b.size.width * far);
                 let (tail, edge) = (act_colour.opacity(0.), act_colour.opacity(0.55 * (1. - far * far)));
                 let fade =
@@ -370,8 +400,8 @@ fn mark_layer(place: &Placed, ghost: &Ghost, (mark, of, lit): Marked, act_colour
                 marks.push(wash.into_any_element());
             }
         }
-        (Mark::Whole, _) => marks.push(page()),
-        (Mark::Sweep, _) => marks.extend([page(), chip("⇅")]),
+        // Just inside the page's edge.
+        (Mark::Whole, _) => marks.push(outline(place.page, -3., act_colour.opacity(0.04))),
         (Mark::KeyCap, Some(b)) => marks.extend([round(b, fill), chip("⌨")]),
         (Mark::Address, _) => {
             marks.push(round(Bounds::centered_at(place.address, gpui::size(px(160.), px(18.))), fill))
@@ -394,9 +424,11 @@ fn ghost_layer(
 ) -> AnyElement {
     let (whole, act_colour) = (place.whole, tag.colour);
     let tip = at(place.origin, ghost.at);
-    // The last act's mark, then this one's.
-    let marks = ghost.left.into_iter().chain(ghost.mark.map(|mark| (mark, target, ghost.lit)));
-    let marks: Vec<AnyElement> = marks.map(|marked| mark_layer(place, ghost, marked, act_colour)).collect();
+    // The last act's mark, going where it was, then this one's.
+    let left = ghost.left.map(|left| mark_layer(place, left, None, act_colour));
+    let mark = ghost.mark.map(|mark| ((mark, target, ghost.lit), ghost.at));
+    let marks = left.into_iter().chain(mark.map(|mark| mark_layer(place, mark, ghost.wash, act_colour)));
+    let marks: Vec<AnyElement> = marks.collect();
     // Its trail, as the editor's caret's: a streak from its tail, thin and faint, to the pointer.
     let trail = ghost.trail.map(|tail| {
         let middle = point(px(MIDDLE), px(MIDDLE));
@@ -433,7 +465,7 @@ fn ghost_layer(
     .absolute()
     .size_full();
     // Its tag, centred under it and kept whole in the pane: it slides along a side the cursor is near.
-    let (far, (wide, over)) = (motion.far(now), motion.place(now));
+    let [wide, over] = motion.placed(now);
     let p = tip - whole.origin;
     let room = (f32::from(whole.size.width) - 8.).max(0.);
     let wide = wide.min(room);
@@ -442,8 +474,11 @@ fn ghost_layer(
     let (under, above) = (f32::from(p.y) + TAG_UNDER, f32::from(p.y) - TAG_OVER - TAG_HIGH);
     let top = (under + (above - under) * over).max(4.);
     let ink = colour(theme::TEXT);
+    // As wide as the wider of its two looks, so no words are cut on the way from one to the other.
+    let full = motion.place.from[0].max(motion.place.to[0]).min(room) - 2. * TAG_PAD.0;
+    let aside = (wide - 2. * TAG_PAD.0 - full) / 2.;
     let row = |shows: f32| {
-        let row = div().absolute().top_0().left_0().size_full().flex().items_center().justify_center();
+        let row = div().absolute().top_0().left(px(aside)).w(px(full)).h_full().flex().items_center().justify_center();
         row.gap(px(4.)).opacity(shows)
     };
     let cut = |text: &str| crate::cut_text(text.to_string()).max_w(px(TAG_WORDS));
@@ -459,11 +494,13 @@ fn ghost_layer(
         row(shows).children(icon).child(number).child(cut(about))
     };
     let second = |doing: &str, shows: f32| row(0.85 * shows).child(cut(doing));
-    let line = || div().relative().w_full().h(px(TAG_LINE));
-    // A line whose words changed: the old go as the new come.
-    let (was, is) = (&motion.from, &motion.to);
-    let fades = |changed: bool| if changed && far < 1. { (Some(1. - far), far) } else { (None, 1.) };
-    let (about, doing) = (fades(was.about != is.about), fades(was.doing != is.doing));
+    let line = || div().relative().w_full().h(px(TAG_LINE)).overflow_hidden();
+    // A line whose words changed: the old go, then the new come, never one over the other.
+    let fades = |line: &Turn<String>| {
+        let far = line.far(now);
+        ((far < 0.5).then(|| (line.from.clone(), 1. - 2. * far)), (line.to.clone(), (2. * far - 1.).max(0.)))
+    };
+    let [about, doing] = [0, 1].map(|n| fades(&motion.words[n]));
     let pill = div()
         .absolute()
         .left(px(left))
@@ -480,8 +517,8 @@ fn ghost_layer(
         .text_xs()
         .text_color(ink)
         .whitespace_nowrap()
-        .child(line().children(about.0.map(|shows| first(&was.about, shows))).child(first(&is.about, about.1)))
-        .child(line().children(doing.0.map(|shows| second(&was.doing, shows))).child(second(&is.doing, doing.1)));
+        .child(line().children(about.0.map(|(was, shows)| first(&was, shows))).child(first(&about.1.0, about.1.1)))
+        .child(line().children(doing.0.map(|(was, shows)| second(&was, shows))).child(second(&doing.1.0, doing.1.1)));
     // A reaction, up off the cursor's middle: it pops in, and is gone by its end.
     let float = ghost.float.map(|(float, far)| {
         let rise = 14. + 34. * ottospace_core::seal::ease_out(far);

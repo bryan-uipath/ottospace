@@ -884,12 +884,29 @@ impl Workspace {
         };
         RUNNING.with_borrow_mut(|running| running.insert(pane));
         self.page_used(pane, task, window, cx);
+        // Its ghost cursor from the start, however long the script runs.
+        let act = self.ghosts.next_act();
+        let (what, now) = (AppUse::Eval, crate::now_ms());
+        let started = Action::ActStarted {
+            pane,
+            act,
+            task,
+            what,
+            right: false,
+            target: None,
+            typed: None,
+            status: None,
+            at: now,
+        };
+        self.dispatch(started, Origin::System, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let ran = web_eval(&this, cx, (pane, browser), (task, pass.as_ref()), expression).await;
             RUNNING.with_borrow_mut(|running| running.remove(&pane));
             let answer = this.update_in(cx, |this, window, cx| {
                 // Its record, once known whether it ran: a script that never did is a refusal.
                 let refused = ran.as_ref().err().cloned();
+                let ended = Action::ActEnded { pane, act, ok: refused.is_none(), at: crate::now_ms() };
+                this.dispatch(ended, Origin::System, window, cx);
                 this.dispatch(
                     Action::AppUsed { task, pane, what: AppUse::Eval, refused, at },
                     Origin::System,

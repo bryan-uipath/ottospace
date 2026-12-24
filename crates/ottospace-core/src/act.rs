@@ -80,6 +80,8 @@ pub struct Act {
     pub shows: f32,
     /// The task's last use of the pane since (a read too): the cursor waits from then.
     pub used: u64,
+    /// A wait's last look: its mark stays a while after.
+    pub held: u64,
     /// Done (`true`) or failed, at.
     pub ended: Option<(bool, u64)>,
     /// What it typed or set, as its tag shows it (`typed_line`), unless it failed. On the user's screen alone.
@@ -90,8 +92,8 @@ pub struct Act {
     pub floats: Vec<(Float, u64)>,
     /// The mark its task's last act still showed as this began: it goes as the cursor leaves.
     pub left: Option<Marked>,
-    /// Another task's cursor, there as this began: it fades where it was.
-    pub other: Option<Box<Act>>,
+    /// Another task's cursor, and when this one's task took over: it fades where it was.
+    pub other: Option<(Box<Act>, u64)>,
 }
 
 /// A reaction, a small delight: hello as a task's cursor first comes to a pane, cheers as its
@@ -121,15 +123,13 @@ pub(crate) fn typed_line(text: &str) -> Option<String> {
 /// A mark, what it is round (none: the whole page, or the header), and how much of it shows, 0 to 1.
 pub type Marked = (Mark, Option<Rect>, f32);
 
-/// What the cursor marks once there: a ring for a press, a wash for typing, a sweep for a scroll, the whole
-/// page for a read, a look, a wait,
-/// a key cap for a key, the header's address for a navigation; the act's words at the header for
+/// What the cursor marks once there: a ring for a press, a wash for typing, the whole page for a read, a
+/// wait, a scroll, a key cap for a key, the header's address for a navigation; the act's words at the header for
 /// a target it could not aim at; a cross for a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
     Ring,
     Wash,
-    Sweep,
     Whole,
     KeyCap,
     Address,
@@ -142,7 +142,6 @@ impl Mark {
         match self {
             Mark::Ring => "ring",
             Mark::Wash => "wash",
-            Mark::Sweep => "sweep",
             Mark::Whole => "whole",
             Mark::KeyCap => "key_cap",
             Mark::Address => "address",
@@ -167,8 +166,8 @@ pub struct Ghost {
     pub lit: f32,
     /// Where its trail ends, while it glides and just after.
     pub trail: Option<Point>,
-    /// The last act's mark, going.
-    pub left: Option<Marked>,
+    /// The last act's mark, going, and where the cursor was with it.
+    pub left: Option<(Marked, Point)>,
     pub moving: bool,
     /// How much of it shows, 0 to 1.
     pub alpha: f32,
@@ -225,7 +224,7 @@ impl Act {
         let (_, end) = self.ended?;
         let held = end.max(self.at.saturating_add(GLIDE_MS)).saturating_add(HOLD_MS);
         let waits = self.kind == AppUse::Wait;
-        Some(if waits { held.max(self.used.saturating_add(WAIT_HOLD_MS)) } else { held })
+        Some(if waits { held.max(self.held.saturating_add(WAIT_HOLD_MS)) } else { held })
     }
 
     /// When the cursor starts to fade: `LINGER_MS` after its mark went or the task's last use.
@@ -235,9 +234,26 @@ impl Act {
 
     /// The task used the pane again at `at` (a read, a wait): a cursor still there waits longer.
     pub(crate) fn touch(&mut self, at: u64) {
+        if self.kind == AppUse::Wait && self.marked_until().is_none_or(|until| at < until) {
+            self.held = self.held.max(at);
+        }
         if self.leaves().is_none_or(|leaves| at < leaves) {
             self.used = self.used.max(at);
         }
+    }
+
+    /// `other` still to fade at `at`, for its task's next act.
+    pub(crate) fn others(&self, at: u64) -> Option<(Box<Act>, u64)> {
+        self.other.clone().filter(|(_, since)| at < since.saturating_add(FADE_MS))
+    }
+
+    /// The mark that goes as the next act begins at `at`: its own, else one still going.
+    pub(crate) fn leaves_mark(&self, at: u64) -> Option<Marked> {
+        let going = |(mark, of, lit): Marked| {
+            let far = at.saturating_sub(self.at) as f32 / MARK_IN_MS as f32;
+            (far < 1.).then_some((mark, of, lit * (1. - far)))
+        };
+        self.marked(at).or_else(|| self.left.and_then(going))
     }
 
     /// The act failed or landed at `at`. Failed: what it was to type is not shown, it may be a password.
@@ -321,16 +337,16 @@ impl Act {
 
     /// Another task's cursor at `now`, fading where it was as this act took over: none once gone.
     pub fn leaving(&self, now: u64, calm: bool, spots: Spots) -> Option<(&Act, Ghost)> {
-        let other = self.other.as_deref()?;
-        let gone = now.saturating_sub(self.at) as f32 / FADE_MS as f32;
-        let was = ghost(other, self.at, calm, spots).filter(|_| !calm && gone < 1.)?;
+        let (other, since) = self.other.as_ref()?;
+        let gone = now.saturating_sub(*since) as f32 / FADE_MS as f32;
+        let was = ghost(other, *since, calm, spots).filter(|_| !calm && gone < 1.)?;
         Some((other, Ghost { alpha: was.alpha * (1. - gone), moving: true, float: None, trail: None, ..was }))
     }
 
     pub(crate) fn mark(&self) -> Mark {
         match (self.ended, self.target, self.kind) {
             (Some((false, _)), ..) => Mark::Cross,
-            (_, _, kind) if kind.whole() => whole_mark(kind),
+            (_, _, kind) if kind.whole() => Mark::Whole,
             (_, None, AppUse::Go) => Mark::Address,
             (_, None, _) => Mark::Words,
             (_, Some(_), AppUse::Type | AppUse::Set) => Mark::Wash,
@@ -367,11 +383,6 @@ fn mix(a: Point, b: Point, at: f32) -> Point {
     Point { x: a.x + (b.x - a.x) * at, y: a.y + (b.y - a.y) * at }
 }
 
-/// What a use of the whole page marks.
-pub(crate) fn whole_mark(kind: AppUse) -> Mark {
-    if kind == AppUse::Scroll { Mark::Sweep } else { Mark::Whole }
-}
-
 /// The cursor of `act` at `now`. It glides from where it was to the target (`GLIDE_MS`), marks it (the
 /// mark comes in and goes smoothly) until `HOLD_MS` after the act ended, waits there for the next (`LINGER_MS`), and fades
 /// (`FADE_MS`). `calm` (Reduce Motion): at the target at once, and gone at once.
@@ -385,11 +396,17 @@ pub fn ghost(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     }
     ghost.float = act.floats.iter().find_map(|(float, from)| Some((*float, share(*from, FLOAT_MS)?)));
     let left = share(act.at, MARK_IN_MS).and_then(|far| act.left.map(|(mark, r, lit)| (mark, r, lit * (1. - far))));
+    let left = left.map(|marked| (marked, start(&act.from, spots)));
     ghost.left = left;
     let tail = mix(start(&act.from, spots), point(act.to(), spots), glided(act.at, now.saturating_sub(TRAIL_MS)));
     let behind = (ghost.at.x - tail.x).hypot(ghost.at.y - tail.y);
     ghost.trail = (!calm && behind >= TRAIL).then_some(tail);
     ghost.moving |= ghost.trail.is_some() || ghost.wash.is_some() || ghost.float.is_some() || left.is_some();
+    // A status that is no longer said changes the tag, at rest too.
+    let unsaid = act.said.as_ref().map(|(_, at)| at.saturating_add(STATUS_MS)).filter(|until| now < *until);
+    if !ghost.moving {
+        ghost.wake = ghost.wake.into_iter().chain(unsaid).min();
+    }
     Some(ghost)
 }
 
@@ -421,7 +438,8 @@ fn placed(act: &Act, now: u64, calm: bool, spots: Spots) -> Option<Ghost> {
     let at = mix(start(&act.from, spots), to, glided(act.at, now));
     let (mark, lit) = act.marked(now).map_or((None, 0.), |(mark, _, lit)| (Some(mark), lit));
     let fades = leaves.is_some_and(|leaves| now >= leaves);
-    let moving = now < there || (mark.is_some() && lit < 1.) || fades;
+    let goes = act.marked_until().is_some_and(|until| now >= until);
+    let moving = now < there || (mark.is_some() && (lit < 1. || goes)) || fades;
     // Still until its mark goes, then until it fades.
     let next = act.marked_until().filter(|until| now < *until).or(leaves);
     Some(Ghost { at, mark, lit, moving, alpha: act.alpha(now), wake: next.filter(|_| !moving), ..rest })
@@ -450,6 +468,7 @@ mod tests {
             from: vec![(Place::Robot, 1.)],
             shows: 1.,
             used: 0,
+            held: 0,
             ended: None,
             typed: None,
             said: None,
@@ -566,7 +585,7 @@ mod tests {
         let at = |kind, target| ghost(&act(kind, target), 2_000, false, SPOTS).unwrap().mark.unwrap();
         assert_eq!(at(AppUse::Type, Some(BOX)), Mark::Wash);
         assert_eq!(at(AppUse::Key, Some(BOX)), Mark::KeyCap);
-        assert_eq!((at(AppUse::Scroll, None), at(AppUse::Read, None)), (Mark::Sweep, Mark::Whole));
+        assert_eq!((at(AppUse::Scroll, None), at(AppUse::Read, None)), (Mark::Whole, Mark::Whole));
         assert_eq!(at(AppUse::Go, None), Mark::Address);
         // Nothing to aim at (it vanished): the header, with the act's words.
         assert_eq!(at(AppUse::Type, None), Mark::Words);
@@ -598,6 +617,22 @@ mod tests {
         assert_eq!(ghost(&click, leaves, false, SPOTS).unwrap().wake, Some(leaves - 1 + LINGER_MS));
         click.touch(leaves + 2 * LINGER_MS);
         assert_eq!(ghost(&click, leaves + 2 * LINGER_MS, false, SPOTS), None);
+    }
+
+    /// A wait's outline stays while it looks, goes for good once it is over, and the wake is its status's end if that is sooner.
+    #[test]
+    fn a_wait_holds_its_mark_and_a_later_use_brings_none_back() {
+        let mut wait = act(AppUse::Wait, None);
+        wait.end(true, 1_000);
+        wait.touch(2_000);
+        let lit = |wait: &Act, now| ghost(wait, now, false, SPOTS).map(|g| (g.mark, g.moving)).unwrap();
+        assert_eq!(lit(&wait, 4_499), (Some(Mark::Whole), false));
+        assert_eq!(lit(&wait, 4_500), (Some(Mark::Whole), true), "it goes from its first moment");
+        wait.touch(5_000);
+        assert_eq!(lit(&wait, 5_000), (None, false));
+        wait.said = Some(("Waiting".into(), 5_200 - STATUS_MS.min(5_200)));
+        let unsaid = wait.said.as_ref().map(|(_, at)| at + STATUS_MS);
+        assert!(ghost(&wait, 5_000, false, SPOTS).unwrap().wake <= unsaid);
     }
 
     #[test]
