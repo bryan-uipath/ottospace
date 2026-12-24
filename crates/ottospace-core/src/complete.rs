@@ -61,31 +61,6 @@ pub struct Dropdown {
     pub stale: bool,
 }
 
-impl Dropdown {
-    /// As the socket's state gives it: without the projects no task is in yet, names of the user's
-    /// notes, and as if none had matched.
-    pub fn told(mut self) -> Self {
-        let on =
-            self.selected.and_then(|at| self.rows.get(at)).filter(|row| !row.of_notes()).map(|row| row.name.clone());
-        let hid = self.rows.len();
-        self.rows.retain(|row| !row.of_notes());
-        if self.rows.len() < hid {
-            self.selected = on.and_then(|name| self.rows.iter().position(|row| row.name == name));
-            if self.rows.is_empty() && !self.typed.is_empty() {
-                self.note = Some("new project".into());
-            }
-        }
-        self
-    }
-}
-
-impl Row {
-    /// A project no task is in yet: its name is the user's notes' alone.
-    pub(crate) fn of_notes(&self) -> bool {
-        self.kind == "project" && self.detail == crate::projects::NO_TASKS
-    }
-}
-
 /// How well `name` matches `typed`, without regard to case, and where. 0: it starts with it.
 /// 1: a word of it does (`flow-app` for `ap`). 2: its letters are there in order (`fa`).
 /// `None`: no match. Nothing typed matches everything.

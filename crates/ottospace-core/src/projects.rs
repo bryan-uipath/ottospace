@@ -245,7 +245,7 @@ impl Projects {
 }
 
 /// What the `#` picker says of a project of the notes no task is in yet. Its name is the user's
-/// notes': never in the socket's state, nor a client's to pick (`Row::of_notes`).
+/// notes': never in the socket's state, nor a client's to pick (`Model::notes_alone`).
 pub const NO_TASKS: &str = "no tasks";
 
 /// A task open under a project, and the group it is in.
@@ -318,6 +318,40 @@ impl crate::model::Model {
         let of_task = |name: &str| self.tasks.projects().into_iter().any(|p| same(p, name));
         let typed = self.compose_line().and_then(|line| self.draft(line).project);
         project.filter(|name| typed.as_ref() == Some(name) || of_task(name) || !noted(name))
+    }
+
+    /// Whether `row`, of a list of the box, is a project only the notes name (`project_told`).
+    pub(crate) fn notes_alone(&self, row: &crate::complete::Row) -> bool {
+        row.kind == "project" && self.project_told(Some(row.name.clone())).is_none()
+    }
+
+    /// The dropdown as the socket's state gives it (`told`).
+    pub fn dropdown_told(&self) -> Option<crate::complete::Dropdown> {
+        self.dropdown().map(|menu| self.told(menu))
+    }
+
+    /// The open picker's list as the socket's state gives it (`told`).
+    pub fn picker_told(&self) -> Option<crate::complete::Dropdown> {
+        self.picker_menu().map(|menu| self.told(menu))
+    }
+
+    /// `menu` without the projects only the notes name, as if none had matched; "…" says none is picked.
+    fn told(&self, mut menu: crate::complete::Dropdown) -> crate::complete::Dropdown {
+        let on = menu.selected.and_then(|at| menu.rows.get(at)).filter(|row| !self.notes_alone(row)).cloned();
+        let all = menu.rows.len();
+        menu.rows.retain(|row| !self.notes_alone(row));
+        if menu.rows.len() < all {
+            menu.selected = on.and_then(|on| menu.rows.iter().position(|row| *row == on));
+            if menu.rows.is_empty() && !menu.typed.is_empty() {
+                menu.note = Some("new project".into());
+            }
+        }
+        for row in menu.rows.iter_mut().filter(|row| row.kind == "picker") {
+            if self.compose_choices().is_some_and(|c| c.project.as_ref() == Some(&row.detail)) {
+                row.detail = self.project_told(Some(row.detail.clone())).unwrap_or_else(|| "no project".into());
+            }
+        }
+        menu
     }
 
     fn project_focused(&self, project: &Project) -> bool {
@@ -746,7 +780,7 @@ mod tests {
         m.update(Action::ProjectNewTask { path: "/n/projects/atlas".into() });
         assert_eq!(m.compose_choices().and_then(|c| c.project).as_deref(), Some("Q4 plans"));
         m.update(Action::ComposePicker { mark: Some('#') });
-        let names: Vec<String> = m.picker_menu().unwrap().told().rows.into_iter().map(|row| row.name).collect();
+        let names: Vec<String> = m.picker_told().unwrap().rows.into_iter().map(|row| row.name).collect();
         assert_eq!(names, ["no project", "atlas"]);
     }
 
@@ -762,7 +796,7 @@ mod tests {
             m.update(Action::SetProjects { on: true, listed, areas: Vec::new() }.sent_by(Origin::System));
             m
         };
-        let told = |m: &Model| (m.dropdown().map(|menu| menu.told()), m.compose_status_told());
+        let told = |m: &Model| (m.dropdown_told(), m.compose_status_told());
         // A client's own line: the letters of a hidden name and of none give the same.
         let typed = |text: &str| {
             let mut m = fresh();
@@ -792,6 +826,16 @@ mod tests {
         m.update(Action::ProjectNewTask { path: "/n/projects/launch.md".into() });
         let picked = m.compose_choices().and_then(|choices| choices.project);
         assert_eq!((picked.as_deref(), m.project_told(picked.clone())), (Some("launch"), None));
+        // A client writes in that box: neither its lists, "…" among them, nor the task it files says it.
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("fix zoom".into()) }.sent_by(Origin::Socket));
+        for open in [Action::ComposePicker { mark: Some('#') }, Action::ComposeMore { marks: vec!['#'] }] {
+            m.update(open.clone().sent_by(Origin::Socket));
+            let menu = m.picker_told().unwrap_or_else(|| panic!("{open:?}"));
+            assert!(!format!("{menu:?} {:?}", m.compose_status_told()).contains("launch"), "{menu:?}");
+            m.update(Action::ComposePicker { mark: None }.sent_by(Origin::Socket));
+        }
+        m.update(Action::ComposeSubmit { open: false }.sent_by(Origin::Socket));
+        assert_eq!(m.tasks.list.last().map(|t| (t.title.as_str(), t.project.clone())), Some(("fix zoom", None)));
         // A task's Set project…: a client's pick of it does nothing.
         let mut m = fresh();
         let id = m.tasks.add("task".into(), 2, State::Running);

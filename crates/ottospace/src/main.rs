@@ -6440,7 +6440,7 @@ impl Workspace {
                 choices.project = self.model.project_told(choices.project);
                 choices
             }),
-            "compose_picker": self.model.picker_menu().map(ottospace_core::complete::Dropdown::told),
+            "compose_picker": self.model.picker_told(),
             // The quick note's project (⌘⇧N): the line's `#project`, else that of what was in front
             // as it opened, or the one its picker took; null untagged or closed.
             "quick_project": self.model.project_told(self.model.quick_project()),
@@ -6464,7 +6464,7 @@ impl Workspace {
             "welcome": self.model.welcome(),
             // The dropdown that finishes the tag at the cursor, or null: its `mark`, what is
             // `typed`, the `rows` (name, kind, detail, matched letters) and the one `selected`.
-            "compose_menu": self.model.dropdown().map(ottospace_core::complete::Dropdown::told),
+            "compose_menu": self.model.dropdown_told(),
             // Where that dropdown was drawn, or null without one.
             "compose_menu_bounds": self.model.dropdown().map(|_| rect(self.field.borrow().menu)),
             // Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`), or

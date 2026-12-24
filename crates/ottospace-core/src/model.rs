@@ -14077,7 +14077,7 @@ impl Model {
         // Only a name its picker lists.
         let listed = |name: &String| {
             self.picker_rows(mark).iter().any(|row| {
-                let theirs = !self.by_user && row.of_notes();
+                let theirs = !self.by_user && self.notes_alone(row);
                 row.name == *name && !matches!(row.kind, pickers::NONE | pickers::PLACE) && !theirs
             })
         };
@@ -14235,11 +14235,11 @@ impl Model {
         Some(Plan { agent, starts, dir, branch })
     }
 
-    /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`Row::of_notes`).
+    /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`notes_alone`).
     pub fn compose_status_told(&self) -> Option<String> {
         let menu = self.picker_menu().or_else(|| self.dropdown());
         let on = menu.as_ref().and_then(|menu| menu.rows.get(menu.selected?));
-        match on.is_some_and(Row::of_notes) {
+        match on.is_some_and(|row| self.notes_alone(row)) {
             true => Some("↵ takes it · Esc closes the list".into()),
             false => self.compose_status(),
         }
@@ -14559,7 +14559,7 @@ impl Model {
             return self.picker_take(index, effects);
         }
         let Some(menu) = self.dropdown().filter(|menu| !menu.stale) else { return };
-        let Some(row) = menu.rows.get(index).filter(|row| self.by_user || !row.of_notes()) else { return };
+        let Some(row) = menu.rows.get(index).filter(|row| self.by_user || !self.notes_alone(row)) else { return };
         let Some((word, text)) = self.taking(index) else {
             self.compose_note = Some("no room in the line for that name".into());
             return;
@@ -14659,6 +14659,10 @@ impl Model {
         let own = known.is_none() && self.compose_line().map(String::as_str) == Some(line);
         if own {
             self.with_picks(&mut draft);
+            // The user's pick, filed by a client: the task would tell it.
+            if !self.by_user {
+                draft.project = self.project_told(draft.project.take());
+            }
         }
         if (own || cut) && !made_up {
             compose::cut_title(&mut draft, MAX_TITLE);
