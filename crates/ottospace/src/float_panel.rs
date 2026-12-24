@@ -52,7 +52,7 @@ pub(crate) struct Panel {
     pub(crate) rail: bool,
     /// Its window level, set before it opens: else the floating one.
     pub(crate) level: Option<i64>,
-    /// The side rail's, it takes clicks from the start.
+    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
     pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
@@ -160,7 +160,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let (cover, rail, clicks, level, keys, typed) = kind.unwrap_or_default();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some()) {
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
                 cx.observe(&ws, |_, _, cx| cx.notify()).detach();
             }
             View { ws: view, draw, at }

@@ -428,6 +428,11 @@ impl Workbooks {
         Some(Notice { kind: notice::Kind::Undo, text: "Workspace closed".into() })
     }
 
+    /// When the offer ends (ms since 1970).
+    pub(crate) fn offer_until(&self) -> Option<u64> {
+        self.offer.as_ref().map(|offer| offer.until)
+    }
+
     /// × on the bar: the closed workspace it says goes now, as when its time is up.
     pub(crate) fn dismiss(&mut self, text: &str) {
         if self.notice().is_some_and(|said| said.text == text)

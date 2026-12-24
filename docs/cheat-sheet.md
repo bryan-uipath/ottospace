@@ -71,6 +71,8 @@ ottospace            # opens on the Repos list
 | Open a building's file (viewer) or a district's folder (terminal) | Double-click it |
 | Make a folder of the city quieter (`archives`, `old`) | `city_draw` in the settings: `{"*": {"archives": "small"}}`: a quarter of the ground, low and muted |
 | See the city behind a terminal, explorer, file viewer or conversation pane | `opacity` under 1 (0.6 to 1) in the settings: the tab's city shows through, dimmed, unnamed (not while an empty or city pane shows it) |
+| Keep the code city in view on a second display | Features… ▸ Side rail: its Code button opens the front workspace's city, over its changed files (a click opens the diff in ottospace). It follows as you switch workspaces; a new task then opens no city pane of its own |
+| Keep an app's windows arranged on a second display | Side rail: arrange them there, right-click the app's icon, Save layout. A click on the icon puts them back, once; Put windows back in that menu undoes it |
 | Keep apps a click away on a second display | Features… ▸ Side rail: its grid lists every app, those last used first; the pin at an app's corner keeps it on the rail (four at most; `rail_apps` in the settings). A click brings the app to the front and fills that display |
 | The code city in a pane | ⌘E Code city (or ⌘⇧P Code City): the checkout's city beside the focused pane (no city behind then). each new task opens one beside it (`city_beside_task: false`: none) |
 | Move the city's camera | Middle drag (wheel held) pans, wheel zooms, left drag turns; trackpad: scroll pans, ⌥ scroll turns, ⌘ scroll zooms. Esc mid-drag puts it back; Reset view (its corner) brings back the overseeing view |

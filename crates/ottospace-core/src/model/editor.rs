@@ -16,9 +16,6 @@ pub const TYPES_ALONE: &str = "only the user types into their editor";
 /// The fewest terminal columns the drawer has while it shows the editor: narrower, it widens.
 pub const COLUMNS: usize = 60;
 
-/// How long the status bar says how the editor's text came back.
-pub const NOTE_MS: u64 = 6_000;
-
 /// What the editor edits.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
@@ -99,10 +96,9 @@ impl Model {
         self.editor_shown() && self.mode() == mode && self.slot_words().is_none() && self.cookie_import.is_none()
     }
 
-    /// What the status bar says of the last text the editor gave back, for `NOTE_MS`.
+    /// What the toast says of the last text the editor gave back, until dismissed (its card's time up too).
     pub fn editor_note(&self) -> Option<&str> {
-        let (text, at) = self.editor_note.as_ref()?;
-        (self.now < at.saturating_add(NOTE_MS)).then_some(text.as_str())
+        self.editor_note.as_ref().map(|(text, _)| text.as_str())
     }
 
     /// ⌃G: the editor on what the user writes. Open already: the keyboard goes back to it, if
@@ -327,8 +323,11 @@ mod tests {
         m.update(Action::EditorOpen);
         finished(&mut m, Some("short"), true);
         assert_eq!((draft(&m, &one).as_str(), m.editor_note().is_some()), ("short", true));
-        // It goes after a while.
-        m.update(Action::Tick { now: m.now + super::NOTE_MS }.sent_by(Origin::System));
+        // It goes with its card's time, not before.
+        m.update(Action::Tick { now: m.now + crate::notice::INFO_MS }.sent_by(Origin::System));
+        let text = m.editor_note().expect("the note").to_string();
+        let kind = crate::notice::Kind::Editor;
+        m.update(Action::NoticeDismiss { notice: kind, text }.sent_by(Origin::System));
         assert_eq!(m.editor_note(), None);
     }
 

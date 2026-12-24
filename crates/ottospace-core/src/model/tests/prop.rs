@@ -3222,15 +3222,27 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(9) {
+        Action::SideRail(match g.rng.below(15) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
+            6 => Act::Code,
             4 => Act::Grid { recent: vec!["/Applications/Slack.app".into()] },
             5 => Act::PinApp { app: g.rng.pick(&["Slack", "Notes", "Zoom", "/bin/sh"]).into() },
             3 => {
                 let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
                 Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
+            }
+            n @ 7..=11 => {
+                let look = g.look();
+                let (app, bundle) = (look.name.clone(), look.bundle.clone());
+                match n {
+                    7 => Act::Snap { app, bundle, look },
+                    8 => Act::Menu { app, bundle, y: g.rng.pick(&[0., 80., 9e9]), look },
+                    9 => Act::Keep { app, bundle, look },
+                    10 => Act::Back { app, bundle },
+                    _ => Act::Forget { app, bundle },
+                }
             }
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
@@ -4752,10 +4764,7 @@ fn check(m: &Model) -> Result<(), String> {
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
-        let tab = match at {
-            crate::model::city::At::Tab(id) => Some(id),
-            crate::model::city::At::Pane(pane) => m.tab_of(pane),
-        };
+        let tab = m.tab_at(at);
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
         // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
@@ -7106,12 +7115,13 @@ impl Run {
         let restores = matches!(action, Action::RestoreLayout { .. }) && origin != Origin::Socket;
         let fills = action == Action::FillDisplay && origin == Origin::User;
         ensure!(fills || restores || !m.fill_display || filled_before, "{origin:?}'s {action:?} filled the display");
-        // A notice is said to the user: only their dismissal takes one off the bar, and only a
+        // A notice is said to the user: only their dismissal, or its time, takes one off the bar, and only a
         // read of the settings (their line fixed or changed) puts one back. No input: one effect.
-        let dismisses = matches!(action, Action::NoticeDismiss { .. });
+        let dismisses = matches!(&action, Action::NoticeDismiss { notice, .. } if origin == Origin::User
+            || (origin == Origin::System && notice.lasts().is_some()));
         let reads = matches!(action, Action::SettingsRead { .. }) && origin != Origin::Socket;
         ensure!(
-            (dismisses && origin == Origin::User) || reads || m.notice_hidden == hidden,
+            dismisses || reads || m.notice_hidden == hidden,
             "{origin:?} changed the dismissed notices: {action:?}"
         );
         ensure!(!reads || m.notice_hidden.iter().all(|n| hidden.contains(n)), "a read dismissed a notice");
@@ -7123,7 +7133,7 @@ impl Run {
             ensure!(ended == (origin == Origin::User && *text == said.text), "{origin:?}'s dismissal: {ended}");
         }
         if let Action::NoticeDismiss { notice, .. } = &action {
-            let told = if origin == Origin::User { vec![Effect::NoticeDismissed { kind: *notice }] } else { vec![] };
+            let told = if dismisses { vec![Effect::NoticeDismissed { kind: *notice }] } else { vec![] };
             ensure!(effects == told, "a notice's dismissal by {origin:?} made {effects:?}");
         }
         // The user's click on a rail icon or the bar's × acts beside the new task, which keeps its
@@ -8701,7 +8711,10 @@ impl Run {
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    let rail = matches!(action, Action::SideRail(crate::model::side_rail::Act::App { .. }));
+                    let rail = {
+                        use crate::model::side_rail::Act;
+                        matches!(action, Action::SideRail(Act::App { .. } | Act::Snap { .. }))
+                    };
                     ensure!(asked || ask || said_to_ask || rail, "{action:?} opened {app:?}");
                     // In front only for the user's own act: never an agent's.
                     ensure!(
@@ -9306,7 +9319,10 @@ impl Run {
                     let was = owned_before.contains(&(*pane, *window));
                     ensure!(was && m.pane(*pane).is_none(), "{action:?} closed window {window} of pane {pane}")
                 }
-                Effect::NoticeDismissed { .. } => ensure!(user, "{origin:?} dismissed a notice"),
+                Effect::NoticeDismissed { kind } => {
+                    let up = origin == Origin::System && kind.lasts().is_some();
+                    ensure!(user || up, "{origin:?} dismissed a notice")
+                }
                 // Only the user's Done (or git's late answer to one) removes a worktree: its task's own, listed, never a checkout.
                 // The user's Yes to "Delete this worktree?": the linked one it named, listed, nothing in it.
                 Effect::RemoveWorktree { task: None, repo, path, force, .. } => {
@@ -9438,6 +9454,7 @@ impl Run {
                     origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
                     "{origin:?}'s {action:?} wrote rail_apps"
                 ),
+                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10583,6 +10600,13 @@ fn code(sent: &Envelope) -> String {
         let look = serde_json::to_string(look).unwrap_or_default();
         return format!("slot_windows({look:?}).sent_by(Origin::{:?})", sent.origin);
     }
+    if let Action::SideRail(act) = &sent.action {
+        use crate::model::side_rail::Act;
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. }) {
+            let act = serde_json::to_string(act).unwrap_or_default();
+            return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
+        }
+    }
     if let Action::SlotDialogSet { choice } = &sent.action {
         use crate::model::slots::Choice;
         let choice = match choice {
@@ -10865,6 +10889,11 @@ fn slot_windows(look: &str) -> Action {
     Action::SlotWindows { look: serde_json::from_str(look).expect("a regression's look is JSON") }
 }
 
+/// `SideRail` from the JSON of an act with a look, as `code` writes it.
+fn side_rail(act: &str) -> Action {
+    Action::SideRail(serde_json::from_str(act).expect("a regression's act is JSON"))
+}
+
 /// `Adopt` with its kind's and its facts' JSON, as `code` writes it.
 fn adopt(kind: &str, beside: Option<PaneId>, seen: &str) -> Action {
     let kind = serde_json::from_str(kind).expect("a regression's kind is JSON");
@@ -10927,7 +10956,9 @@ fn a_slots_actions_are_written_as_code_that_builds_them() {
     start(BASES, BASES.len() as u64 - 1).2.for_each(|make| drop(run.m.update(make(&run.m))));
     // And a new window's offer, which carries a look's window.
     let offered: Make = |g| Action::WindowOffered { pane: g.pane(), seen: g.seen(), why: "no slot".into() };
-    for make in SLOT_MAKERS.into_iter().chain([offered]) {
+    let kept: Make =
+        |g| Action::SideRail(crate::model::side_rail::Act::Keep { app: "Notes".into(), bundle: None, look: g.look() });
+    for make in SLOT_MAKERS.into_iter().chain([offered, kept]) {
         let action = make(&mut Gen { rng: &mut rng, m: &run.m });
         let written = code(&action.clone().sent_by(Origin::System));
         // Its string literals: Debug text, which is JSON's but for an escape such as `\u{200b}`.
@@ -10957,6 +10988,7 @@ fn a_slots_actions_are_written_as_code_that_builds_them() {
         let rebuilt = match &action {
             Action::SlotMake { pane, pid, .. } => slot_make(*pane, *pid, &json(0)),
             Action::SlotWindows { .. } => slot_windows(&json(0)),
+            Action::SideRail(_) => side_rail(&json(0)),
             Action::SlotHosted { pane, .. } => slot_hosted(*pane, &json(0)),
             Action::Adopt { beside, .. } => adopt(&json(0), *beside, &json(1)),
             Action::SlotDialogOpen { pane, .. } => slot_dialog_open(*pane, &json(0)),
