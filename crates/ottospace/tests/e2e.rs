@@ -37679,6 +37679,35 @@ fn a_routines_row_folds_its_last_five_runs_and_its_menu_opens_or_deletes_its_fil
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Color Theme…: each theme is drawn as it is highlighted, Esc puts the one in use back, ↵ writes the chosen
+/// one in the settings.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn color_theme_shows_each_theme_and_enter_keeps_one() {
+    let home = user_folder("theme-list", r#"{"features": {"themes": true}, "theme": "Dark Modern"}"#);
+    let otto = Otto::launch_with("theme-list", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    let open = || {
+        otto.user_key("cmd-shift-p");
+        otto.user_key("c o l o r t h e m e");
+        otto.user_key("enter");
+        otto.wait_for("the themes", |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|r| r["palette_rows"][0]["group"] == "Theme")
+        })
+    };
+    let rows = open()["palette_rows"].clone();
+    let row = |at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
+    assert_eq!((row(0), row(1)), ((json!("ottospace"), Value::Null), (json!("Dark Modern"), json!("in use"))));
+    assert_eq!(otto.user_key("down")["theme"], json!({"name": "Dark Modern", "background": "282a36"}), "Dracula drawn");
+    assert_eq!(otto.user_key("escape")["theme"]["background"], "1f1f1f");
+    open();
+    otto.user_key("d r a c");
+    otto.user_key("enter");
+    let used = json!({"name": "Dracula", "background": "282a36"});
+    otto.wait_for("Dracula in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
+}
+
 /// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and
 /// one that cannot be used, said, the last kept.
 #[test]

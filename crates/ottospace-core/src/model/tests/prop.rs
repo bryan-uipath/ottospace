@@ -1671,6 +1671,7 @@ const MAKERS: &[Make] = &[
     |_| Action::PaletteOpen,
     |_| Action::PaletteTasks,
     |_| Action::PaletteFeatures,
+    |_| Action::PaletteThemes,
     |_| Action::PaletteGoTo,
     |_| Action::GoToDrill,
     |_| Action::GoToSplit,
@@ -4730,6 +4731,13 @@ fn check_members(m: &Model) -> Result<(), String> {
 
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
+    // Another theme than the one in use is drawn only while Color Theme… is open.
+    if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
+        return Err("a theme's preview outlived its list".into());
+    }
+    if !m.features.on(Feature::Themes) && m.palette.as_ref().is_some_and(|p| p.themes.is_some()) {
+        return Err("Color Theme… is open with its flag off".into());
+    }
     // A kept job is its task's worker's: a task on this Mac, or on another worker, has none.
     if let Some(t) = m.tasks.list.iter().find(|t| t.job.as_ref().is_some_and(|j| Some(j.worker) != t.machine)) {
         return Err(format!("task {} keeps a job not its worker's", t.id));
@@ -7832,6 +7840,7 @@ impl Run {
             Action::PaletteOpen
                 | Action::PaletteTasks
                 | Action::PaletteFeatures
+                | Action::PaletteThemes
                 | Action::PaletteGoTo
                 | Action::GoToDrill
                 | Action::GoToSplit
@@ -9363,8 +9372,10 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
+                    // Or the user's choice in Color Theme….
+                    let themed = matches!(action, Action::PaletteChoose { .. }) && key == "theme";
                     ensure!(
-                        user && (same || picked),
+                        user && (same || picked || themed),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
