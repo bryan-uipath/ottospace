@@ -11,7 +11,7 @@ use super::{Action, Effect, Model};
 use crate::applets::Spot;
 use crate::ax::{Frame, Node};
 use crate::ax_mode::Family;
-use crate::block::Pick;
+use crate::block::{Block, Pick};
 use crate::capture::{MAX_MATERIALS, Shape, Source};
 use crate::talk::Subject;
 
@@ -82,6 +82,9 @@ pub struct Comment {
     point: Option<[f64; 2]>,
     #[serde(skip)]
     pick: Option<Pick>,
+    /// Where the pointer was as ↑ or ↓ sized the pick: looked at again there, it stays that size.
+    #[serde(skip)]
+    sized: Option<[f64; 2]>,
     /// The box being drawn, by where the drag began: outlined in place of a block, cut to the window.
     #[serde(skip)]
     drawn: Option<([f64; 2], Frame)>,
@@ -111,7 +114,12 @@ impl Comment {
     /// Pick again at the last point in the tree held; the outline follows.
     pub(super) fn repick(&mut self) {
         let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored && !self.refining);
+        let sized = self.pick.take().filter(|_| self.sized.is_some() && self.sized == self.point);
         self.pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
+        if let Some((pick, was)) = self.pick.as_mut().zip(sized) {
+            let same = |b: &Block| b.frame == was.block().frame && b.role == was.block().role;
+            pick.at = pick.blocks.iter().position(same).unwrap_or(pick.at);
+        }
         self.outline_again();
     }
 
@@ -169,6 +177,8 @@ impl Model {
             Action::CommentPoint { at, window } => {
                 let Some(comment) = self.comment.as_mut().filter(|comment| !comment.drawing()) else { return };
                 comment.point = Some(at);
+                // Design's is of ottospace's own window: no other is read, whatever `capture.ax` says.
+                let window = window.filter(|w| w.live || comment.design.is_none());
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
                 let key = |w: &ScreenWindow| (w.id, w.frame, w.ignored);
                 if comment.under.as_ref().map(key) != window.as_ref().map(key) {
@@ -203,6 +213,7 @@ impl Model {
                 let Some(comment) = &mut self.comment else { return };
                 if let Some(pick) = &mut comment.pick {
                     let _ = if action == Action::CommentWiden { pick.widen() } else { pick.narrow() };
+                    comment.sized = comment.point;
                 }
                 comment.outline_again();
             }
@@ -238,7 +249,7 @@ impl Model {
     }
 
     /// The click, or a drag's end: the block or box outlined goes into the new-task box as a pill, or a conversation's
-    /// draft as a picture with its note, and the mode ends.
+    /// draft as a picture with its note, or is what Design's next comment is about, and the mode ends.
     fn comment_take(&mut self, effects: &mut Vec<Effect>) {
         let Some(comment) = self.comment.take_if(|c| c.outline.is_some()) else {
             // A box too thin, or on no window: the drag is over, the mode goes on.
@@ -254,7 +265,7 @@ impl Model {
             let point = comment.point.filter(|_| comment.drawn.is_none());
             let own = comment.under.as_ref().is_some_and(|under| under.live);
             let spot = pane.zip(comment.outline).zip(comment.tree).filter(|_| own);
-            let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block.frame, point));
+            let spot = spot.and_then(|((pane, block), (root, _))| Spot::of(&root, pane, &block, point));
             return self.design_pointed(id, Some(spot), effects);
         }
         // A conversation's: only while its draft still takes one more image (it may have gone or filled).

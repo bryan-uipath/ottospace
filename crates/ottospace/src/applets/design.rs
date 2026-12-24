@@ -26,7 +26,7 @@ use ottospace_core::{Action, Kind, Origin, PaneId, theme};
 
 use crate::child::{self, Lined};
 use crate::look::rgb;
-use crate::{Workspace, config, web};
+use crate::{Workspace, config, ui, web};
 
 /// The app's one file.
 const FILE: &str = "index.html";
@@ -629,9 +629,13 @@ impl Workspace {
         // As a composer's: what the comment is about, taken off by a click.
         let about = design.spot.as_ref().map(|spot| {
             let tip = "What the comment is about · click: the whole app again";
-            let chip = self.word(format!("design-whole:{pane}"), ("", tip), send(DesignAct::Whole), cx);
-            let label = div().min_w_0().truncate().child(spot.label.clone());
-            chip.flex().flex_none().gap_1().max_w(px(220.)).bg(rgb(theme::SELECTED)).child(label).child("×")
+            let chip = ui::chip(spot.label.clone(), None).id(("design-whole", pane));
+            let drop = send(DesignAct::Whole);
+            chip.child(self.controls.mark(format!("design-whole:{pane}")))
+                .child(div().px(px(theme::SPACE_1)).text_color(rgb(theme::MUTED)).child("×"))
+                .cursor_pointer()
+                .tooltip(move |_, cx| cx.new(|_| crate::Tooltip(tip.into())).into())
+                .on_click(cx.listener(move |this, _, window, cx| drop(this, window, cx)))
         });
         let comment = self.icon_word(
             format!("design-comment:{pane}"),

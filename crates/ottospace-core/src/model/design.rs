@@ -184,9 +184,8 @@ impl Design {
     /// Whether the bar's button for `act` does something now.
     pub fn may(&self, act: DesignAct) -> bool {
         match act {
-            DesignAct::Toggle | DesignAct::Type => true,
+            DesignAct::Toggle | DesignAct::Type | DesignAct::Whole => true,
             DesignAct::Comment => self.open && !self.closing,
-            DesignAct::Whole => self.spot.is_some(),
             DesignAct::Before | DesignAct::Keep | DesignAct::Discard => self.rests() && self.steps > 0,
             DesignAct::Undo => !self.closing && (!self.rests() || self.steps > 0) && self.open,
         }
@@ -263,7 +262,8 @@ impl Model {
                 if design.waiting.pop().is_some() {
                     return;
                 }
-                (design.before, design.stale) = (false, true);
+                // Its part may be another's place once the change is gone.
+                (design.before, design.stale, design.spot) = (false, true, None);
                 match design.making.take() {
                     Some(_) => DesignJob::Stop,
                     None => {
@@ -282,7 +282,9 @@ impl Model {
                     effects.push(Effect::Design { id: design.id, job: DesignJob::Show { kept: false } });
                 }
                 (design.closing, design.before, design.said) = (true, false, None);
-                design.stale |= act == DesignAct::Discard;
+                if act == DesignAct::Discard {
+                    (design.stale, design.spot) = (true, None);
+                }
                 if act == DesignAct::Keep { DesignJob::Keep } else { DesignJob::Discard }
             }
         };
@@ -389,6 +391,9 @@ impl Model {
             self.mark_input = None;
         }
         if let Some(design) = self.design.take() {
+            if self.comment.take_if(|comment| comment.design == Some(design.id)).is_some() {
+                effects.push(Effect::CommentOverlay { on: false });
+            }
             effects.push(Effect::Design { id: design.id, job: DesignJob::Close });
         }
     }
@@ -629,10 +634,27 @@ mod tests {
         point_at(&mut m, pane + 1, [200., 170.]);
         assert!(m.update(Action::CommentTake).iter().any(|e| matches!(e, Effect::Notice { .. })));
         act(&mut m, pane, DesignAct::Comment);
+        let source = crate::capture::Source::App { name: "Mail".into(), bundle: None, title: String::new() };
+        let (frame, family) = (crate::ax::Frame::new(0., 0., 900., 700.), crate::ax_mode::Family::Electron);
+        let other =
+            crate::model::comment::ScreenWindow { id: 7, pid: 501, frame, source, ignored: false, family, live: false };
+        let over = m.update(Action::CommentPoint { at: [200., 170.], window: Some(other) });
+        assert!(over.is_empty() && m.comment.as_ref().unwrap().apps.is_empty(), "another app's is not read: {over:?}");
         assert_eq!(m.update(Action::CommentEnd), [Effect::CommentOverlay { on: false }]);
         assert!(about(&m).is_some() && typed(&m).is_some());
         act(&mut m, pane, DesignAct::Whole);
         assert_eq!(about(&m), None);
+        // ↑ to what holds it, looked at again there as the click does: that is taken.
+        act(&mut m, pane, DesignAct::Comment);
+        point_at(&mut m, pane, [200., 170.]);
+        m.update(Action::CommentWiden);
+        point_at(&mut m, pane, [200., 170.]);
+        m.update(Action::CommentTake);
+        assert_eq!(about(&m).map(|(path, _)| path).as_deref(), Some("body"));
+        // Design gone, its comment mode is.
+        act(&mut m, pane, DesignAct::Comment);
+        m.update(Action::Design { pane, design: DesignAct::Toggle });
+        assert!(m.comment.is_none() && m.design.is_none());
     }
 
     #[test]

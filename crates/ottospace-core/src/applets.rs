@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::ax::{self, Frame, Node};
 use crate::model::PaneId;
+use crate::model::comment::Outline;
 use serde_json::value::RawValue;
 
 use crate::theme::{self, Theme, Token};
@@ -112,10 +113,21 @@ impl Part {
         let frame = Frame::new(page.x + x, page.y + y, w, h).clip(page);
         let line = |text: &str, most| ax::truncate(&crate::spoken::one_line(text), most);
         let path = line(&self.path, 400);
-        // The state has it: a role alone, never the page's words.
-        let role = Some(&self.role).filter(|r| r.starts_with("AX") && r.len() < 30 && r.is_ascii() && !r.contains(' '));
+        // The state has it: one of these, never the page's words.
+        const ROLES: &[&str] = &[
+            "AXButton",
+            "AXLink",
+            "AXTextField",
+            "AXTextArea",
+            "AXPopUpButton",
+            "AXHeading",
+            "AXList",
+            "AXRow",
+            "AXCell",
+        ];
+        let role = ROLES.iter().find(|role| **role == self.role).unwrap_or(&"AXGroup");
         (frame.w > 0. && frame.h > 0.).then(|| Node {
-            role: role.map_or("AXGroup", |role| role).into(),
+            role: (*role).into(),
             title: Some(line(&self.label, 60)),
             value: Some(format!("~/.ottospace/apps/{app}/index.html: {path}")),
             description: Some(line(&self.tag, 400)),
@@ -137,12 +149,15 @@ pub struct Spot {
 }
 
 impl Spot {
-    /// The smallest part of page `pane` in `root` that holds `block`, clicked at `point` or, with none, drawn as a box.
-    pub(crate) fn of(root: &Node, pane: PaneId, block: &Frame, point: Option<[f64; 2]>) -> Option<Self> {
+    /// The part of page `pane` in `root` that `taken` outlines, clicked at `point`; with none, the smallest that
+    /// holds the box drawn.
+    pub(crate) fn of(root: &Node, pane: PaneId, taken: &Outline, point: Option<[f64; 2]>) -> Option<Self> {
+        let block = &taken.frame;
         let flat = ax::flatten(root);
         let parts = flat.iter().filter_map(|found| {
             let (of, path) = found.node.identifier.as_ref()?.split_once(' ')?;
-            let frame = found.node.frame.filter(|frame| of == pane.to_string() && frame.holds(block))?;
+            let outlined = point.is_none() || found.node.role == taken.role;
+            let frame = found.node.frame.filter(|frame| outlined && of == pane.to_string() && frame.holds(block))?;
             Some((frame, found.node, path))
         });
         // Of two the same size, the later is the inner one.

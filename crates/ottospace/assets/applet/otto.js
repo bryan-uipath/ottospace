@@ -70,10 +70,10 @@
   // Comment mode's pointer is here: what is under it, the page first, for the app to outline and pick from.
   const roles = { BUTTON: "AXButton", SUMMARY: "AXButton", A: "AXLink", INPUT: "AXTextField", TEXTAREA: "AXTextArea", SELECT: "AXPopUpButton",
     UL: "AXList", OL: "AXList", TR: "AXRow", TD: "AXCell", TH: "AXCell", H1: "AXHeading", H2: "AXHeading", H3: "AXHeading", H4: "AXHeading" };
-  fixed("__ottoAt", (x, y) => {
-    const chain = [], parts = [];
-    for (let at = document.elementFromPoint(x, y); at && at !== document.documentElement; at = at.parentElement) chain.unshift(at);
-    for (const at of chain.length ? chain : [document.body]) {
+  const under = (x, y) => {
+    const chain = [document.body], parts = [];
+    for (let at = document.elementFromPoint(x, y); at && !at.contains(document.body); at = at.parentElement) chain.splice(1, 0, at);
+    for (const at of chain) {
       const same = [...at.parentElement.children].filter(of => of.tagName === at.tagName);
       const nth = same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : "";
       const names = [...at.classList].slice(0, 2).map(name => "." + CSS.escape(name)).join("");
@@ -84,11 +84,17 @@
         role: roles[at.tagName] ?? "AXGroup",
         label: at.localName + (words.length ? ` “${words.slice(0, 30).join("")}${words.length > 30 ? "…" : ""}”` : ""),
         tag: at.cloneNode().outerHTML.replace(/<\/[^<]*>$/, "").slice(0, 1000).toWellFormed(),
-        path: at.id || !above ? step : above + " > " + step,
-        rect: [left, top, width, height],
+        // The nearest steps: cut from the front, it is a selector still.
+        path: at.id || !above ? step : [...above.split(" > ").slice(-5), step].join(" > "),
+        // The page is all that shows, also below its last line.
+        rect: at === document.body ? [0, 0, innerWidth, innerHeight] : [left, top, width, height],
       });
     }
     ask("parts", undefined, JSON.stringify(parts.slice(-64))).catch(() => {});
+  };
+  // Not drawn yet, or a form whose fields are named as what is read here: nothing. An error would say its draft is broken.
+  fixed("__ottoAt", (x, y) => {
+    try { under(x, y); } catch {}
   });
   // Before another version loads: what is scrolled, typed and open here.
   fixed("__ottoHold", () => {

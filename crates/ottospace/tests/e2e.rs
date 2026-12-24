@@ -35765,7 +35765,7 @@ done
         let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
         reply["brief"].is_object().then_some(reply["brief"]["materials"][0]["captured"].to_string())
     });
-    assert!(brief.contains("apps/made-up-page/index.html: p#p > input#b"), "{brief}");
+    assert!(brief.contains("apps/made-up-page/index.html: input#b"), "{brief}");
 }
 
 /// The Machines section (`workers` flag): a tool at the left rail's foot, its two headings; off,
