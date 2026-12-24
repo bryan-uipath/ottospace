@@ -3347,23 +3347,29 @@ const MAKERS: &[Make] = &[
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
                 let at = g.rng.below(40) as u32;
-                Act::Review(match g.rng.below(7) {
+                Act::Review(match g.rng.below(8) {
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },
                     2 => Step::Expand,
                     3 => Step::Folder { path },
-                    4 => Step::Done { path },
+                    4 => Step::Done { path, folder: g.rng.coin() },
+                    7 => Step::DoneShown,
                     5 => Step::Fold { at },
                     _ => Step::Moved { at },
                 })
             }
             22 => {
+                use crate::model::rail_review::Reads;
                 use crate::viewer::Read as R;
                 let (hunks, ends, folds) = (vec![12], vec![14], vec![[0, 8], [18, 30]]);
                 let (added, removed, cut, gone, moved) = (2, 1, false, false, Vec::new());
                 let diff = R::Diff { rows: 40, hunks, ends, added, removed, cut, gone, folds, moved };
-                let path = g.m.rail_reads().map_or("/code/app/x".to_string(), |(path, ..)| path);
-                Act::Read { path, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
+                let of = g.m.rail_reads().unwrap_or(Reads {
+                    path: "/x".into(),
+                    base: Default::default(),
+                    seen: String::new(),
+                });
+                Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }
             15 => Act::Covered,
             17 => Act::Seen { look: g.look() },

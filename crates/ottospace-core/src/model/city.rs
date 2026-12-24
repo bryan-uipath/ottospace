@@ -1311,16 +1311,8 @@ impl Model {
             self.pane(*p).is_some_and(|p| matches!(&p.kind, crate::Kind::File { path: file } if file == &path))
         }) && let Some(view) = self.viewers.get_mut(&pane).filter(|v| v.diff)
         {
-            if let Some(hunk) = hunk
-                && let Some(base) = &mut view.base
-                && crate::review::commit_id(&hunk.head)
-                && crate::review::commit_id(&hunk.base)
-            {
-                // The displayed strip belongs to a particular pair of commits.
-                base.base = hunk.base;
-                base.head = Some(hunk.head);
-                view.start_hunk = Some(hunk.row);
-            }
+            // The displayed strip belongs to a particular pair of commits.
+            hunk.map(|hunk| view.pin(hunk));
         }
     }
 
@@ -1330,7 +1322,7 @@ impl Model {
 
     /// Where the diff a click opens starts. A removed file's too from the rail's list: it has a row there,
     /// no building.
-    pub fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
+    pub(crate) fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
         if at == At::Rail { self.base_of(at, id).map(|(_, base)| base) } else { self.city_base(at, id) }
     }
 

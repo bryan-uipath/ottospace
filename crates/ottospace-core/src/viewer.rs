@@ -513,6 +513,14 @@ impl Viewer {
         self.moved().iter().enumerate().filter(|(_, half)| half.away).map(|(n, _)| n).collect()
     }
 
+    /// Its diff is between a clicked strip's commits, at its change; `false`: they are no commits.
+    pub(crate) fn pin(&mut self, hunk: crate::model::city::Hunk) -> bool {
+        let sound = crate::review::commit_id(&hunk.head) && crate::review::commit_id(&hunk.base);
+        let Some(base) = self.base.as_mut().filter(|_| sound) else { return false };
+        (base.base, base.head, self.start_hunk) = (hunk.base, Some(hunk.head), Some(hunk.row));
+        true
+    }
+
     /// `read` taken. Its stretches by place, as many as before; else all folded still, or none. Its moved
     /// blocks too, else as at first. Gives what it read before, and whether a diff's rows became a file's
     /// or back.

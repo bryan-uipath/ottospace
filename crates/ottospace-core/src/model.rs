@@ -9407,6 +9407,7 @@ impl Model {
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
         self.settle_folds(&mut effects);
+        self.settle_rail();
         self.settle_explorers(&mut effects);
         self.settle_reviews();
         self.settle_briefs();

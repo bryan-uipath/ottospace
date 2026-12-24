@@ -6,9 +6,9 @@ use std::sync::mpsc::{Receiver, channel};
 
 use gpui::{AnyElement, Context, UniformListScrollHandle, Window, div, point, prelude::*, px, svg, uniform_list};
 use ottospace_core::model::city::At;
-use ottospace_core::model::rail_review::{Line, Page, Step};
+use ottospace_core::model::rail_review::{Line, Page, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
-use ottospace_core::review::{Base, File, Listing, Status};
+use ottospace_core::review::{File, Listing, Status};
 use ottospace_core::viewer::Read;
 use ottospace_core::{Action, Origin, theme};
 
@@ -16,7 +16,7 @@ use crate::ask_panel::test_run;
 use crate::look::rgb;
 use crate::scrollbar::{Bars, Fade};
 use crate::ui::{self, dialog};
-use crate::viewer::{self, Drawn, RailRead};
+use crate::viewer::{self, Drawn, LINE, RailRead};
 use crate::{Workspace, cut_text};
 
 /// The files' card over the city, and their column beside a diff; the map over that.
@@ -27,49 +27,54 @@ const HEAD: f32 = 34.;
 const ROW: f32 = 26.;
 /// The most of the card its files take.
 const LIST: f32 = 416.;
-/// A diff's row, as `viewer` draws it.
-const LINE: f32 = 18.;
 
 /// The diff drawn there.
 #[derive(Default)]
 pub(super) struct Diff {
     /// What it was read of (`Model::rail_reads`).
-    of: Option<(String, Base, String)>,
+    of: Option<Reads>,
     reading: Option<Receiver<(Read, Option<RailRead>)>>,
     rows: Option<Drawn>,
     list: UniformListScrollHandle,
     bars: Bars,
 }
 
+fn count(says: String, colour: theme::Token) -> gpui::Div {
+    div().flex_none().text_xs().text_color(rgb(colour)).child(says)
+}
+
+/// `+12 −3`, less one that is none.
+fn counts(added: u32, removed: u32) -> gpui::Div {
+    let added = (added > 0).then(|| count(format!("+{added}"), theme::ADDED));
+    let removed = (removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED));
+    div().flex_none().flex().gap_1().children(added).children(removed)
+}
+
 impl Workspace {
     /// Each tick: the open file's diff read, again once its change moved.
     pub(super) fn rail_diff_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let of = self.model.rail_reads();
+        // Out of sight, it stays as it is: back again, the user is where they were.
+        let Some(of) = self.model.rail_reads() else { return };
         let unread = self.model.rail_diff().is_some_and(|(_, view)| view.read == Read::Reading);
         let diff = &mut self.side_rail.diff;
-        if of != diff.of || unread && diff.reading.is_none() {
+        if diff.of.as_ref() != Some(&of) || unread && diff.reading.is_none() {
             // The same file's stays on show until it is read again.
-            if of.as_ref().map(|of| &of.0) != diff.of.as_ref().map(|of| &of.0) {
+            if diff.of.as_ref().is_none_or(|was| was.path != of.path) {
                 (diff.rows, diff.list, diff.bars) = Default::default();
             }
-            diff.reading = of.clone().map(|(path, base, _)| {
-                let (send, read) = channel();
-                let roots = self.model.checkout_roots();
-                std::thread::spawn(move || {
-                    let _ = send.send(viewer::read_rail(&path, &base, &roots));
-                    ottospace_mac::wake::post();
-                });
-                read
+            let (send, read) = channel();
+            let (roots, reads) = (self.model.checkout_roots(), of.clone());
+            std::thread::spawn(move || {
+                let _ = send.send(viewer::read_rail(&reads.path, &reads.base, &roots));
+                ottospace_mac::wake::post();
             });
-            diff.of = of;
+            (diff.reading, diff.of) = (Some(read), Some(of.clone()));
             cx.notify();
         }
         let Some(Ok((read, rows))) = diff.reading.as_ref().map(Receiver::try_recv) else { return };
         diff.reading = None;
         diff.rows = rows.map(|(patch, marks)| (Rc::new(patch), Rc::new(marks)));
-        if let Some((path, ..)) = diff.of.clone() {
-            self.dispatch(Action::SideRail(Act::Read { path, read }), Origin::System, window, cx);
-        }
+        self.dispatch(Action::SideRail(Act::Read { of, read }), Origin::System, window, cx);
         cx.notify();
     }
 
@@ -92,7 +97,6 @@ impl Workspace {
     pub(crate) fn rail_review_state(&self) -> Option<serde_json::Value> {
         let page = self.model.rail_page().filter(|_| test_run())?;
         let (path, view) = self.model.rail_diff().unzip();
-        let handle = self.side_rail.diff.list.0.borrow().base_handle.clone();
         Some(serde_json::json!({
             "page": match page { Page::City => "city", Page::Files { map: true } => "map", Page::Files { .. } => "files" },
             "tree": self.model.rail_tree(),
@@ -101,7 +105,6 @@ impl Workspace {
             "open": path,
             "diff": view.map(|view| &view.read),
             "drawn": self.side_rail.diff.rows.is_some(),
-            "top": -f32::from(handle.offset().y) / LINE,
         }))
     }
 
@@ -123,6 +126,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let page = self.model.rail_page().unwrap_or(Page::City);
+        let lines: Rc<[Line]> = self.model.rail_lines().into();
         let map = match page {
             Page::City | Page::Files { map: true } => {
                 let floor = crate::home::Floor::Rail;
@@ -132,9 +136,9 @@ impl Workspace {
         };
         let line = |d: gpui::Div| d.border_color(rgb(theme::BORDER));
         if page == Page::City {
-            let lines = self.model.rail_lines().len();
-            let tall = (lines as f32 * ROW).min(LIST);
-            let list = (lines > 0).then(|| div().flex_none().h(px(tall)).child(self.rail_files(files.clone(), cx)));
+            let tall = (lines.len() as f32 * ROW).min(LIST);
+            let list = (!lines.is_empty())
+                .then(|| div().flex_none().h(px(tall)).child(self.rail_files(files.clone(), lines.clone(), cx)));
             let card = div().absolute().top_4().w(px(CARD)).flex().flex_col().occlude().overflow_hidden();
             let card = if side == Side::Left { card.right_4() } else { card.left_4() };
             let card = line(card.rounded(px(9.)).border_1()).bg(rgb(theme::RAISED));
@@ -166,7 +170,7 @@ impl Workspace {
         });
         let column = line(div().flex_none().w(px(COLUMN)).h_full().flex().flex_col().bg(rgb(theme::RAISED)));
         let column = if side == Side::Left { column.border_l_1() } else { column.border_r_1() };
-        let list = div().flex_1().min_h_0().child(self.rail_files(files.clone(), cx));
+        let list = div().flex_1().min_h_0().child(self.rail_files(files.clone(), lines, cx));
         let column = column.children(map).child(self.rail_head(dir, page, cx)).child(self.rail_counts(&files));
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -212,8 +216,7 @@ impl Workspace {
         line.text_xs().text_color(rgb(theme::MUTED)).child(says)
     }
 
-    fn rail_files(&mut self, files: Rc<[File]>, cx: &mut Context<Self>) -> AnyElement {
-        let lines: Rc<[Line]> = self.model.rail_lines().into();
+    fn rail_files(&mut self, files: Rc<[File]>, lines: Rc<[Line]>, cx: &mut Context<Self>) -> AnyElement {
         let open = self.model.rail_diff().map(|(path, _)| path.to_string());
         let rows = {
             let lines = lines.clone();
@@ -239,29 +242,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let tree = self.model.rail_tree();
-        let count = |says: String, colour| div().flex_none().text_xs().text_color(rgb(colour)).child(says);
-        let counts = |added: u32, removed: u32| {
-            let added = (added > 0).then(|| count(format!("+{added}"), theme::ADDED));
-            div()
-                .flex_none()
-                .flex()
-                .gap_1()
-                .children(added)
-                .children((removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED)))
-        };
         let (path, depth, done) = match line {
             Line::Folder { path, depth, done, .. } => (path.clone(), *depth, *done),
             Line::File { at, depth, done } => {
                 (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done)
             }
         };
+        let folder = matches!(line, Line::Folder { .. });
         let tick = {
             let path = path.clone();
-            crate::review_pane::done_box(("side-rail-done", at), done)
+            crate::review_pane::done_mark(("side-rail-done", at), done, "")
                 .children(self.rail_mark(format!("done-{at}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.rail_step(Step::Done { path: path.clone() }, window, cx);
+                    this.rail_step(Step::Done { path: path.clone(), folder }, window, cx);
                 }))
         };
         let shown = matches!(line, Line::File { .. }) && open == Some(path.as_str());
@@ -321,27 +315,14 @@ impl Workspace {
         };
         let (path, view) = (path.to_string(), view.clone());
         let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
-        let of = self.model.rail_lines();
-        let done = of.iter().any(|line| {
-            matches!(line, Line::File { at, done: true, .. } if files.get(*at).is_some_and(|file| file.path == path))
-        });
-        let count = |says: String, colour| div().flex_none().text_color(rgb(colour)).child(says);
+        let done = self.model.rail_shown_done();
         let lines = match &view.read {
-            Read::Diff { added, removed, .. } => {
-                let added = (*added > 0).then(|| count(format!("+{added}"), theme::ADDED));
-                Some([added, (*removed > 0).then(|| count(format!("−{removed}"), theme::REMOVED))])
-            }
+            Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
             _ => None,
         };
-        let tick =
-            {
-                let path = path.clone();
-                crate::review_pane::done_box(("side-rail-diff-done", 0), done)
-                    .children(self.rail_mark("diff-done".into()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.rail_step(Step::Done { path: path.clone() }, window, cx)
-                    }))
-            };
+        let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, "")
+            .children(self.rail_mark("diff-done".into()))
+            .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
         let clear = px(if self.model.side_rail().is_some_and(|rail| rail.pinned) { 16. } else { WIDTH as f32 + 12. });
         let head = div().flex_none().h(px(HEAD + 6.)).px_4().flex().items_center().gap_2().text_sm();
@@ -351,7 +332,7 @@ impl Workspace {
             .map(|head| if side == Side::Left { head.pl(clear) } else { head.pr(clear) })
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
-            .children(lines.into_iter().flatten().flatten().map(|count| count.text_xs()))
+            .children(lines)
             .child(tick);
         let body = match (&view.read, self.side_rail.diff.rows.clone()) {
             (Read::Diff { .. }, Some(rows)) => {
@@ -360,9 +341,11 @@ impl Workspace {
                     Rc::new(move |at, window, cx| drop(ws.update(cx, |this, cx| this.rail_step(of(at), window, cx))))
                 };
                 let (turn, go) = (act(|at| Step::Fold { at }), act(|at| Step::Moved { at }));
+                // Another window's places: never labels of sneak mode in ottospace's.
+                let test = crate::ask_panel::test_run();
+                let controls = if test { self.controls.clone() } else { Default::default() };
                 let diff = &mut self.side_rail.diff;
-                let list =
-                    viewer::rail_rows(&view, rows, turn, go, self.controls.clone()).track_scroll(diff.list.clone());
+                let list = viewer::rail_rows(&view, rows, turn, go, controls).track_scroll(diff.list.clone());
                 let handle = diff.list.0.borrow().base_handle.clone();
                 diff.bars.begin();
                 let list = diff.bars.tracked_fade("side-rail-diff", list, &handle, Fade::to(theme::BACKGROUND));

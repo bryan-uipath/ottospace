@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::displays::Display;
-use super::rail_review::{Reading, Step};
+use super::rail_review::{Reading, Reads, Step};
 use super::{Action, Effect, Kind, Model, Origin};
 use crate::ax::Frame;
 use crate::features::Feature;
@@ -105,8 +105,8 @@ pub enum Act {
     Code,
     /// The change read on the code backdrop. The user's.
     Review(Step),
-    /// The diff open there was read: its file, whole path. The shell's.
-    Read { path: String, read: crate::viewer::Read },
+    /// The diff open there was read. The shell's.
+    Read { of: Reads, read: crate::viewer::Read },
     /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
     Covered,
     /// `app` pinned to the rail, or unpinned. The user's.
@@ -595,7 +595,7 @@ impl Model {
             }
             Act::Covered => self.side_rail.code_front = false,
             Act::Review(step) => self.rail_step(step, effects),
-            Act::Read { path, read } => self.rail_read(&path, read, effects),
+            Act::Read { of, read } => self.rail_read(of, read, effects),
             Act::Seen { look } => {
                 let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
                 if let Some(menu) = self.side_rail.menu.as_mut() {
@@ -611,7 +611,6 @@ impl Model {
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
-                    self.rail_first();
                 }
             }
             Act::App { app, bundle } => {

@@ -2,7 +2,7 @@
 //! diff beside the change's files, its city a map above them. The diff is the rail's own, no pane's:
 //! nothing in ottospace's window moves for it. Design: `docs/ai/side-rail/plan.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use super::city::{At, Hunk};
 use super::{Effect, Model};
 use crate::changes::{Area, Done, Tree, trees};
 use crate::insets::Insets;
-use crate::review::{Base, File, Listing, commit_id};
+use crate::review::{Base, File, Listing};
 use crate::viewer::{Read, Viewer};
 
 /// What the user does to it (`side_rail::Act::Review`). A file opens by `Action::CityDiff`.
@@ -25,8 +25,10 @@ pub enum Step {
     Expand,
     /// A folder of the tree, by path, closed or open.
     Folder { path: String },
-    /// A file, or every file under a folder, read; or no longer, if all are.
-    Done { path: String },
+    /// A file, or every file under a folder (`folder`), read; or no longer, if all are.
+    Done { path: String, folder: bool },
+    /// The open diff's file, as its change is drawn.
+    DoneShown,
     /// The diff's unchanged stretch or moved block at a row, folded or open again.
     Fold { at: u32 },
     /// To the other half of the moved block at a row.
@@ -51,6 +53,15 @@ pub enum Page {
     Files { map: bool },
 }
 
+/// What the shell reads for the open diff: its file, whole path, from which base, and its change as listed
+/// (`File::seen`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Reads {
+    pub path: String,
+    pub base: Base,
+    pub seen: String,
+}
+
 /// The diff open on it.
 #[derive(Clone, Debug, PartialEq)]
 struct Open {
@@ -58,8 +69,10 @@ struct Open {
     /// From the checkout's top.
     path: String,
     view: Viewer,
-    /// Its base is a picked commit's (`Hunk`), whatever the change's is now.
-    pinned: bool,
+    /// Between a picked strip's commits (`Hunk`) while its change is still this one (`File::seen`).
+    pinned: Option<String>,
+    /// The change its rows are of; none read yet.
+    seen: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,7 +91,13 @@ impl Default for Reading {
 }
 
 fn under(path: &str, folder: &str) -> bool {
-    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The change's files as a tree's lines.
+fn tree_of(files: &[File]) -> impl Iterator<Item = Tree> + use<> {
+    let rows: Vec<_> = files.iter().map(|file| (Area::Branch, file.path.clone())).collect();
+    trees(&rows).into_iter().flat_map(|(_, lines)| lines)
 }
 
 fn joined(root: &str, path: &str) -> String {
@@ -116,14 +135,29 @@ impl Model {
         Some(if city && self.rail_open().is_none() { Page::City } else { Page::Files { map: city } })
     }
 
-    /// What the shell is to read for that diff: its file, whole path, from which base, and its change as
-    /// listed (`File::seen`). Another once the change moved: it is read again.
-    pub fn rail_reads(&self) -> Option<(String, Base, String)> {
+    /// A file's change now, as listed.
+    fn rail_seen(&self, path: &str) -> String {
+        let file = self.rail_change().and_then(|(_, files)| files.iter().find(|file| file.path == path));
+        file.map(|file| file.seen.clone()).unwrap_or_default()
+    }
+
+    /// What the shell is to read for that diff: another once the change moved, and it is read again.
+    pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
-        let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !open.pinned);
-        let seen = self.rail_change().and_then(|(_, files)| files.iter().find(|file| file.path == open.path));
-        let seen = seen.map(|file| file.seen.clone()).unwrap_or_default();
-        Some((joined(&open.root, &open.path), now.or(open.view.base.clone())?, seen))
+        let seen = self.rail_seen(&open.path);
+        let pinned = open.pinned.as_ref() == Some(&seen);
+        let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
+        Some(Reads { path: joined(&open.root, &open.path), base: now.or(open.view.base.clone())?, seen })
+    }
+
+    fn rail_shown_tick(&self) -> Option<Done> {
+        let open = self.rail_open()?;
+        Some((open.root.clone(), Area::Branch, open.path.clone(), open.seen.clone()?))
+    }
+
+    /// The open diff, as drawn, is read.
+    pub fn rail_shown_done(&self) -> bool {
+        self.rail_shown_tick().is_some_and(|tick| self.done.contains(&tick))
     }
 
     fn rail_tick(root: &str, file: &File) -> Done {
@@ -138,34 +172,36 @@ impl Model {
         if !reading.tree {
             return done.iter().enumerate().map(|(at, done)| Line::File { at, depth: 0, done: *done }).collect();
         }
-        let rows: Vec<_> = files.iter().map(|file| (Area::Branch, file.path.clone())).collect();
+        // Each folder's files together: their lines, and whether all are read.
+        let mut sums: HashMap<&str, (u32, u32, bool)> = HashMap::new();
+        for (file, done) in files.iter().zip(&done) {
+            for (at, _) in file.path.match_indices('/') {
+                let (added, removed, all) = sums.entry(&file.path[..at]).or_insert((0, 0, true));
+                (*added, *removed) = (added.saturating_add(file.added), removed.saturating_add(file.removed));
+                *all &= done;
+            }
+        }
         // The folders a line is in, their whole paths; and how deep the closed one it is under is.
         let (mut within, mut hidden): (Vec<String>, Option<usize>) = (Vec::new(), None);
         let mut lines = Vec::new();
-        for line in trees(&rows).into_iter().flat_map(|(_, lines)| lines) {
+        for line in tree_of(files) {
             let (Tree::Folder { depth, .. } | Tree::File { depth, .. }) = line;
             if hidden.is_some_and(|shut| depth > shut) {
                 continue;
             }
             hidden = None;
-            let Tree::Folder { name, .. } = line else {
-                let Tree::File { at, .. } = line else { continue };
-                lines.push(Line::File { at, depth, done: done[at] });
-                continue;
-            };
-            within.truncate(depth);
-            let path = within.last().map_or(name.clone(), |over| format!("{over}/{name}"));
-            within.push(path.clone());
-            let shut = reading.shut.contains(&(root.to_string(), path.clone()));
-            hidden = shut.then_some(depth);
-            let mut folder = Line::Folder { path, name, depth, shut, added: 0, removed: 0, done: true };
-            if let Line::Folder { path, added, removed, done: all, .. } = &mut folder {
-                for (file, done) in files.iter().zip(&done).filter(|(file, _)| under(&file.path, path)) {
-                    (*added, *removed) = (added.saturating_add(file.added), removed.saturating_add(file.removed));
-                    *all &= done;
+            lines.push(match line {
+                Tree::File { at, depth } => Line::File { at, depth, done: done[at] },
+                Tree::Folder { name, depth } => {
+                    within.truncate(depth);
+                    let path = within.last().map_or(name.clone(), |over| format!("{over}/{name}"));
+                    within.push(path.clone());
+                    let shut = reading.shut.contains(&(root.to_string(), path.clone()));
+                    hidden = shut.then_some(depth);
+                    let (added, removed, done) = sums.get(path.as_str()).copied().unwrap_or_default();
+                    Line::Folder { path, name, depth, shut, added, removed, done }
                 }
-            }
-            lines.push(folder);
+            });
         }
         lines
     }
@@ -180,42 +216,42 @@ impl Model {
     pub(super) fn rail_file(&mut self, id: &str, base: Base, hunk: Option<Hunk>) {
         let root = base.root.clone();
         let mut view = Viewer::diff(id, None, Some(base));
-        let hunk = hunk.filter(|hunk| commit_id(&hunk.head) && commit_id(&hunk.base));
-        let pinned = hunk.is_some();
-        if let (Some(hunk), Some(base)) = (hunk, &mut view.base) {
-            (base.base, base.head, view.start_hunk) = (hunk.base, Some(hunk.head), Some(hunk.row));
-        }
+        let pinned = hunk.is_some_and(|hunk| view.pin(hunk)).then(|| self.rail_seen(id));
         // Clicked again, it stays where it is.
-        let same = |open: &Open| !pinned && !open.pinned && (open.root == root) && open.path == id;
+        let same = |open: &Open| pinned.is_none() && open.pinned.is_none() && open.path == id;
         if !self.rail_open().is_some_and(same) {
-            self.side_rail.reading.open = Some(Open { root, path: id.to_string(), view, pinned });
+            self.side_rail.reading.open = Some(Open { root, path: id.to_string(), view, pinned, seen: None });
         }
     }
 
-    /// The city hidden with no file open: the first not read, else the first.
-    pub(super) fn rail_first(&mut self) {
+    /// After every step: the city hidden and no file open there, the first not read is, else the first; in a
+    /// closed folder too.
+    pub(super) fn settle_rail(&mut self) {
         if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
             return;
         }
-        let files = |line: &Line| if let Line::File { at, done, .. } = line { Some((*at, *done)) } else { None };
-        let all: Vec<(usize, bool)> = self.rail_lines().iter().filter_map(files).collect();
-        let first = all.iter().find(|(_, done)| !done).or(all.first()).map(|(at, _)| *at);
-        let path = first.and_then(|at| Some(self.rail_change()?.1.get(at)?.path.clone()));
+        let Some((root, files)) = self.rail_change() else { return };
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        if self.side_rail.reading.tree {
+            let at = |line| if let Tree::File { at, .. } = line { Some(at) } else { None };
+            order = tree_of(files).filter_map(at).collect();
+        }
+        let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));
+        let path = order.iter().find(unread).or(order.first()).map(|at| files[*at].path.clone());
         if let Some((path, base)) = path.and_then(|path| Some((path.clone(), self.city_diff_base(At::Rail, &path)?))) {
             self.rail_file(&path, base, None);
         }
     }
 
-    /// The shell read the open diff: `path` whole, as `rail_reads` gave it.
-    pub(super) fn rail_read(&mut self, path: &str, read: Read, effects: &mut Vec<Effect>) {
-        if matches!(read, Read::Shown { .. } | Read::Picture { .. } | Read::TooManyPixels { .. } | Read::Broken) {
+    /// The shell read the open diff. Its change moved meanwhile: not taken, it is read again.
+    pub(super) fn rail_read(&mut self, of: Reads, read: Read, effects: &mut Vec<Effect>) {
+        if self.rail_reads().as_ref() != Some(&of) {
             return;
         }
         let Some(open) = self.side_rail.reading.open.as_mut() else { return };
-        if joined(&open.root, &open.path) != path {
-            return;
-        }
+        open.pinned = open.pinned.take().filter(|seen| *seen == of.seen);
         let view = &mut open.view;
+        (view.base, open.seen) = (Some(of.base), Some(of.seen));
         let fresh = view.take_read(read).1;
         view.insets = Insets::default().folding(view.folds_asked());
         let (hunk, half) = (view.start_hunk.take(), view.start_move.take());
@@ -228,10 +264,7 @@ impl Model {
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
-        if self.rail_page().is_none() {
-            return;
-        }
-        let root = self.empty_folder(At::Rail).unwrap_or_default().to_string();
+        let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
@@ -239,7 +272,6 @@ impl Model {
                 if std::mem::replace(kept, on) != on {
                     effects.push(Effect::SaveRailReading { tree: reading.tree, city: reading.city });
                 }
-                self.rail_first();
             }
             Step::Expand => {
                 if self.side_rail.reading.city {
@@ -256,15 +288,22 @@ impl Model {
                     }
                 }
             }
-            Step::Done { path } => {
+            Step::Done { path, folder } => {
                 let Some((_, files)) = self.rail_change() else { return };
-                let of = files.iter().filter(|file| under(&file.path, &path));
+                let of = files.iter().filter(|file| if folder { under(&file.path, &path) } else { file.path == path });
                 let ticks: Vec<Done> = of.map(|file| Self::rail_tick(&root, file)).collect();
                 let all = ticks.iter().all(|tick| self.done.contains(tick));
                 for tick in ticks {
                     if self.done.contains(&tick) == all {
                         self.turn_done(tick);
                     }
+                }
+            }
+            Step::DoneShown => {
+                // Its change moved, the rows drawn are not it: they are read again.
+                let tick = self.rail_shown_tick().filter(|(_, _, path, seen)| self.rail_seen(path) == *seen);
+                if let Some(tick) = tick {
+                    self.turn_done(tick);
                 }
             }
             Step::Fold { at } => {
@@ -278,8 +317,9 @@ impl Model {
                 }
             }
             Step::Moved { at } => {
-                let Some(view) = self.rail_open().map(|open| &open.view) else { return };
-                let Some(half) = view.moved_near(at).map(|n| view.moved()[n].clone()) else { return };
+                let Some(open) = self.rail_open() else { return };
+                let (view, pinned) = (&open.view, open.pinned.is_some());
+                let Some(half) = view.moved_at(at).map(|n| view.moved()[n].clone()) else { return };
                 let to = (half.to, !half.away);
                 let Some(path) = half.file else {
                     let other = view.moved().iter().find(|other| (other.line, other.away) == to);
@@ -290,13 +330,12 @@ impl Model {
                     return;
                 };
                 let rel = path.strip_prefix(root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
-                let Some((rel, base)) = rel.and_then(|rel| Some((rel, self.city_diff_base(At::Rail, rel)?))) else {
-                    return;
-                };
-                self.rail_file(rel, base, None);
-                if let Some(open) = &mut self.side_rail.reading.open {
-                    open.view.start_move = Some(to);
-                }
+                let Some((rel, base)) = rel.zip(view.base.clone()) else { return };
+                // The other file's own rename, never this one's; between the same commits.
+                let mut view = Viewer::diff(rel, None, Some(Base { from: half.from, ..base }));
+                view.start_move = Some(to);
+                let pinned = pinned.then(|| self.rail_seen(rel));
+                self.side_rail.reading.open = Some(Open { root, path: rel.to_string(), view, pinned, seen: None });
             }
         }
     }
@@ -350,8 +389,13 @@ mod tests {
         m.update(Action::CityDiff { at: At::Rail, id: id.into(), hunk: None }.sent_by(Origin::User));
     }
 
-    fn read(m: &mut Model, path: &str, read: Read) -> Vec<Effect> {
-        m.update(Action::SideRail(Act::Read { path: path.into(), read }).sent_by(Origin::System))
+    fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
+        m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    fn diff(rows: u32) -> Read {
+        let (hunks, ends, folds) = (vec![40], vec![41], vec![[0, 30], [50, 80]]);
+        Read::Diff { rows, hunks, ends, added: 1, removed: 1, cut: false, gone: false, folds, moved: Vec::new() }
     }
 
     /// `src/ 1/2 ✓`-like: each line's depth, its name, a closed folder's `+`, a read one's `✓`.
@@ -378,11 +422,11 @@ mod tests {
         open(&mut m, "z.md");
         assert_eq!(page(&m), (Some(Page::Files { map: true }), Some("z.md")));
         assert_eq!((m.panes.len(), m.focused), panes, "ottospace's window is as it was");
-        let (path, base, seen) = m.rail_reads().unwrap();
-        assert_eq!((path.as_str(), base.base.as_str(), seen.as_str()), ("/code/app/z.md", "main", "1"));
+        let of = m.rail_reads().unwrap();
+        assert_eq!((of.path.as_str(), of.base.base.as_str(), of.seen.as_str()), ("/code/app/z.md", "main", "1"));
         // Its change moved: read again.
         listed(&mut m, vec![File { seen: "2".into(), ..file("z.md") }]);
-        assert_eq!(m.rail_reads().unwrap().2, "2");
+        assert_eq!(m.rail_reads().unwrap().seen, "2");
         step(&mut m, Step::Expand);
         assert_eq!(page(&m), (Some(Page::City), None));
         // Of the change alone.
@@ -393,7 +437,7 @@ mod tests {
     #[test]
     fn hidden_the_city_leaves_the_files_and_the_first_not_read() {
         let mut m = reading();
-        step(&mut m, Step::Done { path: "crates/app/src/a.rs".into() });
+        step(&mut m, Step::Done { path: "crates/app/src/a.rs".into(), folder: false });
         let saved = |tree, city| vec![Effect::SaveRailReading { tree, city }];
         assert_eq!(step(&mut m, Step::City { on: false }), saved(true, false));
         assert_eq!(page(&m), (Some(Page::Files { map: false }), Some("crates/app/src/b.rs")));
@@ -424,13 +468,13 @@ mod tests {
         assert_eq!(lines(&m), ["0 crates/app/ 9+", "0 z.md"]);
         step(&mut m, Step::Folder { path: "crates/app".into() });
         // One read, then the folder: all; again: none.
-        step(&mut m, Step::Done { path: "crates/app/src/a.rs".into() });
-        step(&mut m, Step::Done { path: "crates/app/src".into() });
+        step(&mut m, Step::Done { path: "crates/app/src/a.rs".into(), folder: false });
+        step(&mut m, Step::Done { path: "crates/app/src".into(), folder: true });
         assert_eq!((lines(&m)[1].as_str(), m.rail_done()), ("1 src/ 6+ ✓", 2));
-        step(&mut m, Step::Done { path: "crates/app/src".into() });
+        step(&mut m, Step::Done { path: "crates/app/src".into(), folder: true });
         assert_eq!(m.rail_done(), 0);
         // Changed since, a file is not read.
-        step(&mut m, Step::Done { path: "z.md".into() });
+        step(&mut m, Step::Done { path: "z.md".into(), folder: false });
         let effects = step(&mut m, Step::Tree { on: false });
         assert_eq!(effects, [Effect::SaveRailReading { tree: false, city: true }]);
         let all = ["crates/app/src/a.rs", "crates/app/src/b.rs", "crates/app/tests/c.rs", "z.md ✓"];
@@ -443,31 +487,101 @@ mod tests {
     fn a_diff_opens_at_its_first_change_and_folds_where_it_is_clicked() {
         let mut m = reading();
         open(&mut m, "z.md");
-        let diff = |rows| Read::Diff {
-            rows,
-            hunks: vec![40],
-            ends: vec![41],
-            added: 1,
-            removed: 1,
-            cut: false,
-            gone: false,
-            folds: vec![[0, 30], [50, 80]],
-            moved: Vec::new(),
-        };
-        // Another file's read, or no diff's: not taken.
-        assert_eq!(read(&mut m, "/code/app/a.rs", diff(90)), []);
-        assert_eq!(read(&mut m, "/code/app/z.md", Read::Shown { lines: 3 }), []);
+        // Read of a change since gone: not taken.
+        let of = m.rail_reads().unwrap();
+        assert_eq!(read(&mut m, Reads { seen: "0".into(), ..of.clone() }, diff(90)), []);
         assert_eq!(m.rail_diff().unwrap().1.read, Read::Reading);
         let to = |row| vec![Effect::RailScroll { row: row - crate::viewer::CONTEXT }];
-        assert_eq!(read(&mut m, "/code/app/z.md", diff(90)), to(40));
-        assert_eq!(read(&mut m, "/code/app/z.md", diff(91)), [], "read again, it stays");
+        assert_eq!(read(&mut m, of.clone(), diff(90)), to(40));
+        assert_eq!(read(&mut m, of.clone(), diff(91)), [], "read again, it stays");
         // Folded, a stretch is one row; what is clicked stays.
         assert_eq!(step(&mut m, Step::Fold { at: 50 }), [Effect::RailShift { by: 0 }]);
         assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[50, 80]]);
         assert_eq!(step(&mut m, Step::Fold { at: 20 }), [Effect::RailShift { by: -20 }]);
         assert_eq!(step(&mut m, Step::Fold { at: 40 }), [], "a change folds nothing");
-        assert_eq!(read(&mut m, "/code/app/z.md", diff(91)), []);
+        assert_eq!(read(&mut m, of, diff(91)), []);
         assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[0, 30], [50, 80]]);
+    }
+
+    /// Its change still being listed as it opens, and in a closed folder: opened all the same.
+    #[test]
+    fn with_no_city_the_first_not_read_opens_once_listed_whatever_is_closed() {
+        let mut m = reading();
+        step(&mut m, Step::Folder { path: "crates/app".into() });
+        step(&mut m, Step::Done { path: "z.md".into(), folder: false });
+        step(&mut m, Step::City { on: false });
+        assert_eq!(page(&m).1, Some("crates/app/src/a.rs"));
+        let mut m = reading();
+        listed(&mut m, Vec::new());
+        step(&mut m, Step::City { on: false });
+        assert_eq!(page(&m).1, None);
+        listed(&mut m, vec![file("z.md")]);
+        assert_eq!(page(&m).1, Some("z.md"));
+    }
+
+    /// A file replaced by a folder of its name: each is read by itself.
+    #[test]
+    fn a_file_and_a_folder_of_one_name_are_read_apart() {
+        let mut m = reading();
+        listed(&mut m, vec![file("config"), file("config/app.toml")]);
+        step(&mut m, Step::Done { path: "config".into(), folder: false });
+        assert_eq!(lines(&m), ["0 config/ 3", "1 config/app.toml", "0 config ✓"]);
+        step(&mut m, Step::Done { path: "config".into(), folder: true });
+        step(&mut m, Step::Done { path: "config".into(), folder: false });
+        assert_eq!(lines(&m), ["0 config/ 3 ✓", "1 config/app.toml ✓", "0 config"]);
+    }
+
+    /// The diff's own box is of the change its rows are of, its folder closed or not.
+    #[test]
+    fn a_diff_is_marked_read_as_it_is_drawn() {
+        let mut m = reading();
+        let id = "crates/app/src/a.rs";
+        open(&mut m, id);
+        step(&mut m, Step::DoneShown);
+        assert_eq!(m.rail_done(), 0, "nothing drawn yet");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        step(&mut m, Step::DoneShown);
+        step(&mut m, Step::Folder { path: "crates/app".into() });
+        assert!(m.rail_shown_done() && m.rail_done() == 1);
+        // Changed since: the old rows' box marks nothing until the new ones are drawn.
+        step(&mut m, Step::DoneShown);
+        listed(&mut m, vec![File { seen: "2".into(), ..file(id) }]);
+        step(&mut m, Step::DoneShown);
+        assert_eq!((m.rail_shown_done(), m.rail_done()), (false, 0));
+    }
+
+    /// A strip's diff is of its commits until the file changes again; code moved to another file is looked
+    /// for between the same ones.
+    #[test]
+    fn a_strips_diff_keeps_its_commits_until_the_change_moves() {
+        let mut m = reading();
+        let (base, head) = ("a".repeat(40), "b".repeat(40));
+        let hunk = Some(Hunk { row: 0, base: base.clone(), head: head.clone() });
+        m.update(Action::CityDiff { at: At::Rail, id: "z.md".into(), hunk }.sent_by(Origin::User));
+        let of = m.rail_reads().unwrap();
+        assert_eq!((&of.base.base, of.base.head.as_ref()), (&base, Some(&head)));
+        let half = crate::moves::Moved {
+            rows: [40, 41],
+            away: true,
+            file: Some("/code/app/crates/app/src/a.rs".into()),
+            at: 40,
+            lines: 2,
+            edited: 0,
+            line: 41,
+            to: 7,
+            from: None,
+            name: None,
+        };
+        let Read::Diff { rows, hunks, ends, added, removed, cut, gone, folds, .. } = diff(90) else { return };
+        let there = Read::Diff { rows, hunks, ends, added, removed, cut, gone, folds, moved: vec![half] };
+        read(&mut m, of, there);
+        step(&mut m, Step::Moved { at: 40 });
+        let of = m.rail_reads().unwrap();
+        assert_eq!((of.path.as_str(), of.base.head.as_ref()), ("/code/app/crates/app/src/a.rs", Some(&head)));
+        listed(&mut m, vec![File { seen: "2".into(), ..file("crates/app/src/a.rs") }]);
+        let of = m.rail_reads().unwrap();
+        assert_eq!((of.base.base.as_str(), of.base.head), ("main", None));
     }
 
     #[test]
@@ -478,7 +592,7 @@ mod tests {
         }
         assert_eq!(page(&m), (Some(Page::City), None));
         open(&mut m, "z.md");
-        let act = Act::Read { path: "/code/app/z.md".into(), read: Read::NoChange };
+        let act = Act::Read { of: m.rail_reads().unwrap(), read: Read::NoChange };
         m.update(Action::SideRail(act).sent_by(Origin::Socket));
         assert_eq!(m.rail_diff().unwrap().1.read, Read::Reading);
     }
