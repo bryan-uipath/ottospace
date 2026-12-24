@@ -36,10 +36,10 @@ brief is built: ↵ in the capture's title starts it, told the brief's path.
    `OTTOSPACE_TASK`, and
    `{"cmd":"task_brief"}` returns the brief.
 
-## From the box: ✎
+## From the box: a snapshot
 
-The new-task box and the quick note (⌘⇧N) have ✎ beside + (key: ⌘⇧M while the box's line has
-the keyboard). It is the capture key's capture, started for the box (`Action::ComposePen`, then
+The new-task box and the quick note (⌘⇧N) have a snapshot of a pane under + (key: ⌘⇧M while the
+box's line has the keyboard). It is the capture key's capture, started for the box (`Action::ComposePen`, then
 `Effect::PenStart`, then the shell's `CaptureStart`): the user's alone, as the capture key is;
 the core refuses a `ComposePen` of any other origin, and still refuses their `CaptureStart`.
 

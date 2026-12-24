@@ -1,20 +1,19 @@
-//! The new-task box. `new_task_content` is what it holds: the line, the dropdown that finishes
-//! the tag at the cursor, the hints. It knows nothing of where it is: no size, no position.
-//! It is centred over the panes, at an empty place's foot, or beside the side rail.
+//! The new-task box round its page (`chat_page::task_box`): its keys, its lists (the tag's dropdown, a
+//! picker's), files, and what an ⌥-click points at.
 
 use std::path::PathBuf;
 
 use gpui::{
-    App, Bounds, Context, Div, ExternalPaths, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions,
-    Pixels, Point, Window, div, prelude::*, px,
+    Bounds, Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Point,
+    Window, div, prelude::*, px,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
 use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
-use ottospace_core::model::{Pointed, TerminalInfo, fit_status};
+use ottospace_core::model::{Pointed, TerminalInfo};
 use ottospace_core::{Action, Origin, theme};
 
 use crate::look::rgb;
-use crate::{Workspace, dialog, new_task_key, ui};
+use crate::{Workspace, dialog, ui};
 
 /// The dropdown's width, and a row's height: the shell knows its room from them.
 const MENU_WIDTH: f32 = 340.;
@@ -304,39 +303,6 @@ impl Workspace {
             .child(x)
     }
 
-    /// The tags a line may hold, under it: each mark in a small cap, then its word, e.g. [>] repo.
-    /// A click types the mark at the cursor, as the user's key would, and its dropdown opens.
-    fn tag_caps(&self, cx: &mut Context<Self>) -> Div {
-        let tags = self.model.tag_keys().map(|(key, word)| {
-            let mark = key.chars().next().filter(|_| key.chars().count() == 1);
-            let id = format!("compose:tag:{key}");
-            div()
-                .id(gpui::SharedString::from(id.clone()))
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .rounded_sm()
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(ui::pill(key, ui::Pill::Key { lit: false, small: true }))
-                .child(word)
-                .child(self.controls.mark(id))
-                .when_some(mark, |d, mark| {
-                    // On the press, and no further: the line keeps the keyboard and its cursor.
-                    d.cursor_pointer().hover(|s| s.text_color(rgb(theme::TEXT))).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.dispatch(Action::ComposeTag { mark }, this.input, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                })
-        });
-        div().flex_1().min_w_0().flex().flex_wrap().items_center().gap_x_3().gap_y_1().children(tags)
-    }
-
     /// The dropdown, hung under the line at its tag (over it, if the window has no room below),
     /// over what is under it: nothing in the box moves when it opens.
     pub(crate) fn render_dropdown(&self, menu: &Dropdown, cx: &mut Context<Self>) -> gpui::Deferred {
@@ -429,128 +395,13 @@ impl Workspace {
                 let draft = self.model.capture.as_ref();
                 let material = draft.and_then(|draft| draft.materials.iter().find(|m| m.n == *n));
                 // What it is of; a chip has no room for more words.
-                let text = material.map(snapshot_text).unwrap_or_default();
-                text.strip_prefix("Snapshot · ").unwrap_or(&text).to_string()
+                material.map(snapshot_text).unwrap_or_default()
             }
             Attached::Image(n) => {
                 let comment = self.model.compose_images().get(*n).is_some_and(|image| image.is_comment());
                 format!("{} {}", if comment { "Comment" } else { "Image" }, n + 1)
             }
         }
-    }
-
-    /// What the box will point at, inside its field: the quick note's pills (a meeting, a
-    /// transcript, what is in front) and the folder its agent runs in, each with × to leave it out.
-    /// A meeting's title is drawn from the calendar here, never kept in the state.
-    fn attachments(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        use ottospace_core::model::quick::Pill;
-        let off = |id: String, mark: Option<String>, action: Action| self.pill_off(id, mark, action, cx);
-        let pills = self.model.quick_pills().zip(self.model.quick_at()).into_iter().flat_map(|(pills, at)| {
-            pills.iter().map(move |pill| {
-                let kind = pill.kind();
-                let name = serde_json::json!(kind).as_str().unwrap_or_default().to_string();
-                // A meeting's title is another's words: in its own colour, as data.
-                let accent = matches!(pill, Pill::Meeting(_)).then_some(theme::VISUAL);
-                let x = off(format!("pill-off:{name}"), Some(format!("pill:{name}")), Action::QuickPill { kind });
-                ui::chip(self.pill_text(pill, at), accent).child(x).into_any_element()
-            })
-        });
-        let pills: Vec<_> = pills.collect();
-        // The folder taken from the dropdown: the agent runs there. × leaves the path in the line.
-        let folder = self.model.compose_folder().map(|folder| {
-            let text = format!("runs in {}", ottospace_core::transcript::clean(folder));
-            let x = off("compose-folder-clear".into(), Some("compose-folder-clear".into()), Action::ComposeFolderClear);
-            ui::chip(text, None).id("compose-folder").child(x).into_any_element()
-        });
-        let images = self.image_chips(self.model.compose_images(), "compose-image", cx);
-        pills.into_iter().chain(folder).chain(self.snapshots(cx)).chain(images).collect()
-    }
-
-    /// The box's ✎ captures, a pill each: the part marked, cropped from its picture, where it is
-    /// from and how many marks; × drops it.
-    fn snapshots(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let Some(draft) = self.model.capture.as_ref() else { return Vec::new() };
-        let pill = |material: &ottospace_core::capture::Material| {
-            let n = material.n;
-            let label = snapshot_text(material);
-            let off = self.pill_off(
-                format!("snapshot-off:{n}"),
-                Some(format!("snapshot:{n}")),
-                Action::CaptureRemove { material: n },
-                cx,
-            );
-            let crop = ottospace_core::capture::crop(&material.marks.shapes).unwrap_or([0., 0., 1., 1.]);
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(self.crop_thumb(n, crop))
-                .child(ui::chip(label, None).child(off))
-                .into_any_element()
-        };
-        draft.materials.iter().map(pill).collect()
-    }
-
-    /// The part `crop` (`[x, y, w, h]`, 0..1) of capture `n`'s picture, 44 by 28 points: the
-    /// picture scaled so the part fills it.
-    fn crop_thumb(&self, n: u32, crop: [f64; 4]) -> Div {
-        use crate::collect::{Frozen, Shot};
-        let (w, h) = (44., 28.);
-        let picture = match self.shots.get(&n) {
-            Some(Shot { frozen: Frozen::App { buffer, .. }, .. }) => {
-                Some(gpui::surface(buffer.clone()).object_fit(gpui::ObjectFit::Fill).size_full().into_any_element())
-            }
-            Some(Shot { png: Some(png), .. }) => {
-                Some(gpui::img(png.clone()).object_fit(gpui::ObjectFit::Fill).size_full().into_any_element())
-            }
-            _ => None,
-        };
-        let [x, y, cw, ch] = crop.map(|v| v as f32);
-        let (sw, sh) = (w / cw.max(0.01), h / ch.max(0.01));
-        let scaled = div().absolute().left(px(-x * sw)).top(px(-y * sh)).w(px(sw)).h(px(sh)).children(picture);
-        div()
-            .relative()
-            .flex_none()
-            .w(px(w))
-            .h(px(h))
-            .overflow_hidden()
-            .rounded(px(theme::RADIUS_SM))
-            .border_1()
-            .border_color(rgb(theme::BORDER_STRONG))
-            .bg(rgb(theme::SELECTED))
-            .child(scaled)
-    }
-
-    /// A picker in the box's edge: its sigil and what ↵ will use, ▾; a click opens its list under
-    /// it. Its list, while open.
-    fn picker(&self, mark: char, label: String, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let menu = self.model.picker_menu().filter(|menu| menu.mark == mark);
-        let open = menu.is_some();
-        let id = format!("picker:{mark}");
-        let list = menu.map(|menu| self.picker_list(&menu, matches!(mark, '@' | '!' | '?' | '~'), cx));
-        // Names the picker and its mark: a project and a repository may share a name.
-        let tip: &'static str = match mark {
-            '#' => "Project · type #",
-            '>' => "Repository · type >",
-            '~' => "When it starts",
-            '!' => "Effort · type @agent@high",
-            '?' => "Permission mode",
-            '%' => "Machine · type %",
-            _ => "Agent · type @",
-        };
-        ui::picker(gpui::SharedString::from(id.clone()), label, tag_color(mark), open)
-            .child(self.controls.mark(id))
-            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
-            // On the press, and no further: the line keeps the keyboard.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ComposePicker { mark: Some(mark) }, this.input, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .children(list)
-            .into_any_element()
     }
 
     /// A picker's open list, hung from its parent: its own width, not the picker's; `right` (the
@@ -560,306 +411,6 @@ impl Workspace {
         let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
-    }
-
-    /// A chip per pasted image: its thumbnail, and × to take it off (`<mark>:<n>`, its ×'s label).
-    pub(crate) fn image_chips(
-        &self,
-        images: &[ottospace_core::tasks::Pasted],
-        mark: &str,
-        cx: &Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let dir = crate::config::images_dir();
-        let chip = |(n, image): (usize, &ottospace_core::tasks::Pasted)| {
-            // Checked as a send reads it (`image_file`); a GIF's every frame would be decoded: none.
-            let file = dir.as_ref().and_then(|dir| crate::conversation::image_file(dir, image));
-            let thumb = file.filter(|_| image.kind() != "gif").map(|file| gpui::img(file).size(px(16.)).rounded_sm());
-            let remove = Action::ImageRemove { id: image.id().into() };
-            let x = self.pill_off(format!("{mark}-off:{}", image.id()), Some(format!("{mark}:{n}")), remove, cx);
-            // A comment's picture (its note goes with it): named so.
-            let name = if image.is_comment() { "Comment" } else { "Image" };
-            ui::chip(format!("{name} {}", n + 1), None).children(thumb).child(x).into_any_element()
-        };
-        images.iter().enumerate().map(chip).collect()
-    }
-
-    /// A pill's ×: `action` on a click; `mark`, where it is drawn (`compose_rects`, sneak).
-    fn pill_off(&self, id: String, mark: Option<String>, action: Action, cx: &Context<Self>) -> gpui::Stateful<Div> {
-        div()
-            .id(gpui::SharedString::from(id))
-            .relative()
-            .px_1()
-            .rounded_sm()
-            .cursor_pointer()
-            .text_color(rgb(theme::MUTED))
-            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)).text_color(rgb(theme::TEXT)))
-            .child("×")
-            .children(mark.map(|mark| self.controls.mark(mark)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(
-                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
-            )
-    }
-
-    /// The project and repository pickers, the machine's once a worker is paired, and where there is a choice, this checkout or a new
-    /// worktree (⌥⌘N).
-    fn pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        // The quick note: its project's alone, × leaves it untagged.
-        if self.model.quick_pills().is_some() {
-            let project = self.model.quick_project();
-            let off = project.as_ref().map(|_| {
-                let untag = Action::ComposePick { mark: '#', name: None };
-                self.pill_off("quick-project-off".into(), Some("quick-project-off".into()), untag, cx)
-            });
-            let label = project.unwrap_or_else(|| "no project".into());
-            let pill =
-                div().flex().flex_shrink().min_w_0().items_center().child(self.picker('#', label, cx)).children(off);
-            let pill = self.model.compose_offers_project().then(|| pill.into_any_element());
-            return self.place_pickers(cx).into_iter().chain(pill).collect();
-        }
-        let Some(choices) = self.model.compose_choices() else { return Vec::new() };
-        // Plain names: the marks are the line's, for who types them.
-        let project = choices.project.unwrap_or_else(|| "no project".into());
-        let project = self.model.compose_offers_project().then(|| self.picker('#', project, cx));
-        self.place_pickers(cx).into_iter().chain(project).collect()
-    }
-
-    /// Where the task goes, and on which machine: each picker Tab steps to is drawn, its list with it.
-    fn place_pickers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let shown = self.model.compose_shown();
-        let label = |mark: char| shown.iter().find(|shown| shown.mark == mark).map(|shown| shown.label.clone());
-        // A new agent's file has a folder of its own: its workspace alone, no toggle beside it.
-        let agent = self.model.compose_agent.is_some();
-        let place = self.model.compose_choices().and_then(|choices| choices.place);
-        let place = label('>').map(|goes| if agent { goes } else { place.unwrap_or_else(|| "no repository".into()) });
-        let place = place.map(|place| self.picker('>', place, cx));
-        let toggle = if agent { None } else { self.where_toggle(cx) };
-        let machine = label('%').map(|machine| self.picker('%', machine, cx));
-        place.into_iter().chain(toggle).chain(machine).collect()
-    }
-
-    /// Where the task goes, while there is a choice (`compose_where`): a click flips it (⌥⌘N).
-    fn where_toggle(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.model.compose_where().map(|label| {
-            ui::picker("pick:worktree", label.to_string(), theme::COMPOSE, false)
-                .child(self.controls.mark("pick:worktree"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::ComposeWorktree { new: None }, this.input, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .into_any_element()
-        })
-    }
-
-    /// The agent's picker, at the edge's right: the default shows from the start; then the clock's
-    /// (`later`).
-    fn agent_picker(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let choices = self.model.compose_choices()?;
-        let agent = self.picker('@', choices.agent.to_string(), cx);
-        let effort = choices.effort.map(|effort| self.picker('!', effort, cx));
-        let mode = choices.permission.map(|mode| self.picker('?', mode, cx));
-        let when = choices.when.map(|when| self.picker('~', when, cx));
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(agent)
-                .children(effort)
-                .children(mode)
-                .children(when)
-                .into_any_element(),
-        )
-    }
-
-    /// The box's one primary button: ↵ as a click. Start for a task; File for the quick note.
-    fn compose_button(&self, quick: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let when = self.model.compose_choices().and_then(|c| c.when);
-        let label = if quick { "File ↵" } else { start_label(when.as_deref()) };
-        ui::button("compose-start", ui::Button::Primary(label.into()), ui::State::Rest)
-            .flex_none()
-            .whitespace_nowrap()
-            .child(self.controls.mark("compose-start"))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    // Start starts: an open picker's list closes first, its row not taken.
-                    if this.model.picker_menu().is_some() {
-                        this.dispatch(Action::ComposePicker { mark: None }, this.input, window, cx);
-                    }
-                    this.dispatch(Action::ComposeEnter, this.input, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-    }
-
-    /// The new-task box's content, for any host, top to bottom: the field (the line, with the tags
-    /// it understands in their colours; what it will point at; + to attach files), the one line
-    /// that says what ↵ does, and the tags' sheet when asked for. The dropdown for the tag at the
-    /// cursor hangs over what is below. As wide as the host makes it. Files dropped on it go in.
-    pub fn new_task_content(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let menu = self.model.dropdown().map(|menu| self.render_dropdown(&menu, cx));
-        // What the box could not do: a name with no room, files left out.
-        let note = self.model.compose_note().map(str::to_string);
-        let note = note.map(|note| div().text_xs().text_color(rgb(theme::ERROR)).child(note));
-        let panel = self.field.clone();
-        let tip = |text: &'static str| {
-            move |_: &mut Window, cx: &mut gpui::App| gpui::AnyView::from(cx.new(|_| crate::Tooltip(text.into())))
-        };
-        let attach = ui::button("compose-attach", ui::Button::Ghost(ui::Face::Icon("icons/plus.svg")), ui::State::Rest)
-            .child(self.controls.mark("compose-attach"))
-            .tooltip(tip("Attach files"))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.pick_files(window, cx);
-                    cx.stop_propagation();
-                }),
-            );
-        let pen = ui::button("compose-pen", ui::Button::Ghost(ui::Face::Icon("icons/pen.svg")), ui::State::Rest)
-            .child(self.controls.mark("compose-pen"))
-            .tooltip(tip("Mark up a pane for it · ⌘⇧M"))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.dispatch(Action::ComposePen, this.input, window, cx);
-                    cx.stop_propagation();
-                }),
-            );
-        // ⌃G as a button: room for a long brief (a spec) in the user's editor.
-        let editor =
-            ui::button("compose-editor", ui::Button::Ghost(ui::Face::Icon("icons/editor.svg")), ui::State::Rest)
-                .child(self.controls.mark("compose-editor"))
-                .tooltip(tip("Write it in your editor · ⌃G"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::EditorOpen, this.input, window, cx);
-                        cx.stop_propagation();
-                    }),
-                );
-        let quick = self.model.quick_pills().is_some();
-        let line = div()
-            .relative()
-            .min_h(px(44.))
-            .px_3()
-            .pt_1()
-            .flex()
-            .items_center()
-            .text_base()
-            .child(self.render_field_of("compose", self.compose_placeholder(quick), cx))
-            .children(menu);
-        let attached = self.attachments(cx);
-        let attached =
-            (!attached.is_empty()).then(|| div().px_2().pb_1().flex().flex_wrap().gap_1().children(attached));
-        // The field's own row: + and ✎ left; who runs it and the button right.
-        let edge =
-            div().id("compose-edge").relative().h(px(40.)).px_1().flex().items_center().gap_1().overflow_hidden();
-        // While dictating, the strip takes the row: no button moves under the pointer.
-        let edge = match self.dictate_strip(crate::dictate::Spot::Compose, cx) {
-            Some(strip) => edge.child(strip),
-            None => edge
-                .child(attach)
-                .child(pen)
-                .child(editor)
-                .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
-                .child(div().flex_1())
-                .children(self.agent_picker(cx))
-                .child(self.compose_button(quick, cx)),
-        };
-        let field = ui::well(div().flex().flex_col())
-            .child(line)
-            .children(attached)
-            .child(edge.child(self.controls.mark("compose-edge")))
-            .children(self.dictate_ring(crate::dictate::Spot::Compose));
-        // Under the field, where it goes: project, repository, checkout. Wraps to a second row, never cut short.
-        let pickers = self.pickers(cx);
-        let place = (!pickers.is_empty()).then(|| {
-            div()
-                .id("compose-tags")
-                .relative()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .children(pickers)
-                .child(self.controls.mark("compose-tags"))
-        });
-        let sheet_open = self.model.compose_hint().is_some();
-        let tags = ui::button(
-            "compose-sheet",
-            ui::Button::Ghost(ui::Face::Label("?".into())),
-            if sheet_open { ui::State::Pressed } else { ui::State::Rest },
-        )
-        .child(self.controls.mark("compose-sheet"))
-        .tooltip(tip("Tags you can type · ⌘/"))
-        // On the press, and no further: the line keeps the keyboard and its cursor.
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                this.dispatch(Action::ComposeSheet, this.input, window, cx);
-                cx.stop_propagation();
-            }),
-        );
-        // As it fit its room when last drawn; measured again as drawn, and drawn again if it changed.
-        let full = self.model.compose_status().unwrap_or_default();
-        let status_text =
-            Some(self.field.borrow().status.clone()).filter(|(of, _)| *of == full).map_or(full.clone(), |(_, fit)| fit);
-        let room = self.field.clone();
-        let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
-            let width = f32::from(bounds.size.width);
-            let fit = fit_status(&full, |text| crate::status_bar::width(window, text) <= width);
-            let mut room = room.borrow_mut();
-            if room.status != (full.clone(), fit.clone()) {
-                room.status = (full, fit);
-                window.refresh();
-            }
-        };
-        // One line: what ↵ does with the line as it is, then the other keys.
-        let status = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            // One line, whatever it says: what is under it never moves. Too long, its trailing
-            // keys go, then words of what ↵ does (the core says which), never part of a word.
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(gpui::canvas(measure, |_, _, _, _| {}).absolute().size_full())
-                    .child(status_text),
-            )
-            .child(tags);
-        let sheet = sheet_open.then(|| self.tag_caps(cx));
-        div()
-            .id("compose-content")
-            .relative()
-            .flex()
-            .flex_col()
-            .gap_2()
-            // While files are dragged over it, the box says it will take them.
-            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
-            .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
-                this.compose_attach(dropped.paths(), this.input, window, cx);
-            }))
-            // Where the content is drawn: an ⌥-click over it references nothing.
-            .child(
-                gpui::canvas(move |bounds, _, _| panel.borrow_mut().set_panel(bounds), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .child(field)
-            .children(place)
-            .children(note)
-            .child(status)
-            .children(sheet)
     }
 
     /// The line's placeholder: a quick note's, a new routine's (when, and what), an agent's, or a task's.
@@ -883,11 +434,17 @@ impl Workspace {
         }
     }
 
-    /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the
-    /// drawer's picks and lines, then the line. Its bounds are where ↵'s grow starts (`fly.rs`).
+    /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide.
+    /// Its bounds are where ↵'s grow starts (`fly.rs`).
     pub(crate) fn render_new_task_centred(&self, width: gpui::Length, cx: &mut Context<Self>) -> Div {
-        // The page draws it (`chat_page::task_box`), the native box over it until it painted.
-        let lifted = self.box_page_or(|this, cx| this.native_task_centred(cx), cx);
+        // The page draws it (`chat_page::task_box`); while ⌃G has its line, the user's editor.
+        let lifted = if self.model.edits_compose() {
+            let frame = ui::lifted(div()).id("new-task-centred").w_full().h(px(360.)).flex().flex_col().occlude();
+            let frame = frame.child(self.editor_body(cx)).child(self.controls.mark("new-task-centred"));
+            frame.child(crate::mark(&self.marks, crate::Mark::CentredBox)).into_any_element()
+        } else {
+            self.box_page(cx)
+        };
         // A faint glow of the box's colour under it, so it lifts off the dimmed panes.
         let glow = gpui::BoxShadow {
             color: gpui::Hsla::from(rgb(theme::COMPOSE)).opacity(0.10),
@@ -897,84 +454,11 @@ impl Workspace {
         };
         div().w(width).rounded(px(dialog::RADIUS)).shadow(vec![glow]).child(lifted)
     }
-
-    /// The native box: its body lifted off what is under it.
-    pub(crate) fn native_task_centred(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        ui::lifted(div())
-            .id("new-task-centred")
-            .relative()
-            .w_full()
-            .occlude()
-            .child(self.centred_body(cx))
-            .child(self.controls.mark("new-task-centred"))
-            .child(crate::mark(&self.marks, crate::Mark::CentredBox))
-    }
-
-    /// The centred box's body: its line, or with tabs in panes (no drawer) the editor while ⌃G has it.
-    fn centred_body(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.model.edits_compose() {
-            return div().h(px(360.)).flex().flex_col().child(self.editor_body(cx)).into_any_element();
-        }
-        self.new_task_body(cx).into_any_element()
-    }
-
-    /// The new-task state's box (or, closed, the line to open it), under the line that says where it goes.
-    fn new_task_body(&self, cx: &mut Context<Self>) -> Div {
-        let open = self.model.compose.is_some();
-        // The view moved on while the box was open: it still goes where it was opened; Switch brings it here.
-        let pinned = self.model.compose_space().filter(|_| self.model.compose_elsewhere()).map(|of| {
-            let switch = div()
-                .id("compose-switch")
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::TEXT))
-                .hover(|s| s.underline())
-                .child(format!("Switch to {}", self.model.space_title(self.model.space())))
-                .child(self.controls.mark("compose-switch"))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(
-                    cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ComposeHere, this.input, window, cx))),
-                );
-            // From Home or a session's space, or with a new worktree or workspace, ↵ makes a workspace: no name to give it yet.
-            let name = if self.model.compose_joined().is_some() {
-                self.model.space_title(&of)
-            } else {
-                "a new workspace".into()
-            };
-            let goes = format!("This task goes to {name} · ");
-            div().flex().flex_wrap().text_xs().text_color(rgb(theme::COMPOSE)).child(goes).child(switch)
-        });
-        let idle = (!open).then(|| {
-            dialog::panel(theme::BORDER_STRONG)
-                .id("drawer-new-task")
-                .p_3()
-                .cursor_pointer()
-                .hover(|s| s.border_color(rgb(theme::COMPOSE)))
-                .text_color(rgb(theme::MUTED))
-                .child("What needs doing?")
-                .child(self.controls.mark_key("drawer:new_task", new_task_key(cx)))
-                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
-        });
-        // A routine's or agent's line: who writes its file (a routine's: nothing fires until armed).
-        let routine = open
-            .then(|| self.box_says())
-            .flatten()
-            .map(|says| div().text_xs().text_color(rgb(theme::COMPOSE)).child(says));
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .children(pinned)
-            .children(routine)
-            .children(open.then(|| self.new_task_content(cx)))
-            .children(idle)
-    }
 }
 
 fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
     let marks = material.marks.shapes.len();
-    format!("Snapshot · {} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
+    format!("{} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
 /// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).

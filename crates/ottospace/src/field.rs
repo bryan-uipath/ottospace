@@ -51,8 +51,6 @@ pub struct Drawn {
     /// Where the new-task box's content was last drawn, and its dropdown.
     panel: Bounds<Pixels>,
     pub menu: Bounds<Pixels>,
-    /// The new-task box's status line in full, and as it fit its room when last drawn.
-    pub status: (String, String),
     /// A field of several lines (the conversation's composer): its lines wrapped at its width,
     /// every row they wrap into, the first row shown, and what they were shaped from (to shape
     /// again only on a change); and the pointer's last height, to pick the row it is over.

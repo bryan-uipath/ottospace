@@ -448,17 +448,6 @@ struct Taken {
     repo: Option<String>,
 }
 
-/// `status` with its trailing ` · ` parts left off, last first, until `fits` says it fits; then
-/// the first, what ↵ does, cut after a word with `…`. Never inside a word.
-/// `↵ starts @claude in app · ⌘⇧↵ later · Esc` → `↵ starts @claude in app · ⌘⇧↵ later` → `↵ starts @claude…`.
-pub fn fit_status(status: &str, fits: impl Fn(&str) -> bool) -> String {
-    let parts: Vec<&str> = status.split(" · ").collect();
-    let words: Vec<&str> = parts[0].split(' ').collect();
-    let kept = (1..=parts.len()).rev().map(|n| parts[..n].join(" · "));
-    let cut = (1..words.len()).rev().map(|n| format!("{}…", words[..n].join(" ")));
-    kept.chain(cut).find(|text| fits(text)).unwrap_or_else(|| parts[0].into())
-}
-
 /// How many repositories the drawer offers as picks.
 pub const PICKS: usize = 4;
 
@@ -1806,6 +1795,8 @@ pub enum Action {
     ComposeComplete,
     /// Esc: close the dropdown if it is open, else the box.
     ComposeEscape,
+    /// Closes the box while nothing draws it, an open list with it: its line is kept for its next opening.
+    ComposeAside,
     /// ↑ or ↓: move the dropdown's highlight. With no dropdown, to the line's start or end.
     ComposeMove {
         delta: i32,
@@ -4396,6 +4387,7 @@ impl Action {
             | Action::SetKnown { .. }
             | Action::SetTerminals { .. }
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -5311,6 +5303,7 @@ impl Action {
             | Action::FieldEdit { .. }
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -8779,7 +8772,11 @@ impl Model {
                 Some(diff_comments::USERS_ALONE)
             }
             // Nor closes or files the new task the user is writing; one a client wrote in, it may.
-            Action::CloseCompose | Action::ComposeEscape | Action::ComposeSubmit { .. } | Action::ComposeEnter
+            Action::CloseCompose
+            | Action::ComposeEscape
+            | Action::ComposeAside
+            | Action::ComposeSubmit { .. }
+            | Action::ComposeEnter
                 if self.composing()
                     && !self.compose_theirs
                     && self.capture.is_none()
@@ -8959,6 +8956,7 @@ impl Model {
             | Action::ComposeEnter
             | Action::ComposeComplete
             | Action::ComposeEscape
+            | Action::ComposeAside
             | Action::ComposeMove { .. }
             | Action::ComposeAccept { .. }
             | Action::ComposeFolderClear
@@ -10557,7 +10555,16 @@ impl Model {
                 }
             },
             // Under the key reference the box is hidden: Esc is the reference's there.
-            Action::ComposeEscape if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeEscape | Action::ComposeAside if self.compose.is_some() && !self.composing() => {}
+            Action::ComposeAside if self.compose.is_none() => {}
+            Action::ComposeAside if self.capture.is_some() => {
+                self.compose_picker = None;
+                self.capture_cancel(effects);
+            }
+            Action::ComposeAside => {
+                self.put_compose_aside();
+                self.keys_back(effects);
+            }
             Action::ComposeEscape => {
                 if self.picker_menu().is_some() {
                     self.compose_picker = None;
@@ -18062,6 +18069,7 @@ mod tests {
         Action::SetKnown { .. },
         Action::SetTerminals { .. },
         Action::ComposeEscape,
+        Action::ComposeAside,
         Action::ComposeMove { .. },
         Action::ComposeAccept { .. },
         Action::ComposeFolderClear,
@@ -18751,6 +18759,7 @@ mod tests {
             Action::SetKnown { line: text(), typing: None, names: None, paths: Vec::new(), entries: Vec::new() },
             Action::SetTerminals { terminals: Vec::new(), home: None },
             Action::ComposeEscape,
+            Action::ComposeAside,
             Action::ComposeMove { delta: 1 },
             Action::ComposeAccept { index: 0 },
             Action::ComposeFolderClear,
@@ -20404,14 +20413,14 @@ mod tests {
         assert_eq!((sneak(&mut m, 3), m.mode()), (vec![], Mode::Compose), "none of the box's");
         let box_controls = vec![
             control("c0", 0.),
-            control("pick:worktree", 30.),
+            control("compose-start", 30.),
             control("picker:#", 60.),
             control("snapshot:0", 90.),
         ];
         let client = Action::Sneak { targets: box_controls.clone() };
         assert_eq!(m.refusal(&client, Origin::Socket), Some(crate::sneak::BOX_USERS), "the user is typing");
         assert_eq!((m.update(Action::Sneak { targets: box_controls }), m.mode()), (vec![], Mode::Sneak));
-        assert_eq!((label_of(&m, "c0"), label_of(&m, "pick:worktree").is_some()), (None, true));
+        assert_eq!((label_of(&m, "c0"), label_of(&m, "compose-start").is_some()), (None, true));
         assert_eq!(label_of(&m, "snapshot:0").map(|l| l.len()), Some(2), "it drops the snapshot");
         m.update(Action::LeaveSneak);
         assert_eq!(m.mode(), Mode::Compose);
@@ -25834,6 +25843,20 @@ mod tests {
         );
     }
 
+    /// A box nothing draws closes in one key, an open list with it; its line is there at the next ⌘N.
+    #[test]
+    fn a_box_closed_unseen_keeps_its_line() {
+        let mut m = composing();
+        keys(&mut m, "fix zoom");
+        m.update(Action::ComposePicker { mark: Some('>') });
+        assert!(m.picker_menu().is_some());
+        assert_eq!(m.refusal(&Action::ComposeAside, Origin::Socket), Some(spaces::BOX_TYPING));
+        m.update(Action::ComposeAside);
+        assert!(m.compose.is_none() && m.picker_menu().is_none());
+        m.update(Action::OpenCompose { text: String::new() });
+        assert_eq!(line(&m), "fix zoom");
+    }
+
     /// The pickers' choices go aside with the line, and come back with it.
     #[test]
     fn the_pickers_choices_go_aside_and_back_with_the_line() {
@@ -25995,21 +26018,6 @@ mod tests {
         m.update(Action::SetSavedAgents { saved, dir: None }.sent_by(Origin::System));
         // In small letters, as the settings take it.
         assert_eq!(m.picker_default().as_deref(), Some("ana"));
-    }
-
-    #[test]
-    fn a_status_line_too_long_leaves_off_its_trailing_keys_never_part_of_a_word() {
-        let said = "↵ starts @claude in your home folder · ⌘⇧↵ later · Esc";
-        let room = |n: usize| move |text: &str| text.chars().count() <= n;
-        assert_eq!(fit_status(said, room(80)), said);
-        assert_eq!(fit_status(said, room(50)), "↵ starts @claude in your home folder · ⌘⇧↵ later");
-        assert_eq!(fit_status(said, room(40)), "↵ starts @claude in your home folder");
-        // Then what ↵ does, after a word; with room for no word, the shell cuts it.
-        assert_eq!(fit_status(said, room(30)), "↵ starts @claude in your home…");
-        assert_eq!(fit_status(said, room(1)), "↵ starts @claude in your home folder");
-        let mut m = Model::default();
-        m.update(Action::OpenCompose { text: "fix".into() });
-        assert_eq!(fit_status(&m.compose_status().unwrap_or_default(), room(12)), "↵ start");
     }
 
     #[test]

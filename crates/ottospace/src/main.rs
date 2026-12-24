@@ -666,7 +666,6 @@ impl AssetSource for Assets {
             "icons/robot.svg" => Some(include_bytes!("../assets/icons/robot.svg")),
             "icons/accessibility.svg" => Some(include_bytes!("../assets/icons/accessibility.svg")),
             "icons/home.svg" => Some(include_bytes!("../assets/icons/home.svg")),
-            "icons/mic.svg" => Some(include_bytes!("../assets/icons/mic.svg")),
             "icons/pen.svg" => Some(include_bytes!("../assets/icons/pen.svg")),
             "icons/workbook.svg" => Some(include_bytes!("../assets/icons/workbook.svg")),
             "icons/tasks.svg" => Some(include_bytes!("../assets/icons/tasks.svg")),
@@ -693,7 +692,6 @@ impl AssetSource for Assets {
             "icons/split-down.svg" => Some(include_bytes!("../assets/icons/split-down.svg")),
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/go.svg" => Some(include_bytes!("../assets/icons/go.svg")),
-            "icons/editor.svg" => Some(include_bytes!("../assets/icons/editor.svg")),
             "icons/fill-expand.svg" => Some(include_bytes!("../assets/icons/fill-expand.svg")),
             "icons/fill-collapse.svg" => Some(include_bytes!("../assets/icons/fill-collapse.svg")),
             "icons/pull-back.svg" => Some(include_bytes!("../assets/icons/pull-back.svg")),
@@ -2799,6 +2797,7 @@ impl Workspace {
             return Vec::new();
         }
         // Nothing writes or sends a draft the user cannot see.
+        let action = if origin == Origin::User { self.box_unseen_as(action) } else { action };
         if origin == Origin::User && self.draft_unseen(&action) {
             return Vec::new();
         }
@@ -6619,8 +6618,6 @@ impl Workspace {
             "compose_rects": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.compose.is_some()).map(|_| {
                 let ids = [
                     "compose-attach",
-                    "compose-pen",
-                    "compose-editor",
                     "compose-sheet",
                     "compose-edge",
                     "compose-tags",
@@ -6635,11 +6632,14 @@ impl Workspace {
                     "picker:&",
                     "picker:…",
                     "compose-comment",
+                    // Its notice's, while nothing draws it.
+                    "page-reload:box",
+                    "chromium-relaunch",
                     "attached-off:0",
                     "attached-off:1",
                     "attached-off:2",
                 ];
-                let ids = ids.into_iter().map(str::to_string).chain(["pick:worktree".to_string()]);
+                let ids = ids.into_iter().map(str::to_string);
                 let mut drawn = ids.filter_map(|id| Some((id.clone(), rect(self.controls.bounds(&id)?)))).collect::<BTreeMap<_, _>>();
                 // The open picker's list.
                 if self.model.picker_menu().is_some() {
