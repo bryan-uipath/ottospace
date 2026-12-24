@@ -111,6 +111,8 @@ const MAX_RUNNING: usize = 64;
 pub const HOLD_MS: u64 = 1_500;
 /// The most ended file calls kept for their hold.
 const MAX_HELD: usize = 16;
+/// The most files kept as those its agent was last at.
+const MAX_LAST: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Use {
@@ -161,6 +163,8 @@ struct Last {
     station: Station,
     label: String,
     at: u64,
+    /// Its agent's own, not a sub-agent's.
+    own: bool,
 }
 
 /// One conversation's activity.
@@ -182,8 +186,11 @@ pub struct Activity {
     ended: Vec<(String, u64)>,
     /// When a message was last sent to it as it happened (`messaged_at`).
     sent: Option<u64>,
-    /// Its newest file call's label, started or ended, kept past its turn: where it waits.
-    last_file: Option<String>,
+    /// The labels of its agent's own last calls on one file, the newest last, each once, kept past its turn:
+    /// where it stays. A few: the newest may be of no file of the city's (`/tmp/x`).
+    last_files: Vec<String>,
+    /// Its agent's own last search and when it ended, until its next own call: a quick one is seen.
+    searched: Option<(String, u64)>,
 }
 
 impl Activity {
@@ -195,10 +202,18 @@ impl Activity {
         self.latest = self.latest.max(at);
         // The idle line says the last call or message: a model step is no news after it.
         if station != Station::Model {
-            self.last = Some(Last { station, label: label.to_string(), at });
+            self.last = Some(Last { station, label: label.to_string(), at, own: true });
         }
-        if station == Station::Files && !label.is_empty() {
-            self.last_file = Some(label.to_string());
+    }
+
+    /// Its agent's own call on one file, not a search's over a folder.
+    fn on_file(&mut self, call: &Running) {
+        let one = call.station == Station::Files && call.act != Some(FileAct::Search) && !call.label.is_empty();
+        if one && call.parent.is_none() {
+            self.last_files.retain(|label| *label != call.label);
+            self.last_files.push(call.label.clone());
+            let past = self.last_files.len().saturating_sub(MAX_LAST);
+            self.last_files.drain(..past);
         }
     }
 
@@ -211,6 +226,7 @@ impl Activity {
         (self.error, self.stepped, self.thinking) = (None, false, at);
         // A new turn holds none of the last one's files.
         self.ended.clear();
+        self.searched = None;
     }
 
     /// The model wrote or asked: one request, counted once until a call ends or a message comes.
@@ -244,7 +260,15 @@ impl Activity {
         self.running.retain(|call| call.id != id);
         let (id, parent, label) = (id.to_string(), parent.map(str::to_string), label.to_string());
         let act = FileAct::of(tool).filter(|_| station == Station::Files);
-        self.running.push(Running { id, parent, station, act, label, since: at });
+        let call = Running { id, parent, station, act, label, since: at };
+        if let Some(last) = self.last.as_mut().filter(|_| station != Station::Model) {
+            last.own = call.parent.is_none();
+        }
+        if call.parent.is_none() {
+            self.searched = None;
+        }
+        self.on_file(&call);
+        self.running.push(call);
         if self.running.len() > MAX_RUNNING {
             self.running.remove(0);
         }
@@ -316,7 +340,10 @@ impl Activity {
                 self.ended.remove(0);
             }
             self.ended.push((call.label.clone(), at));
-            self.last_file = Some(call.label.clone()).filter(|label| !label.is_empty());
+            self.on_file(&call);
+            if call.act == Some(FileAct::Search) && call.parent.is_none() {
+                self.searched = Some((call.id.clone(), at));
+            }
         }
         if failed {
             let used = &mut self.uses[call.station.at()];
@@ -394,7 +421,9 @@ impl Activity {
 
     /// The newest file held at `now` while the agent works: where it stays when it is at none.
     pub fn file_held(&self, is: &Is, now: u64) -> Option<&str> {
-        self.holds(is).then(|| self.held(now).last()).flatten()
+        // Its own: a sub-agent's leaves with it.
+        let last = self.last_files.last().filter(|_| self.holds(is))?.as_str();
+        self.held(now).any(|label| label == last).then_some(last)
     }
 
     /// When each hold ends, while any may: for the shell to look again then (`Model::due`).
@@ -411,21 +440,27 @@ impl Activity {
         self.ended.iter().filter(move |(_, at)| now < at + HOLD_MS).map(|(label, _)| label.as_str())
     }
 
-    /// The file its agent was last at, for one that waits on the person: `at`, else its newest
-    /// file call's to start or end, a shell line or the turn's end since. None never at a file.
-    pub fn file_last(&self, is: &Is) -> Option<&str> {
-        if !is.live && !is.watched {
-            return None;
-        }
-        self.at(is).or(self.last_file.as_deref())
+    /// The id of its agent's own newest call that runs, else of its own search just ended (`HOLD_MS`).
+    pub(crate) fn own_newest(&self, is: &Is, now: u64) -> Option<&str> {
+        let searched = self.searched.as_ref().filter(|(_, at)| self.holds(is) && now < at + HOLD_MS);
+        self.newest(None).map(|call| call.id.as_str()).or(searched.map(|(id, _)| id.as_str()))
+    }
+
+    /// The files its agent was last at, the newest first, for one at none now or that waits on the person:
+    /// its own file calls' to start or end, a search, a shell line or the turn's end since.
+    pub fn files_last(&self, is: &Is) -> Vec<&str> {
+        let known = is.live || is.watched;
+        self.last_files.iter().rev().filter(|_| known).map(String::as_str).collect()
     }
 
     /// The one file its agent is at now, of `files`: its newest call's if a file's, else its
     /// newest running call on a file. None with no file (a shell line, the turn over).
     pub fn at(&self, is: &Is) -> Option<&str> {
         let files = self.files(is);
-        let last = self.last.as_ref().filter(|last| last.station == Station::Files).map(|last| last.label.as_str());
-        let running = self.running.iter().rev().find(|call| call.station == Station::Files);
+        // Not a sub-agent's: its calls are its own icon's.
+        let last = self.last.as_ref().filter(|last| last.own && last.station == Station::Files);
+        let last = last.map(|last| last.label.as_str());
+        let running = self.running.iter().rev().find(|call| call.parent.is_none() && call.station == Station::Files);
         let at =
             last.filter(|last| files.iter().any(|(file, _)| file == last)).or(running.map(|call| call.label.as_str()));
         at.filter(|at| files.iter().any(|(file, _)| file == at))

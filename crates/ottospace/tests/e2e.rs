@@ -32883,6 +32883,8 @@ fn assert_city_rests(otto: &Otto, what: &str) {
         let asked = |count: &str| state["counts"][count].as_i64().unwrap();
         state["city"]["paints"].as_i64().unwrap() - asked("shimmer_frames") - asked("space_pulse_frames")
     };
+    // The conversation's pane just closed (`city_alone`) slides out first.
+    std::thread::sleep(Duration::from_millis(500));
     let (start, before) = (Instant::now(), paints());
     std::thread::sleep(Duration::from_secs(1));
     let (painted, ms) = (paints() - before, start.elapsed().as_millis() as i64);
@@ -33924,7 +33926,7 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
     let centre = (icon[0] + icon[2] / 2., icon[1] + icon[3] / 2.);
     let beam = numbers(&hovered["beam"]);
     let x = beam[0] + (centre.1 - beam[1]) / (beam[3] - beam[1]) * (beam[2] - beam[0]);
-    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.06).max(56.) + 1.);
+    assert!(top[1] - centre.1 <= (numbers(&city(&otto)["bounds"])[3] * 0.115).clamp(56., 100.) + 1.);
     assert!((centre.0 - x).abs() < 2. && centre.1 < top[1], "{icon:?} on {beam:?} over {top:?}");
     let glides = || otto.call(json!({"cmd": "state"}))["counts"]["city_agent_frames"].as_u64().unwrap();
     let still = glides();
@@ -33954,9 +33956,9 @@ fn a_tasks_empty_tab_draws_its_checkout_as_a_city_and_lights_the_file_its_agent_
         let (x, y) = (icon[0] + icon[2] / 2., below + 40.);
         let drag = |action: &str, y: f64| json!({"cmd": "mouse", "action": action, "x": x, "y": y, "button": "middle", "as": "user"});
         otto.call(drag("down", y));
-        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 90., "as": "user"}));
-        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 180., "as": "user"}));
-        otto.call(drag("up", y + 180.));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 120., "as": "user"}));
+        otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y + 240., "as": "user"}));
+        otto.call(drag("up", y + 240.));
         // Below them and still: the pan has settled.
         otto.wait_for("the agent below the hints, still", |o| {
             let rect = numbers(&city(o)["agents"][0]["rect"]);

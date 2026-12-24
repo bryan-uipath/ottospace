@@ -1060,6 +1060,15 @@ impl Card {
         clean(named.unwrap_or(value))
     }
 
+    /// What it wants, in words: a command as it would run (`command: git push`); any other request, its
+    /// tool and label (`Edit · auth.rs`), whose payload is JSON or a change's kind.
+    pub fn wants(&self) -> String {
+        match self.detail.text().lines().next().unwrap_or_default().strip_prefix("command: ") {
+            Some(command) => format!("Wants to run: {}", clean(command)),
+            None => format!("Wants to use {} · {}", self.tool, self.label),
+        }
+    }
+
     /// True if Allow may be given now.
     pub fn allowable(&self) -> bool {
         (!self.cut || self.expanded) && self.ask.is_none()
@@ -1592,6 +1601,12 @@ impl Transcript {
         Some((station, label, self.shell_of(id).filter(|_| station == Station::Shell)))
     }
 
+    /// What `own_call`'s reads or searches (`Glance`); a search's a while past its end.
+    pub(crate) fn own_glance(&self, now: u64) -> Option<&crate::glance::Glance> {
+        let id = self.activity.own_newest(&self.is(), now)?;
+        self.glances.iter().find(|glance| glance.id == id)
+    }
+
     /// What `own_call`'s does, if on files.
     pub fn own_act(&self) -> Option<FileAct> {
         self.activity.act_of(None)
@@ -1617,9 +1632,9 @@ impl Transcript {
         self.activity.at(&self.is())
     }
 
-    /// The file its agent was last at (`Activity::file_last`).
-    pub fn file_last(&self) -> Option<&str> {
-        self.activity.file_last(&self.is())
+    /// The file its agent was last at (`Activity::files_last`).
+    pub fn files_last(&self) -> Vec<&str> {
+        self.activity.files_last(&self.is())
     }
 
     /// The labels of the files its agent is at now (`Activity::files`).
