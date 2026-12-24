@@ -4,7 +4,6 @@
 
 use gpui::{Context, Div, Pixels, Point, Window, div, prelude::*, px};
 use ottospace_core::model::reorder::ReorderItem;
-use ottospace_core::projects::Group;
 use ottospace_core::{Action, theme};
 
 use crate::look::rgb;
