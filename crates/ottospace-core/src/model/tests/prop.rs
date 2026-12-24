@@ -2986,8 +2986,23 @@ const MAKERS: &[Make] = &[
     }
     },
     |g| Action::ThemeRead {
-        file: g.rng.pick(&["~/a.json", "b.json"]).to_string(),
+        of: match g.rng.coin() {
+            true => themes::Choice::File(g.rng.pick(&["~/a.json", "b.json"]).to_string()),
+            false => themes::Choice::Installed(g.rng.pick(&["made.up/Harbor", "made.up/Fog"]).to_string()),
+        },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
+    },
+    |g| Action::ThemesListed {
+        themes: ["Harbor", "Fog"]
+            .into_iter()
+            .filter(|_| g.rng.coin())
+            .map(|name| crate::theme_vscode::Installed {
+                id: format!("made.up/{name}"),
+                name: name.into(),
+                kind: crate::theme_vscode::Kind::Dark,
+                path: "a.json".into(),
+            })
+            .collect(),
     },
     |g| Action::UnfilledOpen { pane: g.pane() },
     |g| Action::WorkbookNew { uid: g.rng.pick(BOOK_UIDS).to_string() },
@@ -3950,6 +3965,10 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::CommentWiden,
     |_| Action::CommentNarrow,
+    |g| {
+        let mut at = || [g.rng.pick(&[5.0, 30.0, 150.0, 700.0]), g.rng.pick(&[5.0, 25.0, 60.0, 500.0])];
+        Action::CommentDraw { from: at(), to: at() }
+    },
     |_| Action::CommentTake,
     |_| Action::CommentEnd,
     SLOT_MAKERS[0],
@@ -4257,7 +4276,12 @@ fn check_comment(m: &Model) -> Result<(), String> {
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {
         ensure!(under.is_some_and(|u| u.id == outline.window && !u.ignored), "{outline:?} is not of the window under");
-        ensure!(comment.tree.is_some(), "{outline:?} with no tree");
+        // A box drawn needs no tree, a block does; the box is on its window.
+        ensure!(comment.tree.is_some() || comment.drawing(), "{outline:?} with no tree");
+        ensure!(
+            !comment.drawing() || under.is_some_and(|u| u.frame.holds(&outline.frame)),
+            "{outline:?} off its window"
+        );
     }
     ensure!(!comment.reading || comment.tree.is_none(), "reading a tree it holds");
     Ok(())
@@ -8784,7 +8808,7 @@ impl Run {
                     ensure!(read && m.settings_errors() == 0, "{origin:?} applied settings: {action:?}");
                 }
                 // A theme is the settings': no client changes the colours.
-                Effect::ApplyTheme { .. } | Effect::ReadThemeFile { .. } => {
+                Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } | Effect::ListThemes => {
                     ensure!(origin != Origin::Socket, "{origin:?}'s {action:?} changed the theme");
                 }
                 // A history goes to a terminal that has just started, of the user's opening, and is clean.
@@ -10907,9 +10931,12 @@ fn code(sent: &Envelope) -> String {
         }
         at = end;
     }
-    if let Action::ThemeRead { file, theme: Ok(_) } = &sent.action {
+    if let Action::ThemeRead { of, theme: Ok(_) } = &sent.action {
         // Its values are its own to make: `MAKERS` sends ours.
-        out = format!("Action::ThemeRead {{ file: {file:?}.into(), theme: Ok(Box::new(crate::theme::Theme::DARK)) }}");
+        out = format!(
+            "Action::ThemeRead {{ of: themes::Choice::{of:?}, theme: Ok(Box::new(crate::theme::Theme::DARK)) }}"
+        )
+        .replace("\"),", "\".into()),");
     }
     format!("{out}.sent_by(Origin::{:?})", sent.origin)
 }

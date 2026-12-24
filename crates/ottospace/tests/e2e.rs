@@ -10472,6 +10472,41 @@ fn comment_mode_takes_a_line_of_a_file_viewed_in_ottospace() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// A drag in comment mode draws a box where the tree has no block: outlined on the window it began
+/// on, taken when the button goes up; ottospace's own window too.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn comment_mode_takes_a_box_dragged_where_there_is_no_block() {
+    let home = user_folder("comment-drag", r#"{"repos": []}"#);
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("comment-drag", &env);
+    let frame = json!({"x": 100, "y": 100, "w": 800, "h": 600});
+    let window = json!({"id": 4244, "frame": frame, "app": "Made-up Canvas", "title": "Board",
+        "tree": {"role": "AXWindow", "frame": frame}});
+    otto.call(json!({"cmd": "comment_fixture", "windows": [window]}));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    assert_eq!(input(json!({"at": [300, 250]}))["state"]["comment"]["outline"], Value::Null);
+    input(json!({"press": [300, 250]}));
+    // Past the window's right edge: cut to it.
+    let drawn = input(json!({"at": [950, 400]}))["state"]["comment"]["outline"].clone();
+    assert_eq!(drawn["window"], 4244, "{drawn}");
+    assert_eq!(drawn["frame"], json!({"x": 300.0, "y": 250.0, "w": 600.0, "h": 150.0}));
+    let taken = input(json!({"release": [700, 400]}));
+    assert_eq!((&taken["mode"], &taken["state"]["comment"]), (&json!("compose"), &Value::Null), "{}", taken["state"]);
+    otto.user_key("f i x space i t");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let material = &brief["materials"][0];
+    assert!(material["captured"].to_string().contains("Made-up Canvas"), "{material}");
+    assert_eq!(material["annotations"].as_array().map(Vec::len), Some(1), "the box drawn: {material}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Comment mode over an Electron app's window (Slack's): its tree is one web area
 /// until its accessibility mode is on; the mode goes on (not listed in the state), the window is
 /// read again once it fills, and a message is outlined; the mode ends and it goes off.
@@ -32813,6 +32848,18 @@ fn with_change_dots_a_removed_file_is_a_dot_and_its_click_opens_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let panes = otto.call(json!({"cmd": "state"}))["state"]["panes"].clone();
     assert_eq!(panes, json!([]), "a removed file's dot opens nothing");
+    assert_eq!((&changes["read"], &changes["comments"]), (&json!(0), &json!(0)), "{changes}");
+    // Ticked in a review list beside the city: its name there says so.
+    otto.call(json!({"cmd": "key", "keys": "cmd-shift-p r e v i e w space c h a n g e s enter", "as": "user"}));
+    otto.wait_for("the list", |o| {
+        let reviews = o.call(json!({"cmd": "state"}))["reviews"].clone();
+        reviews.as_object()?.values().any(|r| r["status"] == "read").then_some(())
+    });
+    otto.call(json!({"cmd": "key", "keys": "space", "as": "user"}));
+    otto.call(json!({"cmd": "split", "axis": "right", "kind": "empty"}));
+    otto.wait_for("the file ticked in the city", |o| {
+        (o.call(json!({"cmd": "state"}))["city"]["changes"]["read"] == 1).then_some(())
+    });
 }
 
 /// The picture names the city: top folders on their plinths, files on labels
@@ -37859,6 +37906,40 @@ fn color_theme_shows_each_theme_and_enter_keeps_one() {
     otto.wait_for("Dracula in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
     let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(written, json!({"features": {"themes": true}, "theme": "Dracula"}));
+}
+
+/// Color Theme… lists the themes of the installed VS Code extensions (made-up ones): one is drawn as it is
+/// highlighted, one that cannot be read says so, and the chosen one is kept by its id.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn color_theme_lists_the_themes_of_installed_extensions() {
+    let home = user_folder("theme-installed", r#"{"features": {"themes": true}}"#);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vscode-extensions");
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_THEMES_DIRS", folder)];
+    let otto = Otto::launch_with("theme-installed", &env);
+    otto.user_key("cmd-shift-p");
+    otto.user_key("c o l o r t h e m e");
+    otto.user_key("enter");
+    let rows = otto.wait_for("the installed themes", |o| {
+        let rows = o.call(json!({"cmd": "state"}))["palette_rows"].clone();
+        (rows.as_array()?.len() == 5).then_some(rows)
+    });
+    let row = |rows: &Value, at: usize| (rows[at]["name"].clone(), rows[at]["key"].clone());
+    assert_eq!(row(&rows, 3), (json!("Broken Buoy"), json!("made-up.harbor")), "Sandbank is light: left out");
+    assert_eq!(row(&rows, 4), (json!("Harbor Night"), json!("made-up.harbor")));
+    // Up from the first is the last.
+    let shown = otto.user_key("up");
+    assert_eq!(shown["theme"], json!({"name": "ottospace", "background": "0f1c24"}));
+    let broken = otto.user_key("up");
+    assert_eq!(row(&broken["palette_rows"], 3).1, "cannot be used");
+    assert_eq!(broken["theme"]["background"], "09090b");
+    assert_eq!(otto.user_key("enter")["palette_rows"][3]["key"], "cannot be used", "not chosen: the list stays");
+    otto.user_key("down");
+    otto.user_key("enter");
+    let used = json!({"name": "made-up.harbor/Harbor", "background": "0f1c24"});
+    otto.wait_for("it is in use", |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(written["theme"], "made-up.harbor/Harbor");
 }
 
 /// `theme` (`themes` flag), read as the settings are saved: a bundled one, a file with what it includes, and

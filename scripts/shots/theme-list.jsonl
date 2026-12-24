@@ -1,6 +1,6 @@
 # Color Theme… (`themes` flag): the list over a workspace, the highlighted theme drawn. Its fixtures are
 # chat-page's.
-{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes"}}
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"themes","OTTOSPACE_THEMES_DIRS":"{REPO}/crates/ottospace/tests/fixtures/vscode-extensions"}}
 {"cmd":"task_new","line":"record the task fill >app"}
 {"cmd":"task_new","line":"tidy the notes"}
 {"cmd":"section","section":"tasks"}
@@ -20,3 +20,6 @@
 {"cmd":"key","keys":"down down","as":"user"}
 {"settle":1200}
 {"shot":"highlighted"}
+{"cmd":"key","keys":"down down","as":"user"}
+{"settle":1200}
+{"shot":"installed"}

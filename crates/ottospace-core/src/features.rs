@@ -247,7 +247,7 @@ impl Feature {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
             Feature::Themes => {
-                "The `theme` setting changes the app's colours: Dark Modern, Dracula or a VS Code colour theme's file, dark ones only, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+                "The `theme` setting changes the app's colours: Dark Modern, Dracula, an installed VS Code theme or a theme's file, dark ones only, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Unfinished: made and changed by hand so far (design: docs/ai/apps/plan.md)"

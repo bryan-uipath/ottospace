@@ -1,6 +1,6 @@
 # Theming: colour themes, from VS Code's
 
-Status: slices 1 to 7a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
+Status: slices 1 to 8a (last but one section) are built; the rest is a design. Written 2026-12-23 against `main` 6d3b21d40. Its six
 decisions are made (last section).
 
 Asked for by Bryan: theming, with VS Code's themes as the start, since VS Code extensions may be
@@ -237,19 +237,9 @@ two meant to recede (captured 3.4 and 3.0, on hold 2.1 and 1.8). Identity colour
 under 3:1. Moving lightness alone rescues contrast but costs difference: at 4.5:1 amber is a brown
 (`#9a6e04`), and the closest pair, running and done, goes from 0.152 apart (OKLab) to 0.104.
 
-So a light set by hand, near the phone page's (its done, `#059669`, is 3.8:1, so ours is darker):
-
-| | Light | On white |
-|---|---|---|
-| Needs you | `#b45309` | 5.0 |
-| Running | `#0e7490` | 5.4 |
-| Done | `#047857` | 5.5 |
-| Error | `#dc2626` | 4.8 |
-
-Its closest pairs are also about 0.10 apart, running and done, needs you and error. Colour is thus never
-the only sign in light: each state keeps its glyph or word, and needs you is drawn filled (amber
-`#ffb900` under dark words) where it now is amber ink. Eight identity colours apart from each other
-*and* from these is the hard part: in a first try three of the eight were under 0.05 from a state. It gets its own slice and a test.
+So a light set (`Theme::LIGHT`, slice 8a), found by search: hues near the dark ones, each read on every ground, the
+states and the eight identity colours as far apart as they go (0.1, OKLab; a test holds it). Needs you is a brown amber,
+orange a brown, lime an olive. Colour is still never the only sign: each state keeps its glyph or word.
 
 **Holding on any ground.** At load, each of our colours is checked on the same four grounds and moved in
 lightness if short (needs you and error on GitHub Light's selected row, 4.3 and 4.2, move a little): 4.5:1 for words, 3:1 for dots, lines and
@@ -325,8 +315,10 @@ never written; ↵ writes the setting. A client's request to choose or preview i
 as for features (`Origin::Socket`); an edit of `settings.json` is read as any other setting's is. An agent may propose it like other settings.
 
 Folders read: `~/.vscode/extensions/*/package.json` for `contributes.themes`, and VS Code's own in
-its app. VS Code's own names are placeholders (`%darkModernThemeLabel%`), looked up in `package.nls.json`
+its app. The user's folder has an `extensions.json` that says which are current: an old version's folder
+stays a while. VS Code's own names are placeholders (`%darkModernThemeLabel%`), looked up in `package.nls.json`
 beside it. Two extensions may use one name, so the setting keeps the ids; the list shows names. Only when the list opens or the setting names one, never at start for its own sake.
+An agent that asks for the settings is told the extension alone: a theme's name is its author's words.
 Cursor and Insiders are one more path each, when asked for. Nothing is fetched from a marketplace.
 
 **A theme file is untrusted data.** Anyone can publish one.
@@ -361,8 +353,10 @@ Each is one PR and works alone.
 | 6a | The `theme` setting, dark only, behind a `themes` flag: a file or a bundled one, switched live: views, terminals, the conversation page. A light file is refused until 9 | dark themes | pictures of two themes; e2e: change the setting, read the ground in the state |
 | 6b | The city's ground, an inspected roof, reports. Done's seal stays ours: it says done | these follow too | city and report pictures |
 | 7a | Color Theme…, with preview: ours, those bundled, the file the settings name | the list | e2e: highlight, Esc, choose |
-| 7b | Installed VS Code themes in it, light ones left out | more rows | e2e with made-up folders |
-| 8 | `Theme::LIGHT`: our own, states and identity by hand; shadows and tints; `NSAppearance`; least contrast in terminals; the city pinned to dark | light | the whole gallery in light |
+| 7b | Installed VS Code themes in it, light ones left out | more rows, each with its extension; one that cannot be used says so | e2e with made-up folders |
+| 8a | `Theme::LIGHT`'s values. Not wired | nothing | `cargo test` |
+| 8b | It in Color Theme…; shadows and tints; `NSAppearance`; the city pinned to dark | light | the whole gallery in light |
+| 8c | Least contrast in light terminals | words of programs set to dark, on their own fills and a selection too | a program's near-white text, before and after |
 | 9 | Light VS Code themes; follow the system | | |
 | 10 | The city in light | | city pictures |
 | Later | `Variable`, `Operator`, `fontStyle`, selectors with a space | | |

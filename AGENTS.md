@@ -195,6 +195,9 @@ Design note: `docs/ai/attention/plan.md`.
   assertion: `counts.awake_holds` counts the holds asked for.
 - `OTTOSPACE_SKILLS_HOME` (a made-up home) stands for the user's home whose skills folders the Skills
   section and `$skill` read, read only under `OTTOSPACE_E2E`; a test run that names none reads none, never the user's.
+- `OTTOSPACE_THEMES_DIRS` (made-up folders of VS Code extensions, `:` between them) are those Color Theme…
+  lists and an installed theme is read from, read only under `OTTOSPACE_E2E`; a test run that names none
+  finds none, never the user's.
 - `OTTOSPACE_CHROME_HOME` (a made-up Chrome folder: `Local State` and a profile's cookie file) and
   `OTTOSPACE_CHROME_KEY` (its made-up Safe Storage password) stand for the user's Chrome and its
   Keychain item in a cookie import (a web pane's ⋯), read only under `OTTOSPACE_E2E`; a test
@@ -312,9 +315,9 @@ Design note: `docs/ai/attention/plan.md`.
     behind panes is not built.
   - `comment_fixture` (`"windows"`: each `id`, `frame`, `app`, `title`, `tree`, frontmost first): the
     windows on screen comment mode finds, as if listed and read (a test run reads
-    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`) the
-    user's pointer, keys and clicks over its overlay (a test run opens none). Outside a test run only
-    the user points at a window.
+    none), and `comment_input` (`"input"`: `{"at": [x, y]}`, `{"key": "up"}`, `{"click": "left"}`,
+    `{"press": [x, y]}`, `{"release": [x, y]}`) the user's pointer, keys, clicks and drags over its
+    overlay (a test run opens none). Outside a test run only the user points at a window.
   - `sneak_app_tree`: a fixture tree as if read from the focused pane's window while sneak mode
     is on (a test run hosts no window), so its elements get labels. The state's `app_presses`
     (null outside a test run) lists each press a label asked for.
@@ -420,7 +423,7 @@ Design note: `docs/ai/attention/plan.md`.
     `removed`; `glows`, closed boxes glowing for a change (`change_dots` off); `dots`, with it on, a dot for each
     changed file too small to see or in a closed folder, at its own place, close ones merged (`kind`,
     `at`, `files`); `pins`, with it on, how many changed files' names stand on beams from their places (no
-    other file is named); `spots`, a kind and a point over each lit
+    other file is named), `read` how many of those the user ticked and `comments` how many comments they say; `spots`, a kind and a point over each lit
     building's top; `cursor`, the review list's cursor's beam; never a path), `first_ms` (the place laid out to its first picture painted),
     `read_us` (the last file list's read), `agents` (each agent's icon drawn: `task` (null: a session no
     task has), `rect`, `cone` (it is over a building or a searched folder, lit in the picture), `rests` (at no file: over the one it was last at, its light low), `over` (its turn is over and it needs nothing: dimmed, no light), `trail` (how many faint lines run to files it touched), `fan` `[k, n]`, `hovered`, `pulsing` (a call of it runs), `subagents` (the sub-agents it runs), `station` (its call's station, `shell`; its icon drawn at its corner where it fits), `caption` (where its call's line was drawn; never the words), `followed` (a terminal session's, followed by its file while its city shows, caught up), `effect` (what its running call draws round it: `beam`, a shell line's, falling to its building or the ground; `antenna`, a network or MCP call's, rising over it), `context` (the share of its context window used, two places, its arc drawn round it) and `context_level` (`calm`, `amber`, `red`, as the dial colours it), `mood` (what it does between calls: `thinking`, dots over it; `talking`, its reply streaming, a bubble beside it; `sent`, a message just sent to it, a ring drawing in once), `subs` (each sub-agent's icon drawn, tied to it: `rect`, `cone` (over its call's building; else in a row under its agent), `station`, `tool`, `rows`), `tool` (its call's icon: `read`, `edit`, `search`, `file` (a file call, what it does not known), `shell`, `web`.., null where it does not fit), `rows` (the green and red rows of code on its file's roof, `[added, removed]`, a read's `[0, 0]`; null with none drawn), `needs` (it needs you: its task under Needs you, or a session's card; over the file it was last at, its radar pinging)), `glimmer` (the reads' flashes, searches' sweeps and
