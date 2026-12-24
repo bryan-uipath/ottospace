@@ -411,8 +411,10 @@ mod tests {
         m.update(Action::TaskDismiss { id: one.task().unwrap_or_default() });
         m.update(Action::QuitConfirm);
         assert!(m.tasks.live(one.task().unwrap_or_default()).is_none());
-        // It shows over the next conversation opened, with the keyboard.
+        // It shows over the next conversation opened; ⌃G gives it the keyboard.
         m.update(Action::TaskTalk { id: two.task().unwrap_or_default() });
+        assert!(m.editor_shown() && !m.editor_keys());
+        m.update(Action::EditorOpen);
         let effects = finished(&mut m, "rescued");
         assert_eq!(effects, [Effect::Clip { text: "rescued".into() }]);
         assert!(m.editor_note().is_some_and(|note| note.contains("clipboard")));
