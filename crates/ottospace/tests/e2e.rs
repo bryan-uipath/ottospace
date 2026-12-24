@@ -35568,8 +35568,9 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
         ("FAKE_SAY_PASS", "1".to_string()),
     ];
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let there = vec![rig_init(), rig_text("Going on from atlas."), rig_result()];
-    let rig = Rig::with_env("machines-move", &[("turn1.jsonl", there)], json!({"workers": true}), "native", &env);
+    let turn = |words: &str| vec![rig_init(), rig_text(words), rig_result()];
+    let there = [("turn1.jsonl", turn("Going on from atlas.")), ("turn2.jsonl", turn("nearly there-5b2e"))];
+    let rig = Rig::with_env("machines-move", &there, json!({"workers": true}), "native", &env);
     // One history: the worker's folder is a clone, then a commit, a change and a new file here.
     let app = rig.app.clone();
     let commit = |words: &str| {
@@ -35618,17 +35619,23 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     otto.user_click(at(otto.control(&button("stay")), 0.5, 0.5));
     otto.wait_for("it gone", |o| o.control_opt(&button("move")).is_none().then_some(()));
     // The user's pick in its row's menu.
-    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
-    let p = at(otto.control("task:1"), 0.3, 0.3);
-    for action in ["down", "up"] {
-        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
-    }
-    let item = otto.wait_for("Move to atlas", |o| {
-        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
-        items.into_iter().find(|i| i["label"] == "Move to atlas" && i["rect"].is_array())
-    });
-    assert!(item["why"].is_null(), "{item}");
-    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    let pick = |label: &str| {
+        // Shown already, it would close.
+        if otto.control_opt("task:1").is_none() {
+            otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        }
+        let p = at(otto.control("task:1"), 0.3, 0.3);
+        for action in ["down", "up"] {
+            otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+        }
+        let item = otto.wait_for(label, |o| {
+            let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+            items.into_iter().find(|i| i["label"] == label && i["rect"].is_array())
+        });
+        assert!(item["why"].is_null(), "{item}");
+        otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    };
+    pick("Move to atlas");
     otto.wait_for("the handoff asked for", |_| {
         std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("task_handoff"))
     });
@@ -35663,6 +35670,32 @@ fn a_task_moves_to_a_worker_with_its_work_and_says_so_in_its_conversation() {
     });
     assert_eq!(moves, json!([{"at": "asking"}, {"at": "moved", "commits": 1, "files": 2}]), "{entries:?}");
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("7f3a"), "the handoff's words in the state");
+
+    // Back: its agent there says a handoff and ends; what it did is in a new worktree here, where one goes on.
+    std::fs::write(tree.join("d.txt"), "made there\n").unwrap();
+    std::fs::write(tree.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    std::fs::remove_file(record.join("stdin")).unwrap();
+    pick("Bring back to this Mac");
+    let stdin = otto.wait_for("the agent here told", |_| {
+        std::fs::read_to_string(record.join("stdin")).ok().filter(|s| s.contains("<handoff>"))
+    });
+    assert!(stdin.contains("nearly there-5b2e") && stdin.contains("fix it"), "{stdin}");
+    assert!(rig.tasks()[0]["machine"].is_null(), "this Mac's again");
+    let back = rig.home.join("worktrees/app/fix-it");
+    let read = |file: &str| std::fs::read_to_string(back.join(file)).unwrap_or_default();
+    assert_eq!((read("a.txt"), read("d.txt")), ("one\ntwo\nthree\n".into(), "made there\n".into()));
+    let here = status(&back);
+    assert!(here.contains(" M a.txt") && here.contains("?? d.txt") && !here.contains("c.txt"), "{here}");
+    assert_eq!(status(&app), before, "the checkout it left as it was");
+    assert!(tree.join("d.txt").exists(), "nothing there removed");
+    let moves = otto.wait_for("its reply here, after its way back", |_| {
+        let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
+        let back = entries.iter().position(|e| e["notice"] == "move" && e["stage"]["at"] == "back")?;
+        entries[back..].iter().find(|e| e["kind"] == "assistant")?;
+        Some(json!(entries.iter().filter(|e| e["notice"] == "move").map(|e| e["stage"].clone()).collect::<Vec<_>>()))
+    });
+    let last = &moves.as_array().unwrap()[2..];
+    assert_eq!(last, [json!({"at": "back_asking"}), json!({"at": "back", "commits": 0, "files": 3})], "{moves}");
 }
 
 /// A worker's task asks to run a shell command: the worker asks this Mac (the worker's user let

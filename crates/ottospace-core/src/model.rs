@@ -1778,6 +1778,15 @@ pub enum Action {
         task: TaskId,
         sent: Result<crate::workers::Moved, String>,
     },
+    /// The user's *Bring back*: a worker's task goes on here, its work with it (`model::returning`).
+    TaskBack {
+        task: TaskId,
+    },
+    /// A task's work is in a worktree here, or why not (`Effect::WorkFetch`). The shell's alone.
+    WorkBack {
+        task: TaskId,
+        back: Result<crate::workers::Back, String>,
+    },
     /// Open the new-task box, with `text` already in it (an agent's draft for the user to edit).
     OpenCompose {
         text: String,
@@ -4578,6 +4587,8 @@ impl Action {
             | Action::RunHere { .. }
             | Action::TaskMove { .. }
             | Action::WorkSent { .. }
+            | Action::TaskBack { .. }
+            | Action::WorkBack { .. }
             | Action::ActStarted { .. }
             | Action::ActEnded { .. } => false,
             | Action::SetAgents { .. }
@@ -4914,7 +4925,9 @@ impl Action {
             | Action::AskRouted { .. }
             | Action::RunHere { .. }
             | Action::TaskMove { .. }
-            | Action::WorkSent { .. } => Some(Feature::Workers),
+            | Action::WorkSent { .. }
+            | Action::TaskBack { .. }
+            | Action::WorkBack { .. } => Some(Feature::Workers),
             Action::ActStarted { .. } | Action::ActEnded { .. } => Some(Feature::GhostCursor),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
             Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
@@ -5694,6 +5707,17 @@ pub enum Effect {
         worker: crate::workers::WorkerId,
         alias: String,
         dir: String,
+        name: String,
+    },
+    /// Take job `job`'s work from `worker` into a new worktree of `repo` in `root`, named for `name`; `dir`: the
+    /// checkout its commits are told from. `WorkBack` says how it went.
+    WorkFetch {
+        task: TaskId,
+        worker: crate::workers::WorkerId,
+        job: String,
+        dir: String,
+        repo: String,
+        root: String,
         name: String,
     },
     /// City pane `0` just opened beside a new task's conversation (`city_beside_task`): its camera
@@ -6670,6 +6694,7 @@ pub mod quick_look;
 pub mod quit;
 pub mod reorder;
 pub mod repo_dots;
+mod returning;
 mod review;
 mod rounds;
 mod sending;
@@ -6989,6 +7014,9 @@ pub struct Model {
     /// Tasks on their way to a worker, their agent ending or ended (`model::sending`).
     #[serde(skip)]
     sending: Vec<sending::Sending>,
+    /// Worker's tasks on their way back here (`model::returning`).
+    #[serde(skip)]
+    returning: Vec<returning::Returning>,
     /// Moves agents propose, one a task, for the user to answer.
     #[serde(skip)]
     pub(crate) move_asks: sending::MoveAsks,
@@ -7653,6 +7681,7 @@ impl Default for Model {
             continuing: Vec::new(),
             handing: Vec::new(),
             sending: Vec::new(),
+            returning: Vec::new(),
             move_asks: Default::default(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
@@ -9205,6 +9234,7 @@ impl Model {
         self.settle_focus_edit();
         // First: a move that ended frees its machine for another task's card.
         self.settle_moves(&mut effects);
+        self.settle_back(&mut effects);
         self.settle_asks();
         self.settle_asleep();
         self.settle_rounds(&mut effects);
@@ -12007,6 +12037,7 @@ impl Model {
                     let (_, runner) = self.starting.remove(place);
                     self.agents.push(subject.clone());
                     if let Some(task) = subject.task() {
+                        self.tasks.began(task);
                         self.move_started(task);
                     }
                     self.chat_started(&subject, runner.is_none(), effects);
@@ -12078,6 +12109,10 @@ impl Model {
             }
             Action::AgentExited { task: subject } => {
                 let ran = self.agents.contains(&subject);
+                // Its last words there, kept with the task: its work may be brought back after a restart.
+                if let Some(id) = subject.task().filter(|_| ran) {
+                    self.keep_said(id);
+                }
                 // Stopped with a message written meanwhile, on show: gone on with now that it is gone.
                 let shown = self.talk.as_ref().is_some_and(|talk| talk.open && talk.task == subject);
                 let queued = self.chat(&subject).is_some_and(|chat| chat.queued.is_some());
@@ -12167,6 +12202,7 @@ impl Model {
             Action::TaskStop { id } => {
                 if let Some(task) = id.task() {
                     self.move_drop(task);
+                    self.back_drop(task, effects);
                     self.call_stop(task, effects);
                 }
                 // A resume waiting on its read is asked for no more, nor a switch of view.
@@ -12386,7 +12422,9 @@ impl Model {
             | Action::AskRouted { .. }
             | Action::RunHere { .. }
             | Action::TaskMove { .. }
-            | Action::WorkSent { .. }) => self.worker_act(action, effects),
+            | Action::WorkSent { .. }
+            | Action::TaskBack { .. }
+            | Action::WorkBack { .. }) => self.worker_act(action, effects),
             action @ (Action::ActStarted { .. } | Action::ActEnded { .. }) => self.act_act(action),
             // Only the instance that runs routines (it holds their folder) pauses them.
             Action::RoutinesPause { on, now } => {
@@ -12638,11 +12676,20 @@ impl Model {
         sessions::below(&found.cwd, &made.path).then(|| found.cwd.clone())
     }
 
+    /// `agent_would`, for a step that starts it. With another machine's hooks and settings in its folder
+    /// (`Task::loads`), in the user's own step alone; its worker's, wherever it runs, are that machine's.
+    fn agent_start(&self, subject: &Subject) -> Option<(agents::Start, Option<String>)> {
+        let theirs = |t: &Task| t.loads && t.machine.is_none();
+        let held = !self.by_user && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(theirs);
+        self.agent_would(subject).filter(|_| !held)
+    }
+
     /// How a conversation's agent would come up now, and where: a task's session gone on with,
     /// else a new one by its `@agent` (none: the default agent); a listed session's gone on
     /// with. `None`: a saved agent, a session at work elsewhere, or one no built-in runner can
     /// go on with: nothing is started.
-    fn agent_start(&self, subject: &Subject) -> Option<(agents::Start, Option<String>)> {
+    /// Not whether it may now: `agent_start`.
+    fn agent_would(&self, subject: &Subject) -> Option<(agents::Start, Option<String>)> {
         let resume = Self::resume_start;
         match subject {
             // Idle, and no process holds it: else a second program on it would clash. As listed,
@@ -12717,7 +12764,7 @@ impl Model {
                             None => body,
                         };
                         // Continued from another runner: its checkpoint after the task's own words.
-                        let handoff = task.handoff.as_ref().filter(|_| self.continuing.contains(id));
+                        let handoff = task.handoff.as_ref();
                         let body = joined(body, handoff.map(crate::handoff::Handoff::passed));
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
@@ -12795,7 +12842,7 @@ impl Model {
     /// The folder a conversation's agent would start in now (`agent_start`): a session gone on
     /// with, where it started. `None`: nothing would start, or in no folder of its own (home).
     pub fn agent_dir(&self, subject: &Subject) -> Option<String> {
-        self.agent_start(subject).and_then(|(_, cwd)| cwd)
+        self.agent_would(subject).and_then(|(_, cwd)| cwd)
     }
 
     /// The listed worktree (not a repository's own checkout) `dir` is in or below: the longest.
@@ -12816,14 +12863,14 @@ impl Model {
         if self.talk_live(subject) || self.history_inspects(subject) {
             return None;
         }
-        let start = self.agent_start(subject).map(|(start, _)| matches!(start, agents::Start::Resume { .. }));
+        let start = self.agent_would(subject).map(|(start, _)| matches!(start, agents::Start::Resume { .. }));
         start.or_else(|| self.session_unread(subject).then_some(true))
     }
 
     /// Why the drawer has no agent for the conversation it is on, if that is so: for the shell to say.
     pub fn talk_note(&self) -> Option<String> {
         let subject = &self.talk.as_ref()?.task;
-        if self.agent_runs(subject) || self.agent_start(subject).is_some() || self.session_unread(subject) {
+        if self.agent_runs(subject) || self.agent_would(subject).is_some() || self.session_unread(subject) {
             return None;
         }
         if let Some(making) = self.making.iter().find(|making| Subject::Task(making.task) == *subject) {
@@ -18286,6 +18333,8 @@ mod tests {
         Action::RunHere { .. },
         Action::TaskMove { .. },
         Action::WorkSent { .. },
+        Action::TaskBack { .. },
+        Action::WorkBack { .. },
         Action::ActStarted { .. },
         Action::ActEnded { .. },
         Action::RoutineArmsChanged,
@@ -18465,6 +18514,7 @@ mod tests {
             vitals: None,
             offline_limit: 0,
             moves: true,
+            gives: true,
             limits: false,
             host: None,
         }
@@ -19035,6 +19085,8 @@ mod tests {
             Action::RunHere { task: 1 },
             Action::TaskMove { task: 1, to: crate::workers::WorkerId(9) },
             Action::WorkSent { task: 1, sent: Err("gone".into()) },
+            Action::TaskBack { task: 1 },
+            Action::WorkBack { task: 1, back: Err("gone".into()) },
             Action::ActStarted {
                 pane: 1,
                 act: 1,
@@ -19814,12 +19866,15 @@ mod tests {
                     | Action::TaskMachine { .. }
                     | Action::RunHere { .. }
                     | Action::TaskMove { .. }
+                    | Action::TaskBack { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
-                    Action::WorkSent { .. } if origin != Origin::System => Some(crate::workers::WORK_ALONE),
+                    Action::WorkSent { .. } | Action::WorkBack { .. } if origin != Origin::System => {
+                        Some(crate::workers::WORK_ALONE)
+                    }
                     Action::MachinesPair
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
@@ -30809,12 +30864,15 @@ mod tests {
                     | Action::TaskMachine { .. }
                     | Action::RunHere { .. }
                     | Action::TaskMove { .. }
+                    | Action::TaskBack { .. }
                         if origin != Origin::User =>
                     {
                         Some(crate::workers::USERS_ALONE)
                     }
                     Action::WorkerLost { .. } if origin != Origin::System => Some(crate::workers::SHELLS_ALONE),
-                    Action::WorkSent { .. } if origin != Origin::System => Some(crate::workers::WORK_ALONE),
+                    Action::WorkSent { .. } | Action::WorkBack { .. } if origin != Origin::System => {
+                        Some(crate::workers::WORK_ALONE)
+                    }
                     Action::MachinesPair
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel

@@ -3324,6 +3324,11 @@ impl Workspace {
                 Effect::WorkSend { task, worker, alias, dir, name } => {
                     self.work_send((*task, *worker), (alias, dir, name), window, cx);
                 }
+                Effect::WorkFetch { task, worker, job, dir, repo, root, name } => {
+                    let (task, worker, listed) = (*task, *worker, self.model.repos.clone());
+                    let [job, dir, repo, root, name] = [job, dir, repo, root, name].map(String::clone);
+                    self.work_fetch(workers::back::Ask { task, worker, job, dir, repo, root, name, listed });
+                }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
                     None => drop(ottospace_mac::meeting::open_url(url)),

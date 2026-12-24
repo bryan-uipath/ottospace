@@ -515,6 +515,23 @@ pub enum MoveStage {
         #[serde(skip)]
         why: String,
     },
+    /// The same from that machine, back here.
+    BackAsking,
+    BackSending,
+    /// `branch`: here.
+    Back {
+        commits: usize,
+        files: usize,
+        #[serde(skip)]
+        branch: Option<String>,
+        /// `workers::Back.loads`: its agent here waits for the user.
+        #[serde(skip)]
+        loads: Vec<String>,
+    },
+    BackFailed {
+        #[serde(skip)]
+        why: String,
+    },
 }
 
 /// A move's row in words: `Moved to atlas · 2 commits, 3 uncommitted files · on branch ottospace/fix`.
@@ -528,12 +545,32 @@ pub fn move_text(to: &str, stage: &MoveStage) -> String {
         MoveStage::Asking => format!("Moving to {to}: the agent here saves a handoff first."),
         MoveStage::Sending => format!("Moving to {to}: sending its work…"),
         MoveStage::Failed { why } => format!("Not moved to {to}: {why}. It is still here: Resume goes on."),
-        MoveStage::Moved { commits, files, branch } => {
+        MoveStage::BackAsking => format!("Coming back from {to}: the agent there says its handoff first."),
+        MoveStage::BackSending => format!("Coming back from {to}: taking its work…"),
+        MoveStage::BackFailed { why } => format!("Not brought back from {to}: {why}. Its work is still there."),
+        MoveStage::Moved { commits, files, branch } | MoveStage::Back { commits, files, branch, .. } => {
+            let back = matches!(stage, MoveStage::Back { .. });
             let went: Vec<String> =
                 [some(*commits, "commit"), some(*files, "uncommitted file")].into_iter().flatten().collect();
-            let went = if went.is_empty() { "nothing was changed here".into() } else { went.join(", ") };
+            let went = match went.is_empty() {
+                true => format!("nothing was changed {}", if back { "there" } else { "here" }),
+                false => went.join(", "),
+            };
             let on = branch.as_ref().map_or(String::new(), |branch| format!(" · on branch {branch}"));
-            format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here")
+            match stage {
+                MoveStage::Back { loads, .. } => {
+                    let which = match &loads[..] {
+                        [] => None,
+                        [one] => Some(one.clone()),
+                        [one, more @ ..] => Some(format!("{one} and {} more", more.len())),
+                    };
+                    let waits = which.map_or(String::new(), |which| {
+                        format!(" · its changes reach what an agent here runs by itself ({which}): look, then start it")
+                    });
+                    format!("Back from {to} · {went}{on}, in a new worktree · ignored files stay there{waits}")
+                }
+                _ => format!("Moved to {to} · {went}{on} · ignored files and this checkout stay here"),
+            }
         }
     }
 }
@@ -1652,7 +1689,10 @@ impl Transcript {
     /// Its task's move, a row: the one that says it is being sent becomes how that went.
     pub(crate) fn moving(&mut self, to: &str, stage: MoveStage) {
         let entry = Entry::Notice(Notice::Move { to: to.to_string(), stage });
-        let sending = |item: &Item| matches!(item.entry, Entry::Notice(Notice::Move { stage: MoveStage::Sending, .. }));
+        let sending = |item: &Item| {
+            let Entry::Notice(Notice::Move { stage, .. }) = &item.entry else { return false };
+            matches!(stage, MoveStage::Sending | MoveStage::BackSending)
+        };
         let Some(at) = self.items.iter().rposition(sending) else { return self.push(entry) };
         self.put(at, entry);
     }
