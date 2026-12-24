@@ -2274,6 +2274,17 @@ the machine has it: if a step fails or you stop it, the task stays here with its
 agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
 its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
 
+**Bring it back.** **Bring back to this Mac**, in the menu of a task that ran on a worker, whether its agent there still
+runs or has ended. The agent there says a handoff and stops; its work comes over the same link, as it went: commits,
+changes not committed and new files, never ignored ones. Here it is a new branch and worktree in `worktrees_dir`, never
+over the checkout it left, and an agent goes on there from the handoff. The conversation says each step, then **Back from
+atlas**. Nothing on the machine is removed. No filter runs as they are
+written here: Git LFS's stay pointers until your `git lfs pull`. If a step fails or you stop it, the task and its work stay there and the row
+says why. Its changes may reach what an agent here runs by itself: its hooks, settings, MCP servers or instructions
+(`.claude`, `.codex`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`), or scripts those run. Then none starts: the row names them, and the task needs you
+to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.md`) is not among them. Not brought back: a changed file a filter there stores in another form (Git LFS), a submodule with
+files, a sparse checkout. A worker an older ottospace installed: Set up again… first. Only you bring a task back.
+
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
