@@ -25,8 +25,10 @@ pub enum ListRow {
     Mark(MarkId),
     /// A meeting of the Calendar section, by its id. Opening it joins it.
     Meeting(u64),
-    /// A project of the Projects section, by its path.
+    /// A project or area of the Projects section, by its path.
     ProjectEntry(String),
+    /// A heading of the Projects section: ↵ folds it.
+    ProjectGroup(crate::projects::Group),
     /// A routine of the Routines section, by its name.
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.

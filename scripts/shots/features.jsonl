@@ -1,6 +1,8 @@
-# Palette ▸ Features…: every flag, off (a test run's default); then narrowed by typing.
+# Palette ▸ Features…: every flag, off (a test run's default); then narrowed by typing, and one turned on with space, the list left open.
 {"cmd":"split","kind":"empty"}
 {"cmd":"key","keys":"cmd-shift-p f e a t u r e s enter","as":"user"}
 {"shot":"list"}
 {"cmd":"key","keys":"c i t y","as":"user"}
 {"shot":"typed"}
+{"cmd":"key","keys":"space","as":"user"}
+{"shot":"turned"}
