@@ -2791,7 +2791,7 @@ const MAKERS: &[Make] = &[
             more: 0,
             quote: None,
         };
-        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin() }
+        Action::SetPrThreads { of, threads: vec![thread], mine: g.rng.coin(), brief: g.text() }
     },
     |g| {
         let at = g.rng.below(50) as u32;

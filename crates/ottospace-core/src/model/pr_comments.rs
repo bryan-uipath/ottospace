@@ -28,6 +28,26 @@ impl Of {
     }
 }
 
+/// What gh gave of a pull request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub of: Of,
+    pub threads: Vec<Thread>,
+    /// The user opened it.
+    pub mine: bool,
+    /// Its title and description (`pr_threads::Page`).
+    pub brief: std::sync::Arc<str>,
+    /// Those words' hash: others are another page to read.
+    pub(super) record: String,
+}
+
+impl Read {
+    pub(super) fn new(of: Of, threads: Vec<Thread>, mine: bool, brief: String) -> Self {
+        let record = format!("{:x}", super::remote::hash(&brief));
+        Read { of, threads, mine, brief: brief.into(), record }
+    }
+}
+
 /// What a comment from GitHub has besides its rows and words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Remote {
@@ -80,10 +100,29 @@ impl Model {
         Some(Of { root: base.root.clone(), number: pr.number, slug, head })
     }
 
-    /// The pull requests whose diffs are open in viewers, each once: whose threads are read.
+    /// The open pull request of the checkout at `root`, whose description its review list opens with:
+    /// also with commits of the user's not pushed yet.
+    pub(super) fn review_pr(&self, root: &str) -> Option<Of> {
+        let pr = self.checkout_pr(root).filter(|_| self.features.on(Feature::PrThreads))?;
+        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
+        Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
+    }
+
+    /// The pull request of the checkout at `root` as last read, its description another's words.
+    pub fn review_brief(&self, root: &str) -> Option<&Read> {
+        let of = self.review_pr(root)?;
+        self.pr_threads.iter().find(|read| read.of == of)
+    }
+
+    /// The pull requests whose diffs are open in viewers or whose review lists are, each once: whose
+    /// threads and description are read.
     pub fn prs_viewed(&self) -> Vec<Of> {
         let mut all: Vec<Of> = Vec::new();
-        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)) {
+        let lists = self.panes.iter().filter_map(|pane| match &pane.kind {
+            super::Kind::Review { root } => self.review_pr(root),
+            _ => None,
+        });
+        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)).chain(lists) {
             if !all.contains(&of) {
                 all.push(of);
             }
@@ -96,16 +135,18 @@ impl Model {
         let of = self.viewer_pr(pane)?;
         let path = self.file_path(pane)?;
         let rel = of.within(&path)?;
-        let (_, threads, _) = self.pr_threads.iter().find(|(read, ..)| *read == of)?;
-        Some((of, threads.iter().filter(|t| t.path == rel).collect()))
+        let read = self.pr_threads.iter().find(|read| read.of == of)?;
+        Some((of, read.threads.iter().filter(|t| t.path == rel).collect()))
     }
 
-    /// `of`'s threads as gh gave them: each viewer of its diff has them placed.
-    pub(super) fn set_pr_threads(&mut self, of: Of, threads: Vec<Thread>, mine: bool, effects: &mut Vec<Effect>) {
-        self.pr_threads.retain(|(had, ..)| (&had.root, had.number) != (&of.root, of.number));
-        let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&of));
+    /// A pull request as gh gave it: each viewer of its diff has its threads placed.
+    pub(super) fn set_pr_threads(&mut self, read: Read, effects: &mut Vec<Effect>) {
+        self.pr_threads.retain(|had| (&had.of.root, had.of.number) != (&read.of.root, read.of.number));
+        let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&read.of));
         effects.extend(on.map(|&pane| Effect::CommentsAnchor { pane }));
-        self.pr_threads.push((of, threads, mine));
+        let root = read.of.root.clone();
+        self.pr_threads.push(read);
+        self.brief_followed(&root);
     }
 
     /// Where the threads are on viewer `pane`'s diff: those not there are drawn no more.
@@ -168,7 +209,7 @@ impl Model {
             return;
         }
         let (viewed, typed) = (self.prs_viewed(), self.typed_on());
-        self.pr_threads.retain(|(of, ..)| viewed.contains(of));
+        self.pr_threads.retain(|read| viewed.contains(&read.of));
         let stays = |c: &DiffComment| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of));
         self.diff_comments.retain(|c| stays(c) || typed == Some(c.id));
     }
@@ -234,7 +275,7 @@ pub(super) mod tests {
 
     pub(in crate::model) fn read(m: &mut Model, pane: PaneId, threads: Vec<Thread>) -> Vec<Effect> {
         let of = m.viewer_pr(pane).unwrap();
-        m.update(Action::SetPrThreads { of, threads, mine: true }.sent_by(Origin::System))
+        m.update(Action::SetPrThreads { of, threads, mine: true, brief: "# t".into() }.sent_by(Origin::System))
     }
 
     pub(in crate::model) fn placed(m: &mut Model, pane: PaneId, at: &[(&str, [u32; 2])]) {

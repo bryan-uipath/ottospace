@@ -29,7 +29,7 @@ impl Model {
     /// True if viewer `pane`'s file opens in an editor: not a picture by its name, read or not.
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
         matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
-            && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
+            && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image && !view.is_brief())
     }
 
     /// True if viewer `pane` draws its Edit. A file typed into in place (or being read to be) has
@@ -362,25 +362,41 @@ impl Model {
             return;
         }
         let from = beside.or(self.focused);
-        if let Some(from) = from {
-            self.show_tab_of(from, effects);
-        }
-        let id = match from.and_then(|from| self.reusable(from)) {
-            Some(id) => {
-                if self.pane(id).is_some_and(|pane| pane.kind != Kind::File { path: path.clone() }) {
-                    self.marks.forget_pane(id);
-                }
-                if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
-                    pane.kind = Kind::File { path: path.clone() };
-                }
-                id
-            }
-            None => self.open(Kind::File { path: path.clone() }, Axis::Right, from, effects),
-        };
+        let id = self.viewer_beside(&path, from, effects);
         // Its opener's next file comes here too.
         self.viewers.insert(id, Viewer::diff(&path, from.filter(|from| *from != id), base));
         effects.push(Effect::ViewFile { pane: id });
         self.focus(id, effects);
+    }
+
+    /// The brief of review list `list`'s pull request, where its files' diffs open. Its path is no
+    /// file's: its name, for the header.
+    pub(super) fn open_brief(&mut self, list: PaneId, base: Base, effects: &mut Vec<Effect>) {
+        let path = format!("{}/{}", base.root.trim_end_matches('/'), crate::review::BRIEF_NAME);
+        let id = self.viewer_beside(&path, Some(list), effects);
+        self.viewers.insert(id, Viewer::brief(list, base));
+        effects.push(Effect::ViewFile { pane: id });
+        self.focus(id, effects);
+    }
+
+    /// The pane `path` is to show in, its kind set: the viewer `from` opened before, else a new one beside it.
+    fn viewer_beside(&mut self, path: &str, from: Option<PaneId>, effects: &mut Vec<Effect>) -> PaneId {
+        if let Some(from) = from {
+            self.show_tab_of(from, effects);
+        }
+        let kind = Kind::File { path: path.to_string() };
+        match from.and_then(|from| self.reusable(from)) {
+            Some(id) => {
+                if self.pane(id).is_some_and(|pane| pane.kind != kind) {
+                    self.marks.forget_pane(id);
+                }
+                if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                    pane.kind = kind;
+                }
+                id
+            }
+            None => self.open(kind, Axis::Right, from, effects),
+        }
     }
 
     /// `RoutineDiff`: what changed in the routine `name`'s file since the user armed it. One diff of
@@ -655,6 +671,9 @@ impl Model {
     pub(super) fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
         let view = self.viewers.get(&id)?;
         let list = view.opener.filter(|opener| self.reviews.contains_key(opener))?;
+        if view.is_brief() {
+            return Some((list, Some(crate::review::Pick::Brief)));
+        }
         let rel = match (&self.pane(id)?.kind, &view.base) {
             (Kind::File { path }, Some(base)) => path.strip_prefix(base.root.trim_end_matches('/')),
             _ => None,
@@ -671,6 +690,7 @@ impl Model {
         let forward = self.viewer(id)?.past?;
         match self.review_next(id, forward)? {
             crate::review::Pick::File(path) => Some((forward, path)),
+            crate::review::Pick::Brief => Some((forward, crate::review::BRIEF_NAME.into())),
             crate::review::Pick::Generated => None,
         }
     }
