@@ -7024,9 +7024,13 @@ impl Run {
             ensure!(open_was == m.on_left.is_some(), "{action:?} from {origin:?} opened or closed the pinned sidebar");
         }
         // The overview is a view: its steps add, close and move no tab or pane. Only the user opens
-        // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen.
+        // it, and leaving it lands on a tab that exists: the one it opened on, or the one chosen. An
+        // inspector that waited opens as it ends.
         let zooms = action.zooms();
-        ensure!(!zooms || made(m) == made_before, "{action:?} changed the tabs or panes");
+        let mut made_now = made(m);
+        let inspects = |id: &PaneId| m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Inspector { .. }));
+        made_now.1.retain(|id| made_before.1.contains(id) || m.zoom.is_some() || !inspects(id));
+        ensure!(!zooms || made_now == made_before, "{action:?} changed the tabs or panes");
         ensure!(zoom_before.is_some() || m.zoom.is_none() || origin == Origin::User, "{origin:?} zoomed out");
         if let (Some(was), None, true, Origin::User) = (&zoom_before, &m.zoom, zooms, origin) {
             let main = m.tabs[m.active].id;
