@@ -1,7 +1,7 @@
 //! Comment anywhere, the shell's half (`docs/ai/comment-anywhere.md`): a clear panel over every
 //! display while the core's comment mode is on, the window under the pointer and its tree, the
-//! outline of the block the core chose, and the picture of the window a click took. Read-only:
-//! nothing in another app is pressed, set or moved. In a test run no panel opens and no real
+//! outline of the block the core chose, and the picture of the window a click took. Nothing in another
+//! app is pressed, set or moved; a scroll goes on to it. In a test run no panel opens and no real
 //! window is read: `comment_fixture` stands for the screen, `comment_input` for the user's hand.
 
 use std::time::{Duration, Instant};
@@ -96,6 +96,29 @@ struct Through {
     scrolled: Instant,
     /// The left button is down: heard by the guard, macOS is not told.
     down: bool,
+}
+
+impl Through {
+    /// What the guard heard since, for `queued`. Whether it lapsed.
+    fn hear(&mut self, queued: &mut Vec<Input>) -> bool {
+        let mut lapsed = false;
+        for heard in self.guard.heard() {
+            match heard {
+                Heard::Scroll => self.scrolled = Instant::now(),
+                Heard::Lapsed => lapsed = true,
+                Heard::LeftDown(at) => {
+                    self.down = true;
+                    queued.push(Input::Press(at));
+                }
+                Heard::LeftUp(at) => {
+                    self.down = false;
+                    queued.push(Input::Release(at));
+                }
+                Heard::RightDown => queued.push(Input::Click(Click::Right)),
+            }
+        }
+        lapsed
+    }
 }
 
 /// What the shell holds while comment mode is on.
@@ -253,27 +276,8 @@ impl Workspace {
             self.comment_drawn(cx);
         }
         let Some(through) = &mut self.comments.through else { return };
-        if wheel.is_some() {
-            through.scrolled = Instant::now();
-        }
-        for heard in through.guard.heard() {
-            let input = match heard {
-                Heard::Scroll => {
-                    through.scrolled = Instant::now();
-                    continue;
-                }
-                Heard::LeftDown(at) => Input::Press(at),
-                Heard::LeftUp(at) => Input::Release(at),
-                Heard::RightDown => Input::Click(Click::Right),
-            };
-            through.down = match input {
-                Input::Press(_) => true,
-                Input::Release(_) => false,
-                _ => through.down,
-            };
-            self.comments.queued.push(input);
-        }
-        if through.guard.lapsed() || (!through.down && through.scrolled.elapsed() >= SCROLLED) {
+        let lapsed = through.hear(&mut self.comments.queued);
+        if lapsed || (!through.down && through.scrolled.elapsed() >= SCROLLED) {
             self.comments.settled = Some(Instant::now());
             return self.comment_through(None, cx);
         }
@@ -293,6 +297,7 @@ impl Workspace {
             return;
         }
         let panels: Vec<_> = self.comments.panels.iter().filter_map(|panel| panel.handle()).collect();
+        let (ws, session) = (cx.entity().downgrade(), self.comments.session);
         cx.defer(move |cx| {
             for panel in panels {
                 let _ = panel.update(cx, |_, window, _| {
@@ -302,8 +307,14 @@ impl Workspace {
                     }
                 });
             }
-            // The guard goes once the panels take clicks again.
-            drop(was);
+            // The guard goes once the panels take clicks again; one it kept meanwhile is not lost.
+            let Some(mut was) = was else { return };
+            let _ = ws.update(cx, |ws, cx| {
+                if ws.comments.session == session && ws.model.comment.is_some() {
+                    was.hear(&mut ws.comments.queued);
+                    cx.notify();
+                }
+            });
         });
     }
 
@@ -346,7 +357,7 @@ impl Workspace {
             Input::At(_) if self.model.comment.as_ref().is_some_and(|c| c.drawing()) => return,
             Input::At(at) => {
                 self.comments.since += 1;
-                if self.comments.last == Some(at) && self.comments.since < LOOK_AGAIN {
+                if self.comments.last == Some(at) && self.comments.since < LOOK_AGAIN && !self.read_due() {
                     return;
                 }
                 (self.comments.last, self.comments.since) = (Some(at), 0);
@@ -362,6 +373,7 @@ impl Workspace {
             Input::Press(_) | Input::Release(_) => return,
             Input::Click(Click::Left) => match self.own_outlined() {
                 Some(own) if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.own_take(own, window, cx),
+                None if std::env::var_os("OTTOSPACE_E2E").is_none() => return self.sure_take(window, cx),
                 _ => Action::CommentTake,
             },
         };
@@ -373,8 +385,9 @@ impl Workspace {
     fn read_due(&self) -> bool {
         let soon = self.comments.settled.is_some_and(|settled| settled.elapsed() < SETTLES);
         let every = if soon { READ_SOON } else { READ_AGAIN };
-        let real = self.comments.fixture.is_none() && std::env::var_os("OTTOSPACE_E2E").is_none();
-        real && self.comments.reads == 0 && self.comments.asked.is_some_and(|asked| asked.elapsed() >= every)
+        let real = std::env::var_os("OTTOSPACE_E2E").is_none();
+        let kept = self.model.comment.as_ref().and_then(|c| c.window()).is_some_and(|under| !under.ignored);
+        real && kept && self.comments.reads == 0 && self.comments.asked.is_some_and(|asked| asked.elapsed() >= every)
     }
 
     /// ottospace's own window, if the outline is on it: its id and size in points.
@@ -382,6 +395,41 @@ impl Workspace {
         let outline = self.model.comment.as_ref()?.outline.as_ref()?;
         let known = self.comments.known.as_ref().filter(|k| k.id == outline.window && k.live)?;
         Some((known.id, [known.frame.w, known.frame.h]))
+    }
+
+    /// A click, or a drag's end, on another app's window: the rules are asked once more, as its title may
+    /// be another since it was read; then the take. Ignored now, or not known: nothing is taken.
+    fn sure_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let comment = self.model.comment.as_ref();
+        let under = comment.filter(|c| c.outline.is_some()).and_then(|c| c.window()).cloned();
+        let Some(under) = under else {
+            self.dispatch(Action::CommentTake, Origin::User, window, cx);
+            return self.comment_drawn(cx);
+        };
+        self.comments.taking = true;
+        let listed = Listed { id: under.id, pid: under.pid, layer: 0, frame: under.frame };
+        let work = cx.background_executor().spawn(async move { allowed(listed) });
+        let session = self.comments.session;
+        cx.spawn_in(window, async move |this, cx| {
+            let now = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.comments.session != session || this.model.comment.is_none() {
+                    return;
+                }
+                this.comments.taking = false;
+                let sure = matches!(now, Ok(Some(_)));
+                this.comment_now(
+                    now.map_or_else(|under| under, |now| now.unwrap_or(ScreenWindow { ignored: true, ..under })),
+                    window,
+                    cx,
+                );
+                if sure {
+                    this.dispatch(Action::CommentTake, Origin::User, window, cx);
+                    this.comment_drawn(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// A click on ottospace's own window: its picture first, then the take, so the box that opens
@@ -523,12 +571,7 @@ impl Workspace {
         let filled = self.model.ax_mode.app(pid).is_some_and(|app| app.filled);
         let own = self.comments.known.as_ref().filter(|k| k.id == id && k.live);
         let frame = self.comments.known.as_ref().filter(|k| k.id == id).map_or(Frame::default(), |k| k.frame);
-        // Its title may be another since it was last looked at (a tab, a chat): the rules are asked
-        // again before the read, and after it, or its tree is dropped.
-        let kept = move || match read_under(Listed { id, pid, layer: 0, frame }).0 {
-            under if under.ignored => Err(under),
-            _ => Ok(()),
-        };
+        let listed = Listed { id, pid, layer: 0, frame };
         let fixture = match own {
             Some(known) => Some(Some(self.own_tree(known.frame, window))),
             None => self.comments.fixture.as_ref().map(|windows| {
@@ -536,15 +579,21 @@ impl Workspace {
                 Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
             }),
         };
+        // Of one read before: a busy app's part of a tree is no better than the one held.
+        let again = self.model.comment.as_ref().is_some_and(|c| c.has_tree());
         let session = self.comments.session;
         self.comments.asked = Some(Instant::now());
         self.comments.reads += 1;
         let work = cx.background_executor().spawn(async move {
             let started = std::time::Instant::now();
             let tree = match fixture {
-                Some(tree) => tree.map(|root| (root, false)),
+                Some(tree) => tree.map(|root| (None, root, false)),
                 None => {
-                    kept()?;
+                    // Its title may be another since it was last looked at (a tab, a chat): the rules are
+                    // asked before the read, and after it, or its tree is dropped.
+                    if allowed(listed)?.is_none() {
+                        return Ok(None);
+                    }
                     let read = ax_debug::read_window(pid, id).ok();
                     let cut = read.as_ref().map(|(_, tree)| tree.truncated);
                     let truncated = cut.is_some_and(|cut| cut.depth || cut.nodes || cut.timeout);
@@ -555,43 +604,58 @@ impl Workspace {
                         "truncated": truncated,
                     });
                     crate::event_log::event("comment_read", fields);
-                    kept()?;
-                    read.map(|(_, tree)| (tree.root, truncated))
+                    let under = allowed(listed)?;
+                    let busy = read.as_ref().is_none_or(|(_, tree)| tree.truncated.timeout);
+                    if busy && again {
+                        return Ok(None);
+                    }
+                    under.zip(read).map(|(under, (_, tree))| (Some(under), tree.root, truncated))
                 }
             };
-            // Not read is not the same as nothing there: a box drawn on it says its text is cut.
-            Ok(tree.unwrap_or_else(|| (Node::default(), true)))
+            Ok(tree)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let answer: Result<(Node, bool), ScreenWindow> = work.await;
+            let answer: Result<Option<(Option<ScreenWindow>, Node, bool)>, ScreenWindow> = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.comments.session != session {
                     return;
                 }
                 this.comments.reads = this.comments.reads.saturating_sub(1);
                 match answer {
-                    Ok((root, truncated)) => {
+                    // Not read again (a busy app): what was read of it before stays.
+                    Ok(None) if this.model.comment.as_ref().is_some_and(|c| c.has_tree()) => {}
+                    Ok(tree) => {
+                        // Not read is not the same as nothing there: a box drawn on it says its text is cut.
+                        let (under, root, truncated) = tree.unwrap_or_else(|| (None, Node::default(), true));
+                        if let Some(under) = under {
+                            this.comment_now(under, window, cx);
+                        }
                         let action = Action::CommentTree { window: id, read, root, truncated };
                         this.dispatch(action, Origin::System, window, cx);
                         this.comment_drawn(cx);
                     }
-                    // Ignored now, or it may be: what was read of it goes, a drag on it too, and its
-                    // facts are asked anew.
-                    Err(under) => {
-                        this.comments.known.take_if(|k| k.id == id);
-                        if this.model.comment.as_ref().is_some_and(|c| c.over(id)) {
-                            this.comments.pressed = None;
-                            let at = this.comments.last.unwrap_or_default();
-                            this.dispatch(Action::CommentPoint { at, window: Some(under) }, Origin::User, window, cx);
-                            this.comment_drawn(cx);
-                        }
-                        this.comments.since = LOOK_AGAIN;
-                        cx.notify();
-                    }
+                    Err(under) => this.comment_now(under, window, cx),
                 }
             });
         })
         .detach();
+    }
+
+    /// The window under the pointer, or a drag's, as it is now: its title may be new. Ignored now, or
+    /// it may be, what was read of it goes, a drag on it too, and its facts are asked anew.
+    fn comment_now(&mut self, under: ScreenWindow, window: &Window, cx: &mut Context<Self>) {
+        let known = self.comments.known.take_if(|k| k.id == under.id);
+        if self.model.comment.as_ref().and_then(|c| c.window()).is_none_or(|w| w.id != under.id) {
+            return;
+        }
+        match under.ignored {
+            true => (self.comments.pressed, self.comments.since) = (None, LOOK_AGAIN),
+            false => self.comments.known = known.map(|_| under.clone()),
+        }
+        let at = self.comments.last.unwrap_or_default();
+        self.dispatch(Action::CommentPoint { at, window: Some(under) }, Origin::User, window, cx);
+        self.comment_drawn(cx);
+        cx.notify();
     }
 
     /// ottospace's own window's tree, from what it drew last: each pane (not an app's: that window
@@ -781,7 +845,7 @@ impl Workspace {
         self.model.chat_room(subject) != Err(ottospace_core::model::chat::IMAGES_NOT_HERE)
     }
 
-    /// A panel's click or wheel, for the main window's next tick.
+    /// A panel's click, for the main window's next tick.
     fn comment_queue(&mut self, input: Input, cx: &mut Context<Self>) {
         self.comments.queued.push(input);
         cx.notify();
@@ -916,6 +980,16 @@ enum Read {
     /// The window is there, but one got no answer in time: which rule is for it is not known.
     Part,
     No,
+}
+
+/// A window's facts, asked now. `Err`: a rule ignores it. `None`: a busy app did not tell which window
+/// it is, and a rule may ignore it.
+fn allowed(listed: Listed) -> Result<Option<ScreenWindow>, ScreenWindow> {
+    match read_under(listed) {
+        (under, Read::Part) if under.ignored => Ok(None),
+        (under, _) if under.ignored => Err(under),
+        (under, _) => Ok(Some(under)),
+    }
 }
 
 /// Another app's window's picture. None of one a rule ignores as it is taken: its title may be another

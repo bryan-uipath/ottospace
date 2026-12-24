@@ -44,8 +44,8 @@ pub struct ScreenWindow {
     /// (`crate::ax_mode`).
     #[serde(default)]
     pub family: Family,
-    /// Its tree changes as it is drawn (ottospace's own, built by the shell): read again at each
-    /// look, not only when another window comes under the pointer.
+    /// To be read again at this look, though the pointer is on it still: ottospace's own always (its
+    /// tree changes as it is drawn), another's when the shell says it is due.
     #[serde(default)]
     pub live: bool,
 }
@@ -111,7 +111,7 @@ impl Comment {
     pub(super) fn repick(&mut self) {
         let held = self.under.as_ref().zip(self.tree.as_ref()).filter(|(under, _)| !under.ignored && !self.refining);
         let pick = held.zip(self.point).and_then(|((_, (root, _)), point)| Pick::at(root, point));
-        let sized = self.pick.take().filter(|_| self.sized.is_some() && self.sized == self.point);
+        let sized = self.pick.take().filter(|_| self.sized == self.point);
         self.pick = pick.map(|pick| match sized {
             Some(sized) => pick.sized_as(&sized),
             None => pick,
@@ -124,9 +124,14 @@ impl Comment {
         self.drawn.is_some() && self.under.is_some()
     }
 
-    /// Whether window `id` is the one under the pointer, or a drag's.
-    pub fn over(&self, id: u32) -> bool {
-        self.under.as_ref().is_some_and(|under| under.id == id)
+    /// The window under the pointer, or a drag's.
+    pub fn window(&self) -> Option<&ScreenWindow> {
+        self.under.as_ref()
+    }
+
+    /// Whether its tree was read.
+    pub fn has_tree(&self) -> bool {
+        self.tree.is_some()
     }
 
     fn outline_again(&mut self) {
@@ -177,12 +182,14 @@ impl Model {
             }
             Action::CommentPoint { at, window } => {
                 let Some(comment) = &mut self.comment else { return };
-                // A drag stays its window's, unless a rule ignores that window now: then it is over.
+                // A drag stays its window's. That window's title may be new; ignored now, the drag is over.
                 if comment.drawing() {
-                    if !window.as_ref().is_some_and(|w| w.ignored && comment.over(w.id)) {
-                        return;
+                    let Some(under) = &mut comment.under else { return };
+                    match &window {
+                        Some(w) if w.id == under.id && w.ignored => comment.drawn = None,
+                        Some(w) if w.id == under.id => return under.source = w.source.clone(),
+                        _ => return,
                     }
-                    comment.drawn = None;
                 }
                 comment.point = Some(at);
                 // A window moved, or no longer ignored, is read again: its tree's frames are of where it was.
@@ -463,6 +470,18 @@ mod tests {
         let tree = Action::CommentTree { window: 7, read: 2, root: Node::default(), truncated: false };
         m.update(tree.sent_by(Origin::System));
         assert_eq!(outlined(&m), None, "its new tree");
+        // A node put in before it: the list is another path's, and still the one outlined.
+        let mut m = start();
+        point(&mut m, [150., 160.], Some(window(7, false)));
+        tree_of(&mut m, 7);
+        m.update(Action::CommentWiden);
+        let mut root = m.comment.as_ref().and_then(|c| c.tree.clone()).unwrap().0;
+        root.children.insert(0, node("AXImage", [100., 100., 5., 5.], vec![]));
+        let again = ScreenWindow { live: true, ..window(7, false) };
+        point(&mut m, [150., 160.], Some(again));
+        let tree = Action::CommentTree { window: 7, read: 2, root, truncated: false };
+        m.update(tree.sent_by(Origin::System));
+        assert_eq!(outlined(&m).map(|o| o.1), Some("AXList".into()));
         // Moved, it is the block there again.
         let mut m = start();
         point(&mut m, [150., 160.], Some(window(7, false)));

@@ -1,11 +1,13 @@
 //! While comment mode's panels let a scroll through to the app under them, a click must not follow
 //! it there (on a Force Quit button): an event tap hears the buttons first and keeps them.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Instant;
 
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_core_graphics::{
@@ -20,9 +22,15 @@ pub enum Heard {
     RightDown,
     /// Passed on to the app.
     Scroll,
+    /// macOS switched the tap off for a moment: a click may have gone past it.
+    Lapsed,
 }
 
-const KEPT: [CGEventType; 6] = [
+/// Not asked what was heard for this long, ottospace hangs: the user's clicks are let by, not kept from
+/// every app.
+const HANGS_MS: u64 = 2000;
+
+const BUTTONS: [CGEventType; 6] = [
     CGEventType::LeftMouseDown,
     CGEventType::LeftMouseUp,
     CGEventType::RightMouseDown,
@@ -31,30 +39,50 @@ const KEPT: [CGEventType; 6] = [
     CGEventType::OtherMouseUp,
 ];
 
-/// What an event is heard as, and whether it is kept from the app.
-fn sort(kind: CGEventType, at: [f64; 2]) -> (Option<Heard>, bool) {
-    let heard = match kind {
+fn sort(kind: CGEventType, at: [f64; 2]) -> Option<Heard> {
+    match kind {
         CGEventType::LeftMouseDown => Some(Heard::LeftDown(at)),
         CGEventType::LeftMouseUp => Some(Heard::LeftUp(at)),
         CGEventType::RightMouseDown => Some(Heard::RightDown),
         CGEventType::ScrollWheel => Some(Heard::Scroll),
         _ => None,
-    };
-    (heard, KEPT.contains(&kind))
+    }
+}
+
+/// Whether an event is kept from the app: a button is, unless ottospace `hangs`. A release goes where its
+/// press went (`by`: the buttons let by, a bit each).
+fn keeps(kind: CGEventType, hangs: bool, by: &Cell<u8>) -> bool {
+    let Some(at) = BUTTONS.iter().position(|button| *button == kind) else { return false };
+    let (bit, down, was) = (1 << (at / 2), at % 2 == 0, by.get());
+    by.set(if down && hangs { was | bit } else { was & !bit });
+    if down { !hangs } else { was & bit == 0 }
 }
 
 struct Tap {
     heard: Sender<Heard>,
     port: Option<CFRetained<CFMachPort>>,
-    lapsed: Arc<AtomicBool>,
-    over: Arc<AtomicBool>,
+    by: Cell<u8>,
+    shared: Arc<Shared>,
+}
+
+/// Between the tap's thread and the one that asks.
+struct Shared {
+    started: Instant,
+    /// When it was last asked what was heard, in milliseconds since `started`.
+    asked: AtomicU64,
+    over: AtomicBool,
+}
+
+impl Shared {
+    fn now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
 }
 
 /// The tap, on its own thread (a busy main thread must not hold the user's mouse); gone when dropped.
 pub struct Guard {
     heard: Receiver<Heard>,
-    lapsed: Arc<AtomicBool>,
-    over: Arc<AtomicBool>,
+    shared: Arc<Shared>,
 }
 
 impl Guard {
@@ -62,34 +90,29 @@ impl Guard {
     pub fn start() -> Option<Guard> {
         let (tell, heard) = channel();
         let (ready, is_ready) = channel();
-        let (lapsed, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        let (lapses, ends) = (lapsed.clone(), over.clone());
-        std::thread::Builder::new()
-            .name("comment-guard".into())
-            .spawn(move || listen(tell, lapses, ends, &ready))
-            .ok()?;
-        is_ready.recv().ok()?.then_some(Guard { heard, lapsed, over })
+        let shared = Shared { started: Instant::now(), asked: AtomicU64::new(0), over: AtomicBool::new(false) };
+        let shared = Arc::new(shared);
+        let theirs = shared.clone();
+        std::thread::Builder::new().name("comment-guard".into()).spawn(move || listen(tell, theirs, &ready)).ok()?;
+        is_ready.recv().ok()?.then_some(Guard { heard, shared })
     }
 
+    /// What was heard since. Asked each tick.
     pub fn heard(&self) -> Vec<Heard> {
+        self.shared.asked.store(self.shared.now(), SeqCst);
         self.heard.try_iter().collect()
-    }
-
-    /// macOS switched the tap off for a moment: a click may have gone past it.
-    pub fn lapsed(&self) -> bool {
-        self.lapsed.load(SeqCst)
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        self.over.store(true, SeqCst);
+        self.shared.over.store(true, SeqCst);
     }
 }
 
-fn listen(heard: Sender<Heard>, lapsed: Arc<AtomicBool>, over: Arc<AtomicBool>, ready: &Sender<bool>) {
-    let mask = KEPT.iter().chain([&CGEventType::ScrollWheel]).fold(0u64, |mask, kind| mask | 1 << kind.0);
-    let mut tap = Box::new(Tap { heard, port: None, lapsed, over: over.clone() });
+fn listen(heard: Sender<Heard>, shared: Arc<Shared>, ready: &Sender<bool>) {
+    let mask = BUTTONS.iter().chain([&CGEventType::ScrollWheel]).fold(0u64, |mask, kind| mask | 1 << kind.0);
+    let mut tap = Box::new(Tap { heard, port: None, by: Cell::new(0), shared: shared.clone() });
     let info: *mut Tap = &mut *tap;
     // SAFETY: `tap` outlives the port: the port is made invalid below, on this thread, which alone
     // calls `hear`.
@@ -116,7 +139,7 @@ fn listen(heard: Sender<Heard>, lapsed: Arc<AtomicBool>, over: Arc<AtomicBool>, 
     let _ = ready.send(true);
     // Looked at often, not stopped from outside: a stop before the loop runs is lost, and the
     // user's clicks with it.
-    while !over.load(SeqCst) {
+    while !shared.over.load(SeqCst) {
         CFRunLoop::run_in_mode(mode, 0.1, false);
     }
     port.invalidate();
@@ -131,11 +154,12 @@ unsafe extern "C-unwind" fn hear(
 ) -> *mut CGEvent {
     // SAFETY: `listen`'s box, alive while its loop runs.
     let tap = unsafe { &*info.cast::<Tap>() };
-    if tap.over.load(SeqCst) {
+    if tap.shared.over.load(SeqCst) {
         return event.as_ptr();
     }
     if matches!(kind, CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput) {
-        tap.lapsed.store(true, SeqCst);
+        let _ = tap.heard.send(Heard::Lapsed);
+        crate::wake::post();
         if let Some(port) = &tap.port {
             CGEvent::tap_enable(port, true);
         }
@@ -143,8 +167,9 @@ unsafe extern "C-unwind" fn hear(
     }
     // SAFETY: macOS's event, alive for the call.
     let at = CGEvent::location(Some(unsafe { event.as_ref() }));
-    let (heard, keep) = sort(kind, [at.x, at.y]);
-    if let Some(heard) = heard {
+    let hangs = tap.shared.now().saturating_sub(tap.shared.asked.load(SeqCst)) > HANGS_MS;
+    let keep = keeps(kind, hangs, &tap.by);
+    if let Some(heard) = sort(kind, [at.x, at.y]).filter(|heard| keep || *heard == Heard::Scroll) {
         let _ = tap.heard.send(heard);
         crate::wake::post();
     }
@@ -156,12 +181,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_button_never_reaches_the_app_and_a_scroll_always_does() {
-        let at = [3., 4.];
-        assert_eq!(sort(CGEventType::LeftMouseDown, at), (Some(Heard::LeftDown(at)), true));
-        assert_eq!(sort(CGEventType::LeftMouseUp, at), (Some(Heard::LeftUp(at)), true));
-        assert_eq!(sort(CGEventType::RightMouseDown, at), (Some(Heard::RightDown), true));
-        assert_eq!(sort(CGEventType::OtherMouseDown, at), (None, true));
-        assert_eq!(sort(CGEventType::ScrollWheel, at), (Some(Heard::Scroll), false));
+    fn a_button_is_kept_and_a_scroll_never() {
+        let by = Cell::new(0);
+        assert!(BUTTONS.iter().all(|button| keeps(*button, false, &by)));
+        assert!(!keeps(CGEventType::ScrollWheel, false, &by));
+        assert_eq!(sort(CGEventType::LeftMouseDown, [3., 4.]), Some(Heard::LeftDown([3., 4.])));
+        assert_eq!(sort(CGEventType::OtherMouseDown, [3., 4.]), None);
+    }
+
+    #[test]
+    fn while_ottospace_hangs_clicks_go_by_and_a_release_follows_its_press() {
+        let by = Cell::new(0);
+        let (down, up) = (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp);
+        // Let by as it hung: its release too, though it answers again.
+        assert!(!keeps(down, true, &by) && !keeps(up, false, &by));
+        // Kept before it hung: its release is kept too.
+        assert!(keeps(down, false, &by) && keeps(up, true, &by));
+        // Another button's is its own.
+        assert!(!keeps(down, true, &by) && keeps(CGEventType::RightMouseDown, false, &by));
+        assert!(!keeps(up, false, &by));
     }
 }
