@@ -496,8 +496,8 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    which says `✓ all clear` for a moment; a snooze or a client's answer does neither. Under Reduce
    Motion the mark and the words alone. No "always allow": your Claude Code permission mode (shown in the header)
    decides how often cards come. When the agent asks you questions (Claude Code's `AskUserQuestion`;
-   Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (context longer than about 6 lines folds
-   behind "Show all · N lines"), its options as rows with their descriptions, and Other…, which
+   Codex's questions, its answer sent into the turn it waits in), the card is a question card: the question drawn as markdown (long context scrolls in a box
+   of its own), its options as rows with their descriptions, and Other…, which
    takes your own words while the cursor is on it. The cursor starts on the agent's recommended
    option, if any: ↵ alone answers with it. ↑/↓ or j/k move, space picks (toggles in a
    pick-any question), 1 to 9 pick that row, a click picks, Esc declines ("The user declined to
@@ -1852,6 +1852,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `web_profiles` | Per web profile, what agents may do with its logins (a web pane's ⋯ or its profile chip → Agent Permissions… edits all but `about`): `{"default": {"agents": "act", "devtools": "local", "about": "test tenants"}, "personal": {"agents": "off"}}`. `agents` (`off`, `see`, `act`) is the most its panes are granted, whatever the robot says; `off` also hides the profile from agents. `devtools` (`off`, `local`: pages on this Mac, `on`): where a task's `web_eval` runs script and `web_network` gives what a request sent, a sign-in's too (with See and act). `reach` (`public`: the internet; `local`: also this Mac, a dev server; `network`: also the local network, another machine or a VM, and any machine that answers, a cloud host's own services included): where a task's `web_go` and `web_open` may send its pages, checked before it goes (a name looked up too, at every reach), and each step after while a task holds the page (a redirect, a script's, the task's click; never yours, but a click in a page a task ran script in): one past it is stopped and the page stays. A response from past it (a name that answered from the local network when fetched: rebinding) leaves the page for a blank one. Never at any reach: unspecified (`0.0.0.0`), multicast, broadcast, a cloud metadata service (`169.254.169.254`). A page a task took somewhere asks you to load from this Mac or the local network only within the reach; past it the request fails. `workspace` lists the reach that holds (`web_go_loopback: false`: `public`). `about`: your words, listed to agents in `workspace`. A key is a profile's name, any case; two for one profile: the stricter. Named but unreadable at start, or the file no JSON object then but naming `web_profiles`: every profile Off until fixed. Never given to a client (`settings`) | `default`: `act`, `local`; another: `act`, `off`; every `reach` `local` |
 | `desktop_grants` | What each app grants agents on the desktop, by bundle id: `{"com.tinyspeck.slackmacgap": "see"}`; `see` shows agents its window titles. An app not here is Off. `act` grants no more than `see` for now: no tool acts on the desktop yet. Set from the status bar's robot | none |
 | `desktop_arrange` | Whether agents may open apps and place or tile windows on the desktop, for every app; your own asks always may | `true` |
+| `rail_apps` | The apps with an icon on the side rail (`side_rail` flag; pinned there, in its grid of every app), top first, by name or bundle id: `["zoom.us", "Slack"]`. Four at most | none |
 | `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with its flag on; `parakeet`: NVIDIA's Parakeet TDT v3, 25 languages, by FluidAudio on the Neural Engine, its model 632 MB), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Once in, the model is loaded at ottospace's start; a dictation started while it loads hears you meanwhile (its label says loading) and its words come once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks; a `true` without `translate_tools: true`, given before the translator ran under your permission rules, asks once more), `translate_runner` (`claude`, run under your Claude Code permission rules as a task's agent), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback | unset, `claude`, `haiku` |
 | `summarize` | The briefer's names and briefs, each sending your tasks' text to it (your claude): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes); a saved agent `briefer` (`~/.ottospace/agents/briefer.md`, `runner: claude`) wins over it for names, needs lines and briefs; `dispatcher.md`, else `briefer.md`, for a remote device's say and over `dictation.translate_model`. A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its title, last exchanges and pull request): where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`). With `suggested_reply` too, a brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes; never sent, typing hides it. `task_names` (names and needs lines), `task_summaries` and `suggested_reply`: `false` stops what each sends (until one is set here, its retired flag under `features` holds) | `claude`, `haiku`, `[]`, each `true` |
@@ -1932,7 +1933,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `session_send` | Experimental | off | Messages between agents: A task's agent drafts a message to another task's agent, or to a session, in the same repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md) |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on: read with gh while such a diff is open, every minute; a settled one folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with your pinned apps (`rail_apps`), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md) |
 | `usage_limits` | Experimental | off | Usage limits in the status bar: The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
@@ -2310,16 +2311,21 @@ The MCP tool and control command `city_focus` take a pane ID, a checkout-relativ
 (empty for an overview) and an optional `trail` of up to 8 newline-separated file paths.
 The numbered list preserves repeated frames. Each request replaces the trail. No source is read.
 
-Option-click a building or zoom in to face its roof. Width follows line count in source order.
-Purple marks types and implementations, cyan marks functions and methods.
+Option-click a building or zoom in to face its roof. It is its file's code, small: each line as
+bars in its syntax's colours, each type and function named where it starts, down the page as in the file.
+The lines rise out of the roof as it nears, in place of the rows an agent's work shows there, and
+follow the file as it is edited, within a second. Lines
+added are green, lines removed red, where they were; a file git does not know yet keeps its colours, its
+strip green. A file over 1,600 lines shows one in so many.
 Click a section and choose **Read** to open the file there: beside a city pane, or in
 place of an empty tab or pane. A double-click on the section does the same. Click a folder in the path to fly to its district.
-The red and green strips above the sections show deletions and additions in the reviewed revision.
-Click a strip to open its hunk. Deletions sit at the next surviving line or the end.
+The red and green strips at the left mark deletions and additions since the review's base,
+else since the last commit, those not committed yet too.
+Click a strip to open its hunk; in a file with edits not committed, the file at that line. Deletions sit at the next surviving line or the end.
 **Reset view** returns to the city. Option-click a folder to frame its district.
 
 Detail loads on demand for one file up to 1 MB. The map shows up to 256 scopes six deep
-and 128 runs of edits. Syntax depends on the grammar and a clean parse.
+and 128 runs of edits. Syntax depends on the grammar.
 
 An empty place (see [Empty places](#empty-places)) draws the city of its
 folder, rendered on the GPU, where the lattice was. Its folder is the nearest of: the tab's own (a
@@ -2444,7 +2450,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   no beam is drawn over them. Hovering draws, and renders nothing again.
 - Its camera is yours to move, your pointer's only: drag with the middle button held (the
   wheel, pressed) to pan: across, the ground under the pointer follows it; up and down, the
-  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in about the point under the pointer, and out back to the whole city, on its middle; a left drag
+  city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in on what is under the pointer (a roof, not the ground behind it), and out back to the whole city, on its middle; a left drag
   (past a click: under 4 points is still a click, which focuses the pane) turns it round the
   point it looks at, or round its own middle while the whole city is in view. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
   zooms as the wheel does (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a

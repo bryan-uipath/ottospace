@@ -268,11 +268,11 @@ impl Reader {
         self.held.get(dir)
     }
 
-    /// Takes the reads that came. True if one did.
-    fn take(&mut self) -> bool {
+    /// Takes the reads that came: their folders.
+    fn take(&mut self) -> Vec<String> {
         let came: Vec<(String, (Option<Atlas>, u64))> =
             self.reads.try_iter().filter_map(|((dir, ..), read)| Some((dir, read.flatten()?))).collect();
-        let any = !came.is_empty();
+        let dirs = came.iter().map(|(dir, _)| dir.clone()).collect();
         for (dir, (read, us)) in came {
             (self.came, self.read_us) = (self.came + 1, Some(us));
             // Too many kept: those of folders not on show go, never one on show.
@@ -286,7 +286,7 @@ impl Reader {
                 None => drop(self.held.remove(&dir)),
             };
         }
-        any
+        dirs
     }
 }
 
@@ -608,6 +608,26 @@ struct Key {
     perched: Vec<(String, u32)>,
     /// The places whose files its agents and their sub-agents read or edit: rows on their roofs.
     worked: Vec<(String, u32, [RowOf; scene::ROWS])>,
+    /// The open roof's file (a place id) and its lines (`Roof`), drawn on it once near.
+    open: Option<(String, Lined)>,
+}
+
+/// An open roof's lines as a picture's key holds them: compared by where they are, one read each.
+#[derive(Clone)]
+struct Lined(Arc<[scene::Bar]>);
+
+impl PartialEq for Lined {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Lined {}
+
+impl std::hash::Hash for Lined {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.as_ptr().hash(state);
+    }
 }
 
 /// A checkout's change as a picture's key holds it: copied once a change (the core's files, by
@@ -693,6 +713,7 @@ impl Key {
             walls: false,
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
             ..self.clone()
         }
     }
@@ -1512,6 +1533,12 @@ fn make(
     let worked: Vec<_> = worked.filter_map(|(id, colour, rows)| Some((block(id)?, *colour, *rows))).collect();
     scene.perched = perched;
     scene.work_on(worked);
+    let open = key.open.as_ref().filter(|_| key.rise == 1000).and_then(|(id, lines)| {
+        let file = plan.index(id).filter(|place| !plan.places[*place].group)?;
+        let block = scene.blocks.iter().position(|b| b.place == Some(file)).filter(|i| scene.is_shown(*i))?;
+        Some(scene::Open { block, lines: lines.0.clone(), height: 100. * h as f32 / key.scale as f32 })
+    });
+    scene.open = open;
     scene.rows_room = ROWS_ROOM * key.scale as f32 / (100. * h as f32);
     // Leave room for the lower row, its cone and a shell call's drop even in a short split.
     scene.agent_room = 56. * key.scale as f32 / (100. * h as f32);
@@ -1555,7 +1582,8 @@ fn make(
             }
             // No file's over its page of code: it is what to see there.
             let paged = |i: usize| {
-                !matches!(scene.blocks[i].kind, Kind::Plate(_)) && scene.worked.iter().any(|(at, ..)| *at == i)
+                !matches!(scene.blocks[i].kind, Kind::Plate(_))
+                    && (scene.opened(i) > 0. || scene.worked.iter().any(|(at, ..)| *at == i))
             };
             signs.extend(boards.into_iter().filter(|s| !paged(s.block)));
         }
@@ -1710,6 +1738,13 @@ impl Drawn {
         self.failed.get(&place.asked.as_ref()?.standing())
     }
 
+    /// Whether `floor`'s picture is not yet of the view asked for.
+    fn is_behind(&self, floor: Floor) -> bool {
+        let place = self.places.get(&floor);
+        let views = place.and_then(|place| Some((&place.asked.as_ref()?.view, &self.picture(place)?.key.view)));
+        views.is_some_and(|(asked, made)| asked != made)
+    }
+
     /// The box under `at` (window points) in `floor`'s picture, by its index; none over the
     /// hints, off the picture, or with no picture.
     fn under(&self, floor: Floor, at: Point<Pixels>, hints: Bounds<Pixels>) -> Option<usize> {
@@ -1719,8 +1754,8 @@ impl Drawn {
             return None;
         }
         let made = self.picture(place)?;
-        let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
-        made.scene.hit(share(at.x, bounds.left(), bounds.size.width), share(at.y, bounds.top(), bounds.size.height))
+        let [x, y] = shares(bounds, at);
+        made.scene.hit(x, y)
     }
 
     /// For the state of a test run: `floor`'s counts, its picture's size, where it and the lit
@@ -1790,6 +1825,7 @@ impl Drawn {
             "lower": made.map(|made| f32::from_bits(made.key.lower)),
             "folder_colors": made.map(|made| made.key.folders.len()),
             "kinds": made.filter(|made| made.key.kinds).map(kinds),
+            "roof": place.zip(made).and_then(|(place, made)| roof::state(place, made)),
             "goto": place.filter(|place| place.goto_lit > 0).map(|place| {
                 serde_json::json!({ "lit": place.goto_lit, "beams": place.goto_beams, "selected": place.goto_selected })
             }),
@@ -1917,7 +1953,9 @@ impl Workspace {
             }
         }
         self.city.ask(on_show);
-        let mut redraw = self.city.take();
+        let read = self.city.take();
+        self.refresh_roofs(&floors, &read, cx);
+        let mut redraw = !read.is_empty();
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
@@ -2360,8 +2398,9 @@ impl Workspace {
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
                 let (lower, room) = scene::framed(middle, share(head), share(foot));
-                // The roof its file's own parts are drawn on (`roof::paint`): no made-up rows under them.
-                let parted = place.roof.as_ref().filter(|_| !place.tiles.is_empty()).map(|roof| roof.path.as_str());
+                // Not the roof of the folder it showed before, a file of that name there.
+                let same = place.of.as_ref() == Some(&dir);
+                let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
                 let mut key = Some(Key {
                     dir,
                     plan: Arc::as_ptr(&plan) as usize,
@@ -2385,11 +2424,8 @@ impl Workspace {
                     dots,
                     changes: changes.clone(),
                     perched: perched.clone(),
-                    worked: worked
-                        .iter()
-                        .filter(|(at, ..)| Some(at.trim_end_matches('/')) != parted)
-                        .cloned()
-                        .collect(),
+                    worked: worked.clone(),
+                    open,
                 });
                 key = key.filter(|key| !small && key.size.0 > 0 && key.size.1 > 0);
                 // Another folder in the same place (the main window's tab switched): its own first
@@ -2398,6 +2434,8 @@ impl Workspace {
                 if let Some(key) = key.as_ref().filter(|key| place.of.as_ref() != Some(&key.dir)) {
                     (place.first_ms, place.fade, place.rise, place.waited) = (None, None, None, false);
                     (place.since, place.of) = (Some(Instant::now()), Some(key.dir.clone()));
+                    // The roof open in the other folder's city: not this one's file of that name.
+                    (place.roof, place.tiles) = (None, Vec::new());
                 }
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
@@ -2781,7 +2819,7 @@ impl Workspace {
             return;
         }
         if e.button == MouseButton::Left && e.modifiers.alt {
-            self.inspect_roof(floor, e.position, window, true, cx);
+            self.inspect_roof(floor, e.position, window, roof::Look::Chosen, cx);
             cx.stop_propagation();
             return;
         }
@@ -2789,10 +2827,14 @@ impl Workspace {
         // ground, a press as any other.
         let target = (e.button == MouseButton::Left && e.click_count == 2).then(|| self.city_target(floor, e.position));
         // A changed building's first click opened its diff (`city_release`): the second, nothing more.
-        let scope =
-            target.as_ref().and_then(|_| self.city_tile(floor, e.position)).filter(|t| t.1.is_none()).map(|t| t.0);
-        let target =
-            target.flatten().filter(|(id, folder)| *folder || scope.is_some() || !self.model.city_changed(at, id));
+        // So did an edit's on a roof.
+        let (scope, edit) = match target.as_ref().and_then(|_| self.city_tile(floor, e.position)) {
+            Some(roof::Spot::Section(lines)) => (Some(lines), false),
+            spot => (None, spot.is_some()),
+        };
+        let target = target
+            .flatten()
+            .filter(|(id, folder)| *folder || scope.is_some() || !(edit || self.model.city_changed(at, id)));
         if let Some((id, folder)) = target {
             cx.stop_propagation();
             let lines = scope;
@@ -2867,7 +2909,7 @@ impl Workspace {
             Some(drag) if drag.button == MouseButton::Left => {
                 if let Some((id, false)) = self.city_target(drag.floor, drag.from) {
                     let hunk = match self.city_tile(drag.floor, drag.from) {
-                        Some((lines, None)) => {
+                        Some(roof::Spot::Section(lines)) => {
                             if let Some(roof) =
                                 self.city_drawn.borrow_mut().places.get_mut(&drag.floor).and_then(|p| p.roof.as_mut())
                             {
@@ -2876,7 +2918,13 @@ impl Workspace {
                             }
                             return;
                         }
-                        Some((_, hunk)) => hunk,
+                        // Not committed: no diff has it, so its file, there.
+                        Some(roof::Spot::Edit(lines, None)) => {
+                            let open = Action::CityOpen { at: drag.at, id, folder: false, lines: Some(lines) };
+                            self.dispatch(open, self.input, window, cx);
+                            return;
+                        }
+                        Some(roof::Spot::Edit(_, hunk)) => hunk,
                         None => None,
                     };
                     self.dispatch(Action::CityDiff { at: drag.at, id, hunk }, self.input, window, cx);
@@ -2936,12 +2984,16 @@ impl Workspace {
         Some(CameraStep::Pan { dx, dz, up, lower: fit.lower })
     }
 
-    /// The point a zoom in keeps where it is: under `position`, in plan units from the city's middle;
-    /// above the horizon (a low pitch), the point looked at (the view's pan, kept).
-    fn city_about(&self, floor: Floor, at: At, position: Point<Pixels>) -> Option<[f32; 2]> {
-        let (_, _, fit) = self.city_camera(floor, at)?;
-        let Some(p) = self.city_ground(floor, at, position) else { return Some(self.model.city_view(at).pan) };
-        Some([p[0] - fit.target[0], p[1] - fit.target[2]])
+    /// The point a zoom in keeps where it is: of the building or ground under `position`, in plan units
+    /// from the city's middle; above the horizon (a low pitch), the point looked at, kept.
+    fn city_about(&self, floor: Floor, at: At, position: Point<Pixels>) -> Option<[f32; 3]> {
+        let (camera, b, fit) = self.city_camera(floor, at)?;
+        let drawn = self.city_drawn.borrow();
+        let [x, y] = shares(b, position);
+        let struck = drawn.fitted(drawn.places.get(&floor)?)?.scene.struck(&camera, x, y).map(|(_, p)| p);
+        let ground = || camera.ground(x, y).map(|[x, z]| [x, camera.target[1], z]);
+        let p = struck.or_else(ground).unwrap_or(camera.target);
+        Some([p[0] - fit.target[0], p[1], p[2] - fit.target[2]])
     }
 
     /// A step of the wheel or a pinch: moving until the steps stop, then drawn once more, full size
@@ -2957,20 +3009,38 @@ impl Workspace {
         let when = Instant::now();
         let closer = matches!(step,CameraStep::Zoom {factor,..} if factor<1.);
         self.city_wheeled.set(Some((at, when)));
+        self.city_step(at, step, window, cx);
+        let view = self.model.city_view(at);
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
-            let _ = handle.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if closer && this.city_wheeled.get() == Some((at, when)) && this.at_of(this.floor_of(at)) == at {
-                        this.inspect_roof(this.floor_of(at), position, window, false, cx);
-                    }
-                    cx.notify();
+            // Not while its picture is of a step before (a slow one): two seconds at most.
+            for _ in 0..12 {
+                cx.background_executor().timer(WHEELING + Duration::from_millis(20)).await;
+                let behind = handle.update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let floor = this.floor_of(at);
+                        // Nothing moved the camera since.
+                        let last = this.city_wheeled.get() == Some((at, when))
+                            && this.at_of(floor) == at
+                            && this.model.city_view(at) == view;
+                        let behind = this.city_drawn.borrow().is_behind(floor);
+                        if closer && last && !behind {
+                            this.inspect_roof(floor, position, window, roof::Look::Stopped, cx);
+                        }
+                        cx.notify();
+                        closer && last && behind
+                    })
                 });
-            });
+                if !matches!(behind, Ok(Ok(true))) {
+                    break;
+                }
+            }
         })
         .detach();
-        self.city_step(at, step, window, cx);
+        // Read on the way in: its page fades in as it nears, not once the wheel stops.
+        if closer {
+            self.inspect_roof(self.floor_of(at), position, window, roof::Look::Passing, cx);
+        }
     }
 
     /// A pinch at `position`, `nearer` times nearer (the native hook's: GPUI has none), over the
@@ -3526,8 +3596,14 @@ fn head_room(floor: Bounds<Pixels>, hints: Bounds<Pixels>) -> Pixels {
 
 /// The point of the plan under `p` (window points), as `camera` sees it over `b`.
 fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 2]> {
+    let [x, y] = shares(b, p);
+    camera.ground(x, y)
+}
+
+/// `p` as shares of `b`, from its top left.
+fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
     let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
-    camera.ground(share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height))
+    [share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height)]
 }
 
 /// A live picture is on its layer as soon as made, before GPUI's next frame: `paint` draws over
@@ -3784,6 +3860,9 @@ fn paint(
         let was: Vec<lod::Member> = drawn.places.get(&floor).map(|p| p.pin_keys.clone()).unwrap_or_default();
         let kept = |d: &lod::Dot| d.members.first().is_some_and(|m| was.contains(m));
         let mut wanted = made.tree.change_pins(&made.scene, [w, h]);
+        // An open roof's file is named over the city: no pin on its code.
+        let open = |m: &lod::Member| matches!(m, lod::Member::File(i) if made.scene.opened(*i) > 0.);
+        wanted.retain(|d| !d.members.iter().any(open));
         wanted.sort_by_key(|d| (!has(d), !kept(d), std::cmp::Reverse(d.lines)));
         wanted.truncate(SHAPED);
         let texts: Vec<String> = (wanted.iter())
@@ -4363,9 +4442,9 @@ fn agents(
         Some((to_window(c)?, roof_ring(c, (b.max[0] - b.min[0]).max(b.max[2] - b.min[2]), wide, &to_window)?))
     };
     // A roof's rows: how many are green and red, and each one's top in the window. None under
-    // its file's parts (`Key::worked`).
+    // its file's own lines (`Key::open`).
     let rows_on = |i: usize| {
-        let rows = crate::city_gpu::row_blocks(&made.scene, i)?;
+        let rows = crate::city_gpu::row_blocks(&made.scene, i).filter(|_| made.scene.opened(i) <= 0.)?;
         let count = |of| rows.iter().filter(|(_, is)| *is == of).count();
         let counts = [Status::Added, Status::Removed].map(|of| count(Some(of)));
         let top = |b: &Block| {
@@ -5144,6 +5223,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         let mut place = Place { asked: Some(key(1)), newest: Some(key(0)), ..Place::default() };
         place.forget_older(|k| *k == key(1));
@@ -5258,6 +5338,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -5452,6 +5533,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         assert!(key.grid());
         let (made, _) =
@@ -5496,6 +5578,7 @@ mod tests {
             changes: Changes::default(),
             perched: Vec::new(),
             worked: Vec::new(),
+            open: None,
         };
         let mut last = Layouts::new();
         let mut detail = None;

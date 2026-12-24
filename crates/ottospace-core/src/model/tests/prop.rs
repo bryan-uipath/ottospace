@@ -2402,7 +2402,7 @@ const MAKERS: &[Make] = &[
             11 => CameraStep::Decline,
             0 => CameraStep::Orbit { yaw: x, pitch: y },
             1 => CameraStep::Pan { dx: x / 90., dz: y / 90., up: y / 300., lower: x / 300. },
-            2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 90.] },
+            2 => CameraStep::Zoom { factor: (x / 90.).abs(), about: [y / 90., x / 45., x / 90.] },
             3 => CameraStep::Grab,
             4 => CameraStep::Let,
             5 => CameraStep::Cancel,
@@ -2860,6 +2860,7 @@ const MAKERS: &[Make] = &[
                 r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"], "create": ["vms"], "delete": ["vms", "{id}"]}}}}"#,
                 r#"{"opacity": 0.1}"#,
                 r#"{"city_beside_task": true}"#,
+                r#"{"rail_apps": ["Slack", "Notes"]}"#,
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
@@ -3221,10 +3222,16 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(6) {
+        Action::SideRail(match g.rng.below(9) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
+            4 => Act::Grid { recent: vec!["/Applications/Slack.app".into()] },
+            5 => Act::PinApp { app: g.rng.pick(&["Slack", "Notes", "Zoom", "/bin/sh"]).into() },
+            3 => {
+                let (app, bundle) = g.rng.pick(&[("Slack", Some("com.tinyspeck.slackmacgap")), ("Notes", None)]);
+                Act::App { app: app.into(), bundle: bundle.map(str::to_string) }
+            }
             _ => Act::Pointer { x, y, now: g.rng.below(2000) as u64 },
         })
     },
@@ -8654,12 +8661,13 @@ impl Run {
                     "{origin:?}'s {action:?} moved ottospace"
                 ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
-                Effect::MoveWindows { moves } => {
+                Effect::MoveWindows { moves, by_user } => {
                     let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
                     ensure!(moves.iter().all(|mv| known(mv.window).is_some()), "{action:?} moved an unknown window");
                     let agents =
                         origin != Origin::User && !matches!(action, Action::DesktopWindows { .. }) && !said_to_ask;
                     let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
+                    ensure!(!agents || !by_user, "{origin:?}'s {action:?} moved windows as the user");
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
                 // Only the user's own words from Ask go to the dispatcher.
@@ -8689,7 +8697,8 @@ impl Run {
                 Effect::OpenApp { app, front } => {
                     let asked = matches!(&action, Action::AppOpen { app: asked, .. } if asked == app);
                     let ask = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
-                    ensure!(asked || ask || said_to_ask, "{action:?} opened {app:?}");
+                    let rail = matches!(action, Action::SideRail(crate::model::side_rail::Act::App { .. }));
+                    ensure!(asked || ask || said_to_ask || rail, "{action:?} opened {app:?}");
                     // In front only for the user's own act: never an agent's.
                     ensure!(
                         *front == (origin == Origin::User || said_to_ask),
@@ -9421,6 +9430,10 @@ impl Run {
                     "{origin:?}'s {action:?} wrote desktop_grants"
                 ),
                 // Said once, as the Curtain is drawn with its note.
+                Effect::SaveRailApps { apps } => ensure!(
+                    origin == Origin::User && apps.len() <= crate::model::side_rail::APPS && apps == m.side_rail_apps(),
+                    "{origin:?}'s {action:?} wrote rail_apps"
+                ),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"

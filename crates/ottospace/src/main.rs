@@ -970,8 +970,6 @@ enum Mark {
     ToastNewTask(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// The new-task box's Switch, while it is pinned to another space.
-    ComposeSwitch,
     /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
     Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
@@ -3161,7 +3159,7 @@ impl Workspace {
                 }
                 Effect::LaunchApp { name, path, axis, new_tab } => self.launch_picked(name, path, *axis, *new_tab),
                 Effect::MoveMain { to } => self.move_main(*to, window, cx),
-                Effect::MoveWindows { moves } => self.move_windows(moves.clone(), cx),
+                Effect::MoveWindows { moves, by_user } => self.move_windows(moves.clone(), *by_user, cx),
                 Effect::OpenApp { app, front } => self.open_desktop_app(app.clone(), *front, cx),
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
@@ -3176,6 +3174,9 @@ impl Workspace {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
+                }
+                Effect::SaveRailApps { apps } => {
+                    self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
                 Effect::SaveCurtainNoted => {
                     if let Err(why) = config::save_value("curtain_noted", &serde_json::json!(true)) {
@@ -6378,7 +6379,7 @@ impl Workspace {
                 "name": self.model.compose_joined().map(|_| self.model.space_title(&of)),
                 "elsewhere": self.model.compose_elsewhere(),
                 // Where its Switch is drawn, while it is.
-                "switch": marks.get(&Mark::ComposeSwitch).copied().map(rect).filter(|_| self.model.compose_elsewhere()),
+                "switch": self.controls.bounds("compose-switch").map(rect).filter(|_| self.model.compose_elsewhere()),
             })),
             // Nothing is open yet: the drawer shows the new task by itself.
             "welcome": self.model.welcome(),
@@ -12578,6 +12579,8 @@ impl Workspace {
             .on_modifiers_changed(cx.listener(|this, _, window, cx| {
                 this.modifiers_changed(window, cx);
                 this.link_hover_at(window.mouse_position(), window.modifiers().platform, cx);
+                // The box's outline follows ⌥ with the pointer still.
+                this.compose_hover(this.hover_at, window.modifiers().alt, cx);
             }))
             .map(|root| self.command_actions(root, cx))
             // On the root, so a selection drag keeps going over other panes.
@@ -13083,7 +13086,6 @@ impl Render for Workspace {
                     | Mark::ToastNewTask(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
-                    | Mark::ComposeSwitch
                     | Mark::Heading(..)
                     | Mark::StatusMode
                     | Mark::StatusResting

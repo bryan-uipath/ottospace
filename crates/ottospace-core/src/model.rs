@@ -5748,6 +5748,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
+    /// Write the apps pinned to the side rail (`rail_apps`).
+    SaveRailApps {
+        apps: Vec<String>,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
@@ -6205,9 +6209,11 @@ pub enum Effect {
     MoveMain {
         to: crate::ax::Frame,
     },
-    /// Move and size each desktop window, never raising it.
+    /// Move and size each desktop window, never raising it. `by_user`: the user asked, so a window
+    /// leaves full screen for it, and a refusal is told.
     MoveWindows {
         moves: Vec<desktop::Move>,
+        by_user: bool,
     },
     /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
     /// asked, so it comes to the front; an agent's opens behind the window the user is in.
@@ -8722,7 +8728,7 @@ impl Model {
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
-            Action::SideRail(act) => self.side_rail_refusal(*act, origin),
+            Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
             Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -11038,6 +11044,7 @@ impl Model {
             }
             Action::SetInstalled { apps, running } => {
                 self.installed = (apps, running);
+                self.side_rail_list();
                 // The transcript's picker lists sound apps alone: no installed app joins it.
                 // Nor the second step: its rows are one app's windows.
                 if let Some(picker) = self.picker.as_mut().filter(|picker| !picker.transcribe && picker.app.is_none()) {
@@ -16712,6 +16719,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.side_rail.pin_apps(&started.rail_apps);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -16760,6 +16768,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.side_rail.pin_apps(&settings.rail_apps);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
