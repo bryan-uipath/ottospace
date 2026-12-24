@@ -88,7 +88,7 @@ const PARTS: [&str; 9] = [
 
 /// How long a conversation's page has to paint it before its cover says it is loading.
 const COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
-/// And before it counts as stopped (`RendererEnd::Silent`): Reload, with the native cards and composer.
+/// And before it counts as stopped (`RendererEnd::Silent`): Reload.
 const SILENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A test run holds the conversation's page unopened while this file exists (`OTTOSPACE_E2E_PAGE_HOLD`).
@@ -244,13 +244,6 @@ impl Sent {
         let stale = self.keyed.is_some_and(|was| at.duration_since(was).as_secs() >= 1);
         if self.keyed.is_none() || stale {
             (self.keyed, self.echo, self.pushed, self.drew) = (Some(at), None, None, None);
-        }
-    }
-
-    /// The native field drew the draft: a key's echo, if one waits and the page is not the field.
-    pub(crate) fn echo_native(&mut self) {
-        if let Some(at) = self.keyed.take().filter(|_| self.echo.is_none()) {
-            self.echoes.push(at.elapsed().as_secs_f32() * 1000.);
         }
     }
 }
@@ -482,6 +475,9 @@ fn spread(times: &[f32]) -> Value {
     json!({ "n": sorted.len(), "p50": at(0.5), "p95": at(0.95), "max": sorted[sorted.len() - 1] })
 }
 
+/// The way out while nothing draws a conversation.
+const TERMINAL_HINT: &str = "Choose Terminal in the header to read this conversation in its CLI's own view.";
+
 /// What stands in a page's place: a title, what it means, the error, and a button.
 fn page_notice(
     title: String,
@@ -510,10 +506,11 @@ impl Workspace {
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
     pub(crate) fn page_stop_body(&self, pane: Option<PaneId>, stop: PageStop, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("page-reload:{}", pane.map_or("talk".into(), |pane| pane.to_string()));
-        let conversation = pane.is_none_or(|pane| self.drawer.kept.borrow().contains_key(&pane));
+        let kept = |pane| self.chat_pages_kept().into_iter().find(|(at, _)| *at == pane).map(|(_, subject)| subject);
+        let conversation = pane.map_or_else(|| self.chat_page_held(), kept);
         // The conversation itself goes on: its transcript is the page's alone, the terminal its way out.
-        let hint = (stop.webrtc() && conversation)
-            .then_some("Choose Terminal in the header to read this conversation in its CLI's own view.");
+        let hint = conversation.as_ref().filter(|_| stop.webrtc()).map(|_| TERMINAL_HINT);
+        let waiting = conversation.as_ref().and_then(|subject| self.waiting_words(subject));
         let reload = stop.reloads().then(|| {
             ui::button(SharedString::from(id.clone()), ui::Button::Secondary("Reload".into()), ui::State::Rest)
                 .child(self.controls.mark(id))
@@ -521,23 +518,40 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
-        let summary = [Some(stop.summary().to_string()), hint.map(Into::into)];
+        let summary = [Some(stop.summary().to_string()), waiting.map(Into::into), hint.map(Into::into)];
         page_notice(stop.title().into(), summary.into_iter().flatten(), stop.detail().into(), reload)
             .id(("page-stop", pane.unwrap_or(0) as usize))
             .into_any_element()
     }
 
-    /// In a conversation's place while Chromium, which draws it, does not run: `why`, and Relaunch if
-    /// starting ottospace `again` may help.
-    pub(crate) fn chromium_off_body(&self, why: &str, again: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// What waits for the user in `subject`'s conversation, which nothing draws: its request is kept.
+    fn waiting_words(&self, subject: &Subject) -> Option<&'static str> {
+        let waits = self.model.chat(subject).is_some_and(|chat| !chat.transcript.cards.is_empty());
+        waits.then_some("Its agent waits for your answer. The request is here once the conversation is.")
+    }
+
+    /// In `subject`'s conversation's place while Chromium, which draws it, does not run: `why`, and
+    /// Relaunch if starting ottospace `again` may help.
+    pub(crate) fn chromium_off_body(
+        &self,
+        subject: &Subject,
+        why: &str,
+        again: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let relaunch = again.then(|| {
             ui::button("chromium-relaunch", ui::Button::Secondary("Relaunch ottospace".into()), ui::State::Rest)
                 .child(self.controls.mark("chromium-relaunch"))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
         });
-        let summary = "It draws conversations and web pages. Agents run without it.".to_string();
-        page_notice("Chromium is not running".into(), [summary], why.to_string(), relaunch).into_any_element()
+        let summary = [
+            Some("It draws conversations and web pages. Agents run without it."),
+            self.waiting_words(subject),
+            Some(TERMINAL_HINT),
+        ];
+        let summary = summary.into_iter().flatten().map(Into::into);
+        page_notice("Chromium is not running".into(), summary, why.to_string(), relaunch).into_any_element()
     }
 
     /// Picture `n` of reply `id`, as its click (its sneak label `chat-picture:<key>:<id>:<n>`).

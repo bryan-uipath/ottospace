@@ -650,13 +650,6 @@ impl Workspace {
                 let act = match name {
                     "chat-ask-send" => ottospace_core::ask::Act::Submit,
                     "chat-ask-decline" => ottospace_core::ask::Act::Decline,
-                    "chat-ask-show-all" => {
-                        let tab = card.and_then(|card| card.ask.as_ref()).map(|form| form.cursor.0);
-                        if let (Some(subject), Some(q)) = (&shown, tab) {
-                            self.toggle_ask_context(subject, ticket, q, cx);
-                        }
-                        return true;
-                    }
                     _ if let Some(tab) = tab => ottospace_core::ask::Act::Show { tab },
                     _ => match row {
                         Some(act) => act,
@@ -665,9 +658,8 @@ impl Workspace {
                 };
                 Action::TalkAsk { ticket, act }
             }
-            // The editor and the card under it: the keyboard goes there.
-            ("talk", "editor-terminal" | "editor-card", _) => {
-                self.editor_click(name == "editor-terminal", window, cx);
+            ("talk", "editor-terminal", _) => {
+                self.editor_click(window, cx);
                 return true;
             }
             ("talk", "chat-stop", _) => Action::TalkInterrupt,

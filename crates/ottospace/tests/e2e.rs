@@ -19232,8 +19232,8 @@ fn the_page_stops_for_safety_when_webrtc_cannot_be_taken_out() {
     // Its header is the native one: in a pane, without the drawer's arrows.
     let arrows = ["talk:talk-wide", "talk:talk-close"].map(|id| otto.control_opt(id));
     assert_eq!(arrows, [None, None], "a pane is no drawer");
-    // The stop in the transcript's place; the native composer stays, the user's to type in.
-    otto.wait_for("the native composer", |o| o.control_opt("talk:chat-btw"));
+    // The stop is all there is: no composer, and no draft typed unseen.
+    assert!(otto.control_opt("talk:composer").is_none());
     let lines = stopped_lines(&root);
     assert!(!lines.is_empty(), "logged");
     for line in &lines {
@@ -19261,22 +19261,28 @@ fn kill_renderers(otto: &Otto) {
     Command::new("kill").arg("-9").args(&renderers).status().unwrap();
 }
 
-/// Chromium did not start (`OTTOSPACE_E2E_WEB=fails`): a conversation says so, never the native
-/// transcript; its composer stays, native. The user's Relaunch quits, a client's click does not.
+/// Chromium did not start (`OTTOSPACE_E2E_WEB=fails`): a conversation says so, and no more. A key
+/// sends no message and answers no request, neither on show. The user's Relaunch quits, a client's
+/// click does not.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_conversation_says_chromium_did_not_start_and_offers_relaunch() {
-    let fixtures = vec![("turn1.jsonl", said("Planned."))];
+    let card = r#"{"type":"control_request","request_id":"9","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git status","description":"made-up"},"tool_use_id":"toolu_9"}}"#;
+    let fixtures = vec![("turn1.jsonl", format!("{}\n{card}\n", said("Planned.").lines().next().unwrap()))];
     let extra = [("OTTOSPACE_E2E_WEB".to_string(), "fails".to_string())];
-    let (mut otto, root, record) = web_chat("chromium-off", &fixtures, "", &extra);
+    let (mut otto, root, record) = web_started("chromium-off", &fixtures, "", &extra);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let relaunch = otto.wait_for("Relaunch", |o| o.control_opt("chromium-relaunch"));
     otto.user_click(at(otto.control("talk"), 0.5, 0.5));
-    otto.user_key("g o enter");
-    otto.wait_for("the message sent", |_| {
-        let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
-        stdin.contains("\"go\"").then_some(())
+    otto.wait_for("the request", |o| {
+        let cards = state(o)["drawer"]["native"]["chats"]["1"]["transcript"]["cards"].clone();
+        (cards.as_array()?.len() == 1).then_some(())
     });
+    otto.user_key("g o enter a d");
+    std::thread::sleep(Duration::from_millis(300));
+    let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    assert!(!stdin.contains("behavior") && !stdin.contains("\"go"), "{stdin}");
+    assert_eq!(state(&otto)["drawer"]["native"]["chats"]["1"]["draft_chars"], 0, "nothing typed unseen");
     otto.click(at(relaunch, 0.5, 0.5), 1);
     assert!(state(&otto)["state"]["confirm"].is_null(), "a client's click asks for no quit");
     otto.user_click(at(otto.control("chromium-relaunch"), 0.5, 0.5));
@@ -25190,26 +25196,22 @@ fn ctrl_g_edits_the_draft_in_the_users_editor_and_sends_nothing() {
         (reply["drawer"]["native"]["chats"]["1"]["transcript"]["cards"].as_array()?.len() == 1).then_some(reply)
     });
     assert_eq!((&carded["editor"]["keys"], &carded["editor"]["shown"]), (&json!(true), &json!(true)));
-    otto.wait_for("the card drawn", |o| o.control_opt("talk:editor-card"));
-    // `a` and `d` are the editor's: no answer. Nor does a client's key or click answer.
+    otto.wait_for("the line that says so", |o| o.control_opt("talk:editor-waits"));
+    // `a` and `d` are the editor's: no answer. Nor does a client's key answer.
     otto.user_key("a d");
     otto.call(json!({"cmd": "key", "keys": "d"}));
-    otto.click(at(otto.control("talk:chat-deny"), 0.5, 0.5), 1);
-    otto.click(at(otto.control("talk:editor-card"), 0.5, 0.2), 1);
     std::thread::sleep(Duration::from_millis(300));
     assert!(!stdin().contains("behavior"), "{}", stdin());
-    assert_eq!(state(&otto)["editor"]["keys"], true, "a client's click moves no keyboard");
-    // The user's click on the card: it has the keys, and `d` denies it.
-    otto.user_click(at(otto.control("talk:editor-card"), 0.5, 0.2));
-    assert_eq!(state(&otto)["editor"]["keys"], false);
-    otto.user_key("d");
-    otto.wait_for("the deny", |_| stdin().contains(r#""behavior":"deny""#).then_some(()));
-    // ⌃G: back to the same editor, none opened again.
+    // ⌃G: the same editor, none opened again.
     assert_eq!(otto.user_key("ctrl-g")["editor"]["keys"], true);
     // Quit with an error: the draft as it was.
     editor_quits(&ctl, Some("changed"), 1);
     let back = otto.wait_for("the editor's end", |o| Some(state(o)).filter(|s| s["editor"].is_null()));
     assert_eq!(back["drawer"]["native"]["chats"]["1"]["draft_chars"], 4);
+    // The request, in its conversation again: the user's `d` denies it.
+    otto.wait_for("the card drawn", |o| o.control_opt("talk:chat-deny"));
+    otto.user_key("d");
+    otto.wait_for("the deny", |_| stdin().contains(r#""behavior":"deny""#).then_some(()));
     assert!(drafts(&home).is_empty(), "{:?}", drafts(&home));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);

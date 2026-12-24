@@ -212,7 +212,7 @@ impl Model {
         let go = question.and_then(|confirm| confirm.unsent.get(row))?;
         // An editor's row gives the keyboard to the editor, not the composer under it.
         let keys = match go.kind {
-            Kind::Editor => Action::EditorKeys { on: true },
+            Kind::Editor => Action::EditorKeys,
             Kind::Btw => Action::BtwKeys { on: true },
             _ => Action::TalkKeys { on: true },
         };
@@ -445,13 +445,13 @@ mod tests {
         assert_eq!(rows(&m), ["New task, not started", "Message open in your editor · New task"]);
     }
 
-    /// The editor's row gives the keyboard to the editor, not to a card that took it.
+    /// The editor's row gives the keyboard back to the editor.
     #[test]
     fn the_editors_row_gives_the_editor_the_keyboard() {
         let (mut m, _) = live();
         m.update(Action::FieldEdit { edit: Edit::Replace { range: None, text: "fix it".into() } });
         m.update(Action::EditorOpen);
-        m.update(Action::EditorKeys { on: false });
+        m.update(Action::TalkKeys { on: false });
         assert!(!m.editor_keys());
         ask(&mut m);
         m.update(Action::QuitGo { row: 0 });

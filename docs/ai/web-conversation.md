@@ -78,9 +78,10 @@ of its own.
 
 ## Without Chromium
 
-There is no native transcript (#1062). Where Chromium did not start, the transcript's place says why,
-with Relaunch where it may help; the header, cards and composer are drawn natively, as for a page
-that stopped.
+There is no native conversation (#1062). Where Chromium did not start, or its page stopped, its place
+says why, with Relaunch or Reload where it may help, and whether a request waits. The header stays,
+native: Terminal is the way out. No key answers a request, or types or sends a message, that nothing
+draws (`chat_key`).
 
 ## Decided (Bryan, 2026-12-06)
 
@@ -149,12 +150,11 @@ that stopped.
   Answered (each question's answer), or Withdrawn; a question declined is a notice. One the agent
   took back while its turn runs is drawn stale (dashed, dim, one line),
   a Withdrawn row at the turn's end.
-- The page has no btw: it is native only, behind `side_questions`.
+- The page has no btw button: ⌘⇧K opens the native column, behind `side_questions`.
 - **No flash of the native drawer:** until the page drew the first push after it loaded
   (`Sent::shown`) its ground covers it, also while the page itself loads; past `COVER_WAIT` (1 s) the
   cover has the header (Terminal is the way out) and says it is loading (`chat_cover`). Past
-  `SILENT_WAIT` (10 s) it counts as stopped (`RendererEnd::Silent`): Reload, the card and composer
-  native. Under the cover a waiting card takes no key: nobody saw it. Before, the
+  `SILENT_WAIT` (10 s) it counts as stopped (`RendererEnd::Silent`): Reload. Under the cover a waiting card takes no key: nobody saw it. Before, the
   native drawer drew at once, then the page (#235), and after #952 still while the page loaded.
 - **Measured** (`drawer.page.echo`, `drawer.page.frames`, test runs only), 1024x674, 2026-12-06:
   a key's echo in release, page p50 24 ms, p95 30 ms; native p50 7 ms, p95 13 ms (dev build: page
