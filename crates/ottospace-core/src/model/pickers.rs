@@ -400,7 +400,7 @@ impl Model {
                 shown
                     .map(|shown| {
                         // Its chip says `effort` or `mode` for the default: said twice here.
-                        let label = if matches!(shown.label.as_str(), "effort" | "mode") {
+                        let label = if matches!((shown.mark, shown.label.as_str()), ('!', "effort") | ('?', "mode")) {
                             "default".into()
                         } else {
                             shown.label

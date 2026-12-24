@@ -165,7 +165,7 @@ Key Counts forgets it.
 
 | I want to | Do |
 |---|---|
-| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (where, agent, effort, when) show what ↵ uses: click one, or Tab through them, to change it; those with no room are in "…" |
+| Start a task | ⌘N, type a line, ↵: its agent starts in the drawer on the right, beside your workspace. The + on the Tasks bar or the top row opens the same box; its pickers (where, agent, effort, permission mode, when) show what ↵ uses: click one, or Tab through them, to change it; those with no room are in "…" |
 | Start a task in a repository's empty tab | Just type, the box is open at the tab's foot; Esc blurs it, a click brings it back |
 | Show the agent a bug on screen | In the box (⌘N or ⌘⇧N): ⌘⇧M (or ✎), circle or comment on the pane, ↵: it is a pill in the box, and in the task's brief |
 | Change the default agent | ⌘N, Tab to the agent picker, ↓ to one, ⌥↵ |
