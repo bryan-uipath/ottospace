@@ -15,6 +15,7 @@ use ottospace_core::agent_mode::{self, AppUse, Level, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::features::Feature;
 use ottospace_core::tasks::{Caller, TaskId};
+use ottospace_core::web_steps::Button;
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -32,7 +33,7 @@ const LOOK_MOST: usize = 1600;
 /// What a task does on its web page, at See and act (`web_click`, `web_type`, …).
 pub(crate) enum WebAct {
     /// A click in the middle of a node of the page's tree, by its `ref`.
-    Click(u64),
+    Click(u64, Button),
     /// Text typed into a field, by its `ref`. `replace`: in place of what it holds. `shown`: only one
     /// that has the keys already or has nothing drawn over it (a loading page's cover).
     Type { node: u64, text: String, replace: bool, shown: bool },
@@ -50,7 +51,7 @@ const SCROLL_MOST: i32 = 5000;
 impl WebAct {
     fn used(&self) -> AppUse {
         match self {
-            WebAct::Click(_) => AppUse::Click,
+            WebAct::Click(..) => AppUse::Click,
             WebAct::Type { .. } => AppUse::Type,
             WebAct::Key(_) => AppUse::Key,
             WebAct::Scroll(_) => AppUse::Scroll,
@@ -61,7 +62,7 @@ impl WebAct {
     /// What its reply says it did.
     fn done(&self) -> &'static str {
         match self {
-            WebAct::Click(_) => "click",
+            WebAct::Click(..) => "click",
             WebAct::Type { .. } => "type",
             WebAct::Key(_) => "key",
             WebAct::Scroll(_) => "scroll",
@@ -120,6 +121,9 @@ impl<T: Into<String>> From<T> for Undone {
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
+/// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
+const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
+const MENU_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const NO_PAGE: &str = "no page open in this pane: it opens once on show";
 const GONE: &str = "agent mode is no longer See and act on this pane";
 /// How long a web page's DevTools answer is waited for.
@@ -571,7 +575,13 @@ impl Workspace {
             let acted = web_act(&this, cx, pane, (task, pass.as_ref()), act, &|_| Ok(()), &mut sent).await;
             let (ok, ended) = (acted.is_ok(), now_ms());
             let answer = match acted {
-                Ok(()) => serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done }).to_string(),
+                Ok(note) => {
+                    let mut answer = serde_json::json!({ "ok": true, "pane": pane, "task": task, "done": done });
+                    if let Some(note) = note {
+                        answer["note"] = note.into();
+                    }
+                    answer.to_string()
+                }
                 Err(undone) => control::error(&undone.why),
             };
             let _ = reply.send(answer);
@@ -1756,7 +1766,8 @@ async fn reachable(
 
 /// A task's act on its web page, step by step through DevTools. `sent`: once it reached the page,
 /// its ghost cursor's number, time and aim. `may`: asked just before its first event (a list of
-/// steps stopped meanwhile, or out of time): refused, nothing reaches the page.
+/// steps stopped meanwhile, or out of time): refused, nothing reaches the page. Done, what the task
+/// should know of it, if anything (`NO_MENU`).
 async fn web_act(
     this: &gpui::WeakEntity<Workspace>,
     cx: &mut gpui::AsyncApp,
@@ -1765,11 +1776,12 @@ async fn web_act(
     act: WebAct,
     may: &dyn Fn(&Workspace) -> Result<(), String>,
     sent: &mut Option<Sent>,
-) -> Result<(), Undone> {
+) -> Result<Option<&'static str>, Undone> {
     use serde_json::json;
     let who = (task, pass, Level::Act);
     match act {
-        WebAct::Click(node) => {
+        WebAct::Click(node, button) => {
+            let name = if button == Button::Right { "right" } else { "left" };
             let (quad, x, y) = reachable(this, cx, pane, who, node).await?;
             let mouse =
                 |kind: &str, button: &str| json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 });
@@ -1777,10 +1789,10 @@ async fn web_act(
             let moved = ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mouseMoved", "none")).await;
             *sent = mark_sent(&moved, at, Aim::After(node, quad_box(&quad)));
             moved?;
-            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", "left")).await?;
+            ask(this, cx, pane, who, "Input.dispatchMouseEvent", mouse("mousePressed", name)).await?;
             // Pressed, it is let go whatever happens: an Off meanwhile must not leave the button down.
             let release = this.update(cx, |this, _| {
-                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", "left"))
+                this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", name))
             });
             if let Ok(Some(answer)) = release {
                 cx.background_executor()
@@ -1789,6 +1801,13 @@ async fn web_act(
                     .ok()
                     .and_then(Result::ok)
                     .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
+            }
+            if button == Button::Right {
+                // Chromium asks for its menu apart from its answer to the press: a moment for it.
+                cx.background_executor().timer(MENU_WAIT).await;
+                if this.read_with(cx, |this, _| this.web.menu_refused(pane, (x, y))).unwrap_or(false) {
+                    return Ok(Some(NO_MENU));
+                }
             }
         }
         WebAct::Type { node, text, replace, shown } => {
@@ -1818,7 +1837,8 @@ async fn web_act(
                 }
             }
             if let (true, Some(delete)) = (replace && text.is_empty(), ottospace_core::ax_web::key("delete")) {
-                return Ok(press(this, cx, pane, who, &delete, (at, Aim::After(node, None)), sent).await?);
+                press(this, cx, pane, who, &delete, (at, Aim::After(node, None)), sent).await?;
+                return Ok(None);
             }
             let typed = ask(this, cx, pane, who, "Input.insertText", json!({ "text": text })).await;
             *sent = mark_sent(&typed, at, Aim::After(node, None));
@@ -1895,7 +1915,7 @@ async fn web_act(
             went?;
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// A key, down and up; `sent` once it reached the page, by the act's stamp and aim.

@@ -36,7 +36,7 @@ impl Model {
     /// True if viewer `pane`'s file opens in an editor: not a picture by its name, read or not.
     pub fn viewer_editable(&self, pane: PaneId) -> bool {
         matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { .. }))
-            && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image)
+            && self.viewer(pane).is_none_or(|view| view.shows != Shows::Image && !view.is_brief())
     }
 
     /// True if viewer `pane` draws its Edit. A file typed into in place (or being read to be) has
@@ -67,6 +67,9 @@ impl Model {
                 || (scrolls(key) && view.pending.takes(key))
                 || (key == "escape" && (view.marked.is_some() || view.select.is_some()));
         }
+        if self.viewer_reads(key) {
+            return true;
+        }
         view.is_some_and(|view| {
             key == "ctrl-g"
                 || (key == "tab" && view.routine.is_some())
@@ -77,12 +80,19 @@ impl Model {
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
-                || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
+                || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
+                || (view.diff && key == "c" && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
                 || (view.selectable() && (key == "z" || (view.fold && matches!(key, "a" | "M" | "R"))))
                 || (view.selectable() && (matches!(key, "]" | "[") || (key == "n" && view.bracket.is_some())))
         })
+    }
+
+    /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
+    /// review list opened.
+    pub fn viewer_reads(&self, key: &str) -> bool {
+        matches!(key, "space" | " ") && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some())
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -113,7 +123,7 @@ impl Model {
         let shows = |id: &PaneId| {
             self.pane(*id).is_some_and(|pane| matches!(&pane.kind, Kind::File { path: p } if p == path))
                 && self.tab_of(*id) == Some(tab)
-                && !self.viewers.get(id).is_some_and(|view| view.diff)
+                && !self.viewers.get(id).is_some_and(|view| view.is_page())
         };
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
     }
@@ -361,25 +371,41 @@ impl Model {
             return;
         }
         let from = beside.or(self.focused);
-        if let Some(from) = from {
-            self.show_tab_of(from, effects);
-        }
-        let id = match from.and_then(|from| self.reusable(from)) {
-            Some(id) => {
-                if self.pane(id).is_some_and(|pane| pane.kind != Kind::File { path: path.clone() }) {
-                    self.marks.forget_pane(id);
-                }
-                if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
-                    pane.kind = Kind::File { path: path.clone() };
-                }
-                id
-            }
-            None => self.open(Kind::File { path: path.clone() }, Axis::Right, from, effects),
-        };
+        let id = self.viewer_beside(&path, from, effects);
         // Its opener's next file comes here too.
         self.viewers.insert(id, Viewer::diff(&path, from.filter(|from| *from != id), base));
         effects.push(Effect::ViewFile { pane: id });
         self.focus(id, effects);
+    }
+
+    /// The brief of review list `list`'s pull request, where its files' diffs open. Its path is no
+    /// file's: its name, for the header.
+    pub(super) fn open_brief(&mut self, list: PaneId, base: Base, effects: &mut Vec<Effect>) {
+        let path = format!("{}/{}", base.root.trim_end_matches('/'), crate::review::BRIEF_NAME);
+        let id = self.viewer_beside(&path, Some(list), effects);
+        self.viewers.insert(id, Viewer::brief(list, base));
+        effects.push(Effect::ViewFile { pane: id });
+        self.focus(id, effects);
+    }
+
+    /// The pane `path` is to show in, its kind set: the viewer `from` opened before, else a new one beside it.
+    fn viewer_beside(&mut self, path: &str, from: Option<PaneId>, effects: &mut Vec<Effect>) -> PaneId {
+        if let Some(from) = from {
+            self.show_tab_of(from, effects);
+        }
+        let kind = Kind::File { path: path.to_string() };
+        match from.and_then(|from| self.reusable(from)) {
+            Some(id) => {
+                if self.pane(id).is_some_and(|pane| pane.kind != kind) {
+                    self.marks.forget_pane(id);
+                }
+                if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
+                    pane.kind = kind;
+                }
+                id
+            }
+            None => self.open(kind, Axis::Right, from, effects),
+        }
     }
 
     /// `RoutineDiff`: what changed in the routine `name`'s file since the user armed it. One diff of
@@ -446,6 +472,10 @@ impl Model {
         if self.thread_key(id, key, effects) {
             return;
         }
+        if self.viewer_reads(key) {
+            self.viewers.entry(id).and_modify(Viewer::drop_typed);
+            return self.review_read(id, effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
         view.delete &= key == "c";
@@ -479,7 +509,7 @@ impl Model {
                 _ => {}
             }
         }
-        if view.diff || view.selectable() {
+        if view.is_page() || view.selectable() {
             match (view.bracket.take(), key) {
                 (None, "]" | "[") => {
                     (view.bracket, view.pending) = (Some(key == "]"), vim::Keys::default());
@@ -492,7 +522,7 @@ impl Model {
                 }
                 (Some(forward), "c") if view.diff => return self.change_step(id, forward, effects),
                 // The next or previous file of the review list that opened it, from the one on show.
-                (Some(forward), "f") if view.diff => {
+                (Some(forward), "f") if view.is_page() => {
                     if let Some(list) = self.review_of(id) {
                         self.review_step(list, forward, effects);
                     }
@@ -607,8 +637,7 @@ impl Model {
             None => crate::review::step(hunks, view.insets.row(view.top), false),
         };
         if let Some(at) = at {
-            (view.change, view.past) = (Some(at), None);
-            effects.extend(view.lead(at).map(|top| Effect::ViewerScroll { pane: id, top }));
+            effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
             return;
         }
         let again = view.past == Some(forward);
@@ -627,6 +656,14 @@ impl Model {
         if let Some(view) = self.focused.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
             view.start_last = !forward;
         }
+    }
+
+    /// Diff `id` at its change `n`, from 0: a click on its mark.
+    pub(super) fn diff_change(&mut self, id: PaneId, n: usize, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let Read::Diff { hunks, .. } = &view.read else { return };
+        let Some(at) = hunks.get(n).copied() else { return };
+        effects.extend(view.change_at(at).map(|top| Effect::ViewerScroll { pane: id, top }));
     }
 
     /// The review list that opened diff `id`, its cursor on the file shown.
@@ -650,6 +687,9 @@ impl Model {
     pub(super) fn review_shown(&self, id: PaneId) -> Option<(PaneId, Option<crate::review::Pick>)> {
         let view = self.viewers.get(&id)?;
         let list = view.opener.filter(|opener| self.reviews.contains_key(opener))?;
+        if view.is_brief() {
+            return Some((list, Some(crate::review::Pick::Brief)));
+        }
         let rel = match (&self.pane(id)?.kind, &view.base) {
             (Kind::File { path }, Some(base)) => path.strip_prefix(base.root.trim_end_matches('/')),
             _ => None,
@@ -666,6 +706,7 @@ impl Model {
         let forward = self.viewer(id)?.past?;
         match self.review_next(id, forward)? {
             crate::review::Pick::File(path) => Some((forward, path)),
+            crate::review::Pick::Brief => Some((forward, crate::review::BRIEF_NAME.into())),
             crate::review::Pick::Generated => None,
         }
     }
@@ -834,6 +875,8 @@ impl Model {
                 view.change = None;
             }
             view.before = matches!(view.read, Read::Diff { gone, .. } if view.side.unwrap_or(gone));
+            view.again = false;
+            self.review_reseen(pane);
         }
     }
 
@@ -1483,6 +1526,7 @@ mod tests {
         let diff = |gone| Read::Diff {
             rows: 9,
             hunks: vec![1],
+            ends: vec![],
             added: 0,
             removed: 8,
             cut: true,
@@ -1525,6 +1569,7 @@ mod tests {
         let read = Read::Diff {
             rows: 9,
             hunks: vec![0],
+            ends: vec![],
             added: 3,
             removed: 1,
             cut: false,
@@ -1558,6 +1603,7 @@ mod tests {
         let diff = Read::Diff {
             rows: 90,
             hunks: vec![40, 44, 88],
+            ends: vec![],
             added: 9,
             removed: 4,
             cut: false,
@@ -1584,6 +1630,7 @@ mod tests {
             let read = Read::Diff {
                 rows: 94,
                 hunks: hunks.to_vec(),
+                ends: vec![],
                 added: 9,
                 removed: 4,
                 cut: false,
@@ -1617,6 +1664,7 @@ mod tests {
         let read = Read::Diff {
             rows: 60,
             hunks: vec![13, 45],
+            ends: vec![],
             added: 2,
             removed: 0,
             cut: false,
@@ -1719,6 +1767,7 @@ mod tests {
         let diff = Read::Diff {
             rows: 60,
             hunks: vec![0, 20, 45],
+            ends: vec![],
             added: 9,
             removed: 4,
             cut: false,
@@ -1755,6 +1804,7 @@ mod tests {
             Read::Diff {
                 rows: 60,
                 hunks: vec![0, 20, 45],
+                ends: vec![],
                 added: 9,
                 removed: 4,
                 cut: false,
@@ -1799,7 +1849,17 @@ mod tests {
     /// `path`'s diff read: 60 rows, changed at 10 and 40, with `moved`.
     fn moved_read(m: &mut Model, pane: PaneId, path: &str, moved: Vec<crate::moves::Moved>) {
         let hunks = vec![10, 40];
-        let read = Read::Diff { rows: 60, hunks, added: 5, removed: 5, cut: false, gone: false, folds: vec![], moved };
+        let read = Read::Diff {
+            rows: 60,
+            hunks,
+            ends: vec![],
+            added: 5,
+            removed: 5,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved,
+        };
         m.update(Action::ViewerRead { pane, path: path.into(), read }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane, top: 7, most: 45, page: 15 }.sent_by(Origin::System));
     }

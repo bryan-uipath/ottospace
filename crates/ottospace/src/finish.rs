@@ -19,8 +19,6 @@ pub(crate) const DONE: theme::Token = theme::Token::Seal;
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
 /// Its label: ▾, it opens a menu of how long.
 pub(crate) const SNOOZE: &str = "Snooze ▾";
-/// Its tooltip: the chat goes on; `account_switch` runs again (`ja` picks the account).
-const RESTART_TIP: &str = "Same chat, new process: your account_switch picks the account";
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
 pub(crate) fn resume_time(at: u64) -> String {
     use ottospace_core::calendar::{clock, day_name};
@@ -31,9 +29,6 @@ pub(crate) fn resume_time(at: u64) -> String {
         false => format!("{} {}", day_name(at, offset), clock(at, offset)),
     }
 }
-
-/// No `account_switch`: how to get Try another account. The page's `UNSET` says the same.
-const UNSET: &str = "Set account_switch in settings.json to try another account";
 
 impl Workspace {
     /// A done task's pane, its conversation not shown: what was done, and Undo.
@@ -72,47 +67,6 @@ impl Workspace {
             out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
         }
         out
-    }
-
-    /// "Hit a usage limit · Resume at 16:41 · Try another account" under the last reply, after a
-    /// turn the account's limit refused: `continue` once it resets (`TalkResume`), or the session in
-    /// a new process (`TalkRestart`). Snooze and Done are the header's.
-    pub(crate) fn restart_line(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<Div> {
-        let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
-        if !restart && !unset {
-            return None;
-        }
-        let link = |id: &'static str, text: String, action: Action| {
-            div()
-                .id(id)
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::PRIMARY))
-                .hover(|s| s.underline())
-                .child(text)
-                .child(self.controls.mark(format!("talk:{id}")))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(action.clone(), this.input, window, cx);
-                    cx.notify();
-                }))
-        };
-        let mut line = div().flex().items_center().gap_2().text_xs().text_color(rgb(theme::MUTED));
-        line = line.child("Hit a usage limit");
-        if let Some(at) = self.model.resume_offered(subject) {
-            let words = format!("Resume at {}", resume_time(at));
-            line = line.child("·").child(link("offer-resume", words, Action::TalkResume { on: true }));
-        }
-        if let Some(at) = self.model.resuming(subject) {
-            line = line.child("·").child(format!("Resumes at {}", resume_time(at)));
-            line = line.child(link("offer-resume-cancel", "Cancel".into(), Action::TalkResume { on: false }));
-        }
-        if unset {
-            return Some(line.child("·").child(UNSET));
-        }
-        let tip = |_: &mut Window, cx: &mut gpui::App| AnyView::from(cx.new(|_| Tooltip(RESTART_TIP.into())));
-        let again = link("offer-restart", "Try another account".into(), Action::TalkRestart).tooltip(tip);
-        Some(line.child("·").child(again))
     }
 
     /// Done's tip, made as it shows: where each terminal is now first, so it never says a

@@ -1,7 +1,7 @@
 //! Shell half of the native conversation: runs Claude Code through `ottospace-agents`
 //! (`claude -p`, stream-json in and out), turns its events into the core's (`AgentEvents`),
-//! carries out sends, answers and interrupts, and draws the transcript, the permission card
-//! and the composer in the drawer. The core decides; this translates and draws. Everything the
+//! carries out sends, answers and interrupts, and places the page that draws them (`chat_page`) in
+//! the drawer. The core decides; this translates. Everything the
 //! model or a tool wrote is untrusted: drawn as text, never fetched, never run; a link opens
 //! only on the user's click. See `docs/ai/agent-runners.md`.
 
@@ -15,17 +15,16 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, Context, Div, ElementId, FontStyle, FontWeight, HighlightStyle, ImageSource, InteractiveText,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ScrollHandle, SharedString, StrikethroughStyle, StyledText,
-    UnderlineStyle, Window, div, img, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, Window,
+    div, img, prelude::*, px,
 };
 use ottospace_agents::driver::Driver;
 use ottospace_agents::{Answer, Event as Said, Input, Process, Race, Ticket};
 use ottospace_core::activity::Station;
 use ottospace_core::agents::{self, Start};
-use ottospace_core::ask::{Act, Form};
 use ottospace_core::chat_page::{Picture, captured, pictures};
 use ottospace_core::links::Target;
-use ottospace_core::model::chat::{self, Key, Primary};
+use ottospace_core::model::chat::{self, Key};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::summary::{self, Row};
 use ottospace_core::talk::Subject;
@@ -80,11 +79,6 @@ pub struct Look {
     /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
     details: bool,
     pub(crate) unread: bool,
-    /// A question card's options, scrolled; the cursor last brought into view (ticket, tab, row);
-    /// the contexts opened in full (ticket, question).
-    ask_scroll: ScrollHandle,
-    ask_seen: std::cell::Cell<Option<(u64, usize, usize)>>,
-    ask_open: HashSet<(u64, usize)>,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     pub(crate) context: bool,
 }
@@ -109,12 +103,6 @@ impl Look {
 /// Why a client's Copy in a conversation puts nothing on the clipboard.
 const USERS_COPY: &str = "only the user copies from a conversation";
 
-/// A question's context past this many lines folds behind "Show all".
-const FOLD_LINES: usize = 6;
-/// The working line's height, and the summary row's that takes its place when the turn ends:
-/// nothing under the transcript moves.
-const FOOT_ROW: f32 = 26.;
-
 /// A question's markdown, parsed whole: the blocks before the question (context), and the
 /// question itself, its last block. `None`: drawn as plain text, as it came (a line past what
 /// markdown draws of one, so no word is cut; or no block at all).
@@ -125,11 +113,6 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
     let at = blocks.iter().rposition(|block| !matches!(block, Block::Footnotes(_)));
     let asked = at.map(|at| blocks.remove(at));
     (blocks, asked)
-}
-
-/// About how many rows `text` takes as drawn in a card: a long line wraps.
-fn rows_drawn(text: &str) -> usize {
-    text.lines().map(|line| line.chars().count() / 60 + 1).sum()
 }
 
 /// The card of a message between agents, or of a proposed setting: a robot in its sender's colour,
@@ -1182,21 +1165,27 @@ impl Workspace {
         // A shown suggestion's ⇥ or ⌥1–3 first (`suggestion_key`); else the key's own.
         // ↑ edits the last queued only where the page draws the composer (`queue_key`).
         let footed = self.chat_page_footed(&subject);
+        let drawn = self.chat_page_draws(&subject);
         let queued = || self.model.queue_key(key, mods).filter(|_| footed);
         // The `@` dropdown's ↑ ↓ ↵ ⇥ Esc before all (`mention.rs`).
-        let suggested = || self.model.suggestion_key(key, mods);
-        let what = self.model.mention_key(key, mods).or_else(suggested).or_else(queued);
+        let suggested = || self.model.suggestion_key(key, mods).filter(|_| drawn);
+        let what = self.model.mention_key(key, mods).filter(|_| drawn).or_else(suggested).or_else(queued);
         let what = what.map_or_else(|| chat.key(key, mods), Key::Act);
         // A feature that is off has no key: ⌘⇧K goes on to its binding without `side_questions`.
         let what = match what {
             Key::Act(action) if self.model.disabled(&action).is_some() => Key::Pass,
-            // A card its page has not drawn yet takes no answer: nobody saw what it asks.
+            // A card not drawn takes no answer: nobody saw what it asks. Esc still leaves, or stops the turn.
+            Key::Act(Action::TalkAsk { .. }) if key == "escape" && !self.chat_card_drawn(&subject) => {
+                Key::Act(Action::TalkEscape)
+            }
             Key::Act(
                 Action::TalkAnswer { .. } | Action::TalkAsk { .. } | Action::TalkExpand { .. } | Action::TalkDenyNote,
-            ) if !footed && !self.model.editor_shown() && self.chat_page_draws(&subject) => Key::Swallow,
+            ) if !self.chat_card_drawn(&subject) => Key::Swallow,
+            // Nor is a draft with no page to show it written (`draft_unseen`); btw's column is drawn natively.
+            Key::Newline | Key::Field if !drawn && !self.model.btw_typing() => Key::Swallow,
             what => what,
         };
-        // Timed from here to its echo drawn (`chat_page::Sent::echoes`), the page's or the field's.
+        // Timed from here to its echo drawn (`chat_page::Sent::echoes`).
         self.drawer.page.borrow_mut().keyed(std::time::Instant::now());
         crate::chat_trace::mark("key", || serde_json::json!({}));
         match what {
@@ -1215,6 +1204,23 @@ impl Workspace {
             Key::Swallow => {}
         }
         cx.stop_propagation();
+    }
+
+    /// The user's `action` would write or send the shown conversation's draft while nothing draws it (its page
+    /// stopped, or no Chromium), by any way in: ⌘V, ⌘↵, dictation, a menu.
+    pub(crate) fn draft_unseen(&self, action: &Action) -> bool {
+        let typing = || self.model.field().is_some_and(|(of, _)| of == "talk");
+        let drafts = match action {
+            Action::TalkSend | Action::TalkSendNow | Action::TalkMention { .. } => true,
+            Action::Brief { does: ottospace_core::summary::Act::Take(_), .. } => true,
+            Action::FieldEdit { .. } | Action::ImagePaste { .. } | Action::EditorOpen => typing(),
+            // One on already may stop.
+            Action::DictateKey { down: true, .. } | Action::DictateToggle { .. } => {
+                self.model.dictation.is_none() && typing()
+            }
+            _ => false,
+        };
+        drafts && self.model.shown_draft_chat().is_some_and(|chat| !self.chat_page_draws(&chat.subject))
     }
 
     /// The file call `id` read or wrote, opened beside: any folder, as the call named it. By its click or
@@ -1408,8 +1414,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The conversation: its page; where none draws it (stopped, or no Chromium), why, over the native
-    /// working row, first card and composer.
+    /// The conversation: its page; where none draws it (stopped, or no Chromium), why.
     pub(crate) fn chat_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
         let Some(chat) = self.model.chat(subject) else {
             let dock = self.asks_dock(subject, cx);
@@ -1417,13 +1422,27 @@ impl Workspace {
         };
         let t = &chat.transcript;
         let key = crate::talk::key(subject);
-        // Its page stopped (`web::PageStop`): why, in place of the conversation.
-        if self.chat_page_held().as_ref() == Some(subject)
-            && let Some(stop) = self.page_stop_at(None)
-        {
-            // The transcript's place only: its cards and composer stay native, the user's to answer.
-            let rows = self.page_stop_body(None, stop, cx);
-            return self.chat_frame(subject, chat, rows, Vec::new(), cx);
+        let watching = |cx: &mut Context<Self>| (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+        // Nothing to draw it in: why, in its place. Its agent runs on, and a request waits (`chat_key`).
+        let held = self.chat_page_held().as_ref() == Some(subject);
+        let notice = match (self.page_stop_at(None).filter(|_| held), self.web.off()) {
+            (Some(stop), _) => Some(self.page_stop_body(None, Some(subject), stop, cx)),
+            (_, Some((why, again))) => Some(self.chromium_off_body(subject, why, again, cx)),
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            // What is native goes on beside it: Take over, the rows that ask, an ended agent's details.
+            return div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(watching(cx))
+                .child(div().flex_1().min_h_0().child(notice))
+                .children(self.asks_dock(subject, cx))
+                .children(self.chat_ended(subject, chat, cx))
+                .into_any_element();
         }
         // The page draws the whole of it, the composer too; native stay the context dot (with the
         // page's header it is over the page: `chat_page_body`), the watch banner and an ended agent's
@@ -1433,7 +1452,7 @@ impl Workspace {
                 let input = self.page_input("talk", None, None, false, cx);
                 div().relative().flex_1().min_h_0().child(input).into_any_element()
             });
-            let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
+            let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
             let context =
                 chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
@@ -1453,51 +1472,8 @@ impl Workspace {
                 .children(self.chat_cover(subject, cx))
                 .into_any_element();
         }
-        // No Chromium to draw it: why, in the transcript's place. Its cards and composer stay native.
-        let off = self.web.off().map(|(why, again)| self.chromium_off_body(why, again, cx));
-        let rows = off.unwrap_or_else(|| div().flex_1().into_any_element());
-        let restart = chat.drilled().is_none().then(|| self.restart_line(subject, cx)).flatten();
-        let restart = restart.map(|line| div().px_3().py_1().child(line).into_any_element());
-        let working = self.chat_working(subject, chat, cx).map(IntoElement::into_any_element);
-        self.chat_frame(subject, chat, rows, restart.into_iter().chain(working).collect(), cx)
-    }
-
-    /// The native parts round the transcript's place (`rows`): the watch banner
-    /// above, the open brief under it, then `under`, the summary, the card, the ended line and the
-    /// composer.
-    fn chat_frame(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        rows: AnyElement,
-        under: Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = &chat.transcript;
-        // The open brief takes its own room under the transcript, which ends above it (`brief_panel`).
-        let brief = subject.task().filter(|id| self.model.brief_open(*id)).and_then(|id| self.brief_panel(id, cx));
-        let list = div().relative().flex_1().min_h_0().min_w_0().flex().flex_col().child(rows);
-        let watching = (t.watched && !t.live).then(|| self.watch_banner(subject, cx));
-        // As wide as the drawer, never wider: text wraps, code scrolls sideways.
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .children(watching)
-            .child(list)
-            .children(subject.task().and_then(|id| self.handoff_card(id, cx)))
-            .children(brief)
-            .children(under)
-            .children(self.asks_dock(subject, cx))
-            .children(self.chat_summary(subject, chat, cx))
-            .children(self.chat_card(subject, chat, cx))
-            .children(self.chat_ended(subject, chat, cx))
-            .child(self.chat_composer(subject, chat, cx))
-            .into_any_element()
+        // Chromium still starts.
+        div().flex_1().into_any_element()
     }
 
     /// Under a transcript whose agent ended: Show details, which opens the end of its stderr,
@@ -1999,420 +1975,6 @@ impl Workspace {
         self.copy_text(text, None, ottospace_core::clip::Verb::Copied, cx);
     }
 
-    /// While a turn runs: what it waits on, else a verb, swept while it works (`ui::shimmer`); and
-    /// for how long. Stop is at the composer. Waiting on the user: still, as the card says why.
-    /// The turn over, a background task running: what it waits on, still, its dot breathing. Asleep:
-    /// when it wakes and why, and Wake now.
-    fn chat_working(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let (now, still) = (crate::now_ms(), self.working_still(subject));
-        let (said, clock) = match (chat.transcript.turn.as_ref(), chat.waiting()) {
-            (Some(turn), _) => (
-                working::line(turn.tool.as_deref(), turn.since, now, crate::dial::calm()),
-                working::clock(turn.since, now, turn.tokens),
-            ),
-            (None, Some((open, more))) => (working::waiting(&open.label, more), working::clock(open.since, now, None)),
-            (None, None) => {
-                let wake = chat.sleeping()?;
-                let why = if wake.reason.is_empty() { String::new() } else { format!(" · {}", wake.reason) };
-                (format!("Sleeping · {}{why}", ottospace_core::tasks::wakes(wake.at, now)), String::new())
-            }
-        };
-        let asleep = chat.sleeping().is_some();
-        let group = if asleep { ottospace_core::tasks::Group::Sleeping } else { ottospace_core::tasks::Group::Running };
-        let wake = asleep.then(|| {
-            div()
-                .id("offer-wake")
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::PRIMARY))
-                .hover(|s| s.underline())
-                .child("Wake now")
-                .child(self.controls.mark("talk:offer-wake"))
-                .on_click(
-                    cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkWake, this.input, window, cx))),
-                )
-        });
-        let said = gpui::SharedString::from(said);
-        let (phase, next) = self.sweep.now(still).unzip();
-        let waits = chat.transcript.turn.is_none() && !asleep;
-        let (breath, pulse) = self.breath.breath(crate::dial::calm() || !waits).unzip();
-        Some(
-            div()
-                .h(px(FOOT_ROW))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(crate::home::dot(theme::task(group)).opacity(breath.unwrap_or(1.)))
-                .children(pulse)
-                .child(crate::cut_over(said.clone(), crate::ui::shimmer(said, phase)))
-                .child(div().flex_1().child(clock))
-                .children(wake)
-                .children(next),
-        )
-    }
-
-    /// Under a task's transcript while it needs you for a reply (`task_summaries`): its brief,
-    /// `status · next`; `…` on its way, `—` none coming. Model text, drawn only.
-    /// Held, blank, from a turn's end until a reply needs you (a background task may run on), so
-    /// the foot never shifts.
-    /// A new brief comes open under the transcript (`brief_panel`); a click folds or opens it.
-    fn chat_summary(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let id = subject.task()?;
-        let t = &chat.transcript;
-        // Waiting on a background task, or asleep, `chat_working` has this row's place.
-        let taken = t.turn.is_some() || chat.waiting().is_some() || chat.sleeping().is_some();
-        if !self.model.briefing().briefs || taken || t.items().next().is_none() {
-            return None;
-        }
-        // `Summary::parse` cleaned its text. A click opens a brief, or asks again for a failed one.
-        let row = self.model.brief_row(id);
-        let (said, next, click) = match row {
-            Some(Row::Ready(brief)) => {
-                let next = (!brief.next.is_empty()).then_some(brief.next.as_str());
-                (brief.status.as_str(), next, Some(("brief-toggle", summary::Act::Toggle)))
-            }
-            Some(Row::Pending) => ("…", None, None),
-            Some(Row::Failed) => ("— ↻", None, Some(("brief-refresh", summary::Act::Refresh))),
-            None => ("", None, None),
-        };
-        let next = next.map(|next| div().text_color(rgb(theme::MUTED)).child(format!(" · {next}")));
-        let line = div().id("chat-summary").flex_1().flex().min_w_0().truncate().child(said.to_string()).children(next);
-        // Folded, its proof as glyphs after its words: `◧ ✓812 ▤`.
-        let glyphs = (!self.model.brief_open(id))
-            .then(|| ottospace_core::chat_page::brief_shelf(&self.model, id))
-            .flatten()
-            .map(|shelf| div().flex_none().pl_2().text_color(rgb(theme::MUTED)).child(shelf.glyphs));
-        let line = match click {
-            Some((name, act)) => line
-                .cursor_pointer()
-                .child(self.controls.mark(format!("talk:{name}")))
-                .on_click(cx.listener(move |this, _, window, cx| this.brief(id, act, window, cx))),
-            None => line,
-        };
-        Some(
-            div()
-                .relative()
-                .h(px(FOOT_ROW))
-                .px_3()
-                .flex()
-                .items_center()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .text_xs()
-                .child(line)
-                .children(glyphs),
-        )
-    }
-
-    /// The open brief, under the transcript, scrolling past half the drawer. What it
-    /// needs from you, its links (a checked one opens in the browser, else text), Copy and ↻.
-    fn brief_panel(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<gpui::Stateful<Div>> {
-        let brief = self.model.brief(id)?;
-        let labelled = |label: &str, text: &str| {
-            div()
-                .flex()
-                .gap_1()
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
-                .child(div().flex_1().min_w_0().child(text.to_string()))
-        };
-        let shelf =
-            ottospace_core::chat_page::brief_shelf(&self.model, id).map(|shelf| self.proof_shelf(id, shelf, cx));
-        let links = self.model.brief_links(id);
-        let chips = brief.artifacts.iter().zip(links).enumerate().map(|(n, (artifact, link))| {
-            let linked = link.is_some();
-            let chip = crate::ui::button(
-                ("brief-link", n),
-                crate::ui::Button::Secondary(artifact.label.clone().into()),
-                crate::ui::State::Rest,
-            );
-            if linked {
-                chip.child(self.controls.mark(format!("talk:brief-link:{n}")))
-                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
-                        let browser = e.modifiers().platform;
-                        this.brief(id, summary::Act::Open { n, browser }, window, cx)
-                    }))
-                    .into_any_element()
-            } else {
-                div().px_1().text_color(rgb(theme::MUTED)).child(artifact.label.clone()).into_any_element()
-            }
-        });
-        let copy = self
-            .talk_button("brief-copy", "Copy", "The brief as Markdown, its checked links as links")
-            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Copy, window, cx)));
-        let again = self
-            .talk_button("brief-refresh", "↻", "Ask for the brief again")
-            .on_click(cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Refresh, window, cx)));
-        let panel = div()
-            .id("brief-panel")
-            // Gives way before the composer does.
-            .min_h(px(FOOT_ROW))
-            .max_h(gpui::relative(0.5))
-            .overflow_y_scroll()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER_STRONG))
-            .bg(rgb(theme::RAISED))
-            .text_color(rgb(theme::TEXT))
-            .occlude()
-            .child(brief.status.clone())
-            .children((!brief.next.is_empty()).then(|| labelled("Next", &brief.next)))
-            .children(brief.needs_you.as_deref().map(|needs| labelled("Needs you", needs)))
-            .children(shelf)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .pt_1()
-                    .children(chips)
-                    .child(div().flex_1())
-                    .child(copy)
-                    .child(again),
-            );
-        Some(panel)
-    }
-
-    /// Task `id`'s handoff (`task_handoff`): one row, folded; the user's click opens its parts.
-    /// Another agent's words, drawn as text.
-    fn handoff_card(&self, id: ottospace_core::tasks::TaskId, cx: &mut Context<Self>) -> Option<Div> {
-        let card = ottospace_core::chat_page::handoff(&self.model, id)?;
-        let mut said = vec![card.when.clone()];
-        said.splice(0..0, card.runner.clone());
-        if card.replaced > 0 {
-            said.push(format!("replaced {}", card.replaced));
-        }
-        let first = card.summary.lines().next().unwrap_or_default().to_string();
-        let row = div()
-            .id("handoff-row")
-            .relative()
-            .h(px(FOOT_ROW))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_1()
-            .min_w_0()
-            .cursor_pointer()
-            .text_xs()
-            .child(div().flex_none().text_color(rgb(theme::MUTED)).child("Handoff"))
-            .child(div().flex_none().child(format!("\u{a0}· {}", said.join(" · "))))
-            .children(
-                (!card.open).then(|| {
-                    div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(format!("· {first}"))
-                }),
-            )
-            .child(div().flex_none().ml_auto().child(crate::ui::fold_mark(card.open).text_color(rgb(theme::MUTED))))
-            .child(self.controls.mark("talk:handoff-toggle"))
-            .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("Saved by the task's agent for the next runner".into()))))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::HandoffFold { id }, this.input, window, cx);
-                cx.notify();
-            }));
-        let labelled = |label: &str, items: &[String]| {
-            (!items.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().flex_none().w(px(64.)).text_color(rgb(theme::MUTED)).child(label.to_string()))
-                    .child(div().flex_1().min_w_0().flex().flex_col().children(items.iter().map(|item| item.clone())))
-            })
-        };
-        let body = card.open.then(|| {
-            div()
-                .id("handoff-panel")
-                .flex_none()
-                .max_h(gpui::relative(0.5))
-                .overflow_y_scroll()
-                .px_3()
-                .pb_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_xs()
-                .children(labelled("Summary", std::slice::from_ref(&card.summary)))
-                .children(labelled("Decisions", &card.decisions))
-                .children(labelled("Open", &card.left))
-                .children(labelled("Verify", &card.verify))
-                .children(labelled("Files", &card.files))
-                // The next runner takes the task over, this checkpoint its first message.
-                .children(card.next.as_ref().map(|next| {
-                    let label = format!("Continue with {next}");
-                    let tip = "A new session of the other runner, told this checkpoint";
-                    let button = self.talk_action("handoff-continue", &label, tip).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.dispatch(Action::HandoffContinue { id, agent: None }, this.input, window, cx);
-                            cx.notify();
-                        },
-                    ));
-                    div().flex().pt_1().child(button)
-                }))
-        });
-        Some(
-            div()
-                .flex_none()
-                .border_t_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(theme::RAISED))
-                .text_color(rgb(theme::TEXT))
-                .occlude()
-                .child(row)
-                .children(body),
-        )
-    }
-
-    /// Proof tiles, a pair's two pictures, a run's counts: the brief's shelf's, or a question
-    /// card's (`card`). A click opens a piece beside.
-    fn proof_tiles(
-        &self,
-        id: ottospace_core::tasks::TaskId,
-        tiles: &[ottospace_core::chat_page::ProofTile],
-        card: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<Div> {
-        let mark = if card { "talk:card-proof" } else { "talk:proof" };
-        use ottospace_core::evidence::Kind;
-        let copy = |n: u32| crate::evidence::kept_copy(&self.model, id, n);
-        // One picture, or a glyph where there is none to draw; its caption under it.
-        let face = |n: u32, caption: &str, glyph: Option<(String, theme::Token)>, gone: bool| {
-            let picture = match glyph {
-                Some((glyph, color)) => div()
-                    .h(px(56.))
-                    .flex()
-                    .items_center()
-                    .text_lg()
-                    .text_color(rgb(color))
-                    .child(glyph)
-                    .into_any_element(),
-                None => match copy(n).filter(|_| !gone) {
-                    Some(path) => img(path).w(px(96.)).h(px(56.)).object_fit(ObjectFit::Contain).into_any_element(),
-                    None => div().h(px(56.)).into_any_element(),
-                },
-            };
-            let face = div()
-                .id(ElementId::Name(format!("{mark}:{n}").into()))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_0p5()
-                .child(self.controls.mark(format!("{mark}:{n}")))
-                .child(picture)
-                .child(div().text_xs().text_color(rgb(theme::MUTED)).child(caption.to_string()));
-            if gone {
-                return face;
-            }
-            face.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| match card {
-                // The card's: any piece it names; the shelf's: one on it.
-                true => drop(this.dispatch(Action::EvidenceOpen { task: id, n }, this.input, window, cx)),
-                false => this.brief(id, summary::Act::Proof(n), window, cx),
-            }))
-        };
-        let tiles = tiles.iter().map(|t| {
-            // A video has no picture here: its glyph, a pair's too.
-            let play = || (t.kind == Kind::Demo).then(|| ("▶".to_string(), theme::TEXT));
-            // A card's tile says its age; a gone copy draws no picture and opens nothing.
-            let said = t.said.clone();
-            let faces: Vec<_> = match (t.kind, t.before) {
-                (_, Some(before)) => vec![face(before, "before", play(), t.gone), face(t.n, "after", play(), t.gone)],
-                (Kind::Tests, _) => {
-                    let color = match (&t.verdict, t.failing) {
-                        (None, _) => theme::TEXT,
-                        (_, true) => theme::ERROR,
-                        _ => theme::DONE,
-                    };
-                    vec![face(
-                        t.n,
-                        "tests",
-                        Some((t.verdict.clone().unwrap_or_else(|| t.glyph.clone()), color)),
-                        t.gone,
-                    )]
-                }
-                (Kind::Demo, _) => vec![face(t.n, "demo", Some(("▶".into(), theme::TEXT)), t.gone)],
-                (Kind::Html, _) => vec![face(t.n, "page", Some(("▤".into(), theme::TEXT)), t.gone)],
-                (Kind::Snippet, _) => vec![face(t.n, "snippet", Some(("❝".into(), theme::TEXT)), t.gone)],
-                _ => vec![face(t.n, "screenshot", t.gone.then(|| ("▣".to_string(), theme::MUTED)), t.gone)],
-            };
-            div()
-                .p_1p5()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(if t.failing { theme::ERROR } else { theme::BORDER_STRONG }))
-                .bg(rgb(theme::WELL))
-                .child(div().flex().gap_1p5().children(faces))
-                .child(crate::cut_text(t.label.clone()).max_w(px(200.)).text_xs())
-                .children(said.map(|said| div().text_xs().text_color(rgb(theme::MUTED)).child(said)))
-        });
-        tiles.collect()
-    }
-
-    /// The brief's proof (`docs/ai/proof-shelf.md`): its tiles, a pair's two pictures, a run's
-    /// counts; its snippet; a chip for each piece of older code. A click opens a piece beside.
-    fn proof_shelf(
-        &self,
-        id: ottospace_core::tasks::TaskId,
-        shelf: ottospace_core::chat_page::BriefShelf,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let tiles = self.proof_tiles(id, &shelf.tiles, false, cx);
-        let snippet = shelf.snippet.map(|s| {
-            div()
-                .p_1p5()
-                .rounded_md()
-                .bg(rgb(theme::WELL))
-                .font_family(crate::terminal::font_family())
-                .text_xs()
-                .child(s.text)
-        });
-        // Named, never a bare count: each opens the copy kept then.
-        let chips: Vec<_> = shelf
-            .stale
-            .into_iter()
-            .map(|s| {
-                let n = s.n;
-                div()
-                    .id(ElementId::Name(format!("talk:proof:{n}").into()))
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_1p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(theme::BORDER_STRONG))
-                    .text_xs()
-                    .cursor_pointer()
-                    .child(self.controls.mark(format!("talk:proof:{n}")))
-                    .child(div().text_color(rgb(theme::MUTED)).child(s.glyph))
-                    .child(crate::cut_text(s.label).max_w(px(260.)))
-                    .children(s.commit.map(|commit| div().text_color(rgb(theme::MUTED)).child(commit)))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Proof(n), window, cx)),
-                    )
-            })
-            .collect();
-        let stale = (!chips.is_empty()).then(|| {
-            let words = div().text_xs().text_color(rgb(theme::MUTED)).child(ottospace_core::chat_page::STALE_WORDS);
-            div().flex().flex_col().gap_1().child(words).child(div().flex().flex_wrap().gap_1().children(chips))
-        });
-        div()
-            .pt_1()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().flex().flex_wrap().gap_1p5().children(tiles))
-            .children(snippet)
-            .children(stale)
-    }
-
     /// What waits for the user in `subject`'s conversation (`foot_rows`), docked outside the scroll:
     /// over the composer, or under the terminal. At most part of the drawer: more scrolls.
     pub(crate) fn asks_dock(&self, subject: &Subject, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2579,18 +2141,6 @@ impl Workspace {
             && crate::collect::read_plain(std::path::Path::new(path), crate::web::MAX_PAGE).is_some()
     }
 
-    /// The user's `act` on task `id`'s summary row.
-    fn brief(
-        &mut self,
-        id: ottospace_core::tasks::TaskId,
-        does: summary::Act,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dispatch(Action::Brief { id, does }, self.input, window, cx);
-        cx.notify();
-    }
-
     /// What the state says of the summary row: which, and its links by kind. Never its words.
     fn summary_snapshot(&self, subject: &Subject) -> serde_json::Value {
         let Some(row) = subject.task().and_then(|id| self.model.brief_row(id)) else { return serde_json::Value::Null };
@@ -2628,514 +2178,8 @@ impl Workspace {
         crate::dial::calm() || !self.model.working_sweeps(subject)
     }
 
-    /// The first permission request: what it would do, as the CLI asked it, one labelled line
-    /// per field; the agent's own words apart; Allow and Deny. Allow waits for "Show all" on a
-    /// cut request. ↵ does nothing here.
-    pub(crate) fn chat_card(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let card = chat.transcript.cards.front()?;
-        if let Some(form) = chat.form() {
-            return Some(self.ask_card(subject, chat, form, card.ticket, cx));
-        }
-        let full = card.expanded.then(|| self.drawer.native.get(subject).and_then(|n| n.full(card.ticket))).flatten();
-        let payload = full.unwrap_or_else(|| card.detail.text().to_string());
-        let lines = payload.lines().map(|line| {
-            let (label, value) = line.split_once(": ").unwrap_or(("", line));
-            div()
-                .flex()
-                .gap_1p5()
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("{label}:")))
-                .child(div().flex_1().min_w_0().child(clean(value)))
-        });
-        // A few lines as they are; more scroll in a box of fixed height (a scroll box grows to its cap).
-        // Rows as drawn, about: a long line wraps.
-        let rows = rows_drawn(&payload);
-        let most = if card.expanded { 16 } else { 8 };
-        let body = div()
-            .id("chat-card-payload")
-            .when(rows > most, |d| d.h(px(18. * most as f32)).overflow_y_scroll())
-            .font_family(crate::terminal::font_family())
-            .text_xs()
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .children(lines);
-        // Each button names the card drawn: one the CLI withdrew meanwhile takes its click along.
-        let ticket = card.ticket;
-        let cut = (card.cut && !card.expanded).then(|| {
-            let show = self.talk_button("chat-show-all", "Show all (s)", "See all of it before you allow it").on_click(
-                cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkExpand { ticket }, this.input, window, cx))
-                }),
-            );
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .text_color(rgb(theme::WARNING))
-                .child(format!("Cut: {} bytes in all. Allow opens once you have seen all of it.", card.len))
-                .child(show)
-        });
-        let claim = (!card.claim.is_empty()).then(|| {
-            div()
-                .text_xs()
-                .italic()
-                .text_color(rgb(theme::MUTED))
-                .child(format!("The agent says: {}", clean(card.claim.text())))
-        });
-        let allowable = card.allowable();
-        let allow = self
-            .talk_button("chat-allow", "Allow (a)", "Allow this one request, as shown")
-            .when(allowable, |b| b.text_color(rgb(theme::DONE)))
-            .when(!allowable, |b| b.opacity(0.4))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: true, ticket }, this.input, window, cx))
-            }));
-        let deny = self
-            .talk_button("chat-deny", "Deny (d)", "Deny it; the agent goes on without it")
-            .text_color(rgb(theme::ERROR))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAnswer { allow: false, ticket }, this.input, window, cx))
-            }));
-        let note = self.talk_button("chat-deny-note", "Deny with a message (m)", "Tell the agent why").on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::TalkDenyNote, this.input, window, cx))),
-        );
-        let queued = chat.transcript.cards.len() - 1;
-        Some(
-            div()
-                .mx_3()
-                .mb_2()
-                .p_2()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(theme::NEEDS_YOU))
-                .bg(rgb(theme::RAISED))
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .text_sm()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Allow {}?", card.tool)))
-                        .child(crate::cut_text(card.label.clone()).flex_1().text_color(rgb(theme::MUTED)))
-                        .children((queued > 0).then(|| muted(format!("{queued} more waiting")))),
-                )
-                .child(body)
-                .children(cut)
-                .children(claim)
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(allow)
-                        .child(deny)
-                        .children(self.model.can_deny_note(subject).then_some(note)),
-                ),
-        )
-    }
-
-    /// A question card. Several questions show one at a time, each header a tab (✓ once
-    /// answered), a thin bar a segment per question, and Review last: every answer, a row back to
-    /// its question, Send. A question is markdown: its last paragraph the question, what comes
-    /// before it context, folded past `FOLD_LINES`. The options scroll with the cursor's row in
-    /// view; the foot stays. The card grows to the drawer's height.
-    pub(crate) fn ask_card(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        form: &Form,
-        ticket: u64,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let look = self.drawer.looks.get(subject);
-        let (tab, row) = form.cursor;
-        let n = form.questions.len();
-        let tabs = (form.tabs() > 0).then(|| {
-            let mut buttons: Vec<gpui::Stateful<Div>> = Vec::new();
-            for at in 0..=n {
-                buttons.push(self.ask_tab(form, at, ticket, cx));
-            }
-            let review = buttons.pop();
-            // Many tabs scroll sideways: Review stays reachable.
-            div()
-                .id(ElementId::Name(format!("chat-ask-tabs:{ticket}").into()))
-                .overflow_x_scroll()
-                .flex_none()
-                .flex()
-                .gap_0p5()
-                .px_1p5()
-                .pt_1p5()
-                .border_b_1()
-                .border_color(rgb(theme::BORDER))
-                .children(buttons)
-                .child(div().flex_1())
-                .children(review)
-        });
-        // A segment per question: green answered, the accent on show, amber on Review if left, grey to come.
-        let bar = (form.tabs() > 0).then(|| {
-            let segment = |q: usize| {
-                let (color, faint) = match () {
-                    _ if form.answered(q) => (theme::DONE, false),
-                    _ if q == tab => (theme::PRIMARY, true),
-                    _ if form.review() => (theme::NEEDS_YOU, false),
-                    _ => (theme::BORDER_STRONG, false),
-                };
-                div().flex_1().h(px(3.)).rounded_sm().bg(rgb(color)).when(faint, |d| d.opacity(0.55))
-            };
-            div().flex_none().flex().gap(px(3.)).px_3().pt_2().children((0..n).map(segment))
-        });
-        let scroll = look.map(|look| look.ask_scroll.clone()).unwrap_or_default();
-        // The cursor's row in view, once each time it moves.
-        if let Some(look) = look
-            && look.ask_seen.replace(Some((ticket, tab, row))) != Some((ticket, tab, row))
-        {
-            scroll.scroll_to_item(row);
-        }
-        let rows: Vec<AnyElement> = match form.review() {
-            true => (0..n).map(|q| self.review_row(form, q, ticket, cx)).collect(),
-            false => (0..form.rows(tab)).map(|r| self.ask_row(form, tab, r, ticket, cx)).collect(),
-        };
-        let rows = div()
-            .id(ElementId::Name(format!("chat-ask-rows:{ticket}:{tab}").into()))
-            .flex_shrink()
-            .min_h(px(40.))
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .flex()
-            .flex_col()
-            .pb_1()
-            .children(rows);
-        let question = (!form.review()).then(|| self.ask_question(subject, form, tab, ticket, cx));
-        // A task decision's proof, above its options (`docs/ai/proof-shelf.md`).
-        let proof = subject.task().and_then(|id| {
-            let shelf = ottospace_core::chat_page::card_shelf(&self.model, id)?;
-            let tiles = self.proof_tiles(id, &shelf.tiles, true, cx);
-            Some(div().flex_none().flex().flex_wrap().gap_1p5().px_3().pt_2().children(tiles))
-        });
-        let primary = |label: &'static str, tip: &'static str, act: Act| {
-            self.talk_button("chat-ask-send", label, tip)
-                .bg(rgb(theme::PRIMARY))
-                .text_color(rgb(theme::ON_ACCENT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-                }))
-        };
-        let (hint, send) = match () {
-            _ if form.tabs() == 0 => {
-                ("↵ send · Esc decline".to_string(), primary("Send", "Send the answer to the agent", Act::Submit))
-            }
-            _ if form.review() => (
-                "a row goes back to it · ↵ send · Esc decline".into(),
-                primary("Send", "Send these answers; one left goes as no answer", Act::Submit),
-            ),
-            _ => (
-                format!("{} of {n} · ↵ next · ⇥ / ⇧⇥ between · Esc decline", tab + 1),
-                primary("Next", "Answer this one and go on", Act::Submit),
-            ),
-        };
-        let decline = self
-            .talk_button(
-                "chat-ask-decline",
-                if form.tabs() > 0 { "Decline all" } else { "Decline" },
-                "Answer nothing; the agent goes on",
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Decline }, this.input, window, cx))
-            }));
-        let queued = chat.transcript.cards.len() - 1;
-        let foot = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .child(muted(hint).flex_1().min_w_0())
-            .children((queued > 0).then(|| muted(format!("{queued} more waiting"))))
-            .child(decline)
-            .child(send);
-        div()
-            .mx_3()
-            .mb_2()
-            .flex_shrink()
-            .min_h_0()
-            .overflow_hidden()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(theme::PRIMARY))
-            .bg(rgb(theme::RAISED))
-            .flex()
-            .flex_col()
-            .children(tabs)
-            .children(bar)
-            .children(question.into_iter().flatten())
-            .children(proof)
-            .child(rows)
-            .child(foot)
-    }
-
-    /// A question's tab, or Review's (`at` = the questions' count): ✓ once answered, amber on
-    /// Review if left, underlined while on show. A click shows it.
-    fn ask_tab(&self, form: &Form, at: usize, ticket: u64, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let n = form.questions.len();
-        let answered = form.answered(at);
-        let label = if at < n { clean(&form.name(at)) } else { "Review".to_string() };
-        let shown = form.cursor.0 == at;
-        let color = match () {
-            _ if shown => theme::TEXT,
-            _ if answered => theme::DONE,
-            _ if form.review() && at < n => theme::NEEDS_YOU,
-            _ => theme::MUTED,
-        };
-        div()
-            .id(ElementId::Name(format!("chat-ask-tab:{at}").into()))
-            .relative()
-            .px_2p5()
-            .py_1p5()
-            .text_xs()
-            .cursor_pointer()
-            .text_color(rgb(color))
-            .when(shown, |d| d.border_b_2().border_color(rgb(theme::PRIMARY)))
-            .child(if answered { format!("✓ {label}") } else { label })
-            .child(self.controls.mark(format!("talk:chat-ask-tab:{at}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                drop(this.dispatch(Action::TalkAsk { ticket, act: Act::Show { tab: at } }, this.input, window, cx))
-            }))
-    }
-
-    /// A question as markdown: its last paragraph the question, in bold; what comes before it
-    /// context, folded behind "Show all · N lines" past `FOLD_LINES`. With no tabs, its header too.
-    /// Its parts are the card's own children: in a short drawer the shown context alone shrinks
-    /// (with the options), so the question, the options and the foot keep their room.
-    fn ask_question(&self, subject: &Subject, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> Vec<Div> {
-        let question = &form.questions[q];
-        let of = Links::Chat(subject.clone());
-        let at = format!("ask:{ticket}:{q}");
-        let text = question.question.text();
-        let (blocks, asked) = question_blocks(text);
-        // Parsed with no repository: no local picture to show big.
-        let draw = |blocks: &[Block], from: usize, cx: &mut Context<Self>| {
-            let drawn: Vec<AnyElement> =
-                blocks.iter().enumerate().map(|(i, b)| self.block(&of, &at, from + i, b, &[], 0., cx)).collect();
-            div().flex().flex_col().gap_1p5().children(drawn)
-        };
-        let header = (form.tabs() == 0 && !question.header.is_empty()).then(|| {
-            div()
-                .px_1p5()
-                .rounded_sm()
-                .bg(rgb(theme::SELECTED))
-                .text_xs()
-                .text_color(rgb(theme::MUTED))
-                .child(clean(question.header.text()))
-        });
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.ask_open.contains(&(ticket, q)));
-        let context = (!blocks.is_empty()).then(|| {
-            let lines = rows_drawn(&markdown::plain(&blocks));
-            let folds = lines > FOLD_LINES && !open;
-            let body = draw(&blocks, 0, cx)
-                .text_sm()
-                .text_color(rgb(theme::MUTED))
-                .when(folds, |d| d.max_h(px(18. * FOLD_LINES as f32)).overflow_hidden());
-            // Shown in full it scrolls in a box of its own: the question under it stays in view.
-            let body = div()
-                .id(ElementId::Name(format!("chat-ask-context:{ticket}:{q}").into()))
-                .when(open, |d| d.max_h(px(18. * 2. * FOLD_LINES as f32)).overflow_y_scroll())
-                .child(body);
-            let who = subject.clone();
-            let show = (lines > FOLD_LINES).then(|| {
-                let label = if open { "Show less".to_string() } else { format!("Show all · {lines} lines") };
-                div()
-                    .id("chat-ask-show-all")
-                    .relative()
-                    .text_xs()
-                    .cursor_pointer()
-                    .text_color(rgb(theme::PRIMARY))
-                    .child(label)
-                    .child(self.controls.mark(format!("talk:chat-ask-show-all")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_ask_context(&who, ticket, q, cx)))
-            });
-            (body, show)
-        });
-        let asked = match asked {
-            Some(asked) => draw(std::slice::from_ref(&asked), blocks.len(), cx),
-            None => div().child(clean(text)),
-        };
-        let asked = asked.text_sm().font_weight(FontWeight::SEMIBOLD);
-        // The question in view whatever the context: a long one scrolls in a box of its own,
-        // so the options and the foot stay in the card.
-        let asked = div()
-            .id(ElementId::Name(format!("chat-ask-asked:{ticket}:{q}").into()))
-            .max_h(px(18. * (FOLD_LINES as f32 + 2.)))
-            .overflow_y_scroll()
-            .child(asked);
-        // Spaced as a column of `gap_2` (Show all `gap_1` under its context), padded `px_3 pt_2 pb_1p5`.
-        let part = |d: AnyElement| div().flex_none().px_3().pt_2().child(d);
-        let mut parts: Vec<Div> =
-            header.map(|chip| part(div().flex().child(chip).into_any_element())).into_iter().collect();
-        if let Some((body, show)) = context {
-            parts.push(match open {
-                true => div().flex_shrink().min_h_0().flex().flex_col().px_3().pt_2().child(body),
-                // Folded, its context gives way first when the card is short of room (a small
-                // window): Show all, the question and the foot stay on show.
-                false => div().flex_shrink().min_h(px(18.)).overflow_hidden().px_3().pt_2().child(body),
-            });
-            parts.extend(show.map(|show| div().flex_none().px_3().pt_1().child(show)));
-        }
-        parts.push(part(asked.into_any_element()));
-        parts.extend(question.multi.then(|| part(muted("pick any".into()).into_any_element())));
-        if let Some(last) = parts.pop() {
-            parts.push(last.pb_1p5());
-        }
-        parts
-    }
-
-    /// Review's row for a question: its header and its answer, or "Not answered" in amber. A
-    /// click goes back to it.
-    fn review_row(&self, form: &Form, q: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
-        let name = clean(&form.name(q));
-        let here = form.cursor.1 == q;
-        let parts: Vec<String> = form.parts(q).iter().map(|part| clean(part)).collect();
-        let answered = form.answered(q);
-        let answer = match answered {
-            true => div().flex_1().min_w_0().text_sm().child(parts.join(", ")),
-            false => div()
-                .flex_1()
-                .min_w_0()
-                .text_sm()
-                .text_color(rgb(theme::WARNING))
-                .child("Not answered · goes as “no answer”"),
-        };
-        let n = form.questions.len();
-        let id = format!("chat-ask:{n}:{q}");
-        div()
-            .id(ElementId::Name(id.clone().into()))
-            .relative()
-            .flex()
-            .gap_2p5()
-            .px_3()
-            .py_1p5()
-            .cursor_pointer()
-            .when(here, |d| d.bg(rgb(theme::SELECTED)))
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(div().flex_none().w(px(80.)).truncate().text_sm().text_color(rgb(theme::MUTED)).child(name))
-            .child(answer)
-            .child(self.controls.mark(format!("talk:{id}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let act = Act::Row { question: n, row: q };
-                drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-            }))
-            .into_any_element()
-    }
-
-    /// "Show all" on a question's context, or less again. The drawer's look, not the card's state.
-    pub(crate) fn toggle_ask_context(&mut self, subject: &Subject, ticket: u64, q: usize, cx: &mut Context<Self>) {
-        // The user's card: a client's click changes nothing of it.
-        if self.input != Origin::User {
-            self.error = Some(chat::USERS_ALONE.into());
-            return cx.notify();
-        }
-        let look = self.drawer.looks.entry(subject.clone()).or_default();
-        if !look.ask_open.remove(&(ticket, q)) {
-            look.ask_open.insert((ticket, q));
-        }
-        // The options' room changed: the cursor's row is brought into view again.
-        look.ask_seen.set(None);
-        cx.notify();
-    }
-
-    /// One row of a question: its mark, its number key, its label and description; "Other…"
-    /// last, its words in a field while the cursor is on it. A click picks it.
-    fn ask_row(&self, form: &Form, q: usize, row: usize, ticket: u64, cx: &mut Context<Self>) -> AnyElement {
-        let question = &form.questions[q];
-        let (here, picked) = (form.cursor == (q, row), form.picked(q, row));
-        let mark = match (question.multi, picked) {
-            (true, true) => "☑",
-            (true, false) => "☐",
-            (false, true) => "●",
-            (false, false) => "○",
-        };
-        let other = row == question.options.len();
-        let words = form.other(q).map(|field| field.text()).unwrap_or_default();
-        let body = match question.options.get(row) {
-            Some(choice) => div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child({
-                    // The agent's recommendation: its "(Recommended)" drawn as a tag, as the page's.
-                    let (label, rec) = ottospace_core::ask::shown(choice.label.text());
-                    let tag = rec.then(|| div().text_xs().text_color(rgb(theme::PRIMARY)).child("rec"));
-                    div().flex().gap_2().items_center().text_sm().child(clean(label)).children(tag)
-                })
-                .children((!choice.description.is_empty()).then(|| muted(clean(choice.description.text())))),
-            None if here => {
-                div().flex_1().min_w_0().text_sm().child(self.render_field_of("talk", "Other: type your answer", cx))
-            }
-            None if words.is_empty() => div().flex_1().text_sm().text_color(rgb(theme::MUTED)).child("Other…"),
-            None => div().flex_1().min_w_0().text_sm().child(clean(words)),
-        };
-        let number = (row < 9).then(|| (row + 1).to_string()).unwrap_or_default();
-        let id = format!("chat-ask:{q}:{row}");
-        div()
-            .id(ElementId::Name(id.clone().into()))
-            .relative()
-            .flex()
-            .flex_none()
-            .items_start()
-            .gap_2()
-            .px_3()
-            .py_1p5()
-            .border_l_2()
-            .border_color(rgb(theme::RAISED))
-            .cursor_pointer()
-            .when(here, |d| d.bg(rgb(theme::SELECTED)).border_color(rgb(theme::PRIMARY)))
-            .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(12.))
-                    .text_sm()
-                    .text_color(rgb(if picked { theme::DONE } else { theme::MUTED }))
-                    .child(mark),
-            )
-            .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(theme::MUTED)).child(number))
-            .child(body)
-            // The press goes on to the drawer, which takes the keyboard: "Other…" is typed in next.
-            .child(self.controls.mark(format!("talk:{id}")))
-            // The field takes clicks in its own row: a click there places the cursor.
-            .when(!(other && here), |d| {
-                d.on_click(cx.listener(move |this, _, window, cx| {
-                    let act = Act::Row { question: q, row };
-                    drop(this.dispatch(Action::TalkAsk { ticket, act }, this.input, window, cx))
-                }))
-            })
-            .into_any_element()
-    }
-
-    /// The composer: the draft, what ↵ does now, and at its right the one button the core
-    /// names (`composer_button`): Stop while a turn runs, Resume or Start once the agent ended.
-    pub(crate) fn chat_composer(&self, subject: &Subject, chat: &chat::Chat, cx: &mut Context<Self>) -> Div {
-        let card = !chat.transcript.cards.is_empty();
-        // The user's editor has the draft: the composer says so, and takes no typing.
-        let editing = self.model.edits(subject).then(|| muted(self.editing_words()).text_sm().py_0p5());
-        let (placeholder, hint, _) = self.composer_words(subject, chat);
-        self.drawer.page.borrow_mut().echo_native();
-        let suggestion = subject.task().and_then(|id| Some((id, self.model.suggestion(id)?)));
-        let chips = suggestion.and_then(|(id, suggestion)| self.suggestion_chips(id, suggestion, cx));
-        let open = chat.transcript.live || self.model.shown_draft_chat().is_some();
-        let field = (open && (!card || chat.deny) && editing.is_none())
-            .then(|| self.render_field_with("talk", placeholder, cx));
-        self.composer_rest(subject, chat, field, editing, hint, chips, cx)
-    }
-
     /// What the composer says now: its placeholder, what its keys do, and whether the placeholder is
-    /// the brief's suggested reply (ghost text). The native composer's and the page's.
+    /// the brief's suggested reply (ghost text).
     pub(crate) fn composer_words(
         &self,
         subject: &Subject,
@@ -3146,7 +2190,6 @@ impl Workspace {
         let editing = self.model.edits(subject);
         // Only what is not how every text box works: the card's buttons show their own keys.
         let (placeholder, hint): (&'static str, &'static str) = match () {
-            _ if editing && self.model.editor_keys() => ("", "save and quit puts it back here, unsent"),
             _ if editing => ("", "⌃G back to the editor"),
             // ↵ meanwhile: sent once the session is gone on with, after the process is gone.
             _ if ending => ("Stopping…", ""),
@@ -3181,266 +2224,6 @@ impl Workspace {
             }
             _ => (placeholder.into(), hint, false),
         }
-    }
-
-    /// The composer around its field: the queue, chips, images, the mic, Start, the hint and btw.
-    #[allow(clippy::too_many_arguments)]
-    fn composer_rest(
-        &self,
-        subject: &Subject,
-        chat: &chat::Chat,
-        field: Option<impl IntoElement>,
-        editing: Option<Div>,
-        hint: &'static str,
-        chips: Option<Div>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        // Stop is the header's, in Done's slot (`talk_header`).
-        let button = self.model.composer_button().and_then(|primary| match primary {
-            Primary::Stop => None,
-            Primary::Resume | Primary::Start => self.start_button(cx),
-        });
-        let btw = self.btw_button(subject, cx);
-        // A card waits and no turn to stop: nothing to write and nothing to say, so no empty strip.
-        let queued = !self.model.queue_of(subject).is_empty();
-        if field.is_none()
-            && editing.is_none()
-            && hint.is_empty()
-            && button.is_none()
-            && btw.is_none()
-            && !queued
-            && self.model.dictation.is_none()
-        {
-            return div();
-        }
-        // The foot: the hint, and "btw" at its end.
-        let foot = (!hint.is_empty() || btw.is_some()).then(|| {
-            let hint = div().flex_1().min_w_0().text_xs().text_color(rgb(theme::MUTED)).child(hint);
-            div().flex().items_center().gap_2().child(hint).children(btw)
-        });
-        // While dictating into it, the strip floats above the composer: nothing in it moves.
-        let strip = self.dictate_strip(crate::dictate::Spot::Reply, cx).map(|strip| {
-            let float = div().absolute().left_3().right_3().top(px(-40.)).h(px(36.)).flex().rounded_md();
-            float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
-        });
-        let takes_drops = field.is_some();
-        div()
-            .relative()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(theme::BORDER))
-            .flex()
-            .flex_col()
-            .gap_1()
-            // Files from Finder, while the message can be written: their paths go into it, quoted.
-            .when(takes_drops, |composer| {
-                composer.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
-                    cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
-                        let (paths, unreadable) = crate::dropped_names(dropped.paths());
-                        drop(this.dispatch(Action::TalkDrop { paths, unreadable }, this.input, window, cx));
-                    }),
-                )
-            })
-            .children(self.queue_rows(chat, cx))
-            .children(chips)
-            // The images pasted for the message being written.
-            .when(!chat.images.is_empty(), |composer| {
-                composer.child(div().flex().flex_wrap().gap_1().children(self.image_chips(
-                    &chat.images,
-                    "talk-image",
-                    cx,
-                )))
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap_2()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .children(field)
-                            .children(editing)
-                            .children(self.dictate_ring(crate::dictate::Spot::Reply)),
-                    )
-                    .children(self.composer_comment(&chat.subject, cx))
-                    .children(self.dictate_mic(crate::dictate::Spot::Reply, cx))
-                    .children(button.map(|button| button.flex_none())),
-            )
-            .children(foot)
-            .children(strip)
-            .children(self.mention_list(cx))
-    }
-
-    /// The `@` dropdown over the composer (`Model::mention_menu`): each agent's dot, its name,
-    /// what it runs. A click takes the row, as ↵ does; the field keeps the keyboard.
-    fn mention_list(&self, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
-        let menu = self.model.mention_menu()?;
-        let most = ottospace_core::complete::MAX_ROWS;
-        let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
-        let rows = menu.rows.iter().enumerate().skip(from).take(most).map(|(index, row)| {
-            let colour = self.model.mention_colour(&row.name);
-            let dot = div()
-                .size(px(10.))
-                .flex_none()
-                .children(colour.map(|colour| crate::home::dot(theme::identity(Some(colour))).size(px(10.))));
-            let control = format!("talk:mention:{index}");
-            div()
-                .id(("talk-mention", index))
-                .relative()
-                .h(px(theme::CONTROL))
-                .px_2()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .cursor_pointer()
-                .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(dot)
-                .child(div().flex_none().text_color(rgb(theme::TEXT)).child(format!("@{}", row.name)))
-                .child(div().flex_1().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(row.detail.clone()))
-                .child(self.controls.mark(control))
-                // On the press: the field keeps the keyboard and its cursor.
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        let act = ottospace_core::model::mention::Mention::Take { index };
-                        this.dispatch(Action::TalkMention { act }, this.input, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-        });
-        let list = div()
-            .absolute()
-            .left_3()
-            .bottom_full()
-            .mb_1()
-            .w(px(340.))
-            .py_1()
-            .flex()
-            .flex_col()
-            .rounded_md()
-            .bg(rgb(theme::BACKGROUND))
-            .border_1()
-            .border_color(rgb(theme::BORDER_STRONG))
-            .shadow(crate::dialog::shadow())
-            .occlude()
-            .children(rows)
-            .children(menu.rows.len().checked_sub(most).filter(|more| *more > 0).map(|more| {
-                let note = format!("{more} more: ↑ ↓");
-                div()
-                    .h(px(theme::CONTROL))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .child(note)
-            }));
-        Some(gpui::deferred(list))
-    }
-
-    /// The brief's choices over the empty composer, the recommended one lit: a click or ⌥1–3 puts
-    /// that one in the composer, unsent. Model text: drawn only.
-    fn suggestion_chips(&self, id: TaskId, suggestion: summary::Suggestion, cx: &mut Context<Self>) -> Option<Div> {
-        let summary::Suggestion::Choices(choices, recommended) = suggestion else { return None };
-        let chips = choices.iter().enumerate().map(|(n, text)| {
-            let lit = recommended == Some(n);
-            div()
-                .id(("suggest", n))
-                .h(px(theme::CONTROL))
-                .px(px(theme::SPACE_1_5))
-                .min_w_0()
-                .max_w_full()
-                .flex()
-                .items_center()
-                .gap_1()
-                .rounded(px(theme::RADIUS_SM))
-                .border_1()
-                .border_color(rgb(if lit { theme::PRIMARY } else { theme::BORDER_STRONG }))
-                .bg(rgb(if lit { theme::SELECTED } else { theme::RAISED }))
-                .text_xs()
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(div().flex_none().text_color(rgb(theme::MUTED)).child(format!("⌥{}", n + 1)))
-                .child(div().min_w_0().truncate().child(text.clone()))
-                .child(self.controls.mark(format!("talk:suggest:{n}")))
-                // The press must not reach the drawer, which takes the keyboard on a press.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.brief(id, summary::Act::Take(Some(n)), window, cx)),
-                )
-        });
-        Some(div().flex().flex_wrap().gap_1().children(chips))
-    }
-
-    /// The messages queued while the agent works, above the composer: "Queued", Send now (all of
-    /// them as one message), and each on one line with Edit and × on its hover.
-    fn queue_rows(&self, chat: &chat::Chat, cx: &mut Context<Self>) -> Option<Div> {
-        let queue = self.model.queue_of(&chat.subject);
-        if queue.is_empty() {
-            return None;
-        }
-        // Said only when they do not simply go once the agent is done.
-        let when = ottospace_core::chat_page::queue_when(chat);
-        let stops = self.model.send_now_stops(&chat.subject);
-        let now_tip = ottospace_core::chat_page::send_now_tip(stops);
-        let button = |mark: String, label: &'static str, tip: &'static str, action: Action| {
-            crate::ui::button(
-                ElementId::Name(mark.clone().into()),
-                crate::ui::Button::Ghost(crate::ui::Face::Label(label.into())),
-                crate::ui::State::Rest,
-            )
-            .child(self.controls.mark(mark))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(
-                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
-            )
-        };
-        // A row's Edit and × show on its hover; all of them while sneak labels them.
-        let labelled = self.model.sneak.is_some();
-        let rows = queue.iter().map(|queued| {
-            let at = queued.id;
-            let hover = |kind: &str, label, tip, action| {
-                button(format!("talk:{kind}:{at}"), label, tip, action)
-                    .when(!labelled, |b| b.invisible().group_hover("queue-row", |s| s.visible()))
-            };
-            // One line of it: the first, cut; its actions beside it, not at the far edge.
-            let line = self.model.queued_line(queued);
-            // An agent's words are never the user's to edit.
-            let own = queued.draft.is_none();
-            div()
-                .group("queue-row")
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(div().min_w_0().truncate().text_xs().text_color(rgb(theme::TEXT)).child(line))
-                .when(own, |row| {
-                    let tip = "Back in the composer, unsent";
-                    row.child(hover("queue-edit", "Edit", tip, Action::QueueEdit { id: at }))
-                })
-                .child(hover("queue-remove", "×", "Remove it, unsent", Action::QueueRemove { id: at }))
-        });
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .text_xs()
-            .text_color(rgb(theme::MUTED))
-            .child("Queued")
-            .children(when.map(|when| format!("· {when}")))
-            .child(div().flex_1())
-            .when(self.model.queue_sends(&chat.subject), |head| {
-                head.child(button("talk:queue-now".into(), "Send now", now_tip, Action::QueueSendAll))
-            });
-        Some(div().flex().flex_col().gap_0p5().child(head).children(rows))
     }
 
     /// The header's Chat | Terminal switch, for a Claude Code

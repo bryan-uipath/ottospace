@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in for gh: logged in; #5 is the checked-out branch's, with a description and no thread.
+[ "$1" = auth ] && exit 0
+head=$(dirname "$0")/head
+if [ "$1" = pr ]; then
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git rev-parse feature > "$head"
+  printf '[{"number":5,"title":"Made-up 5","headRefName":"feature","baseRefName":"main","headRefOid":"%s","headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,"url":"https://github.com/o/notes/pull/5"}]\n' "$(cat "$head")"
+  exit 0
+fi
+cat <<END
+{"data":{"repository":{"pullRequest":{"headRefOid":"$(cat "$head")","viewerDidAuthor":false,"title":"Waits have a ceiling","body":"A busy relay made calls wait **minutes**: each wait doubled, with no ceiling.\n\n- Waits now stop at ten seconds.\n- A call that landed is forgotten.\n\n## Risk\n\nThe limit now counts the last try. Look at who sets one:\n\n\`\`\`rust\nlet relay = Relay::new(Limit::tries(5));\n\`\`\`\n\n## Tested\n\nOne new test, and a run against a relay kept busy for an hour.","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}
+END

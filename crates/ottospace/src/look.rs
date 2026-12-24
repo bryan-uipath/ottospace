@@ -8,9 +8,14 @@ pub(crate) trait Ink {
     fn hex(self) -> u32;
 }
 
+/// The theme in use, on any thread.
+pub(crate) fn theme() -> &'static Theme {
+    &Theme::DARK
+}
+
 impl Ink for Token {
     fn hex(self) -> u32 {
-        Theme::DARK.hex(self)
+        theme().hex(self)
     }
 }
 

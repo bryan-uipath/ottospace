@@ -52,9 +52,9 @@ impl Model {
         card || task.session.as_ref().and_then(waits).is_some_and(|waits| waits != WaitsFor::Turn)
     }
 
-    /// A member of the task waits on the user.
+    /// A member of the task waits on the user. Asked now, not `Task::asks`: `settle_finish` comes before that is settled.
     fn call_asks(&self, id: TaskId) -> bool {
-        self.call(id).any(|task| task.asks || self.agent_asks(task))
+        self.call(id).any(|task| self.foot_asks(task.id) || self.agent_asks(task))
     }
 
     /// What a task's call says of it: needs you while an agent of it asks, else running while a
@@ -64,7 +64,7 @@ impl Model {
         if self.call_asks(host.id) {
             return Some(State::NeedsYou);
         }
-        let asks = || host.asks || self.agent_asks(host);
+        let asks = || self.foot_asks(host.id) || self.agent_asks(host);
         self.call_works(host.id).then(|| if asks() { State::NeedsYou } else { State::Running })
     }
 
