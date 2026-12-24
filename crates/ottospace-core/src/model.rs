@@ -1301,6 +1301,11 @@ pub enum Action {
         url: String,
         profile: Option<String>,
     },
+    /// Task `task`'s agent opens a terminal in its own workspace, the keyboard left where it was
+    /// (`Model::terminal_open_check`).
+    TerminalOpen {
+        task: TaskId,
+    },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
     WebProfile {
@@ -4347,6 +4352,7 @@ impl Action {
             | Action::LinkOpen { .. }
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
+            | Action::TerminalOpen { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
@@ -5130,6 +5136,7 @@ impl Action {
             | Action::Split { .. }
             | Action::Open { .. }
             | Action::OpenOwned { .. }
+            | Action::TerminalOpen { .. }
             | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -6198,9 +6205,11 @@ pub enum Effect {
     MoveMain {
         to: crate::ax::Frame,
     },
-    /// Move and size each desktop window, never raising it.
+    /// Move and size each desktop window, never raising it. `by_user`: the user asked, so a window
+    /// leaves full screen for it, and a refusal is told.
     MoveWindows {
         moves: Vec<desktop::Move>,
+        by_user: bool,
     },
     /// Open `app` (a bundle id or a name) as it opens itself. `front`: the user
     /// asked, so it comes to the front; an agent's opens behind the window the user is in.
@@ -7987,6 +7996,7 @@ impl Model {
                 Some(crate::agent_mode::SHELLS_ALONE)
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+            Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
             Action::ActStarted { .. } | Action::ActEnded { .. } if origin == Origin::Socket => {
                 Some(crate::act::SHELLS_ALONE)
             }
@@ -8714,7 +8724,7 @@ impl Model {
             Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
-            Action::SideRail(act) => self.side_rail_refusal(*act, origin),
+            Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
             Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
@@ -9849,6 +9859,7 @@ impl Model {
             Action::WebTools { axis } => self.web_tools(axis, effects),
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebOpen { task, url, profile } => self.web_open(task, url, profile, effects),
+            Action::TerminalOpen { task } => self.terminal_open(task, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             Action::CookieImportListed { id, sources, source, sites, pane_site } => {
                 self.cookie_import_listed(id, sources, source, sites, pane_site)
@@ -16703,6 +16714,7 @@ impl Model {
             self.agent_colours = started.agent_colors.as_ref().map(crate::agents::colours).unwrap_or_default();
             self.listen.mic = started.transcribe_mic.unwrap_or(true);
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
+            self.side_rail.pin_apps(&started.rail_apps);
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -16751,6 +16763,7 @@ impl Model {
         self.agent.profiles_unread = false;
         self.agent.public_only = settings.web_go_loopback == Some(false);
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
+        self.side_rail.pin_apps(&settings.rail_apps);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -17810,6 +17823,7 @@ mod tests {
         Action::CitySmall { .. },
         Action::PrOpen { .. },
         Action::WebOpen { .. },
+        Action::TerminalOpen { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
@@ -18483,6 +18497,7 @@ mod tests {
             Action::CitySmall { panes: vec![1] },
             Action::PrOpen { path: text(), browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
+            Action::TerminalOpen { task: 1 },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -20026,6 +20041,7 @@ mod tests {
                         Some(rounds::SHELLS_ALONE)
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }
@@ -21006,6 +21022,131 @@ mod tests {
         assert_eq!((m.keyboard_web(), m.active), (None, active));
     }
 
+    /// The robot on a terminal: See by default, See and act in one the agent opened (for that task
+    /// alone), and the user's pick over both, for every client, with a pass or none.
+    #[test]
+    fn the_users_level_on_a_terminal_says_what_agents_do_there() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let task = add_task(&mut m, "fix login", State::Running);
+        let agent = Caller::Task(task);
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let users = m.focused.expect("the user's terminal");
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&own, _) = m.agent.terminals.first_key_value().expect("opened");
+        // (reads, types) for `caller`.
+        let may = |m: &Model, pane, caller| (m.pane_reads(pane, caller).is_ok(), m.pane_types(pane, caller).is_ok());
+        assert_eq!((m.agent.level(users), m.agent.level(own)), (Level::See, Level::Act));
+        assert_eq!((may(&m, users, agent), may(&m, own, agent)), ((true, false), (true, true)));
+        assert_eq!(may(&m, users, Caller::Anyone), (true, true), "no pick, no pass: as ever");
+        // The key and the tab go by the terminals they reach.
+        assert!(m.key_access(agent).is_ok() && m.key_types(agent).is_err() && m.tab_closes(None, agent).is_err());
+        // Nor a × by its sneak label; any other control, yes.
+        let tab = m.tabs[m.active].id;
+        for id in [format!("close:{users}"), format!("pane-tab-close:{users}"), format!("tab-close:{tab}")] {
+            assert!(m.control_access(&id, agent).is_err() && m.control_access(&id, Caller::Anyone).is_ok(), "{id}");
+        }
+        assert!(
+            m.control_access(&format!("close:{own}"), agent).is_ok() && m.control_access("status:apps", agent).is_ok()
+        );
+        // Only the user picks, and the pick is every client's.
+        let set = |pane, level| Action::AgentLevel { pane: Some(pane), level };
+        assert!(m.refusal(&set(users, Level::Act), Origin::Socket).is_some());
+        m.update(set(users, Level::Act).sent_by(Origin::User));
+        assert_eq!((may(&m, users, agent), m.terminal_type_access(users, agent)), ((true, true), Ok(task)));
+        assert!(m.key_types(agent).is_ok() && m.tab_closes(None, agent).is_ok());
+        for pane in [users, own] {
+            m.update(set(pane, Level::See).sent_by(Origin::User));
+            assert_eq!((may(&m, pane, agent), may(&m, pane, Caller::Anyone)), ((true, false), (true, false)));
+            m.update(set(pane, Level::Off).sent_by(Origin::User));
+            assert_eq!((may(&m, pane, agent), may(&m, pane, Caller::Anyone)), ((false, false), (false, false)));
+            assert!(m.pane_record_check(pane, task).is_err());
+        }
+        // A terminal is no app: its text is `capture`'s, at any level.
+        m.update(set(users, Level::Act).sent_by(Origin::User));
+        let read = m.app_access(users, agent, crate::agent_mode::AppUse::Read, 0);
+        assert!(read.is_err_and(|why| why.contains("not an app")));
+        // `agent_mode` is the app panes' default, never a terminal's.
+        m.agent.default = Level::Off;
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        assert_eq!(m.focused.map(|pane| m.agent.level(pane)), Some(Level::See));
+    }
+
+    /// Another task's agent at a terminal it did not open reads it alone, in the workspace they share.
+    #[test]
+    fn a_terminal_one_task_opened_is_at_see_for_another() {
+        use crate::agent_mode::Level;
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&own, _) = m.agent.terminals.first_key_value().expect("opened");
+        m.agent.terminals.insert(own, other);
+        assert!(m.pane_reads(own, Caller::Task(task)).is_ok() && m.pane_types(own, Caller::Task(task)).is_err());
+        let view = m.workspace_view(Caller::Task(task), None).expect("its workspace");
+        let pane = view.tabs.iter().flat_map(|tab| &tab.panes).find(|pane| pane.id == own).expect("listed");
+        assert_eq!(pane.grant.map(|grant| grant.level), Some(Level::See));
+    }
+
+    /// A task's agent's `terminal_open`: in its own workspace, the keyboard where it was, at most
+    /// `TERMINALS_MOST`; `terminal_type` reaches those alone, never the user's terminal beside them.
+    #[test]
+    fn a_tasks_agent_types_only_into_the_terminals_it_opened() {
+        use crate::agent_mode::{AGENTS_TERMINAL, NO_PASS_TERMINAL, TERMINALS_MOST};
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
+        let users = m.focused.expect("the user's terminal");
+        let open = |m: &mut Model, task| m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        open(&mut m, task);
+        let (&pane, _) = m.agent.terminals.first_key_value().expect("opened");
+        assert_eq!((m.focused, m.pane_access(pane, Caller::Task(task))), (Some(users), Ok(())), "the keyboard stays");
+        assert_eq!(m.terminal_type_access(pane, Caller::Task(task)), Ok(task));
+        assert!(m.terminal_type_access(users, Caller::Task(task)).is_err_and(|why| why.contains("you opened")));
+        assert!(m.terminal_type_access(pane, Caller::Task(other)).is_err_and(|why| why.contains("not in task")));
+        assert_eq!(m.terminal_type_access(pane, Caller::Anyone), Err(NO_PASS_TERMINAL.into()));
+        assert_eq!(m.terminal_type_access(pane, Caller::Unknown), Err(STALE_PASS.into()));
+        // Another task's, off screen: behind, the user left where they are.
+        let active = m.active;
+        open(&mut m, other);
+        assert_eq!((m.focused, m.active), (Some(users), active));
+        assert!(m.agent.terminals.values().any(|by| *by == other));
+        for _ in 0..TERMINALS_MOST {
+            open(&mut m, task);
+        }
+        assert_eq!(m.agent.terminals.values().filter(|by| **by == task).count(), TERMINALS_MOST);
+        assert!(m.terminal_open_check(task).is_err());
+        // Closed: forgotten, and one more may open. Only an agent sends it: the user's opens nothing.
+        m.update(Action::Close { pane: Some(pane) });
+        assert!(!m.agent.terminals.contains_key(&pane) && m.terminal_open_check(task).is_ok());
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::User));
+        assert!(m.terminal_open_check(task).is_ok());
+        assert_eq!(m.refusal(&Action::TerminalOpen { task }, Origin::System), Some(AGENTS_TERMINAL));
+    }
+
+    /// A task's agent's terminal starts where the task works, though another task's checkout is its
+    /// workspace's default; and is refused where the user's next key would go to it.
+    #[test]
+    fn a_tasks_agents_terminal_starts_in_its_folder_and_takes_no_ones_keys() {
+        let mut m = Model::default();
+        let task = add_task(&mut m, "fix login", State::Running);
+        m.tasks.list[0].folder = Some("/notes".into());
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::ComposeEscape);
+        m.talk = None;
+        assert_eq!((m.focused, m.keys_to_pane()), (None, true));
+        assert_eq!(m.terminal_open_check(task), Err(crate::agent_mode::TAKES_KEYS.into()));
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        assert!(m.agent.terminals.is_empty() && m.keyboard_terminal().is_none());
+        m.update(Action::Split { axis: Right, kind: Kind::Empty });
+        m.update(Action::TerminalOpen { task }.sent_by(Origin::Socket));
+        let (&pane, _) = m.agent.terminals.first_key_value().expect("opened");
+        assert_eq!(m.pane(pane).and_then(|pane| pane.cwd.as_deref()), Some("/notes"));
+    }
+
     /// Rules the first read cannot take (a wrong value, or another key wrong) still cap: unreadable,
     /// every profile Off; readable beside a wrong key, they apply.
     #[test]
@@ -21587,7 +21728,10 @@ mod tests {
         let act = Grant { level: Level::Act };
         // Its conversation's pane too.
         let talk = (2, Kind::Conversation { subject: Subject::Task(task) }, None);
-        assert_eq!(panes, [(slack, app(1), Some(act)), (shell, Kind::Terminal, None), talk]);
+        assert_eq!(
+            panes,
+            [(slack, app(1), Some(act)), (shell, Kind::Terminal, Some(Grant { level: Level::See })), talk]
+        );
         assert!(view.elsewhere.is_empty(), "no other workspace yet");
         // No pass: the space of the pane named; none named, nothing.
         assert_eq!(m.workspace_view(Caller::Anyone, Some(shell)).map(|v| (v.task, v.space)), Ok((None, view.space)));
@@ -30843,6 +30987,7 @@ mod tests {
                         Some(rounds::SHELLS_ALONE)
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
+                    Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }

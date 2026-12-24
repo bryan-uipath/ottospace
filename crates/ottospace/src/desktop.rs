@@ -17,6 +17,8 @@ use crate::{Workspace, control};
 
 /// How often the windows are read again.
 const READ_EVERY: Duration = Duration::from_secs(2);
+/// While an opened app's window is waited for.
+const READ_WAITING: Duration = Duration::from_millis(500);
 /// How long the window server may take to list a window where it was moved.
 const SHOWN_WITHIN: Duration = Duration::from_millis(500);
 
@@ -28,7 +30,7 @@ pub(crate) struct Reads {
     /// One is on its way.
     busy: bool,
     /// Moves waiting their turn: one batch at a time, in the order sent (a place, then its undo).
-    queue: VecDeque<Vec<desktop::Move>>,
+    queue: VecDeque<(Vec<desktop::Move>, bool)>,
     moving: bool,
 }
 
@@ -51,7 +53,8 @@ impl Workspace {
     /// Reads the desktop's windows when it is time, off this thread, and tells the core when they
     /// changed (or an opened app's placement waits on them). Never in a test run.
     pub(crate) fn poll_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let due = self.desktop.last.is_none_or(|at| at.elapsed() >= READ_EVERY);
+        let every = if self.model.desktop().waits() { READ_WAITING } else { READ_EVERY };
+        let due = self.desktop.last.is_none_or(|at| at.elapsed() >= every);
         let Some(only) = movable(self.host_only) else { return };
         if !due || self.desktop.busy {
             return;
@@ -93,10 +96,10 @@ impl Workspace {
     /// Moves each window as the core said, off this thread, a batch at a time in the order sent;
     /// in a test run only the canary's (its other windows are made up: a pid there may be a real
     /// app's). The next read follows at once.
-    pub(crate) fn move_windows(&mut self, mut moves: Vec<desktop::Move>, cx: &mut Context<Self>) {
+    pub(crate) fn move_windows(&mut self, mut moves: Vec<desktop::Move>, by_user: bool, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
         moves.retain(|m| only.is_none_or(|pid| m.pid == pid));
-        self.desktop.queue.push_back(moves);
+        self.desktop.queue.push_back((moves, by_user));
         self.move_next(cx);
     }
 
@@ -105,14 +108,17 @@ impl Workspace {
         if self.desktop.moving {
             return;
         }
-        let Some(moves) = self.desktop.queue.pop_front() else { return };
+        let Some((moves, by_user)) = self.desktop.queue.pop_front() else { return };
         self.desktop.moving = true;
         let moved = cx.background_executor().spawn(async move {
+            let mut refused = false;
             for m in &moves {
-                if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame) {
+                if let Err(why) = ottospace_mac::on_screen::place(m.pid, m.window, m.frame, by_user) {
+                    // A splash gone meanwhile refused nothing.
+                    refused |= why != ottospace_mac::on_screen::Refused::Gone;
                     crate::event_log::event(
                         "window_move_failed",
-                        serde_json::json!({ "window": m.window, "why": why }),
+                        serde_json::json!({ "window": m.window, "why": why.to_string() }),
                     );
                 }
             }
@@ -122,11 +128,15 @@ impl Workspace {
             while !shown(&moves) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
             }
+            refused
         });
         cx.spawn(async move |this, cx| {
-            moved.await;
+            let refused = moved.await;
             let _ = this.update(cx, |this, cx| {
                 (this.desktop.last, this.desktop.moving) = (None, false);
+                if refused && by_user {
+                    this.broke("The app would not let its window be moved".into());
+                }
                 this.move_next(cx);
             });
         })
@@ -143,7 +153,13 @@ impl Workspace {
         let flags: &[&str] = if front { &[] } else { &["-g"] };
         cx.background_executor()
             .spawn(async move {
-                let open = |by: &str| std::process::Command::new("/usr/bin/open").args(flags).args([by, &app]).status();
+                let open = |by: &str| {
+                    std::process::Command::new("/usr/bin/open")
+                        .args(flags)
+                        .args([by, &app])
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                };
                 if !open("-a").is_ok_and(|s| s.success()) && !open("-b").is_ok_and(|s| s.success()) {
                     crate::event_log::event("app_open_failed", serde_json::json!({ "by": "-a -b" }));
                 }
@@ -174,7 +190,7 @@ impl Workspace {
         let effects = self.dispatch(action, Origin::Socket, window, cx);
         let moves: Vec<_> = (effects.iter())
             .flat_map(|e| match e {
-                Effect::MoveWindows { moves } => moves.as_slice(),
+                Effect::MoveWindows { moves, .. } => moves.as_slice(),
                 _ => &[],
             })
             .map(|m| serde_json::json!({ "window": m.window, "frame": m.frame }))
@@ -186,15 +202,26 @@ impl Workspace {
     /// to two seconds old): an agent never moves the window the user just went to.
     fn read_front_now(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(only) = movable(self.host_only) else { return };
-        let (skip, titled) = self.desktop_skip_titled();
+        let (skip, _) = self.desktop_skip_titled();
         let front = ottospace_mac::on_screen::front_window(&skip).filter(|id| {
             let pid = self.model.desktop().windows().iter().find(|w| w.id == *id).map(|w| w.pid);
             only.is_none_or(|only| pid == Some(only))
         });
         let known = self.model.desktop().windows().iter().find(|w| w.front).map(|w| w.id);
-        if front == known {
-            return;
+        if front != known {
+            self.read_desktop_now(window, cx);
         }
+    }
+
+    /// A window is on its way: a read may say its frame midway.
+    pub(crate) fn desktop_moving(&self) -> bool {
+        self.desktop.moving
+    }
+
+    /// Reads the desktop's windows here and now: which of an app's is in front, or whether it has any.
+    pub(crate) fn read_desktop_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(only) = movable(self.host_only) else { return };
+        let (skip, titled) = self.desktop_skip_titled();
         let windows = ottospace_mac::on_screen::desktop(&skip, only, |app| titled.iter().any(|t| t == app));
         self.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
     }

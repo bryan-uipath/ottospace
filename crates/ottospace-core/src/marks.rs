@@ -426,6 +426,12 @@ pub(crate) fn plain(text: &str, most: usize) -> bool {
 }
 
 impl PaneRecord {
+    /// The agent mode level the user picked for it, if one is kept.
+    pub(crate) fn kept_level(&self) -> Option<crate::agent_mode::Level> {
+        let kept = self.extra.get(crate::agent_mode::KEY)?;
+        serde_json::from_value::<crate::agent_mode::Kept>(kept.clone()).ok().map(|kept| kept.level)
+    }
+
     /// That web page's profile (`web_profile`), a name `model::web::profile_name` takes.
     pub(crate) fn web_profile(&self) -> Option<String> {
         self.extra.get("web_profile")?.as_str().and_then(crate::model::web::profile_name)
@@ -1346,6 +1352,7 @@ impl Model {
                         (opened.kind, opened.cwd) = (Kind::Terminal, empty.record.cwd.clone());
                         effects.push(Effect::Opened(pane));
                     }
+                    self.terminal_kept(pane, &empty.record);
                 }
                 // A slot on show names its app: its first look comes first, so this pane does not
                 // take the window the slot is for (`Window::slot`).
@@ -2569,6 +2576,8 @@ mod tests {
     fn a_tab_mark_builds_what_it_can_and_says_which_panes_are_empty_and_tries_them_again() {
         let mut m = Model::default();
         let (left, _, below) = nested(&mut m);
+        let off = crate::agent_mode::Level::Off;
+        m.update(Action::AgentLevel { pane: Some(below), level: off });
         let cwds = vec![(left, "/work/app".into()), (below, "/gone/notes".into())];
         m.update(Action::MarkAdd { of: MarkOf::Tab(None), name: Some("work".into()), key: None, uid: uid(), cwds });
         m.update(Action::CloseTab { index: None });
@@ -2595,6 +2604,10 @@ mod tests {
         );
         let row = m.mark_rows().remove(0);
         assert_eq!((row.open, row.reason.as_deref()), (true, Some("2 of 3 panes empty: Slack is not installed")));
+        // The level the user picked waits with the shell that could not start, over a restart too.
+        let kept = m.layout_file(&[], &[], 0);
+        let mut kept = kept.tabs.iter().flat_map(|saved| &saved.tab.panes);
+        assert!(kept.any(|pane| pane.extra.contains_key(crate::agent_mode::KEY)));
         // Both are there now. Going to the open tab tries its empty panes again, from wherever.
         m.update(Action::MarksChecked { missing: Vec::new() }.sent_by(Origin::System));
         m.update(Action::NewTab);
@@ -2610,6 +2623,7 @@ mod tests {
         };
         assert_eq!((effects, m.active), (vec![Effect::Opened(c), host], 0));
         assert_eq!(m.pane(c).map(|p| (&p.kind, p.cwd.as_deref())), Some((&Kind::Terminal, Some("/gone/notes"))));
+        assert_eq!(m.agent.level(c), off);
         // The shell could not host the window: the pane says why, until it is filled or closed.
         m.update(Action::Unfilled { pane: b, why: "Slack has no window yet".into() }.sent_by(Origin::System));
         assert_eq!(empty(&m), [(b, "Slack has no window yet".to_string())]);
