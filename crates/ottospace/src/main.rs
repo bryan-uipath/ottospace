@@ -3204,6 +3204,12 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::RailScroll { row } => self.rail_diff_scroll(*row, cx),
+                Effect::RailShift { by } => self.rail_diff_shift(*by, cx),
+                Effect::SaveRailReading { tree, city } => {
+                    let both = [("rail_tree", *tree), ("rail_city", *city)];
+                    self.save_list(|| both.iter().try_for_each(|(key, on)| config::save_value(key, &(*on).into())));
+                }
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
@@ -6714,6 +6720,8 @@ impl Workspace {
             "ask_rects": self.ask_rects(),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
+            // Test runs only: the change read on the side rail's display. Null outside one.
+            "rail_review": self.rail_review_state(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
             // the pulse is its first `PULSE_MS`): the cells, by (row, first column, last column),
             // and whether the pane's border. Null outside a test run.
@@ -7794,7 +7802,7 @@ impl Workspace {
         // And for a mark that waits: a click on another row's pencil starts that one.
         // Not a click in the name being typed: that places its cursor.
         if self.model.mark_input.is_some() && !self.in_mark_name(event.position) {
-            self.dispatch(Action::MarkCancel, self.input, window, cx);
+            self.dispatch(Action::MarkLeave, self.input, window, cx);
         }
     }
 
