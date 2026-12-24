@@ -25,7 +25,7 @@
 {"cmd": "key", "keys": "g t", "as": "user"}
 {"settle": 900}
 {"shot": "asked"}
-{"cmd": "review_tour", "stops": [{"file": "src/store.rs", "line": 16, "title": "take says how many it kept, and no longer sorts", "text": "The sort went with this change. find() still counts on sorted notes, so a take before a find can miss one."}, {"file": "src/store.rs", "line": 60, "title": "close does the same", "text": "Nothing reads the notes after close, so losing the sort is safe here."}, {"file": "src/note.rs", "line": 2, "title": "A note has a number now", "text": "The field is private and nothing sets it yet: whoever makes a Note outside this file no longer compiles."}], "pass": "{PASS}"}
+{"cmd": "review_tour", "stops": [{"file": "src/store.rs", "line": 16, "title": "take says how many it kept, and no longer sorts", "text": "The sort went with this change. find() still counts on sorted notes, so a take before a find can miss one."}, {"file": "src/store.rs", "line": 58, "title": "close does the same", "text": "Nothing reads the notes after close, so losing the sort is safe here."}, {"file": "src/note.rs", "line": 2, "title": "A note has a number now", "text": "The field is private and nothing sets it yet: whoever makes a Note outside this file no longer compiles."}], "pass": "{PASS}"}
 {"settle": 900}
 {"shot": "ready"}
 {"cmd": "key", "keys": "g t", "as": "user"}
