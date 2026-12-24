@@ -843,6 +843,18 @@ pub(crate) fn place_id(at: At) -> String {
     }
 }
 
+/// `bounds` grown about its middle to the shape of a picture of `size`.
+fn covering(bounds: Bounds<Pixels>, (w, h): (u32, u32)) -> Bounds<Pixels> {
+    let (room_w, room_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let scale = (room_w / w.max(1) as f32).max(room_h / h.max(1) as f32);
+    let size = gpui::size(px(w as f32 * scale), px(h as f32 * scale));
+    // As made, to the pixel's rounding: where it is.
+    if (size.width - bounds.size.width).abs() < px(1.) && (size.height - bounds.size.height).abs() < px(1.) {
+        return bounds;
+    }
+    Bounds { origin: bounds.center() - point(size.width / 2., size.height / 2.), size }
+}
+
 /// The pane a floor is.
 fn pane_of(floor: Floor) -> Option<ottospace_core::PaneId> {
     match floor {
@@ -920,6 +932,8 @@ struct Place {
     glimmer: Glimmer,
     /// Behind its tab's panes (`city_behind`): no names, no hints, no pointer.
     behind: bool,
+    /// The size it is on its way to: its picture is made at that, once, not at each size between.
+    goal: Option<gpui::Size<Pixels>>,
     /// A glide's hold (`city_glide_start`): never a picture at its end shows, to jump back from.
     glide: Option<Hold>,
 }
@@ -2436,10 +2450,11 @@ impl Workspace {
                 let hints = if behind { Bounds::default() } else { hints.borrow().hints_at(floor) };
                 let (bounds, head) = (floor_bounds, head_room(floor_bounds, hints));
                 let mut held = drawn.borrow_mut();
+                let goal = held.places.get(&floor).and_then(|place| place.goal).unwrap_or(bounds.size);
                 // Too small for a city: the place's whole floor.
-                let room = (f32::from(floor_bounds.size.width), f32::from(floor_bounds.size.height));
+                let room = (f32::from(goal.width), f32::from(goal.height));
                 let small = empty::empty(surface, room, true, false).backdrop != Backdrop::City;
-                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let (w, h) = room;
                 // Pixels, as the window draws them: the picture is never scaled.
                 let scale = window.scale_factor();
                 let size = |v: f32| (v * scale).round() as u32;
@@ -2564,7 +2579,8 @@ impl Workspace {
                 }
                 // Its plan come after its lattice waited: its city rises, once (none under Reduce
                 // Motion, nor after a frame of it was too slow).
-                let first = place.waited && place.first_ms.is_none() && place.rise.is_none();
+                // The rail's opens on a click, most often read by then: it rises too.
+                let first = (place.waited || floor == Floor::Rail) && place.first_ms.is_none() && place.rise.is_none();
                 if read && key.is_some() && first && !crate::dial::calm() {
                     place.rise = Some(Clock::new(Anim::CityRise, pane_of(floor), RISE));
                 }
@@ -3645,15 +3661,22 @@ impl Workspace {
         places
     }
 
+    /// The rail's city is drawn on its way to `goal`'s size; at its own.
+    pub(crate) fn city_goal(&self, goal: Option<gpui::Size<Pixels>>) {
+        self.city_drawn.borrow_mut().places.entry(Floor::Rail).or_default().goal = goal;
+    }
+
     /// Whether commits may stand behind the city at `at`, and its layers menu open: not one behind panes, nor
-    /// the side rail's small one.
+    /// the side rail's (its menu would be in ottospace's window).
     pub(super) fn city_ranges_fit(&self, at: At) -> bool {
         let behind = matches!(at, At::Tab(tab) if self.model.behind_tab() == Some(tab));
         !behind && at != At::Rail
     }
 
     fn city_ranged(&self, at: At) -> bool {
-        self.model.city_layers.commits && self.city_ranges_fit(at)
+        // Behind the rail's, over its whole display: not over the files.
+        let whole = at == At::Rail && self.model.rail_page() == Some(ottospace_core::model::rail_review::Page::City);
+        self.model.city_layers.commits && (whole || self.city_ranges_fit(at))
     }
 
     /// The city `at` draws: an empty place's, or the one under a test run's pane.
@@ -3844,6 +3867,8 @@ fn paint(
     if rising {
         window.request_animation_frame();
     }
+    // Made at another size (its place grows or shrinks): it covers that, never stretched.
+    let bounds = if floor == Floor::Rail { covering(bounds, made.key.size) } else { bounds };
     let shown = made.key.clone();
     // Its first paint: a picture shown again (kept, a tab come back) is no new one.
     let new = !made.painted;

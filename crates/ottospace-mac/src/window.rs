@@ -505,6 +505,9 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
 pub unsafe fn rail_panel(ns_view: *mut c_void) {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return };
+    // No title bar: macOS rounds the corners of a window with one. A new mask drops the first responder.
+    window.setStyleMask(window.styleMask() & !objc2_app_kit::NSWindowStyleMask::Titled);
+    window.makeFirstResponder(Some(view));
     window.setLevel(NSFloatingWindowLevel);
     window.setHidesOnDeactivate(false);
     window.setHasShadow(false);
