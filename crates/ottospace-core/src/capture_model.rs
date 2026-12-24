@@ -79,7 +79,7 @@ impl Model {
 
     /// The new-task box is open over the workspace, not tucked away while its ✎ marks up.
     pub fn compose_modal(&self) -> bool {
-        self.compose.is_some() && self.capture.as_ref().is_none_or(|bar| bar.annotating.is_none())
+        self.compose.is_some() && !self.pen_marking()
     }
 
     /// The box's ✎ is marking up: the box is tucked away.
@@ -146,11 +146,6 @@ impl Model {
         let tabs = tabs.collect();
         let panes = self.shown_panes().into_iter().filter_map(|id| self.source_of(self.pane(id)?, facts)).collect();
         Open { tabs, panes }
-    }
-
-    /// What the draft's task would note as open, by what the shell last read.
-    pub fn open_windows(&self) -> Option<Open> {
-        self.capture.as_ref().map(|bar| self.open_now(&bar.facts))
     }
 
     pub(crate) fn capture_start(
@@ -277,18 +272,6 @@ impl Model {
         effects.push(Effect::CommentShot { draft: bar.draft.clone(), material: n, window, size: [w.w, w.h] });
     }
 
-    pub(crate) fn capture_edit(&mut self, material: u32, effects: &mut Vec<Effect>) {
-        let shown = self.shown_panes();
-        let Some(bar) = &mut self.capture else { return };
-        let Some(pane) = bar.material(material).and_then(|m| m.pane).filter(|pane| shown.contains(pane)) else {
-            return;
-        };
-        bar.stop_annotating();
-        (bar.annotating, bar.typing) = (Some(material), false);
-        self.leave(effects);
-        self.focused = Some(pane);
-    }
-
     /// × or Esc: a draft with captures asks first; an empty one goes at once.
     pub(crate) fn capture_cancel(&mut self, effects: &mut Vec<Effect>) {
         match &mut self.capture {
@@ -366,7 +349,6 @@ impl Model {
             Action::FieldEdit { .. }
                 | Action::ComposeComplete
                 | Action::CaptureStart { .. }
-                | Action::CaptureEdit { .. }
                 | Action::CaptureRemove { .. }
                 | Action::CaptureTitle
                 | Action::AnnotatePress { .. }
@@ -543,10 +525,10 @@ mod tests {
         assert_eq!(bar(&m).draft, "draft-1", "one draft: the first name stays");
         // The way back enters the app; its window would cover a picture of it, so annotating ends,
         // the round as ↵ ends it: the box takes the keys back, the app parked again.
-        m.update(Action::CaptureEdit { material: 2 });
+        start(&mut m, Some(2));
         let effects = m.update(Action::CaptureBack);
         assert_eq!((effects, m.mode(), m.back_to), (vec![Effect::Live(2), Effect::Parked(2)], Mode::Compose, None));
-        assert_eq!((bar(&m).annotating, bar(&m).materials.len()), (None, 3));
+        assert_eq!((bar(&m).annotating, bar(&m).materials.len()), (None, 4));
     }
 
     #[test]
@@ -682,13 +664,13 @@ mod tests {
     fn on_the_picture_enter_keeps_and_escape_discards_an_asked_draft() {
         let mut m = terminal_and_app();
         start(&mut m, None);
-        m.update(Action::CaptureCancel);
+        m.update(Action::CloseCompose);
         assert!(bar(&m).asked);
         assert_eq!(m.update(Action::AnnotateLeave { title: true }), []);
         assert!(m.capture.as_ref().is_some_and(|bar| !bar.asked && bar.annotating.is_none()));
         let mut m = terminal_and_app();
         start(&mut m, None);
-        m.update(Action::CaptureCancel);
+        m.update(Action::CloseCompose);
         assert_eq!(m.update(Action::AnnotateLeave { title: false }), [dropped(None)]);
         assert!(m.capture.is_none());
     }
@@ -703,7 +685,7 @@ mod tests {
         // With a capture it asks first; Esc again says yes, ↵ says no.
         let mut m = terminal_and_app();
         start(&mut m, None);
-        assert_eq!((m.update(Action::CaptureCancel), bar(&m).asked), (vec![], true));
+        assert_eq!((m.update(Action::CloseCompose), bar(&m).asked), (vec![], true));
         // The box's one line says what the keys do now.
         assert_eq!(m.compose_status().as_deref(), Some("Esc again discards the capture · ↵ keeps it"));
         assert_eq!((m.update(Action::ComposeSubmit { open: false }), bar(&m).asked), (vec![], false));
@@ -720,7 +702,7 @@ mod tests {
         start(&mut listed, None);
         listed.update(Action::AnnotateLeave { title: true });
         typed(&mut listed, "fix >ap");
-        listed.update(Action::CaptureCancel);
+        listed.update(Action::CloseCompose);
         assert!(bar(&listed).asked);
         assert_eq!(listed.compose_status().as_deref(), Some("↵ takes >app · Esc closes the list"));
         // ⇧↵ too: the row is taken, the draft kept.
@@ -741,13 +723,13 @@ mod tests {
         m.update(Action::AnnotateLeave { title: true });
         m.update(Action::CloseCompose);
         assert!(bar(&m).asked);
-        assert_eq!(m.update(Action::CaptureCancel), [dropped(None)]);
+        assert_eq!(m.update(Action::CloseCompose), [dropped(None)]);
         start(&mut m, None);
         m.update(Action::AnnotateLeave { title: true });
-        m.update(Action::CaptureCancel);
+        m.update(Action::CloseCompose);
         typed(&mut m, "x");
         assert_eq!((bar(&m).asked, title(&m)), (false, Some("x")));
-        m.update(Action::CaptureCancel);
+        m.update(Action::CloseCompose);
         assert_eq!(m.update(Action::CaptureDiscard { yes: false }), []);
         assert!(!bar(&m).asked);
         // A capture taken out drops what was kept of it; the draft is then empty, and goes at once.
@@ -947,6 +929,11 @@ mod tests {
             assert_eq!(title(&m).map(str::to_string), Some(format!("run their script{more}")));
             start(&mut m, None);
             assert_eq!((title(&m), m.compose_theirs), (Some(""), false));
+            // It takes a prompt whole, its lines too, as any other box.
+            m.update(Action::AnnotateLeave { title: true });
+            let long = format!("first\n{}", "x".repeat(crate::tasks::MAX_TITLE + 1));
+            typed(&mut m, &long);
+            assert_eq!(title(&m), Some(long.as_str()));
         }
         // The user's own line stays as it is.
         let mut m = terminal_and_app();
@@ -966,9 +953,7 @@ mod tests {
             Action::AnnotateNote { keep: true },
             Action::AnnotateLeave { title: true },
             Action::CaptureTitle,
-            Action::CaptureEdit { material: 1 },
             Action::CaptureRemove { material: 1 },
-            Action::CaptureCancel,
             Action::CaptureDiscard { yes: true },
             Action::OpenCompose { text: "theirs".into() },
             Action::CloseCompose,
@@ -976,18 +961,17 @@ mod tests {
             Action::ComposeSubmit { open: false },
         ];
         let edit = Action::FieldEdit { edit: Edit::Insert("theirs".into()) };
-        for origin in [Origin::Socket, Origin::System] {
-            // In annotate mode, then in the title.
-            for in_title in [false, true] {
-                if in_title {
-                    m.update(Action::AnnotateLeave { title: true });
-                }
+        // In annotate mode, then in the title.
+        for in_title in [false, true] {
+            if in_title {
+                m.update(Action::AnnotateLeave { title: true });
+            }
+            for origin in [Origin::Socket, Origin::System] {
                 let before = format!("{m:?}");
                 for action in theirs.iter().chain(in_title.then_some(&edit)) {
                     assert_eq!(m.refusal(action, origin), Some(capture::DRAFT_USERS), "{action:?}");
                     assert_eq!((m.update(action.clone().sent_by(origin)), format!("{m:?}")), (vec![], before.clone()));
                 }
-                m.update(Action::CaptureEdit { material: 1 });
             }
         }
         // What the shell tells of a capture is not refused; nor is anything once the draft is gone.

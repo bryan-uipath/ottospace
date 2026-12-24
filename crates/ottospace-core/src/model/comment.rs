@@ -407,7 +407,6 @@ mod tests {
         let [Shape::Box { rect }] = material.marks.shapes.as_slice() else { panic!("{:?}", material.marks.shapes) };
         let want = [10. / 800., 10. / 600., 0.5, 40. / 600.];
         assert!(rect.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{rect:?}");
-        assert_eq!(material.text_exposed(), Some(true));
     }
 
     #[test]

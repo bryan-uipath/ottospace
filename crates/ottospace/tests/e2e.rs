@@ -10842,6 +10842,7 @@ fn a_pane_is_captured_annotated_and_becomes_a_task_with_a_brief() {
     let state = pictured(&otto);
     assert_eq!(state["state"]["capture"]["materials"][0]["content"], "terminal", "its rows were read with the picture");
     let picture = rect(&state["capture"]["picture"]);
+    assert!(state["capture"].get("bar").is_none(), "{state}");
     // No cut edge.
     assert_eq!(picture, rect(&state["bounds"]["1"]), "the picture is the pane's content");
     // The picture is frozen: what the shell prints from now on is not on it.

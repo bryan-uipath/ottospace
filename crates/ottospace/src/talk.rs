@@ -713,7 +713,6 @@ impl Workspace {
             ("talk", "view-chat", _) => Action::TalkView { shows: ottospace_core::transcript::View::Native },
             ("talk", "view-terminal", _) => Action::TalkView { shows: ottospace_core::transcript::View::Terminal },
             ("talk", "", _) => Action::TalkKeys { on: true },
-            ("drawer", "close", _) => Action::CloseCompose,
             ("home", "open_app", _) => {
                 self.open_picker(Axis::Right, false, window, cx);
                 return true;

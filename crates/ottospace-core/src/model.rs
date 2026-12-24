@@ -2332,17 +2332,11 @@ pub enum Action {
     AnnotateLeave {
         title: bool,
     },
-    /// Annotate a capture of the draft again, by its number, if its pane is on show.
-    CaptureEdit {
-        material: u32,
-    },
     /// Take a capture out of the draft.
     CaptureRemove {
         material: u32,
     },
-    /// Esc on a box with captures: it goes, after a question if it holds captures.
-    CaptureCancel,
-    /// The answer to that question.
+    /// The answer to Esc's question on a box with captures.
     CaptureDiscard {
         yes: bool,
     },
@@ -4240,7 +4234,6 @@ impl Action {
             | Action::MarkEdit { .. }
             | Action::ListMarkEdit { .. }
             | Action::CaptureStart { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
             | Action::BugStart { .. }
@@ -4527,7 +4520,6 @@ impl Action {
             | Action::AnnotateNote { .. }
             | Action::AnnotateLeave { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::RestoreLayout { .. }
             | Action::StartFresh
@@ -5377,9 +5369,7 @@ impl Action {
             | Action::AnnotateRemove
             | Action::AnnotateNote { .. }
             | Action::AnnotateLeave { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::CaptureTitle
             | Action::CaptureBack
@@ -8949,10 +8939,8 @@ impl Model {
             | Action::ComposeAttach { .. }
             | Action::ComposeRef { .. }
             | Action::ComposePick { .. }
-            | Action::CaptureCancel
             | Action::CaptureDiscard { .. }
             | Action::CaptureRemove { .. }
-            | Action::CaptureEdit { .. }
             | Action::CaptureTitle
             | Action::AnnotatePress { .. }
             | Action::AnnotateDrag { .. }
@@ -9023,11 +9011,7 @@ impl Model {
         // The draft's title or a picture taking the keyboard is the box opening.
         let opens = matches!(
             action,
-            Action::OpenCompose { .. }
-                | Action::RoutineNew
-                | Action::AgentDraft { .. }
-                | Action::CaptureTitle
-                | Action::CaptureEdit { .. }
+            Action::OpenCompose { .. } | Action::RoutineNew | Action::AgentDraft { .. } | Action::CaptureTitle
         );
         // ⌘⇧N opens the box as ⌘N does; over an open one it makes an empty one the note
         // (`quick_open`), but not under the palette or the picker.
@@ -9514,7 +9498,6 @@ impl Model {
                     | Action::ToggleVisual
                     | Action::ToggleAxOverlay
                     | Action::CaptureStart { .. }
-                    | Action::CaptureEdit { .. }
                     | Action::CaptureTitle
                     | Action::CaptureBack
                     | Action::BugStart { .. }
@@ -9585,7 +9568,6 @@ impl Model {
                 | Action::ToggleVisual
                 | Action::LeaveList
                 | Action::CaptureStart { .. }
-                | Action::CaptureEdit { .. }
                 | Action::CaptureTitle
                 | Action::CaptureBack
                 | Action::TaskTalk { .. }
@@ -11876,18 +11858,11 @@ impl Model {
             Action::AnnotateRedo => drop(self.marks_mut().map(capture::Marks::redo)),
             Action::AnnotateRemove => drop(self.marks_mut().map(capture::Marks::remove)),
             Action::AnnotateNote { keep } => drop(self.marks_mut().map(|marks| marks.end_note(keep))),
-            Action::AnnotateLeave { title } if self.pen_marking() => self.pen_done(title, effects),
             Action::AnnotateLeave { title } => {
-                if let Some(draft) = self.capture.as_mut().filter(|draft| draft.annotating.is_some()) {
-                    draft.stop_annotating();
-                    draft.typing = title;
-                    // The title is ottospace's own: an app that is live in another pane gives way.
-                    if title {
-                        self.leave(effects);
-                    }
+                if self.pen_marking() {
+                    self.pen_done(title, effects);
                 }
             }
-            Action::CaptureEdit { material } => self.capture_edit(material, effects),
             Action::CaptureRemove { material } => {
                 if let Some(draft) = &mut self.capture
                     && draft.remove(material)
@@ -11895,7 +11870,6 @@ impl Model {
                     effects.push(Effect::CaptureDropped { draft: draft.draft.clone(), material: Some(material) });
                 }
             }
-            Action::CaptureCancel => self.capture_cancel(effects),
             // An answer to the question only: not a way to drop a draft unasked.
             Action::CaptureDiscard { yes: true } if self.capture.as_ref().is_some_and(|draft| draft.asked) => {
                 self.capture_drop(effects)
@@ -13586,7 +13560,7 @@ impl Model {
         // Nor while its ✎ marks up: it is tucked away. No drawer, so a client's box and the editor's
         // are centred too.
         // Nor beside the side rail, on the other display.
-        self.compose.is_some() && !self.pen_marking() && !self.side_rail_box()
+        self.compose_modal() && !self.side_rail_box()
     }
 
     /// The new-task box's line has the keyboard: it is open, and nothing is over it.
@@ -18176,9 +18150,7 @@ mod tests {
         Action::AnnotateRemove,
         Action::AnnotateNote { .. },
         Action::AnnotateLeave { .. },
-        Action::CaptureEdit { .. },
         Action::CaptureRemove { .. },
-        Action::CaptureCancel,
         Action::CaptureDiscard { .. },
         Action::CaptureTitle,
         Action::CaptureBack,
@@ -18873,9 +18845,7 @@ mod tests {
             Action::AnnotateRemove,
             Action::AnnotateNote { keep: true },
             Action::AnnotateLeave { title: false },
-            Action::CaptureEdit { material: 1 },
             Action::CaptureRemove { material: 1 },
-            Action::CaptureCancel,
             Action::CaptureDiscard { yes: true },
             Action::CaptureTitle,
             Action::CaptureBack,

@@ -33,7 +33,7 @@ pub static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// How long an app may take to answer for its tree before the capture goes without it.
 const AX_LIMIT: Duration = Duration::from_secs(8);
-/// A picture is taken once the pane is drawn beside the bar: this long after the key at least
+/// A picture is taken once the pane is drawn: this long after the key at least
 /// (a terminal's program draws again at its new width), and at most this long (a window's
 /// stream may never send a frame of the new size).
 const SETTLE: Duration = Duration::from_millis(90);
@@ -89,8 +89,8 @@ pub struct Shot {
     pub scale: f64,
 }
 
-/// A picture the core asked for, not taken yet: the bar opens first, so the pane is drawn at
-/// the size it has beside the bar and the picture has no cut edge.
+/// A picture the core asked for, not taken yet: the pane is drawn at its
+/// size first, so the picture has no cut edge.
 pub struct Pending {
     draft: String,
     n: u32,
@@ -346,7 +346,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// `Effect::Snapshot`: the picture is taken once the pane is drawn beside the bar.
+    /// `Effect::Snapshot`: the picture is taken once the pane is drawn.
     pub(crate) fn ask_snapshot(&mut self, draft: &str, n: u32, pane: PaneId) {
         self.pending.push(Pending { draft: draft.to_string(), n, pane, since: Instant::now(), renders: self.renders });
     }
@@ -356,7 +356,7 @@ impl Workspace {
         self.pending.iter().any(|pending| pending.pane == pane)
     }
 
-    /// Each tick: takes the pictures whose pane is drawn at its size beside the bar. A terminal
+    /// Each tick: takes the pictures whose pane is drawn at its size. A terminal
     /// has had a moment to draw at its new width. A window's stream has sent a frame of the
     /// size the pane now shows, or it never will (a window that refused the size).
     pub(crate) fn take_snapshots(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -469,7 +469,7 @@ impl Workspace {
     }
 
     /// Encodes a capture's picture and, if pictures are kept, writes it to the draft's folder:
-    /// both on another thread. Back here it is held for the bar; if its draft or the capture is
+    /// both on another thread. Back here it is held for the box; if its draft or the capture is
     /// gone by then, what was written goes again.
     fn encode_picture(&mut self, draft: &str, n: u32, cx: &mut Context<Self>) {
         let Some((pixels, scale)) = self.shots.get(&n).and_then(|shot| Some((shot.frozen.still()?, shot.scale))) else {

@@ -17,7 +17,7 @@ brief is built: ↵ in the capture's title starts it, told the brief's path.
    `OTTOSPACE_CAPTURE_KEY`, `"off"`; Tasks ▸ Capture the Pane). Not ⌃⌥Space: macOS gives that to
    "Select next source in Input menu".
 2. If a hosted app is live it is parked, so ottospace can draw over its picture. The way back
-   ("↩ back to Slack") is offered in the status bar.
+   ("↩ back to Slack") is offered in the status bar once the box is closed.
 3. The draft is the new-task box's: its line is the title, its pills the captures ("materials").
    The box opens if it was closed, and is tucked away while a pane is marked.
 4. The pane in use is then frozen, so the picture has no cut edge: an app pane's stream frame, a terminal's rows. That is about a tenth of a second after
@@ -69,14 +69,12 @@ agents handle it by default". So:
 - ottospace **does not switch an app's accessibility mode on**: that is a write into another
   app. Not now, and not as a setting.
 - ottospace runs **no OCR** now. Later, optional, on the machine: [backlog](backlog.md), item 9.
-- With `"keep_images": false` and a pane that gave no text, the capture's row in the bar warns
-  that only the notes will be kept.
 
 ## What is in the core, what in the shell
 
 - `ottospace_core::capture`: shapes in 0..1 of the picture, the steps of undo, which nodes of a
   window's tree lie under a region (`nodes_under`), which terminal rows (`lines_under`), the
-  brief and its markdown. `capture_model`: the draft in the bar and its rules.
+  brief and its markdown. `capture_model`: the box's captures and their rules.
 - `ottospace/src/collect.rs`: freezes the picture, reads the tree off the main thread with the
   existing read-only reader, draws, writes the files. `ottospace-mac/src/image.rs`: PNG encoding,
   a terminal's rows as a picture, annotations drawn on a copy.
@@ -138,7 +136,7 @@ brief has a largest size (a unit test builds it), and `brief.json` is not read b
 
 ## Trust
 
-- **Only the user starts a capture**: the capture key, the menu item, the bar's button, or a
+- **Only the user starts a capture**: the capture key, the menu item, the box's +, or a
   click on a pane while annotating. A capture hands over a hosted app's pixels and text, so no
   socket client may ask for one. The core refuses a `CaptureStart` that is not the user's
   (`Model::refusal`; the property tests hold it for every origin and mode), and so a client's
@@ -196,12 +194,12 @@ brief has a largest size (a unit test builds it), and `brief.json` is not read b
 |---|---|
 | The key | ⌃⌥⌘Space. ⌃⌥Space is taken by macOS. A key another app holds is said in the status bar |
 | Who may capture | The user alone. `capture_start` is test-only |
-| ⌘N with a draft in the bar | Goes to the draft's title: one draft at a time. A client's `compose` is refused |
+| ⌘N with captures in the box | The box stays as it is: one draft at a time. A client's `compose` is refused |
 | The picker, the key reference | Open over the workspace as ever. The user's capture key closes them |
-| Sneak mode | Starts from normal mode with the bar open, and labels the bar's controls. Not over a picture being drawn on, nor from the title |
+| Sneak mode | Over the box it labels the box's controls. Not over a picture being drawn on |
 | The quit question | ⌘Q with a draft that holds a capture asks ("a draft with 2 materials will be discarded"), also when no terminal runs anything. "No" leaves the draft as it was |
 | Changing tab | The draft stays. Annotate mode ends when its pane is not on show |
-| The picture's size | The bar opens first; the pane is frozen at the size it has beside it |
+| The picture's size | The pane is frozen at the size it is drawn |
 | No title | The task is "Capture from an app" or "Capture from a terminal": fixed words, nothing captured |
 | Apps that expose no text | The picture is the material; no accessibility mode is switched on, and no OCR for now |
 

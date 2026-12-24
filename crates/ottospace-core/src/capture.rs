@@ -518,24 +518,6 @@ impl Serialize for Material {
     }
 }
 
-impl Material {
-    /// Whether the pane gave any text at all: `None` until it is read. A window of an app that
-    /// exposes nothing to accessibility gives none, and its capture is its picture.
-    pub fn text_exposed(&self) -> Option<bool> {
-        let whole = Frame { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
-        Some(match self.content.as_ref()? {
-            Content::App { root, shot, .. } => !nodes_under(root, shot, &whole).is_empty(),
-            Content::Terminal { lines, .. } => lines.iter().any(|line| !line.trim().is_empty()),
-            Content::Missing(_) => false,
-        })
-    }
-
-    /// The first note on it, for its row.
-    pub fn first_note(&self) -> Option<&str> {
-        self.marks.shapes.iter().find_map(Shape::note)
-    }
-}
-
 /// The most tabs and panes listed as open, and the longest of any one captured field (a window's
 /// title, a directory, a program's name, a tab's name, why there is no text), in characters.
 pub const MAX_OPEN: usize = 24;
@@ -1536,7 +1518,6 @@ mod tests {
         let text = markdown(&brief);
         assert!(text.contains("No picture was kept of it. ") && !text.contains("1.png"), "{text}");
         assert!(text.contains("| no text: accessibility capture is off\n| no text was exposed by Slack\n"), "{text}");
-        assert_eq!(bare[0].text_exposed(), Some(false));
         let none = Material { picture: Some(false), ..material(1, slack(), None, boxed()) };
         let unknown = Material { picture: None, ..material(2, slack(), None, boxed()) };
         let stale = Material { stale: true, ..material(3, slack(), None, boxed()) };
@@ -1551,9 +1532,6 @@ mod tests {
         );
         // An app that gave no text, with a picture: the reader is sent to the picture.
         assert!(text.contains("| no text was exposed by Slack; read the image\n"), "{text}");
-        let empty = Content::Terminal { lines: vec![" ".into()], row: 1.0 };
-        let term = material(1, Source::Terminal { cwd: None, program: None }, Some(empty), boxed());
-        assert_eq!((term.text_exposed(), material(1, slack(), None, boxed()).text_exposed()), (Some(false), None));
         assert_eq!(brief.materials[2].clone().without_picture().image, None);
     }
 
