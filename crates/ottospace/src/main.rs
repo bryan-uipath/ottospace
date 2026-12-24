@@ -2308,9 +2308,9 @@ impl Workspace {
         // The first problem found at start, for the toast: settings, the font, then tasks.
         let unread = (unread > 0).then(|| format!("tasks: {unread} file(s) in the tasks folder could not be read"));
         let notice = config::get().error.clone().or(terminal::choose_font(window)).or(kept.error).or(unread);
-        // A crashed run's drafts are deleted, not restored.
+        // An older build's drafts a crash left are deleted, not restored.
         editor::sweep();
-        // ⌃G's editor: the login shell's environment read ahead, so it opens without the profile's wait.
+        // Open Settings' editor: the login shell's environment read ahead, so it opens without the profile's wait.
         terminal::warm_env();
         // The chosen Whisper or Parakeet model loaded ahead, its files in: the first dictation does not wait on it.
         if std::env::var_os("OTTOSPACE_E2E").is_none()
@@ -2897,7 +2897,15 @@ impl Workspace {
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
         let agrees = origin == Origin::User && matches!(action, Action::QuitConfirm);
-        let effects = self.model.update(action.sent_by(origin));
+        let rewrapped = matches!(action, Action::ViewerWraps { .. });
+        let mut effects = self.model.update(action.sent_by(origin));
+        self.sync_draft();
+        // A message's long lines broken again as it is typed, before they are drawn.
+        let again = self.draft_wraps(cx);
+        if again.is_some() || rewrapped {
+            effects.extend(again.map(|wraps| self.model.update(wraps.sent_by(Origin::System))).unwrap_or_default());
+            self.draft_wrapped(&effects);
+        }
         // A yes to the quit question lets go of the unsaved text it named, no other.
         if effects.contains(&Effect::Quit) {
             self.unsaved_texts.agreed = loses;
@@ -3558,12 +3566,6 @@ impl Workspace {
                 Effect::DiffFolded { pane, was, held } => self.diff_folded(*pane, was, *held, cx),
                 Effect::SaveFile { file, text, save, expect } => self.save_file(file, text.clone(), *save, *expect),
                 Effect::ChooseFile { axis, new_tab } => self.choose_file(*axis, *new_tab, window, cx),
-                Effect::OpenEditor { text } => {
-                    if let Err(why) = self.open_editor(text) {
-                        self.error = Some(why);
-                        agents.push(Action::EditorDone { saved: None, more: false });
-                    }
-                }
                 Effect::Clip { text } => self.copy_text(text.clone(), None, Verb::Copied, cx),
                 Effect::ListThemes => self.list_themes(window, cx),
                 Effect::ApplyTheme { .. } | Effect::ReadTheme { .. } => {
@@ -3912,7 +3914,6 @@ impl Workspace {
             || !model.seeking().is_empty()
             || model.listen_shown()
             || model.fill_display
-            || self.drawer.editor.is_some()
             || self.notice_shown().is_some()
             // Under the Curtain: another app in front, or another Space, with no event of ours.
             || model.curtain.is_some();
@@ -5101,6 +5102,17 @@ impl Workspace {
                 // A test run only: the input method's words, as macOS hands them to the field's handler.
                 Request::InputMethod { mark, selected, commit } => {
                     use ottospace_core::edit::Edit;
+                    // An editor with the keyboard takes them (`editing.rs`), as the user's.
+                    if self.viewer_ime().is_some() {
+                        let input = std::mem::replace(&mut self.input, Origin::User);
+                        match mark.as_ref().or(commit.as_ref()) {
+                            Some(text) => self.viewer_ime_input(None, text, mark.is_some(), window, cx),
+                            None => self.viewer_unmark(window, cx),
+                        };
+                        self.input = input;
+                        let _ = reply.send(serde_json::json!({ "ok": true, "candidate": null }).to_string());
+                        continue;
+                    }
                     if self.model.field().is_none() {
                         let _ = reply.send(control::error("no field has the keyboard"));
                         continue;
@@ -6230,6 +6242,12 @@ impl Workspace {
         // Home's own tab, after all the others, is no tab of the bar: `tabs` leaves it out, and
         // `active` is null while Home is on show.
         let mut model = serde_json::to_value(&self.model).unwrap_or_default();
+        // The editor on a message is of no pane.
+        if std::env::var_os("OTTOSPACE_E2E").is_none()
+            && let Some(viewers) = model.get_mut("viewers").and_then(serde_json::Value::as_object_mut)
+        {
+            viewers.remove(&ottospace_core::model::editor::DRAFT.to_string());
+        }
         // What the user types in Go to may be an address with a token (`Model::field_hidden`).
         if self.model.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) {
             model["palette"]["query"] = "".into();
@@ -6339,7 +6357,7 @@ impl Workspace {
             "settings_errors": self.model.settings_errors(),
             // A retired key or flag it names: flagged on the Settings pane's header, no toast. Null: none.
             "settings_warning": self.model.settings_warning(),
-            // The user's editor on a draft (⌃G): what it edits, never the text. Null: none runs.
+            // The editor on a draft (⌃G): what it edits, never the text. Null: none is open.
             "editor": self.editor_snapshot(),
             // Each hosted window's real frame, in the same global coordinates as `parking`.
             "hosted": hosted,
@@ -7383,9 +7401,8 @@ impl Workspace {
             dirty
         });
         let drawer = self.drawer.agents.values().map(|a| a.terminal.take_shown());
-        let editor = self.drawer.editor.iter().map(|e| e.terminal.take_shown());
         // Every one taken (no short cut): each is drawn by the one frame.
-        if panes.chain(drawer).chain(editor).fold(false, |any, dirty| any | dirty) {
+        if panes.chain(drawer).fold(false, |any, dirty| any | dirty) {
             self.output = true;
             cx.notify();
         }
@@ -7617,9 +7634,12 @@ impl Workspace {
             self.inspector_key(event, window, cx);
             return;
         }
-        // The drawer's editor has the keyboard: every key but a ⌘ shortcut is its.
+        // The editor on a message has the keyboard: a key it does not take reaches nothing under it.
         if self.model.editor_keys() {
-            return self.editor_key(event, cx);
+            if self.viewer_key(event, window, cx) {
+                cx.stop_propagation();
+            }
+            return;
         }
         if self.model.compose_keys() {
             self.compose_key(event, window, cx);
@@ -8393,10 +8413,7 @@ impl Workspace {
             return;
         }
         let text = self.clipboard.text(cx);
-        if self.editor_paste(text.as_deref())
-            || self.talk_paste(text.clone())
-            || self.viewer_paste(text.clone(), window, cx)
-        {
+        if self.talk_paste(text.clone()) || self.viewer_paste(text.clone(), window, cx) {
             return;
         }
         let (Some(pane), Some(text)) = (self.model.keyboard_terminal(), text) else { return };

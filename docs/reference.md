@@ -132,7 +132,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | Drop files | Files or folders dragged from Finder onto a terminal: the pane takes the keyboard and their paths are typed in, each in single quotes (a `'` as `'\''`), a space between and after, no ↵ (you press it); bracketed when the program asks for it, so Claude Code and Codex take them as pasted file paths. A name with a line break or another control character types nothing, and the pane says so. The quoting holds where a word starts: dropped inside a quote you already typed, the shell reads the text as it would anything typed there. Without bracketed paste the text arrives as keys, so a shell's own key bindings apply (as in any terminal). An image is its path, never read. Onto the drawer's message box: the same quoted paths go into the message. Only your own drop |
 | ⌘N | New task, in the drawer. Type what needs doing, with [tags](#tags): `#project`, `>repo`, `@agent`, `/path`, `$skill`, `^reference`, `p1` to `p9`; a dropdown finishes the one at the cursor. ↵ adds the task and starts its agent; ⌘⇧↵ adds it for later; ⇧↵ or ⌥↵ starts a new line (the first line is the title, the rest is asked after it); Esc closes. The line is on top, with what it will point at and + (attach files) inside its field; under it one line says what ↵ will do with it as it is. "?" under it, or ⌘/, shows the tags a line may hold (a click on one types its mark); ⌘/ again shows every key. The box starts its task in the workspace it was opened in (by `this checkout` or `this workspace`; by default in its own, of that one's repository or folder): if you switch space while it is open, it stays open and says "This task goes to A · Switch to B"; Switch, or ⌘N, brings it to the one on show. [Its keys](#keys) |
 | ⌘L | The keyboard into the drawer's conversation, or back to the workspace |
-| ⌃G | In the composer or the new-task box: its text in your editor (`$VISUAL`, else `$EDITOR`, else `vi`, as Open Settings runs it), in the drawer: the editor takes the conversation's place (the drawer widens to 60 columns if it is narrower). Save and quit: the text is back in the composer (one trailing newline dropped), nothing sent; quit with an error, or save nothing new: as it was. ⌃G again while it runs goes back to it. A request that arrives meanwhile waits: a line under the editor says so, and you answer it in the conversation once the editor closes. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in your editor](#compose-in-your-editor) |
+| ⌃G | In the composer or the new-task box: its text in ottospace's own editor, in the drawer, in the conversation's place: vim's keys (`editor.vim`), undo, long lines wrapped. ⌃G again, ⌘S or **Back**: the text is back in the composer, nothing sent; the same text leaves it as it was. A request that arrives meanwhile waits: a line under the editor says so, and you answer it in the conversation once the editor closes. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in the editor](#compose-in-the-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
 | ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
@@ -198,7 +198,7 @@ the keys that go to a mark (⌘⌥1–9). A switch of space (⌃- / ⌃=,
 a repository with a workspace, a workspace of the list) keeps the box open, pinned to the workspace
 it was opened in: it says "This task goes to A · Switch to B", ↵ starts the task in A, Switch
 brings it to B. With a new worktree or workspace (the default) it says "a new workspace" for A: the task gets its own, of A's repository or folder. Keys that act on panes (⌘D, ⌘W, ⌘T) wait
-until the box closes, and so do a socket client's requests. While your editor has the line (⌃G),
+until the box closes, and so do a socket client's requests. While the editor has the line (⌃G),
 a click that would put it aside waits too.
 
 | Key | Action |
@@ -1381,7 +1381,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
   character, ↑↓ a line, ⌥ a word, ⌘ the line's or the file's ends; ⇧ extends. ⌘A selects all, ⌘C
   copies, Esc clears. The view follows it, sideways too on a long line (a sideways swipe scrolls
-  it; lines are not wrapped). Scrolling leaves the caret where it is: once out of sight, a faint glow at
+  it; lines wrap only in a message). Scrolling leaves the caret where it is: once out of sight, a faint glow at
   the top or bottom edge says which way, and the next move or edit brings it back, a row clear of the edge (or of a foot). The caret glides to where a move or a click puts it and a key's scroll
   eases, on one damped spring: a move lands past its place by under 4% of its distance (a page's
   shows, a line's does not), and a new key only moves its target, the motion bending; typing and a drag
@@ -1684,13 +1684,12 @@ hidutil property --set '{"UserKeyMapping":[{"HIDKeyboardModifierMappingSrc":0x70
 
 To undo it: `hidutil property --set '{"UserKeyMapping":[]}'`.
 
-## Compose in your editor
+## Compose in the editor
 
-⌃G in a conversation's composer or the new-task box writes its text to a file of its own in
-`drafts/` in the ottospace folder (the folder 0700, the file 0600, a random name ending `.md`, never
-under `/tmp`) and runs your editor on it, with the same command line as Open Settings, in a terminal
-in the drawer. The file is removed when the editor exits. At start, files a crashed run left there
-are deleted, not restored: a draft lives in the app while the editor runs, and nowhere else after.
+⌃G in a conversation's composer or the new-task box opens its text in the [viewer's editor](#file-viewer), in
+the drawer: no file, no `$EDITOR`. Its text is coloured as markdown. A long line wraps at the drawer's
+width: ↑ ↓ (and vim's `gj` `gk`) go by the rows you see, `j` `k` by lines. In a file, whose lines do not wrap, `gj` `gk` are `j` `k`. No comments there. ⌃G or
+⌘S puts the text back; a restart while it is open leaves the draft as it was given.
 Up to 100000 characters come back (the new-task line: its own limit); more, the first part is kept
 and a toast says so. Control characters other than a line break go, as a paste's do; a tab
 is four spaces.

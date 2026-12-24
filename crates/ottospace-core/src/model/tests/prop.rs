@@ -2609,6 +2609,12 @@ const MAKERS: &[Make] = &[
         Action::ViewerInsets { pane: g.file_pane(), insets }
     },
     |g| {
+        let mut one = |line| crate::wraps::Wrap { line, starts: (0..3).map(|_| g.rng.below(12) as u32).collect() };
+        let wraps = (0..3).map(&mut one).collect();
+        let [most, page] = [g.rng.below(9), g.rng.below(6)].map(|n| n as u32);
+        Action::ViewerWraps { wraps, most, page, edited: g.rng.coin() }
+    },
+    |g| {
         let mut one = crate::outline::Outline::default();
         let all = one.push("mod", "m".into(), [0, 40], None);
         for at in 0..g.rng.below(4) as u32 {
@@ -3245,17 +3251,6 @@ const MAKERS: &[Make] = &[
     |g| Action::BtwUse { id: g.btw().1 },
     |_| Action::BtwClose,
     |_| Action::EditorOpen,
-    |g| {
-        // Nothing (an error), the draft as given, another text, or a hostile one.
-        let given = g.m.editing.as_ref().map(|editing| format!("{}\n", editing.given));
-        let saved = match g.rng.below(4) {
-            0 => None,
-            1 => given.or(Some(String::new())),
-            2 => Some("two\nlines\n".into()),
-            _ => Some(g.text()),
-        };
-        Action::EditorDone { saved, more: g.rng.one_in(5) }
-    },
     |g| Action::TaskTalk { id: g.task() },
     |g| Action::TaskCard { id: g.task(), ticket: g.rng.coin().then(|| g.rng.below(3) as u64) },
     |_| Action::TalkStart,
@@ -6101,6 +6096,12 @@ fn check_viewers(m: &Model) -> Result<(), String> {
     for file in m.buffers.keys() {
         ensure!(!m.file_viewers(file).is_empty(), "the text of {file} kept with no viewer on it");
     }
+    ensure!(
+        m.editing.is_some() == m.viewers.contains_key(&editor::DRAFT),
+        "{:?} edited, its view says otherwise",
+        m.editing
+    );
+    ensure!(!m.unsaved_texts().any(|(file, ..)| file.is_empty()), "a message kept as a file's text");
     for pane in &m.panes {
         if let Kind::File { path } = &pane.kind {
             ensure!(crate::viewer::sound(path), "pane {} shows a file by {path:?}", pane.id);
@@ -6109,7 +6110,8 @@ fn check_viewers(m: &Model) -> Result<(), String> {
     }
     for (id, view) in &m.viewers {
         let file = m.pane(*id).is_some_and(|p| matches!(p.kind, Kind::File { .. }));
-        ensure!(file, "a view for pane {id}, no viewer");
+        // Or the editor on a message, while it is open.
+        ensure!(file || *id == editor::DRAFT, "a view for pane {id}, no viewer");
         ensure!(view.most.is_none_or(|most| view.top <= most), "viewer {id} at {} past {:?}", view.top, view.most);
         ensure!(view.opener.is_none_or(|o| o != *id && m.pane(o).is_some()), "viewer {id} opened by {:?}", view.opener);
         if let Some(at) = view.marked {
@@ -7818,10 +7820,7 @@ impl Run {
         // A draft's title and drawings are the user's: nobody else changes them, and a line
         // someone else wrote is never a draft's title.
         if let (Some(before), Some(draft), false) = (&drafted, &m.capture, origin == Origin::User) {
-            // What the user's own editor saved (⌃G) is their title.
-            let saved = origin == Origin::System && matches!(action, Action::EditorDone { .. });
-            let title = if saved { before.0.clone() } else { m.compose_line().cloned() };
-            let now = (title, draft.materials.iter().map(drawn).collect());
+            let now = (m.compose_line().cloned(), draft.materials.iter().map(drawn).collect());
             ensure!(*before == now, "a draft's title or drawings changed, and not by the user: {before:?}");
         }
         ensure!(m.capture.is_none() || !m.compose_theirs, "a draft's title holds what a client wrote");
@@ -8095,12 +8094,7 @@ impl Run {
                 chat.subject
             );
         }
-        // A composer's draft is the user's words alone: it starts empty, and only the user changes
-        // it, or the user's editor it was given to, as the shell reports it ended.
-        let saved = matches!(action, Action::EditorDone { .. }) && origin == Origin::System;
-        let edited = |subject: &Subject| {
-            saved && editing_before.as_ref().is_some_and(|e| e.target == editor::Target::Chat(subject.clone()))
-        };
+        // A composer's draft is the user's words alone: it starts empty, and only the user changes it.
         // Or the user's own message comes back to it: one that waited on a start that failed, or a
         // send its agent never got (`AgentSendFailed`, a session no task owns).
         let returned = |chat: &chat::Chat| {
@@ -8112,15 +8106,13 @@ impl Run {
             };
             [waited, failed].into_iter().flatten().any(|text| chat.draft.text().ends_with(text.as_str()))
         };
-        for chat in m.chats.iter().filter(|chat| !user && !edited(&chat.subject) && !returned(chat)) {
+        for chat in m.chats.iter().filter(|chat| !user && !returned(chat)) {
             let before = drafts.iter().find(|(subject, _)| *subject == chat.subject).map(|(_, text)| text.as_str());
             ensure!(before.unwrap_or("") == chat.draft.text(), "{origin:?} changed the draft of {:?}", chat.subject);
         }
         // What the user types to is theirs to move: no one else opens the editor, moves the keyboard
-        // to it or from it, or ends it, but the shell's report that it exited. An adopted session's
-        // draft is its task's, the editor's with it.
+        // to it or from it, or ends it. An adopted session's draft is its task's, the editor's with it.
         if !user && m.editing != editing_before {
-            let ended = saved && m.editing.is_none();
             let renamed = match (&editing_before, &m.editing) {
                 (Some(was), Some(now)) => {
                     let moved = matches!(
@@ -8131,11 +8123,7 @@ impl Run {
                 }
                 _ => false,
             };
-            ensure!(
-                ended || renamed,
-                "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}",
-                m.editing
-            );
+            ensure!(renamed, "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}", m.editing);
         }
         // A count of a key is no input: it ends no mode or wait.
         let counted = matches!(
@@ -8812,13 +8800,7 @@ impl Run {
                     let at = m.viewer(*pane).map(|view| view.top);
                     ensure!(at == Some(*top), "{action:?} scrolled viewer {pane} to {top}, the model says {at:?}");
                 }
-                // The editor opens only on the user's ⌃G, on the draft it then edits, one at a time.
-                Effect::OpenEditor { text } => {
-                    let given = m.editing.as_ref().map(|editing| editing.given.as_str());
-                    let opened = user && matches!(action, Action::EditorOpen) && editing_before.is_none();
-                    ensure!(opened && given == Some(text.as_str()), "{origin:?}'s {action:?} opened the editor");
-                }
-                // Only what the editor saved goes to the clipboard, when the shell says it ended,
+                // Only the editor's text goes to the clipboard, when the user ends it,
                 // the folder the user's own click on the status bar copies, and the past notice they chose.
                 Effect::Clip { text } => {
                     let ended = editing_before.is_some() && m.editing.is_none();
@@ -8827,7 +8809,7 @@ impl Run {
                         && matches!(action, Action::RowMenuChoose { .. })
                         && menu_before.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices)
                         && m.notice_log.past().any(|past| past.notice.text == *text);
-                    ensure!((saved && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
+                    ensure!((user && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
                 }
                 // Only the shell's read of the file applies settings, and only one with no problem.
                 Effect::ApplySettings { .. } => {
@@ -10936,6 +10918,7 @@ fn code(sent: &Envelope) -> String {
             // `OpenFile`'s lines: a struct in `at`, a field `TabAt` names otherwise.
             _ if token == "Lines" && text.get(end + 1) == Some(&'{') => out += "crate::viewer::Lines",
             _ if token == "Stop" && text.get(end + 1) == Some(&'{') => out += "crate::model::tour::Stop",
+            _ if token == "Wrap" && text.get(end + 1) == Some(&'{') => out += "crate::wraps::Wrap",
             _ if token == "Inset" && text.get(end + 1) == Some(&'{') => out += "crate::insets::Inset",
             // What a call's pane showed, inside `go`.
             _ if field.as_deref() == Some("go") && matches!(token.as_str(), "File" | "Web") => {
@@ -16132,7 +16115,7 @@ fn seed_351_a_captures_title_from_the_users_editor_is_theirs() {
         .sent_by(Origin::User),
         Action::SpaceHideAsked { index: None, running: vec![] }.sent_by(Origin::Socket),
         Action::EditorOpen.sent_by(Origin::User),
-        Action::EditorDone { saved: Some("a title".into()), more: false }.sent_by(Origin::System),
+        Action::EditorOpen.sent_by(Origin::User),
     ])
     .unwrap();
 }

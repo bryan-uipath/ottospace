@@ -99,8 +99,6 @@ struct Shared {
     /// How often the user scrolled the history: the scrollbar shows on a change.
     scrolls: AtomicU32,
     input: OnceLock<EventLoopSender>,
-    /// How the program ended: its exit code, or `None` for a signal. Set before `exited`.
-    status: OnceLock<Option<i32>>,
     /// The text area's width and height in points as drawn, for a program that asks (CSI 14 t).
     area: std::sync::Mutex<Option<[f32; 2]>>,
     /// The text the program last asked to put on the clipboard (OSC 52), for the core to hold.
@@ -158,7 +156,6 @@ impl Shared {
     }
 
     fn set_exited(&self) {
-        // Release: whoever sees `exited` sees the status.
         self.exited.store(true, Release);
         ottospace_mac::wake::post();
     }
@@ -206,11 +203,7 @@ impl EventListener for Listener {
                 *self.0.copy.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
                 self.0.set_dirty()
             }
-            Event::ChildExit(status) => {
-                let _ = self.0.status.set(status.code());
-                self.0.set_exited()
-            }
-            Event::Exit => self.0.set_exited(),
+            Event::ChildExit(_) | Event::Exit => self.0.set_exited(),
             _ => {}
         }
     }
@@ -375,21 +368,16 @@ impl Terminal {
     /// Runs the user's editor on `file`, as `run` runs a program: `$VISUAL`, else `$EDITOR`,
     /// else `vi`, as the login shell sets them. The shell splits the variable itself, so
     /// `code -w` works (zsh is told to split as POSIX shells do, and none expands a glob).
-    /// Open Settings and ⌃G's message both run it.
+    /// Once the login shell was read (`warm_env`), the editor it named starts at once under
+    /// `/bin/sh`, in its environment. Cold, a profile can take seconds.
     pub fn edit(file: &str, vars: &[(&str, String)]) -> io::Result<Self> {
-        Self::edit_launched(file, vars).map(|(terminal, _)| terminal)
-    }
-
-    /// `edit`, and whether it started warm: once the login shell was read (`warm_env`), the editor
-    /// it named starts at once under `/bin/sh`, in its environment. Cold, a profile can take seconds.
-    pub(crate) fn edit_launched(file: &str, vars: &[(&str, String)]) -> io::Result<(Self, bool)> {
         const EDIT: &str = "if [ -n \"$ZSH_VERSION\" ]; then setopt shwordsplit noglob; else set -f; fi; \
                             exec ${VISUAL:-${EDITOR:-vi}} \"$1\"";
         let warm = WARM.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // Read again for the next one: a profile changed since is picked up.
         warm_env();
         let Some(warm) = warm else {
-            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None).map(|t| (t, false));
+            return Self::script(EDIT, "ottospace-editor", vec![file.to_string()], vars, None);
         };
         let mut all: Vec<(&str, String)> =
             warm.env.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
@@ -397,7 +385,7 @@ impl Terminal {
         // `$1` unquoted: split as the shell's own variable was (`code -w`), no glob.
         let argv =
             ["-c", "set -f; exec $1 \"$2\"", "ottospace-editor", &warm.editor, file].map(str::to_string).to_vec();
-        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None).map(|t| (t, true))
+        Self::start(Some(tty::Shell::new("/bin/sh".into(), argv)), &all, None, None)
     }
 
     /// Runs `program` with `args` directly, no shell: a timed run's throwaway `cat` (`typing`).
@@ -893,17 +881,6 @@ impl Terminal {
 
     pub fn exited(&self) -> bool {
         self.shared.exited.load(Acquire)
-    }
-
-    /// The name of the program the terminal started, as it runs now (`nvim` once the shell
-    /// exec'd it). `None` once it has exited.
-    pub fn program(&self) -> Option<String> {
-        (!self.exited()).then(|| process::name(self.child as i32)).flatten()
-    }
-
-    /// True once the program has exited with status 0. A signal, or no status heard, is not.
-    pub fn exited_ok(&self) -> bool {
-        self.exited() && self.shared.status.get() == Some(&Some(0))
     }
 
     /// True while the program asked for application-cursor arrow keys.
