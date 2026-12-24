@@ -183,7 +183,8 @@ impl Model {
         match editing {
             Some(Target::Chat(subject)) => row(Kind::Editor, self.row_named(subject), Some(subject.clone())),
             Some(Target::Compose) => row(Kind::Editor, "New task".into(), None),
-            None => {}
+            // A comment's ended as the quit was asked: its words are on the clipboard.
+            Some(Target::Comment) | None => {}
         }
         for space in spaces {
             let (place, space) = (self.space_title(space), Some(space.clone()));

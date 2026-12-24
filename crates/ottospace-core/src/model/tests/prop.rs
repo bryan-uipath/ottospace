@@ -3008,6 +3008,7 @@ const MAKERS: &[Make] = &[
                 r#"{"editor": {"vim": true, "relative_numbers": true, "ignore_whitespace": true}}"#,
                 r#"{"summarize": {"task_names": false, "suggested_reply": false}}"#,
                 r#"{"summarize": {"task_summaries": false}}"#,
+                r#"{"theme": {"dark": "Dracula", "light": {"file": "b.json"}}}"#,
                 r#"{"web_profiles": {"Default": {"agents": "see"}, "work": {"agents": "off"}}}"#,
                 r#"{"web_profiles": {"default": {"agents": "nope"}}}"#,
             ])
@@ -3022,6 +3023,7 @@ const MAKERS: &[Make] = &[
         },
         theme: if g.rng.coin() { Ok(Box::new(crate::theme::Theme::DARK)) } else { Err("no such file".into()) },
     },
+    |g| Action::SystemLook { light: g.rng.coin() },
     |g| Action::ThemesListed {
         themes: ["Harbor", "Fog"]
             .into_iter()
@@ -5460,7 +5462,8 @@ fn check(m: &Model) -> Result<(), String> {
     let has_keys = !m.keys
         && match m.mode() {
             _ if m.slot_words().is_some() => true,
-            Mode::Mark => renaming.is_some(),
+            // A comment's field, unless the editor has it.
+            Mode::Mark => renaming.is_some() && !m.edits_comment(),
             Mode::Pick | Mode::Palette | Mode::Clone | Mode::Inspect => true,
             // The import dialog's filter, over the modes under it.
             mode if m.cookie_import.is_some() && !matches!(mode, Mode::Sneak | Mode::Confirm | Mode::Annotate) => true,
@@ -5477,7 +5480,7 @@ fn check(m: &Model) -> Result<(), String> {
         };
     ensure!(m.field().is_some() == has_keys, "a text field has the keyboard in {:?} mode", m.mode());
     // The drawer's editor has the keyboard: no text field does, and it is on show.
-    ensure!(!m.editor_keys() || (m.field().is_none() && m.editor_shown()), "the editor has keys it cannot");
+    ensure!(!m.editor_keys() || (m.field().is_none() && m.editor_drawn()), "the editor has keys it cannot");
     // The new-task box: its dropdown, what its line points at, and what it says.
     let menu = m.dropdown();
     ensure!(menu.is_none() || m.field().is_some_and(|(of, _)| of == "compose"), "a dropdown with no line to finish");
@@ -6709,6 +6712,7 @@ impl Run {
         let typed_before = m.sneak.as_ref().map(|s| s.typed.clone());
         let asked: Option<Vec<PaneId>> =
             m.confirm.as_ref().map(|confirm| confirm.running.iter().map(|r| r.pane).collect());
+        let comment_edited = m.editor_keys() && m.edits_comment();
         let (mark_input, marks, removed) = (m.mark_input.clone(), m.marks.list.clone(), m.marks.removed().cloned());
         let rows = m.picker.iter().flat_map(|picker| picker.matches());
         let offered: Vec<String> = rows.map(|row| row.label().to_string()).collect();
@@ -8151,6 +8155,7 @@ impl Run {
             let before = drafts.iter().find(|(subject, _)| *subject == chat.subject).map(|(_, text)| text.as_str());
             ensure!(before.unwrap_or("") == chat.draft.text(), "{origin:?} changed the draft of {:?}", chat.subject);
         }
+        let comment_left = editing_before.as_ref().is_some_and(|was| was.target == editor::Target::Comment);
         // What the user types to is theirs to move: no one else opens the editor, moves the keyboard
         // to it or from it, or ends it. An adopted session's draft is its task's, the editor's with it.
         if !user && m.editing != editing_before {
@@ -8164,7 +8169,13 @@ impl Run {
                 }
                 _ => false,
             };
-            ensure!(renamed, "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}", m.editing);
+            // A comment's ends with the comment (its pane closed).
+            let left = comment_left && m.editing.is_none() && m.mark_input.is_none();
+            ensure!(
+                renamed || left,
+                "{origin:?}'s {action:?} changed the editor: {editing_before:?} to {:?}",
+                m.editing
+            );
         }
         // A count of a key is no input: it ends no mode or wait.
         let counted = matches!(
@@ -8217,6 +8228,8 @@ impl Run {
         // Who sees a comment being typed, and its box's height, are its own field's.
         let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
+        // Or it is typed in the editor.
+        let mark_own = mark_own || (comment_edited && action.edits_comment());
         // Only the user, or the mode's own keys, end sneak mode, the quit question or a mark's wait.
         // No letter but the user's is typed toward an app's label.
         if let Some(sneak) = m.sneak.as_ref().filter(|_| !user && matches!(action, Action::SneakType { .. })) {
@@ -8842,7 +8855,10 @@ impl Run {
                         && matches!(action, Action::RowMenuChoose { .. })
                         && menu_before.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Notices)
                         && m.notice_log.past().any(|past| past.notice.text == *text);
-                    ensure!((user && ended) || copied || past, "{origin:?}'s {action:?} wrote the clipboard");
+                    ensure!(
+                        ((user || comment_left) && ended) || copied || past,
+                        "{origin:?}'s {action:?} wrote the clipboard"
+                    );
                 }
                 // Only the shell's read of the file applies settings, and only one with no problem.
                 Effect::ApplySettings { .. } => {
@@ -9438,6 +9454,11 @@ impl Run {
                     let acts = user && matches!(action, Action::FocusEditSave { .. });
                     ensure!(acts && *kept == m.focus.kept(), "{origin:?}'s {action:?} wrote focus.json");
                 }
+                Effect::SaveTheme { theme, light } => {
+                    // The user's choice in Color Theme….
+                    let chose = user && matches!(action, Action::PaletteChoose { .. });
+                    ensure!(chose && *light == m.system_light(), "{origin:?}'s {action:?} wrote the theme {theme:?}");
+                }
                 // Only the user's Set it on a setting's row writes a setting: the proposal of the revision it names, as it was.
                 Effect::WriteSetting { key, value } => {
                     let named = match &action {
@@ -9456,10 +9477,8 @@ impl Run {
                         && agent_menu_before
                         && key == "agent_colors"
                         && *value == colours();
-                    // Or the user's choice in Color Theme….
-                    let themed = matches!(action, Action::PaletteChoose { .. }) && key == "theme";
                     ensure!(
-                        user && (same || picked || themed),
+                        user && (same || picked),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }

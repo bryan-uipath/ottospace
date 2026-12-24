@@ -2733,6 +2733,10 @@ pub enum Action {
     ThemesListed {
         themes: Vec<crate::theme_vscode::Installed>,
     },
+    /// macOS is light or dark: at start, then as it turns. For a `theme` setting that follows it.
+    SystemLook {
+        light: bool,
+    },
     /// `settings.json` as the shell read it: at start, then each time it changed. The shell's
     /// alone: what is right applies, what is wrong is said in the status bar.
     /// `written`: just after the app wrote it itself.
@@ -4273,6 +4277,17 @@ impl Action {
         )
     }
 
+    /// The user's keys, text and clicks in the editor on a comment: they leave it open.
+    pub(crate) fn edits_comment(&self) -> bool {
+        matches!(
+            self,
+            Action::ViewerKey { .. }
+                | Action::ViewerInput { .. }
+                | Action::EditorOpen
+                | Action::ViewerPoint { pane: editor::DRAFT, .. }
+        )
+    }
+
     /// Whether the action takes the keyboard for a box, an app or another mode. Sneak mode lets
     /// only the user do that under its labels, and the quit question under itself
     /// (`Model::refusal`). Every action is named, with no
@@ -4606,6 +4621,7 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::UnfilledOpen { .. }
             | Action::WorkbookNew { .. }
             | Action::RowMenu { .. }
@@ -5571,6 +5587,7 @@ impl Action {
             | Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::Copied { .. }
             | Action::Paste { .. }
             | Action::CopyAsked { .. }
@@ -5992,6 +6009,12 @@ pub enum Effect {
         pane: PaneId,
         task: TaskId,
         why: pane_record::Stopped,
+    },
+    /// The user chose `theme` in Color Theme…: `theme` in `settings.json`, or of two that follow macOS the
+    /// one for `light` or dark (`settings::with_theme`).
+    SaveTheme {
+        theme: themes::Choice,
+        light: bool,
     },
     /// The user took an agent's proposal: `key` set to `value` (JSON text) in `settings.json`.
     WriteSetting {
@@ -8333,11 +8356,11 @@ impl Model {
             }
             // Nor closes text the user has not saved: the user's own close asks.
             Action::Close { pane }
-                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.viewer_unsaved(id)) =>
+                if origin == Origin::Socket && pane.or(self.focused).is_some_and(|id| self.closes_typed(&[id])) =>
             {
                 Some(editing::CLOSES_ALONE)
             }
-            Action::CloseTab { index } if origin == Origin::Socket && self.tab_unsaved(*index).is_some() => {
+            Action::CloseTab { index } if origin == Origin::Socket && self.tab_closes_typed(*index) => {
                 Some(editing::CLOSES_ALONE)
             }
             // Nor puts the transcript the user has in the drawer away, or the keys over it.
@@ -8544,6 +8567,7 @@ impl Model {
             Action::SettingsRead { .. }
             | Action::ThemeRead { .. }
             | Action::ThemesListed { .. }
+            | Action::SystemLook { .. }
             | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
@@ -9509,7 +9533,7 @@ impl Model {
         self.settle_opened_behind();
         self.settle_pr_threads();
         self.settle_pr_replies();
-        self.settle_diff_comments();
+        self.settle_diff_comments(&mut effects);
         self.settle_tours(&mut effects);
         self.settle_threads();
         self.settle_reorder();
@@ -9651,8 +9675,11 @@ impl Model {
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
                 && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+        // Or it is typed in the editor.
+        let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         if user && !own_mark {
             self.mark_input = None;
+            self.settle_editor(&mut effects);
         }
         // A row's menu closes on the user's other moves; sneak mode's labels reach its items.
         let own_menu = matches!(
@@ -12010,7 +12037,10 @@ impl Model {
             }
             Action::OpenDiff { path, beside } => self.open_diff(path, beside, None, effects),
             Action::OpenPage { path, beside, owner, tab } => self.page_file_open(path, beside, owner, tab, effects),
-            Action::ViewerKey { key } => self.viewer_key(&key, effects),
+            Action::ViewerKey { key } => {
+                self.viewer_key(&key, effects);
+                self.editor_typed(effects);
+            }
             Action::ViewerOutline { pane, of } => self.viewer_outline(pane, of),
             Action::ViewerInsets { pane, insets } => self.viewer_insets(pane, insets),
             Action::ViewerWraps { wraps, most, page, edited } => {
@@ -12029,7 +12059,10 @@ impl Model {
                     effects.push(Effect::CommentsAnchor { pane });
                 }
             }
-            Action::ViewerInput { input, at } => self.viewer_input(input, at, effects),
+            Action::ViewerInput { input, at } => {
+                self.viewer_input(input, at, effects);
+                self.editor_typed(effects);
+            }
             Action::ViewerSaved { file, save, saved } => self.viewer_saved(&file, save, saved, effects),
             Action::ViewerRecovered { file, text, stamp } => self.viewer_recovered(&file, &text, stamp, effects),
             Action::ViewerConflict { pane, choice } => self.viewer_conflict(pane, choice, effects),
@@ -12090,6 +12123,7 @@ impl Model {
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
             Action::ThemesListed { themes } => self.themes_listed(themes),
+            Action::SystemLook { light } => self.system_look(light, effects),
             Action::UnfilledOpen { pane } => self.unfilled_open(pane, effects),
             Action::WorkbookNew { uid } => self.workbook_make(uid, effects),
             Action::WorkbookEdit { workbook } => self.workbook_edit(workbook),
@@ -16778,6 +16812,8 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
+            // The editor has its words.
+            Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
@@ -18664,6 +18700,7 @@ mod tests {
         Action::SettingsRead { .. },
         Action::ThemeRead { .. },
         Action::ThemesListed { .. },
+        Action::SystemLook { .. },
         Action::UnfilledOpen { .. },
         Action::WorkbookNew { .. },
         Action::WorkbookEdit { .. },
@@ -19411,6 +19448,7 @@ mod tests {
             Action::SettingsRead { text: "{}".into(), written: false },
             Action::ThemeRead { of: themes::Choice::File("a.json".into()), theme: Err("gone".into()) },
             Action::ThemesListed { themes: Vec::new() },
+            Action::SystemLook { light: true },
             Action::UnfilledOpen { pane: 1 },
             Action::WorkbookNew { uid: text() },
             Action::WorkbookEdit { workbook: 1 },
@@ -20804,6 +20842,7 @@ mod tests {
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }
+                    | Action::SystemLook { .. }
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
@@ -31927,6 +31966,7 @@ mod tests {
                     Action::SettingsRead { .. }
                     | Action::ThemeRead { .. }
                     | Action::ThemesListed { .. }
+                    | Action::SystemLook { .. }
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {

@@ -29702,7 +29702,25 @@ fn a_viewers_comment_thread_is_answered_folded_and_closed() {
     let small = rows(&otto.user_key("r"));
     otto.user_key("ctrl-g");
     let tall = otto.wait_for("a bigger field", |o| rows(&look(o)).filter(|n| Some(*n) > small.map(|n| n + 5)));
-    otto.user_key("ctrl-g");
+    // Its words typed in the editor there, with vim's keys, and back in the field.
+    let reply = otto.user_key("i w r o n g escape c i w b i g escape");
+    assert_eq!((&reply["editor"]["target"], &reply["editor"]["keys"]), (&json!("comment"), &json!(true)));
+    let [lines, field] = ["2", DRAFT].map(|id| rect(&reply["viewers"][id]["lines_rect"]));
+    assert!(within(field, lines), "in the file's view: {field:?} in {lines:?}");
+    // ⌘↵ sends nothing from it.
+    assert_eq!(otto.user_key("cmd-enter")["editor"]["keys"], true);
+    // The wheel over it scrolls it, not the file under it.
+    let (x, y) = (field[0] + field[2] / 2., field[1] + field[3] / 2.);
+    let top = view(&reply, 2)["top"].clone();
+    let wheel =
+        json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dx": 0, "dy": -90, "precise": true, "as": "user"});
+    otto.call(wheel);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(view(&look(&otto), 2)["top"], top);
+    // A click in it leaves it open.
+    let reply = otto.user_click([x, y]);
+    assert_eq!(reply["editor"]["keys"], true);
+    assert_eq!(otto.user_key("ctrl-g")["editor"], Value::Null);
     otto.wait_for("the field as it was", |o| (rows(&look(o)).is_some_and(|n| n + 5 < tall)).then_some(()));
     otto.user_key("escape");
     // Scrolled off the view while typed in, its field still takes the keys, and comes back.
@@ -38389,6 +38407,23 @@ fn the_theme_follows_the_settings_as_they_are_saved() {
             let reply = o.drawn();
             (reply["theme"] == json!({"name": name, "background": ground}) && top_card(&reply).is_null()).then_some(())
         });
+    }
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn two_themes_follow_macos_light_and_dark() {
+    let settings = r#"{"features": {"themes": true}, "theme": {"dark": "Dracula", "light": "GitHub Light"}}"#;
+    let home = user_folder("theme-system", settings);
+    let look = home.join("look");
+    std::fs::write(&look, "light").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_SYSTEM_LOOK", look.to_str().unwrap())];
+    let otto = Otto::launch_with("theme-system", &env);
+    let theme = |name: &str, ground: &str| json!({"name": name, "background": ground});
+    assert_eq!(otto.call(json!({"cmd": "state"}))["theme"], theme("GitHub Light", "ffffff"), "at start");
+    for (now, used) in [("dark", theme("Dracula", "282a36")), ("light", theme("GitHub Light", "ffffff"))] {
+        std::fs::write(&look, now).unwrap();
+        otto.wait_for(now, |o| (o.call(json!({"cmd": "state"}))["theme"] == used).then_some(()));
     }
 }
 

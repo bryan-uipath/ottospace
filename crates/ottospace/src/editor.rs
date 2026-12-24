@@ -31,7 +31,8 @@ impl Workspace {
         let (what, chat) = match self.model.editing.as_ref().map(|editing| &editing.target) {
             Some(Target::Compose) => ("Editing the new task", None),
             Some(Target::Chat(subject)) => ("Editing message", self.model.chat(subject)),
-            None => ("Editing message", None),
+            // A comment's is in its inset.
+            Some(Target::Comment) | None => ("Editing message", None),
         };
         let done = ui::button("editor-done", ui::Button::Secondary("Back  ⌃G".into()), ui::State::Rest)
             .child(self.controls.mark("talk:editor-done".to_string()))
@@ -106,11 +107,12 @@ impl Workspace {
         let target = match &editing.target {
             Target::Chat(subject) => crate::talk::key(subject),
             Target::Compose => "compose".into(),
+            Target::Comment => "comment".into(),
         };
         serde_json::json!({
             "target": target,
             "keys": self.model.editor_keys(),
-            "shown": self.model.editor_shown(),
+            "shown": self.model.editor_drawn(),
         })
     }
 }

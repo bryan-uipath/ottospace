@@ -665,7 +665,7 @@ fn file_row(row: gpui::Stateful<gpui::Div>, file: &FileRow) -> gpui::Stateful<gp
         .size(px(8.))
         .flex_none()
         .rounded(px(2.))
-        .bg(rgb(kind.map_or(crate::look::hex(theme::BORDER_STRONG), |k| k.colour())));
+        .bg(rgb(kind.map_or(crate::look::hex(theme::BORDER_STRONG), |k| crate::look::by_day(k.colour()))));
     let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
     let skip = file.path.chars().count() - name.chars().count();
     let lit = |text: &str, from: usize, colour: Option<theme::Token>| {

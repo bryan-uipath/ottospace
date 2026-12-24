@@ -766,12 +766,12 @@ pub(super) fn paint(
     let under = place.pointer.and_then(|p| tiles.iter().rev().find(|t| t.contains(p)));
     let framed = under.filter(|t| t.hunk.is_none()).or_else(|| sections().find(|t| Some(t.lines) == roof.selected));
     if let Some(tile) = framed {
-        fill_face(&tile.face, gpui::white().opacity(0.06), window);
+        fill_face(&tile.face, crate::look::sheen().opacity(0.06), window);
         for (i, p) in tile.face.iter().enumerate() {
             let mut path = PathBuilder::stroke(px(1.));
             path.move_to(*p);
             path.line_to(tile.face[(i + 1) % 4]);
-            crate::dial::stroke(window, path, gpui::white().opacity(0.5));
+            crate::dial::stroke(window, path, crate::look::sheen().opacity(0.5));
         }
     }
     // Names last, each on a pill: what it is in its colour, then its name.
