@@ -1,7 +1,6 @@
 //! The new-task box. `new_task_content` is what it holds: the line, the dropdown that finishes
 //! the tag at the cursor, the hints. It knows nothing of where it is: no size, no position.
-//! The drawer hosts it, in its new-task state (`render_new_task`), or in its collecting state
-//! as the draft's title (`collect.rs`). Which one is the core's `compose_host`.
+//! It is centred over the panes, at an empty place's foot, or beside the side rail.
 
 use std::path::PathBuf;
 
@@ -58,10 +57,8 @@ impl Workspace {
             "enter" if m.platform => Action::ComposeSubmit { open: true },
             // In the agent's list: the highlighted one becomes the default.
             "enter" if m.alt && self.model.picker_default().is_some() => Action::ComposeDefault,
-            // In the bar's one-line title ⇧↵ files for later, as ⌘⇧↵ does.
-            "enter" if m.shift && self.model.bar_draft().is_some() => Action::ComposeSubmit { open: false },
             // A line break, in the box.
-            "enter" if (m.shift || m.alt) && !m.control && self.model.bar_draft().is_none() => {
+            "enter" if (m.shift || m.alt) && !m.control => {
                 let edit = ottospace_core::edit::Edit::Replace { range: None, text: "\n".into() };
                 Action::FieldEdit { edit }
             }
@@ -472,7 +469,7 @@ impl Workspace {
     /// The box's ✎ captures, a pill each: the part marked, cropped from its picture, where it is
     /// from and how many marks; × drops it.
     fn snapshots(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let Some(draft) = self.model.capture.as_ref().filter(|draft| draft.boxed) else { return Vec::new() };
+        let Some(draft) = self.model.capture.as_ref() else { return Vec::new() };
         let pill = |material: &ottospace_core::capture::Material| {
             let n = material.n;
             let label = snapshot_text(material);
@@ -722,21 +719,18 @@ impl Workspace {
                     cx.stop_propagation();
                 }),
             );
-        // Not over a draft in the bar: that one is the capture key's.
-        let pen = self.model.bar_draft().is_none().then(|| {
-            ui::button("compose-pen", ui::Button::Ghost(ui::Face::Icon("icons/pen.svg")), ui::State::Rest)
-                .child(self.controls.mark("compose-pen"))
-                .tooltip(tip("Mark up a pane for it · ⌘⇧M"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.dispatch(Action::ComposePen, this.input, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-        });
+        let pen = ui::button("compose-pen", ui::Button::Ghost(ui::Face::Icon("icons/pen.svg")), ui::State::Rest)
+            .child(self.controls.mark("compose-pen"))
+            .tooltip(tip("Mark up a pane for it · ⌘⇧M"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.dispatch(Action::ComposePen, this.input, window, cx);
+                    cx.stop_propagation();
+                }),
+            );
         // ⌃G as a button: room for a long brief (a spec) in the user's editor.
-        let editor = self.model.bar_draft().is_none().then(|| {
+        let editor =
             ui::button("compose-editor", ui::Button::Ghost(ui::Face::Icon("icons/editor.svg")), ui::State::Rest)
                 .child(self.controls.mark("compose-editor"))
                 .tooltip(tip("Write it in your editor · ⌃G"))
@@ -746,8 +740,7 @@ impl Workspace {
                         this.dispatch(Action::EditorOpen, this.input, window, cx);
                         cx.stop_propagation();
                     }),
-                )
-        });
+                );
         let quick = self.model.quick_pills().is_some();
         let line = div()
             .relative()
@@ -770,8 +763,8 @@ impl Workspace {
             Some(strip) => edge.child(strip),
             None => edge
                 .child(attach)
-                .children(pen)
-                .children(editor)
+                .child(pen)
+                .child(editor)
                 .children(self.dictate_mic(crate::dictate::Spot::Compose, cx))
                 .child(div().flex_1())
                 .children(self.agent_picker(cx))
@@ -856,11 +849,6 @@ impl Workspace {
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                 this.compose_attach(dropped.paths(), this.input, window, cx);
             }))
-            // The draft's title says what it is; the drawer's header does that in its new-task state.
-            .children(
-                (self.model.compose_host() == Some(ottospace_core::model::Host::Bar))
-                    .then(|| div().text_xs().text_color(rgb(theme::COMPOSE)).child("NEW TASK")),
-            )
             // Where the content is drawn: an ⌥-click over it references nothing.
             .child(
                 gpui::canvas(move |bounds, _, _| panel.borrow_mut().set_panel(bounds), |_, _, _, _| {})
@@ -893,57 +881,6 @@ impl Workspace {
             Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
             None => None,
         }
-    }
-
-    /// The drawer in its new-task state, `width` points wide: one-click picks for where and who,
-    /// what ↵ will do when not the default, and the box at the bottom. With the box closed (nothing
-    /// open yet, `Model::welcome`) a click on its line opens it.
-    pub fn render_new_task(&self, width: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let open = self.model.compose.is_some();
-        let close = div()
-            .id("new-task-close")
-            .relative()
-            .px_1p5()
-            .rounded_sm()
-            .cursor_pointer()
-            .text_color(rgb(theme::MUTED))
-            .hover(|s| s.bg(rgb(theme::SELECTED)).text_color(rgb(theme::TEXT)))
-            .child("×")
-            .child(self.controls.mark("drawer:close"))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(
-                cx.listener(|this, _, window, cx| drop(this.dispatch(Action::CloseCompose, this.input, window, cx))),
-            );
-        // Its header is as high as the top row above it.
-        let header = div()
-            .h(px(crate::TOP_BAR))
-            .flex_none()
-            .px_3()
-            .flex()
-            .items_center()
-            .justify_between()
-            .border_b_1()
-            .border_color(rgb(theme::BORDER))
-            .child(div().text_xs().text_color(rgb(theme::COMPOSE)).child(
-                match (self.model.compose_routine, &self.model.compose_agent) {
-                    (true, _) => "NEW ROUTINE",
-                    (_, Some(_)) => "AGENT",
-                    _ => "NEW TASK",
-                },
-            ))
-            .children(open.then_some(close));
-        div()
-            .id("new-task-drawer")
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::RAISED))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
-            .child(header)
-            .child(self.new_task_body(cx).flex_1().min_h_0())
     }
 
     /// The box centred over the dimmed panes (`Model::compose_centred`), or at an empty place's foot, `width` wide: the

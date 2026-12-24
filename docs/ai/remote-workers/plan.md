@@ -162,6 +162,13 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
+| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+
+**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
+menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
+older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
