@@ -127,6 +127,15 @@ pub(crate) fn question_blocks(text: &str) -> (Vec<Block>, Option<Block>) {
     (blocks, asked)
 }
 
+/// The question itself, in plain words, as the card shows it in bold.
+pub(crate) fn asked(text: &str) -> String {
+    let question = match question_blocks(text).1 {
+        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
+        None => text.to_string(),
+    };
+    ottospace_core::transcript::clean(&question)
+}
+
 /// About how many rows `text` takes as drawn in a card: a long line wraps.
 fn rows_drawn(text: &str) -> usize {
     text.lines().map(|line| line.chars().count() / 60 + 1).sum()

@@ -1133,6 +1133,11 @@ impl Gpu {
         clear.sort_by_cached_key(far);
         let solid: Vec<u32> = boxes.solid.iter().filter(shown).copied().collect();
         let solid_count = solid.len() as u32;
+        // Each occupied building's colour, its first agent's, by block: every box asks.
+        let mut there = vec![None; if scene.perched.is_empty() { 0 } else { scene.blocks.len() }];
+        for &(at, colour) in &scene.perched {
+            there[at].get_or_insert(colour);
+        }
         let placed = |i: &u32| {
             let block = boxes.owner[*i as usize] as usize;
             let (b, mut one) = (&scene.blocks[block], boxes.base[*i as usize]);
@@ -1140,8 +1145,7 @@ impl Gpu {
             let own = |colour: &u32| !ottospace_core::review::change_colour(*colour);
             let lit =
                 scene.glows(block).filter(own).or(if let Kind::Lit(colour) = b.kind { Some(colour) } else { None });
-            let there = || scene.perched.iter().find(|(at, _)| *at == block).map(|(_, colour)| *colour);
-            if let Some(colour) = there().or(lit) {
+            if let Some(colour) = there.get(block).copied().flatten().or(lit) {
                 one = inhabited(b, colour, one);
             } else if let Some(colour) = scene.glows(block) {
                 one = instance(&Block { kind: Kind::Lit(colour), ..*b }, one[13], None, one[15], one[16], None);
@@ -1159,7 +1163,7 @@ impl Gpu {
             }
             one
         };
-        // The agents' places, solid, after the solid boxes: a beam and a glowing roof or a page of code each.
+        // The agents' places, solid, after the solid boxes: a glowing roof or a page of code each.
         let mut perches = perches(scene);
         perches.extend(worked(scene));
         perches.extend(boxes.insets.iter().filter_map(|&(i, mut inset)| {

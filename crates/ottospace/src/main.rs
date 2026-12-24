@@ -9905,26 +9905,12 @@ impl Workspace {
         for (at, (pending, card)) in row.pending.iter().zip(cards.into_iter().flatten()).enumerate() {
             let (glyph, words, count) = match (pending, card.ask.as_ref()) {
                 (Pending::Question { shown, of }, Some(form)) => {
-                    // The question itself, as the card shows it in bold.
                     let text =
                         form.questions.get(shown.saturating_sub(1)).map(|q| q.question.text()).unwrap_or_default();
-                    let question = match conversation::question_blocks(text).1 {
-                        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
-                        None => text.to_string(),
-                    };
                     let count = (*of > 1).then(|| format!("{shown} of {of}"));
-                    ("?", ottospace_core::transcript::clean(&question), count)
+                    ("?", conversation::asked(text), count)
                 }
-                _ => {
-                    // A command as it would run (`command: git push`); any other request, its tool
-                    // and label (`Edit · auth.rs`), whose payload is JSON or a change's kind.
-                    let first = card.detail.text().lines().next().unwrap_or_default();
-                    let words = match first.strip_prefix("command: ") {
-                        Some(command) => format!("Wants to run: {}", ottospace_core::transcript::clean(command)),
-                        None => format!("Wants to use {} · {}", card.tool, card.label),
-                    };
-                    ("⚠", words, None)
-                }
+                _ => ("⚠", card.wants(), None),
             };
             // One line; spaces inside kept as they are: `rm 'a  b'` names that file.
             let words = words.replace(['\n', '\r', '\t'], " ");

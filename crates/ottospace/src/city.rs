@@ -117,8 +117,7 @@ const FADE_IN: Duration = Duration::from_millis(250);
 const UNCOVER: Duration = Duration::from_millis(100);
 /// Pictures no place shows, kept so a tab come back shows its city at once: the newest this many.
 const KEPT_PICTURES: usize = 2;
-/// An agent's icon's side and the gap between icons fanned side by side, in points; an icon
-/// moving to another file glides over this long.
+/// An agent's icon's side, in points.
 const ICON: f32 = 32.;
 /// A message sent to an agent draws in to its icon this long: as long as it shows (`SENT_MS`).
 const MOOD_SENT: Duration = Duration::from_millis(ottospace_core::transcript::SENT_MS);
@@ -129,6 +128,7 @@ const WAVES: f32 = 18.;
 const CAPTION: f32 = 16.;
 /// The most characters of what an agent asks written beside it.
 const ASKS: usize = 40;
+/// The gap between icons fanned side by side, in points.
 const FAN_GAP: f32 = 4.;
 /// A glide's least and most time: a longer way takes longer, so it reads as one move, not a jump.
 const GLIDE: Duration = Duration::from_millis(280);
@@ -1548,7 +1548,7 @@ fn make(
     (scene.shown, scene.glow) = tree.apply(&mut scene.blocks, &detail, now, fade);
     let settling = waits || tree.changing(&detail, now, fade);
     // The agents' places, by the box drawn for each (a closed one stands for its files): their
-    // beams and glowing roofs, standing (none while the city rises).
+    // tint and glowing roofs, standing (none while the city rises).
     let block = |id: &str| {
         let place = plan.index(id)?;
         let mut i = scene.blocks.iter().position(|block| block.place == Some(place))?;
@@ -2168,6 +2168,10 @@ impl Workspace {
                 places.map(move |place| (place.id.clone(), colour)).collect::<Vec<_>>()
             })
             .collect();
+        // Those a call is at now, not one just left.
+        let running: Vec<String> = (city.lit.iter().filter(|lit| lit.running))
+            .flat_map(|lit| plan.labelled(lit.label, &folder).map(|place| place.id.clone()))
+            .collect();
         let trail = self.model.tour(at);
         let markers = trail.unwrap_or_default().to_vec();
         let changes = {
@@ -2189,8 +2193,12 @@ impl Workspace {
         let floating: Vec<Floating> = (city.agents.iter())
             .filter_map(|agent| {
                 let at = placed(Some(&plan), &folder, agent.at, &agent.near);
-                let rests = at.is_none() && agent.last.is_some();
-                let at = at.or_else(|| placed(Some(&plan), &folder, agent.last, &[]));
+                let last = || agent.last.iter().find_map(|label| placed(Some(&plan), &folder, Some(label), &[]));
+                // One that waits on the person is at its last file, its light whole.
+                let (rests, at) = match at {
+                    Some(at) => (false, Some(at)),
+                    None => last().map_or((false, None), |at| (!agent.needs, Some(at))),
+                };
                 let (busy, subagents) = (agent.busy, agent.subagents);
                 let (station, line, followed, context) =
                     (agent.station, agent.line.clone(), agent.followed, agent.context);
@@ -2217,6 +2225,8 @@ impl Workspace {
                         let subject = ottospace_core::talk::Subject::Task(task);
                         let mono = badges.iter().find(|(of, _)| *of == subject)?.1.clone();
                         let title = self.model.tasks.live(task)?.title.clone();
+                        let question = self.model.question_shown(task).filter(|_| needs);
+                        let line = question.map(|text| crate::conversation::asked(text).replace('\n', " ")).or(line);
                         let (key, colour) = (format!("task:{task}"), theme::identity(agent.colour));
                         Floating {
                             task: Some(task),
@@ -2544,7 +2554,7 @@ impl Workspace {
                 let cursor = cursor.as_deref();
                 let goto = (&goto[..], goto_selected.as_deref());
                 with_asked_camera(&drawn, floor, || {
-                    paint(&drawn, floor, hints, &floating, &glimpses, cursor, goto, &markers, window, cx)
+                    paint(&drawn, floor, hints, &floating, &running, &glimpses, cursor, goto, &markers, window, cx)
                 })
             },
         );
@@ -3716,6 +3726,7 @@ fn paint(
     floor: Floor,
     hints: Bounds<Pixels>,
     floating: &[Floating],
+    running: &[String],
     glimpses: &[Glimpse],
     cursor: Option<&str>,
     goto: (&[String], Option<&str>),
@@ -3991,6 +4002,7 @@ fn paint(
         .filter(|(a, _)| a.at.as_deref().and_then(|id| block_of(made, id)).is_none_or(roomy))
         .flat_map(|(_, boxes)| boxes.iter().flatten().copied().filter(|i| roomy(*i)))
         .collect();
+    let at_work: HashSet<usize> = running.iter().filter_map(|id| block_of(made, id)).collect();
     let mut lit_beams = Vec::new();
     for (i, block) in made.scene.blocks.iter().enumerate().filter(|(i, _)| made.scene.is_shown(*i)) {
         // A lit file's, or a closed folder's standing for one (not one glowing for a change).
@@ -3999,12 +4011,12 @@ fn paint(
             (_, Some(colour)) if !ottospace_core::review::change_colour(colour) => colour,
             _ => continue,
         };
-        // An agent's place (its beam is in the picture, `city_gpu::perches`) or a sub-agent's: a disc's light is there.
+        // An agent's place or a sub-agent's: its disc's light is there.
         if made.scene.perched.iter().any(|(at, _)| *at == i) || lit_by_sub.contains(&i) {
             continue;
         }
-        // One its agent has left, its disc on show elsewhere: a beam here would read as another agent.
-        if floating.iter().any(|a| crate::look::hex(a.colour) == colour) {
+        // One its agent has left, still lit a while: a beam here would read as another agent.
+        if !at_work.contains(&i) {
             continue;
         }
         let Some((foot, end)) = beam_of(i) else { continue };
@@ -4438,10 +4450,11 @@ fn name_agent(
     let _ = line.paint(label.origin + point(px(6.), px(2.)), px(14.), window, cx);
 }
 
-/// What an icon stands at, whatever the camera: the box drawn for its file (none: a row), and its
+/// What an icon stands at, whatever the camera: its file, the box drawn for it (none: a row), and its
 /// place there: how far down the beam, how far aside, of how many.
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
+    of: Option<String>,
     on: Option<String>,
     place: (usize, i32, usize),
 }
@@ -4464,17 +4477,19 @@ struct Glided {
 
 /// Where an icon is drawn now, gliding to `to` from where it was (`was`), at once under Reduce
 /// Motion. Only another spot starts a glide: `to` moved by the camera takes the icon with it. One
-/// moved to another place at its box on the way there still ends when it would have.
+/// moved to another place at its box on the way there still ends when it would have. A folder's box
+/// opened or closed by the zoom is no move to another place: its file is the same.
 fn glide(was: Option<&Glided>, spot: Spot, to: Point<Pixels>, now: Instant, calm: bool) -> Glided {
     let none = point(px(0.), px(0.));
     let (off, since, over, far) = match was {
         Some(was) if was.spot == spot => (was.off, was.since, was.over, was.far),
         Some(was) => {
             let left = (was.since + was.over).saturating_duration_since(now);
-            let (same, off) = (was.spot.on == spot.on, was.shown - to);
+            let same = was.spot.on == spot.on || (spot.of.is_some() && was.spot.of == spot.of);
+            let off = was.shown - to;
             let way = Duration::from_millis(240 + (0.4 * off.magnitude()) as u64).clamp(GLIDE, GLIDE_MOST);
             let on_the_way = same && !left.is_zero();
-            (off, now, if on_the_way { left } else { way }, if same { on_the_way && was.far } else { true })
+            (off, now, if on_the_way { left } else { way }, !same || on_the_way && was.far)
         }
         None => (none, now, Duration::ZERO, false),
     };
@@ -4482,9 +4497,11 @@ fn glide(was: Option<&Glided>, spot: Spot, to: Point<Pixels>, now: Instant, calm
     if calm || gone >= over {
         return Glided { spot, off: none, since, over, shown: to, far, open: 1. };
     }
+    // On its way to the same place still: never shut again by a step aside there.
+    let least = was.filter(|was| was.far && was.spot.on == spot.on).map_or(0., |was| was.open);
     let smooth = |t: f32| t * t * (3. - 2. * t);
     let t = gone.as_secs_f32() / over.as_secs_f32();
-    let open = if far { smooth(((t - LANDS) / (1. - LANDS)).clamp(0., 1.)) } else { 1. };
+    let open = if far { smooth(((t - LANDS) / (1. - LANDS)).clamp(0., 1.)).max(least) } else { 1. };
     Glided { spot, off, since, over, shown: to + off * (1. - smooth(t)), far, open }
 }
 
@@ -4494,7 +4511,7 @@ fn within(at: Point<Pixels>, bounds: Bounds<Pixels>, side: gpui::Size<Pixels>) -
     at.max(&(bounds.origin + half)).min(&(bounds.bottom_right() - half))
 }
 
-/// Each agent's icon (`Scene::marks`): over the building it is at, at its beam's end, a cone of
+/// Each agent's icon (`Scene::marks`): over the building it is at, a cone of
 /// its colour from the icon down onto the building's top; fanned beside others there; at no file,
 /// hovering at the picture's top edge over its middle, with no cone. Lowered along the beam until inside the picture,
 /// else not drawn. Never moved for the hints: they are drawn over it, so an icon stays where its
@@ -4586,14 +4603,14 @@ fn agents(
         let Some((down, to)) = to else { continue };
         let before = was.iter().find(|icon| icon.key == agent.key);
         let on = mark.over.filter(|_| foot.is_some()).and_then(stands_on);
-        let spot = Spot { on, place: (down, f32::from(offset.x) as i32, mark.fan.1) };
+        let spot = Spot { of: agent.at.clone(), on, place: (down, f32::from(offset.x) as i32, mark.fan.1) };
         let mut glided = glide(before.map(|icon| &icon.glided), spot, to, now, calm);
         glided.shown = within(glided.shown, bounds, side);
         let shown = glided.shown;
         gliding |= shown != to;
         let rect = Bounds::centered_at(shown, side);
         let colour = Hsla::from(rgb(agent.colour));
-        // Its beam and glowing roof are in the picture (`city_gpu::perches`).
+        // Its glowing roof is in the picture (`city_gpu::perches`).
         let mut motion =
             motions::Marks { out: &mut moves, key: format!("{:?}", agent.key), calm: still, origin: bounds.origin };
         // Its light on its roof, amber when it needs the person.
@@ -4678,13 +4695,16 @@ fn agents(
                     let j = beside.entry(i).or_default();
                     let dx = fanned * (ICON + FAN_GAP) / 2. - FAN_GAP / 2. + SUB_GAP + SUB_ICON / 2. + *j as f32 * step;
                     *j += 1;
-                    (Spot { on: stands_on(i), place: (0, dx as i32, 0) }, end + point(px(dx), px(0.)))
+                    (
+                        Spot { of: sub.at.clone(), on: stands_on(i), place: (0, dx as i32, 0) },
+                        end + point(px(dx), px(0.)),
+                    )
                 }
                 None if k < in_row => {
                     k += 1;
                     let offset = (k as f32 - 1. - (in_row as f32 - 1.) / 2.) * step;
                     let to = point(shown.x + px(offset), rect.bottom() + px(4. + SUB_ICON / 2.));
-                    (Spot { on: None, place: (0, offset as i32, in_row) }, to)
+                    (Spot { of: None, on: None, place: (0, offset as i32, in_row) }, to)
                 }
                 None => continue,
             };
@@ -4750,8 +4770,9 @@ fn agents(
                 paint_tool(window, cx, dot.center(), STATION * 0.72, tool, hue);
             }));
         }
-        // Not on its way: it names where it comes to.
-        if let Some(line) = agent.line.as_deref().filter(|_| mark.fan.1 == 1 && glided.open > 0.5) {
+        // Not on its way: it names where it comes to. Of those sharing a roof, only what one asks.
+        let alone = mark.fan.1 == 1 || agent.needs;
+        if let Some(line) = agent.line.as_deref().filter(|_| alone && glided.open > 0.5) {
             lines.push((icons.len(), line, below));
         }
         let subagents = agent.subagents;
@@ -4790,8 +4811,7 @@ fn agents(
         // What one asks of the person: on amber, cut to a glance.
         let asks = icons[n].needs;
         let ink = if asks { rgb(theme::BACKGROUND).into() } else { Hsla::from(rgb(theme::TEXT)).opacity(0.85) };
-        let cut: String = line.chars().take(ASKS).collect();
-        let cut = if asks && cut.len() < line.len() { format!("{}…", cut.trim_end()) } else { line.to_string() };
+        let cut = if asks { ottospace_core::ax::truncate(line, ASKS) } else { line.to_string() };
         let text = shape(&cut, ink, theme::TEXT_XS, window);
         let pad = px(4.);
         let size = gpui::size(text.width + pad * 2., px(CAPTION));
@@ -4941,7 +4961,7 @@ fn glass(window: &mut Window, rect: Bounds<Pixels>, line: f32, colour: Hsla) {
 /// one just started). Opening a city flies none out.
 fn flies_from(was: Option<&Glided>, agent: Option<Point<Pixels>>) -> Option<Glided> {
     let out = |shown| Glided {
-        spot: Spot { on: None, place: (usize::MAX, 0, 0) },
+        spot: Spot { of: None, on: None, place: (usize::MAX, 0, 0) },
         off: point(px(0.), px(0.)),
         since: Instant::now(),
         over: Duration::ZERO,
@@ -5160,7 +5180,7 @@ mod tests {
     #[test]
     fn a_new_sub_agent_flies_out_of_its_agent() {
         let (agent, to) = (point(px(10.), px(10.)), point(px(90.), px(50.)));
-        let spot = || Spot { on: Some("a.rs".into()), place: (0, 0, 0) };
+        let spot = || Spot { of: None, on: Some("a.rs".into()), place: (0, 0, 0) };
         let now = Instant::now();
         let out = glide(flies_from(None, Some(agent)).as_ref(), spot(), to, now, false);
         assert_eq!(out.shown, agent);
@@ -5176,7 +5196,7 @@ mod tests {
     #[test]
     fn a_discs_cone_is_shut_while_it_flies() {
         let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));
-        let spot = |on: &str, down: usize| Spot { on: Some(on.into()), place: (down, 0, 1) };
+        let spot = |on: &str, down: usize| Spot { of: Some(on.into()), on: Some(on.into()), place: (down, 0, 1) };
         let was = glide(None, spot("a.rs", 0), at(0.), now, false);
         assert_eq!(was.open, 1., "none to fly from");
         let start = glide(Some(&was), spot("b.rs", 0), at(100.), now, false);
@@ -5186,6 +5206,14 @@ mod tests {
         assert!((0.1..0.9).contains(&open(240)), "{}", open(240));
         assert_eq!(glide(Some(&was), spot("b.rs", 0), at(100.), now, true).open, 1., "Reduce Motion");
         assert_eq!(glide(Some(&was), spot("a.rs", 1), at(9.), now, false).open, 1., "aside at its own");
+        // The zoom closed its folder over it: the same file, no flight.
+        let folder = Spot { on: Some("src".into()), ..spot("a.rs", 0) };
+        assert_eq!(glide(Some(&was), folder, at(9.), now, false).open, 1., "its box changed by the zoom");
+        // Another agent joins it there as it lands: its cone goes on opening.
+        let later = now + start.over * 9 / 10;
+        let landing = glide(Some(&start), spot("b.rs", 0), at(100.), later, false);
+        let joined = glide(Some(&landing), spot("b.rs", 1), at(110.), later, false);
+        assert!(landing.open > 0. && joined.open >= landing.open, "{} {}", landing.open, joined.open);
         let far = |x: f32| glide(Some(&was), spot("b.rs", 0), at(x), now, false).over;
         assert_eq!((far(20.), far(5_000.)), (GLIDE, GLIDE_MOST));
         assert!(GLIDE < far(400.) && far(400.) < GLIDE_MOST);
@@ -5215,7 +5243,7 @@ mod tests {
     #[test]
     fn a_moving_camera_never_starts_an_icons_glide_again() {
         let (now, at) = (Instant::now(), |x: f32| point(px(x), px(0.)));
-        let spot = |on: &str, down: usize| Spot { on: Some(on.into()), place: (down, 0, 1) };
+        let spot = |on: &str, down: usize| Spot { of: Some(on.into()), on: Some(on.into()), place: (down, 0, 1) };
         let was = glide(None, spot("a.rs", 0), at(0.), now, false);
         assert_eq!(was.shown, at(0.), "where it is first drawn");
         let start = glide(Some(&was), spot("b.rs", 0), at(100.), now, false);
