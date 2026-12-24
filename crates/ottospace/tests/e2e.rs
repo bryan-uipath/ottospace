@@ -2420,6 +2420,88 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
     assert_eq!(done(&otto), false);
 }
 
+/// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
+/// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_review_starts_with_its_pull_requests_description() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("ottospace-e2e-review-brief-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.rs"), "made-up\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("a.rs"), "made-up, changed\n").unwrap();
+    commit("the change");
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    let app = app.canonicalize().unwrap();
+    let head = Command::new("git").arg("-C").arg(&app).args(["rev-parse", "HEAD"]).output().unwrap();
+    let head = String::from_utf8(head.stdout).unwrap().trim().to_string();
+    let list = json!([{"number": 7, "title": "t", "isDraft": false, "headRefName": "feature", "headRefOid": &head,
+        "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"}, "isCrossRepository": false,
+        "baseRefName": "main", "url": "https://github.com/o/app/pull/7"}]);
+    let said = json!({"data": {"repository": {"pullRequest": {"headRefOid": &head, "viewerDidAuthor": false,
+        "title": "SECRET title", "body": "<!-- a template's -->\r\nSECRET words.",
+        "reviewThreads": {"pageInfo": {"hasNextPage": false, "endCursor": null}, "nodes": []}}}}});
+    std::fs::write(root.join("list.json"), list.to_string()).unwrap();
+    std::fs::write(root.join("said.json"), said.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n[ \"$1\" = pr ] && exec cat \"$(dirname \"$0\")/list.json\"\nexec cat \"$(dirname \"$0\")/said.json\"\n";
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let home = user_folder("review-brief", &json!({"repos": [&app], "restore_layout": false}).to_string());
+    let otto = Otto::launch_with(
+        "review-brief",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().unwrap()),
+            ("OTTOSPACE_GH", gh.to_str().unwrap()),
+            ("OTTOSPACE_FEATURES", "pr_threads"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ],
+    );
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.wait_for("the pull request", |o| Some(o.drawn()).filter(|s| !s["repos_bar"][0]["rows"][0]["pr"].is_null()));
+    otto.call(json!({"cmd": "open_repo", "path": &app}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    let list = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        let (id, list) = s["reviews"].as_object()?.iter().next()?;
+        (list["status"] == "read").then(|| (id.parse::<u64>().unwrap(), list.clone(), s.clone()))
+    };
+    let (id, shape, _) = otto.wait_for("the review", list);
+    assert_eq!(
+        (&shape["rows"][0], &shape["selected"]),
+        (&json!({"row": "brief", "done": false}), &json!(0)),
+        "{shape}"
+    );
+    otto.user_key("enter");
+    let drawn = |o: &Otto| {
+        let s = o.call(json!({"cmd": "state"}));
+        let pane = s["state"]["focused"].as_u64()?;
+        let view = &s["state"]["viewers"][pane.to_string()];
+        (view["shows"] == "markdown" && view["read"]["status"] == "shown").then_some((pane, s))
+    };
+    let (page, state) = otto.wait_for("the description", drawn);
+    assert!(page != id && !state.to_string().contains("SECRET"), "its words are not in the state");
+    otto.user_key("space");
+    let row = |o: &Otto| list(o).map(|(_, shape, _)| shape["rows"][0]["done"].clone());
+    otto.wait_for("the first file's diff, there", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
+    });
+    assert_eq!(row(&otto), Some(json!(true)));
+    let at_row = otto.control(&format!("review-row:{id}:0"));
+    otto.user_click([at_row[0] + 14., at_row[1] + at_row[3] / 2.]);
+    assert_eq!(row(&otto), Some(json!(false)));
+}
+
 /// Repos' `N done` (Delete Done Worktrees…): the worktrees whose own pull request merged at their
 /// commit, a stand-in gh says, whoever made them; never a locked one, nor one with a commit since.
 /// One question for all; the user's ⌘↵ deletes each without `--force` (a dirty one stays, said);

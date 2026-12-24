@@ -52,7 +52,7 @@ read and posted, with back-and-forth navigation.
 - **The owner, 2026-12-23:** to design: a review mode. Files marked complete collapse (as on GitHub); a progress bar of
   the files reviewed, the brief one of the things to read; after the first read, a tour of the key changes, and comments
   that ask an agent about them, not posted (yet). To build on: the review list (`review/plan.md`), whose tick is the
-  user's own (built: a box they tick and clear; opening ticks nothing); threads for the agent; the city's tour. Built: Space, the bar, the meter. Next: the brief as the first page, then comments, then the tour. Mockup: [review-mockup.html](review-mockup.html): one page at a time (the owner, 2026-12-23: no single long page), the brief first, Space reads it and turns to the next unread, a meter of the changes in the file seen so far
+  user's own (built: a box they tick and clear; opening ticks nothing); threads for the agent; the city's tour. Built: Space, the bar, the meter, the brief (the pull request's description; none without one) as the first page. Next: comments, then the tour. Mockup: [review-mockup.html](review-mockup.html): one page at a time (the owner, 2026-12-23: no single long page), the brief first, Space reads it and turns to the next unread, a meter of the changes in the file seen so far
   (the owner, 2026-12-23; a change on show and still for a moment; never blocks), a one-page view maybe later, a comment asks the agent first, ⇥ makes it a note only the user sees (the owner, 2026-12-23), then one for the pull request;
   `gp` writes an answer or a note up for the pull request.
 - **The owner, 2026-12-22:** scrolling never moves the caret, vim's keys on or not (a terminal editor's

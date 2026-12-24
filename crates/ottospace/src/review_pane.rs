@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
-use ottospace_core::review::{self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name};
+use ottospace_core::review::{
+    self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name,
+};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
