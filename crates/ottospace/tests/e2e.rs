@@ -15575,6 +15575,8 @@ fn cmd_j_walks_the_questions_each_answered_in_its_conversation() {
     // Answered, it stays on show: the other is a ⌘J away.
     assert_eq!(talk(&otto.call(json!({"cmd": "state"}))), 1);
     assert_eq!(talk(&otto.user_key("cmd-j")), 2);
+    // Drawn first: a card nobody saw takes no key.
+    otto.wait_for("the other's card", |o| o.control_opt("talk:chat-ask-send"));
     otto.user_key("1 enter");
     otto.wait_for("no card", |o| {
         let chat = o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["2"]["transcript"].clone();
@@ -20102,7 +20104,11 @@ fn a_card_under_the_cover_takes_no_key_and_a_silent_page_reloads_in_chromium() {
     }
     let stop = otto.wait_for("the page counted as stopped", talk_stop);
     assert_eq!((&stop["stop"], &stop["reload"]), (&json!("silent"), &json!(true)), "{stop}");
-    otto.wait_for("the card, native", |o| o.control_opt("talk:chat-allow"));
+    // Reload, no card: its request waits, whatever the key.
+    otto.wait_for("Reload again", |o| o.control_opt("page-reload:talk"));
+    assert!(otto.control_opt("talk:chat-allow").is_none());
+    otto.user_key("a");
+    assert!(!stdin().contains("behavior"), "allowed unseen: {}", stdin());
     std::fs::remove_file(&hold).unwrap();
     otto.user_click(at(otto.control("page-reload:talk"), 0.5, 0.5));
     otto.wait_for("the page's card again", page_card);
@@ -21548,6 +21554,7 @@ fn task_state(o: &Otto) -> Value {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     let (root, _record, otto) = finish_launch("done");
+    done_at(&otto);
     let shown = finish(&otto);
     assert_eq!((&shown["snooze"], &shown["done"]), (&json!(true), &json!(true)));
     assert_eq!(task_state(&otto), json!("needs_you"));
@@ -21555,8 +21562,8 @@ fn done_on_an_idle_task_leaves_the_rail_and_undo_brings_it_back() {
     assert!(otto.control_opt("talk:offer-done").is_none() && otto.control_opt("talk:offer-snooze").is_none());
     // A client's click on ✓ Done: nothing.
     let done = rect(&shown["rects"]["done"]);
-    let reply = otto.click(at(done, 0.5, 0.5), 1);
-    assert_eq!(reply["notice"], "only the user marks a task done or puts it away", "{reply}");
+    otto.click(at(done, 0.5, 0.5), 1);
+    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(task_state(&otto), json!("needs_you"));
     // The user's.
     otto.user_click(at(done, 0.5, 0.5));

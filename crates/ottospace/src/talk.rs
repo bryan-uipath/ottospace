@@ -1557,7 +1557,7 @@ impl Workspace {
             )
             .child(body)
             // The page's composer has the model and mode as chips (`chat_page`).
-            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.chat_page_draws(&talk.task)))
+            .children(self.agent_foot(&talk.task, cx).filter(|_| !self.is_native(&talk.task)))
             .children(self.machine_chip(&talk.task, cx));
         let Some(btw) = btw else { return Some(drawer.into_any_element()) };
         // In its pane: the btw column, then the conversation in the rest.

@@ -478,12 +478,12 @@ fn spread(times: &[f32]) -> Value {
 /// The way out while nothing draws a conversation.
 const TERMINAL_HINT: &str = "Choose Terminal in the header to read this conversation in its CLI's own view.";
 
-/// What stands in a page's place: a title, what it means, the error, and a button.
+/// What stands in a page's place: a title, what it means, the error, and its buttons.
 fn page_notice(
     title: String,
     summary: impl IntoIterator<Item = String>,
     detail: String,
-    button: Option<impl IntoElement>,
+    buttons: impl IntoIterator<Item = gpui::Stateful<Div>>,
 ) -> Div {
     let line = |text: String, color: theme::Token| div().text_sm().text_color(rgb(color)).child(text);
     let detail =
@@ -498,7 +498,7 @@ fn page_notice(
         .child(line(title, theme::TEXT).font_weight(FontWeight::SEMIBOLD))
         .children(summary.into_iter().map(|text| line(text, theme::MUTED)))
         .child(detail)
-        .children(button.map(|button| div().pt_1().flex().child(button)))
+        .child(div().pt_1().flex().gap_2().children(buttons))
 }
 
 impl Workspace {
@@ -518,10 +518,16 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| this.page_reload_press(pane, window, cx)))
         });
+        let start = conversation.filter(|_| pane.is_none()).and_then(|_| self.start_button(cx));
         let summary = [Some(stop.summary().to_string()), waiting.map(Into::into), hint.map(Into::into)];
-        page_notice(stop.title().into(), summary.into_iter().flatten(), stop.detail().into(), reload)
-            .id(("page-stop", pane.unwrap_or(0) as usize))
-            .into_any_element()
+        page_notice(
+            stop.title().into(),
+            summary.into_iter().flatten(),
+            stop.detail().into(),
+            reload.into_iter().chain(start),
+        )
+        .id(("page-stop", pane.unwrap_or(0) as usize))
+        .into_any_element()
     }
 
     /// What waits for the user in `subject`'s conversation, which nothing draws: its request is kept.
@@ -551,7 +557,9 @@ impl Workspace {
             Some(TERMINAL_HINT),
         ];
         let summary = summary.into_iter().flatten().map(Into::into);
-        page_notice("Chromium is not running".into(), summary, why.to_string(), relaunch).into_any_element()
+        // An agent starts, or goes on, without it.
+        let buttons = relaunch.into_iter().chain(self.start_button(cx));
+        page_notice("Chromium is not running".into(), summary, why.to_string(), buttons).into_any_element()
     }
 
     /// Picture `n` of reply `id`, as its click (its sneak label `chat-picture:<key>:<id>:<n>`).
