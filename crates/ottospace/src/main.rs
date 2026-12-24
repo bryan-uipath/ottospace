@@ -1608,6 +1608,8 @@ struct Workspace {
     city_glides: Cell<usize>,
     /// Each city's checkout's change as its pictures' key holds it (`city::Changes`): copied once a change.
     city_changes: RefCell<HashMap<String, city::Changes>>,
+    /// Each repository's pull requests as its own city draws them (`city::pulls`).
+    city_pulls: RefCell<HashMap<String, std::rc::Rc<city::pulls::Pulls>>>,
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
@@ -2518,6 +2520,7 @@ impl Workspace {
             city_glide: RefCell::new(Vec::new()),
             city_glides: Cell::new(0),
             city_changes: RefCell::default(),
+            city_pulls: RefCell::default(),
             city_wheeled: Cell::new(None),
             city_crumb: Cell::new(None),
             city_frames: Cell::new(0),
@@ -6410,14 +6413,17 @@ impl Workspace {
             "compose_plan": self.model.compose_plan(),
             // What the box's pickers show (`project`, `place`, `agent`, `default`), or null without
             // them; and the open picker's list (`mark`, `rows`, `selected`), or null.
-            "compose_choices": self.model.compose_choices(),
-            "compose_picker": self.model.picker_menu(),
+            "compose_choices": self.model.compose_choices().map(|mut choices| {
+                choices.project = self.model.project_told(choices.project);
+                choices
+            }),
+            "compose_picker": self.model.picker_told(),
             // The quick note's project (⌘⇧N): the line's `#project`, else that of what was in front
             // as it opened, or the one its picker took; null untagged or closed.
-            "quick_project": self.model.quick_project(),
+            "quick_project": self.model.project_told(self.model.quick_project()),
             // The one line under the box: what ↵ does with the line as it is, then the other keys;
             // null while it is closed. The tag hint, while the box's tags' sheet shows ("?", ⌘/).
-            "compose_status": self.model.compose_status(),
+            "compose_status": self.model.compose_status_told(),
             // Images pasted in the new-task box: how many, never their names.
             "compose_images": self.model.compose_images().len(),
             "compose_hint": self.model.compose_hint(),
@@ -6435,7 +6441,7 @@ impl Workspace {
             "welcome": self.model.welcome(),
             // The dropdown that finishes the tag at the cursor, or null: its `mark`, what is
             // `typed`, the `rows` (name, kind, detail, matched letters) and the one `selected`.
-            "compose_menu": self.model.dropdown(),
+            "compose_menu": self.model.dropdown_told(),
             // Where that dropdown was drawn, or null without one.
             "compose_menu_bounds": self.model.dropdown().map(|_| rect(self.field.borrow().menu)),
             // Where each tag's cap in the box's tags' sheet was drawn, by its key (`#`, `>`, `p1`), or
@@ -8570,6 +8576,13 @@ impl Workspace {
         self.dispatch(Action::RepoNewTask { path, axis }, self.input, window, cx);
     }
 
+    /// A project's +: the box with it picked (`Action::ProjectNewTask`), as ⌘N reads the repositories first.
+    fn project_new_task(&mut self, path: String, window: &Window, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -9153,8 +9166,8 @@ impl Workspace {
 
     /// Pull requests: asked for while the Repos section is open (`prs::due`), the Tasks section's
     /// tasks' repositories while it is (its rows' marks), else the open chat's repository's (its
-    /// header's mark) or the open Changes section's, and a review list's on show; what gh said, to the
-    /// core. `"repos_prs": "off"`: none read, and none shown.
+    /// header's mark) or the open Changes section's, a review list's on show, and one whose own city is
+    /// (`city_prs`: their files too); what gh said, to the core. `"repos_prs": "off"`: none read, and none shown.
     fn tick_prs(&mut self, window: &Window, cx: &mut Context<Self>) {
         let setting = config::live().repos_prs.unwrap_or_default();
         if setting == ottospace_core::prs::Setting::Off {
@@ -9181,14 +9194,15 @@ impl Workspace {
         let worked_in = |repo: &Repo| repo.checkouts().iter().any(|c| worked.contains(c.path.as_str()));
         let reviewed = self.model.repos.iter().filter(|repo| self.model.reviews_repo(repo));
         let reviewed: Vec<String> = reviewed.map(|repo| repo.path.clone()).collect();
+        let cities = self.model.city_prs_wanted();
         let wanted = |repo: &&Repo| {
-            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || reviewed.contains(&repo.path)
+            let looked = reviewed.contains(&repo.path) || cities.contains(&repo.path);
+            listed || chat == Some(repo.path.as_str()) || worked_in(repo) || looked
         };
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
-        self.prs.ask(listed, chat.as_deref(), reviewed, repos, now_ms());
-        let reads: Vec<prs::Read> = self.prs.reads.try_iter().collect();
-        for prs::Read { repo, result } in reads {
+        self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
+        for prs::Read { repo, result, .. } in self.prs.take() {
             match result {
                 Ok((prs, branches)) => {
                     self.pr_note = None;
@@ -13320,6 +13334,11 @@ impl Render for Workspace {
         .size_0();
         let root = div()
             .size_full()
+            // Drawn again under the comment panels, this window would put its own cursor over their cross.
+            .children(self.model.comment.is_some().then(|| {
+                let cross = |_, _, w: &mut Window, _: &mut App| w.set_window_cursor_style(CursorStyle::Crosshair);
+                canvas(|_, _, _| {}, cross).absolute().size_0()
+            }))
             .flex()
             .flex_col()
             .when(around.is_none(), |root| root.bg(rgb(theme::BACKGROUND)))

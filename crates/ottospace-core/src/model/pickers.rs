@@ -276,7 +276,7 @@ impl Model {
 
     /// The box offers a project dropdown once some task has a project, or this one does.
     pub fn compose_offers_project(&self) -> bool {
-        !self.candidates('#').is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
+        !self.project_names().is_empty() || self.compose_draft().is_some_and(|draft| draft.project.is_some())
     }
 
     /// The name a picker's list has highlighted at first: the line's own (`""` for its none row).
@@ -307,7 +307,9 @@ impl Model {
         let named = |kind| self.candidates(mark).into_iter().map(move |c| row(kind, c.name, c.detail));
         match mark {
             '#' => {
-                let mut rows: Vec<Row> = std::iter::once(none("no project")).chain(named("project")).collect();
+                let mut rows: Vec<Row> = std::iter::once(none("no project"))
+                    .chain(self.project_names().into_iter().map(|c| row(c.kind, c.name, c.detail)))
+                    .collect();
                 // A project typed that no task has yet: still the one chosen.
                 let typed = self.picker_current('#');
                 if !typed.is_empty() && !rows.iter().any(|row| row.name == typed) {

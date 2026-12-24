@@ -551,9 +551,13 @@ fn cut_in(t: &Transcript) -> Option<&'static str> {
     })
 }
 
-/// The last thing the agent of `t` said since it was last asked.
+/// The last thing the agent of `t` said since it was last asked, in this process: a turn a quit cut
+/// is no answer once its session is gone on with.
 fn said_in(t: &Transcript) -> Option<&str> {
-    let mut since = t.items().rev().take_while(|item| !matches!(item.entry, Entry::User { .. } | Entry::Peer { .. }));
+    let asked = |entry: &Entry| {
+        matches!(entry, Entry::User { .. } | Entry::Peer { .. } | Entry::Notice(Notice::Resumed { .. }))
+    };
+    let mut since = t.items().rev().take_while(|item| !asked(&item.entry));
     since.find_map(|item| match &item.entry {
         Entry::Assistant { text, .. } if !text.text().trim().is_empty() => Some(text.text()),
         _ => None,
