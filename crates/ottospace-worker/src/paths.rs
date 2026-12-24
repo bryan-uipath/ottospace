@@ -7,29 +7,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::escape::unescaped;
-
-/// `path` with its links resolved, as text: it exists. Windows' `\\?\C:\x` is `C:\x`.
-pub(crate) fn real(path: &Path) -> Option<String> {
-    let found = std::fs::canonicalize(path).ok()?;
-    plain(found.to_str()?)
-}
-
-/// A canonical path as a plain one: on Windows without its `\\?\` (a disk's) or `\\?\UNC\` (a
-/// share's); any other verbatim or device path is refused.
-#[cfg(windows)]
-fn plain(path: &str) -> Option<String> {
-    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
-        return Some(format!(r"\\{share}"));
-    }
-    let disk = path.strip_prefix(r"\\?\")?;
-    let b = disk.as_bytes();
-    (b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == br":\").then(|| disk.to_string())
-}
-
-#[cfg(unix)]
-fn plain(path: &str) -> Option<String> {
-    Some(path.to_string())
-}
+use ottospace_moves::disk::real;
 
 /// Windows: whether `path` may reach the filesystem at all, by its text alone: a local disk's
 /// absolute path (no share, so no SMB to another host; no verbatim or device path), every name as
@@ -193,8 +171,8 @@ pub(crate) fn canonical(cwd: &str, path: &str) -> Option<String> {
     let mut existing = full.clone();
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let base = loop {
-        if let Ok(found) = std::fs::canonicalize(&existing) {
-            break PathBuf::from(plain(found.to_str()?)?);
+        if let Some(found) = real(&existing) {
+            break PathBuf::from(found);
         }
         // There but not resolvable: a dangling link, which a write would follow out.
         if std::fs::symlink_metadata(&existing).is_ok() {

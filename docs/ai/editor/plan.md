@@ -62,9 +62,10 @@ read and posted, with back-and-forth navigation.
   editor with no pane and no file behind it, laid over what asks for it (⌃G in the message box, then the
   new-task box and comments); then a diff of any two texts in a pane, first a routine against the one last
   approved (today only its hash is kept). A conversation keeps its small diff cards; a click opens the diff.
-- **The owner, 2026-12-23:** a diff says when a block only moved, within a file or from another ("moved from
-  `prepareDebug.ts`"), not as new code. `git diff --color-moved` over the whole change found the owner's example
-  (exact lines, indentation aside); a renamed or edited move needs more. A task of its own.
+- **The owner, 2026-12-23:** a diff says when a block only moved, within a file or from another, not as new code. Picked from
+  `moved-mockup.html`: one row where it left, open and quiet where it came to, `go` between the two. Our own matching
+  (`moves.rs`, over the whole change's `-U0` patches), not `git diff --color-moved`: that leaves out a line edited on the
+  way, and takes a lock file's lines for a move.
 - **The owner, 2026-12-22:** relative line numbers, a setting (done: `editor.relative_numbers`, the caret's line its own number). ⌃G opens this editor in
   place of `$EDITOR`, and the `editor` flag goes, after vim's operators and crash recovery. Files: done, the flag
   retired (`$EDITOR` only for a file no viewer takes). Messages and the new-task line: next.

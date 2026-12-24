@@ -20,6 +20,13 @@ fn scrolls(key: &str) -> bool {
 /// Why an `open_file` does nothing.
 pub(crate) const NOT_SOUND: &str = "open_file: the path must be absolute and one line";
 
+/// `n` in `folded`, or no more.
+fn turn(folded: &mut std::collections::BTreeSet<usize>, n: usize) {
+    if !folded.remove(&n) {
+        folded.insert(n);
+    }
+}
+
 impl Model {
     /// The view of file viewer `pane`, if it is one.
     pub fn viewer(&self, pane: PaneId) -> Option<&Viewer> {
@@ -70,8 +77,9 @@ impl Model {
                 || Self::caret_takes(view, key)
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`.
-                // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs.
-                || (view.diff && matches!(key, "w" | "b" | "s") && view.pending.after_g())
+                // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
+                // where its moved code came from, or went.
+                || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
                 || (view.diff && (matches!(key, "]" | "[") || (matches!(key, "c" | "f") && view.bracket.is_some())))
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -538,6 +546,13 @@ impl Model {
             let before = !view.before;
             return self.diff_side(id, before);
         }
+        if key == "o"
+            && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.diff && view.pending.after_g())
+        {
+            view.drop_typed();
+            let at = view.selected().map_or(view.here(), |[first, _]| first);
+            return self.moved_go(id, at, effects);
+        }
         if let Some(more) = self.viewer_comment_key(id, key) {
             effects.extend(more);
             return;
@@ -822,32 +837,43 @@ impl Model {
             if fresh {
                 view.top = 0;
             }
-            // A diff opens at the change asked for, else its first.
+            // Its stretches by place, as many as before; else all folded still, or none. Its moved blocks
+            // too, else as at first.
+            let (all, stretches, blocks) = (view.only_changes(), view.stretches().len(), view.moved().len());
+            let was = std::mem::replace(&mut view.read, read);
+            if fresh || view.stretches().len() != stretches {
+                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
+            }
+            if fresh || view.moved().len() != blocks {
+                view.moved_folded = view.moved_at_first();
+            }
+            // Just opened, it folds at once: nothing moves.
+            if fresh {
+                view.insets = view.insets.clone().folding(view.folds_asked());
+            }
+            // A diff opens at the change asked for, or the half of a move; else its first change.
             let last = std::mem::take(&mut view.start_last).then_some(u32::MAX);
             let start = view.start_hunk.take().or(last);
-            if let Read::Diff { hunks, .. } = &read {
+            let half = view.start_move.take();
+            if let Read::Diff { hunks, moved, .. } = &view.read {
                 // Read again, the change gone to is by its place among as many; else none.
-                let was = match &view.read {
+                let was = match &was {
                     Read::Diff { hunks: was, .. } if was.len() == hunks.len() => was.as_slice(),
                     _ => &[],
                 };
                 let place = view.change.and_then(|at| was.iter().position(|was| *was == at));
                 view.change = place.map(|n| hunks[n]);
+                let half = half.and_then(|of| moved.iter().find(|half| (half.line, half.away) == of));
                 let start = start.or(fresh.then_some(0)).map(|n| (n as usize).min(hunks.len().saturating_sub(1)));
-                if let Some(at) = start.and_then(|n| hunks.get(n)).copied() {
+                let start = half.map(|half| half.rows[0]).or_else(|| hunks.get(start?).copied());
+                if let Some(at) = start {
                     view.change = Some(at);
                     view.top = view.insets.shown(at).saturating_sub(viewer::CONTEXT);
                 }
             } else {
                 view.change = None;
             }
-            // Its stretches by place, as many as before; else all folded still, or none.
-            let (all, was) = (view.only_changes(), view.stretches().len());
-            view.read = read;
             view.before = matches!(view.read, Read::Diff { gone, .. } if view.side.unwrap_or(gone));
-            if fresh || view.stretches().len() != was {
-                view.folded = (0..view.stretches().len()).filter(|_| all && !fresh).collect();
-            }
             view.again = false;
             self.review_reseen(pane);
         }
@@ -860,42 +886,104 @@ impl Model {
         }
     }
 
-    /// Diff `pane`'s unchanged stretch at row `at`, folded or open again; `None`: every one.
+    /// To the other half of diff `pane`'s moved block at row `at` (or the next one there): in this
+    /// file, or in its own diff, from the same base, in this pane.
+    pub(super) fn moved_go(&mut self, pane: PaneId, at: u32, effects: &mut Vec<Effect>) {
+        let Some(view) = self.viewers.get(&pane) else { return };
+        let Some(half) = view.moved_near(at).map(|n| view.moved()[n].clone()) else { return };
+        let to = (half.to, !half.away);
+        let Some(path) = half.file else {
+            let other = view.moved().iter().find(|other| (other.line, other.away) == to);
+            if let Some(row) = other.map(|other| other.rows[0]) {
+                self.row_go(pane, row, effects);
+            }
+            return;
+        };
+        if !viewer::sound(&path) {
+            return;
+        }
+        // Of a review's list: as picked there, its cursor on the file.
+        let list = self.review_shown(pane).map(|(list, _)| list);
+        let listed = list.and_then(|list| {
+            let root = self.viewers.get(&pane)?.base.as_ref()?.root.trim_end_matches('/');
+            let rel = path.strip_prefix(root)?.strip_prefix('/')?;
+            self.reviews.get(&list)?.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
+        });
+        let id = match listed {
+            Some((list, rel)) => {
+                self.review_pick(list, &rel, effects);
+                self.focused
+            }
+            None => {
+                let Some(view) = self.viewers.get_mut(&pane) else { return };
+                // The other file's own rename, never this one's.
+                let base = view.base.clone().map(|base| crate::review::Base { from: half.from, ..base });
+                *view = Viewer::diff(&path, view.opener, base);
+                self.marks.forget_pane(pane);
+                if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
+                    open.kind = Kind::File { path };
+                }
+                effects.push(Effect::ViewFile { pane });
+                Some(pane)
+            }
+        };
+        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// The other half `go` goes to from the focused diff's moved block: its file, or its line here.
+    pub fn viewer_moved(&self) -> Option<(Option<&str>, u32)> {
+        let view = self.viewer(self.keyboard_viewer()?)?;
+        let half = &view.moved()[view.moved_at(view.change_shown()?)?];
+        Some((half.file.as_deref(), half.to))
+    }
+
+    /// Diff `pane`'s unchanged stretch or moved block at row `at`, folded or open again; `None`: every
+    /// stretch.
     pub(super) fn diff_fold(&mut self, pane: PaneId, at: Option<u32>) {
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         let Some(at) = at else {
             let all = !view.only_changes();
             return self.diff_folds(pane, all);
         };
-        let Some(n) = view.stretches().iter().position(|&[first, last]| first <= at && at <= last) else { return };
-        if !view.folded.remove(&n) {
-            view.folded.insert(n);
+        let holds = |&[first, last]: &[u32; 2]| first <= at && at <= last;
+        if let Some(n) = view.stretches().iter().position(holds) {
+            turn(&mut view.folded, n);
+        } else if let Some(n) = view.moved().iter().position(|half| holds(&half.rows)) {
+            turn(&mut view.moved_folded, n);
+        } else {
+            return;
         }
         view.hold = Some(at);
     }
 
-    /// `za` with no thread there: the unchanged stretch at `at`, else the next.
+    /// `za` with no thread there: the moved block at `at`, else the unchanged stretch there or the next.
     pub(super) fn diff_fold_near(&mut self, pane: PaneId, at: u32) {
         let Some(view) = self.viewers.get_mut(&pane) else { return };
-        let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
-        if !view.folded.remove(&n) {
-            view.folded.insert(n);
+        if let Some(n) = view.moved_at(at) {
+            turn(&mut view.moved_folded, n);
+            view.hold = Some(view.moved()[n].rows[0]);
+            return;
         }
+        let Some(n) = view.stretches().iter().position(|[_, last]| at <= *last) else { return };
+        turn(&mut view.folded, n);
         // Maybe off show: what is on show stays instead.
         view.hold = None;
     }
 
-    /// Every unchanged stretch of diff `pane` folded, or open.
+    /// Every unchanged stretch of diff `pane` folded, and its moved blocks as at first; or all open.
     pub(super) fn diff_folds(&mut self, pane: PaneId, fold: bool) {
         if let Some(view) = self.viewers.get_mut(&pane) {
             view.folded = (0..view.stretches().len()).filter(|_| fold).collect();
+            view.moved_folded = if fold { view.moved_at_first() } else { Default::default() };
         }
     }
 
     /// After every step: each diff's folds as its rows show them, all but a comment's rows, what is
     /// held staying where it is.
     pub(super) fn settle_folds(&mut self, effects: &mut Vec<Effect>) {
-        let folds = |view: &Viewer| !view.folded.is_empty() || !view.insets.folds().is_empty();
+        let folds = |view: &Viewer| view.folds_any() || !view.insets.folds().is_empty();
         let panes: Vec<PaneId> = self.viewers.iter().filter(|(_, view)| folds(view)).map(|(id, _)| *id).collect();
         for pane in panes {
             let mut shows: Vec<[u32; 2]> = self.drawn_comments(pane).iter().map(|c| c.rows).collect();
@@ -905,7 +993,7 @@ impl Model {
             shows.extend((0..).map_while(|n| view.insets.get(n)).map(|inset| [inset.after; 2]));
             shows.sort_unstable();
             let mut pieces = Vec::new();
-            for &[mut first, last] in view.folded.iter().filter_map(|n| view.stretches().get(*n)) {
+            for &[mut first, last] in &view.folds_asked() {
                 for [from, to] in shows.iter().filter(|[from, _]| *from <= last) {
                     pieces.extend(from.checked_sub(1).filter(|end| *end > first).map(|end| [first, end]));
                     first = first.max(to + 1);
@@ -1443,6 +1531,7 @@ mod tests {
             cut: true,
             gone,
             folds: vec![],
+            moved: vec![],
         };
         assert_eq!(read(diff(true)), Some(true));
         assert_eq!(read(diff(false)), Some(false), "there again: as it is");
@@ -1485,6 +1574,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: SRC.into(), read }.sent_by(Origin::System));
         keys(&mut m, &["V", "j"]);
@@ -1518,6 +1608,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         assert_eq!(m.viewer(id).map(|v| (v.top, v.change)), Some((37, Some(40))));
@@ -1544,6 +1635,7 @@ mod tests {
                 cut: false,
                 gone: false,
                 folds: vec![],
+                moved: vec![],
             };
             Action::ViewerRead { pane: id, path: SRC.into(), read }.sent_by(Origin::System)
         };
@@ -1577,6 +1669,7 @@ mod tests {
             cut: false,
             gone: false,
             folds,
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
     }
@@ -1679,6 +1772,7 @@ mod tests {
             cut: false,
             gone: false,
             folds: vec![],
+            moved: vec![],
         };
         m.update(Action::ViewerRead { pane: id, path: SRC.into(), read: diff }.sent_by(Origin::System));
         m.update(Action::ViewerScrolled { pane: id, top: 0, most: 40, page: 20 }.sent_by(Origin::System));
@@ -1715,6 +1809,7 @@ mod tests {
                 cut: false,
                 gone: false,
                 folds: vec![],
+                moved: vec![],
             },
         );
         assert_eq!(top(&m), Some(0));
@@ -1743,5 +1838,96 @@ mod tests {
             format!("{kept:?}").contains(&format!("File {{ path: \"{SRC}\", top: 0, source: false }}")),
             "{kept:?}"
         );
+    }
+
+    fn moved_half(rows: [u32; 2], away: bool, [line, to]: [u32; 2], file: Option<&str>) -> crate::moves::Moved {
+        let file = file.map(str::to_string);
+        crate::moves::Moved { rows, away, at: rows[0], lines: 5, edited: 0, line, to, file, from: None, name: None }
+    }
+
+    /// `path`'s diff read: 60 rows, changed at 10 and 40, with `moved`.
+    fn moved_read(m: &mut Model, pane: PaneId, path: &str, moved: Vec<crate::moves::Moved>) {
+        let hunks = vec![10, 40];
+        let read = Read::Diff {
+            rows: 60,
+            hunks,
+            ends: vec![],
+            added: 5,
+            removed: 5,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved,
+        };
+        m.update(Action::ViewerRead { pane, path: path.into(), read }.sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane, top: 7, most: 45, page: 15 }.sent_by(Origin::System));
+    }
+
+    /// Moved code is one row where it left, open where it came to; `za` turns it, `zR` opens all; `go`
+    /// goes to its other half, and again comes back.
+    #[test]
+    fn moved_code_folds_where_it_left_and_go_goes_between_its_halves() {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/w/a.rs".into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        let halves = vec![moved_half([10, 14], true, [11, 36], None), moved_half([40, 44], false, [36, 11], None)];
+        moved_read(&mut m, id, "/w/a.rs", halves.clone());
+        let at = |m: &Model| (m.viewer(id).unwrap().change, m.viewer(id).unwrap().insets.folds().to_vec());
+        assert_eq!(at(&m), (Some(10), vec![[10, 14]]));
+        assert_eq!(m.viewer_moved(), Some((None, 36)));
+        keys(&mut m, &["g", "o"]);
+        assert_eq!((at(&m), m.viewer_moved()), ((Some(40), vec![[10, 14]]), Some((None, 11))));
+        assert_eq!(m.viewer(id).map(|v| v.insets.row(v.top)), Some(37), "its context over it");
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(at(&m).1, [[10, 14], [40, 44]]);
+        keys(&mut m, &["z", "R"]);
+        assert_eq!(at(&m).1, Vec::<[u32; 2]>::new());
+        keys(&mut m, &["z", "M"]);
+        assert_eq!(at(&m).1, [[10, 14]]);
+        keys(&mut m, &["g", "o"]);
+        assert_eq!(at(&m).0, Some(10));
+        // A click on its row opens it; read again, it is open still.
+        m.update(Action::DiffFold { pane: id, at: Some(10) }.sent_by(Origin::User));
+        moved_read(&mut m, id, "/w/a.rs", halves);
+        assert_eq!(at(&m), (Some(10), vec![]));
+        // `za` elsewhere is not its.
+        moved_read(&mut m, id, "/w/a.rs", vec![moved_half([40, 44], true, [36, 90], None)]);
+        keys(&mut m, &["z", "a"]);
+        assert_eq!(at(&m).1, [[40, 44]]);
+    }
+
+    /// In another file: that file's diff here, from the same base, at the other half; and back.
+    #[test]
+    fn go_goes_to_the_other_half_in_another_files_diff() {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/w/a.rs".into(), beside: None });
+        let id = m.focused.unwrap_or_default();
+        moved_read(&mut m, id, "/w/a.rs", vec![moved_half([40, 44], true, [30, 12], Some("/w/b.rs"))]);
+        // Not at that change yet: nothing on show moved.
+        assert_eq!(keys(&mut m, &["g", "o"]), vec![]);
+        keys(&mut m, &["]", "c"]);
+        let effects = m.update(Action::DiffMoved { pane: id, at: 42 }.sent_by(Origin::User));
+        assert!(effects.contains(&Effect::ViewFile { pane: id }));
+        assert_eq!((file(&m, id).as_deref(), m.panes.len()), (Some("/w/b.rs"), 1));
+        let there = vec![
+            moved_half([10, 14], false, [12, 30], Some("/w/a.rs")),
+            moved_half([40, 44], false, [50, 90], Some("/w/c.rs")),
+        ];
+        moved_read(&mut m, id, "/w/b.rs", there);
+        assert_eq!(m.viewer(id).and_then(|v| v.change), Some(10));
+        assert_eq!(m.viewer_moved(), Some((Some("/w/a.rs"), 30)));
+        keys(&mut m, &["g", "o"]);
+        moved_read(&mut m, id, "/w/a.rs", vec![moved_half([40, 44], true, [30, 12], Some("/w/b.rs"))]);
+        assert_eq!(m.viewer(id).map(|v| (v.change, v.diff)), Some((Some(40), true)));
+        // Its file and its name are never in the state.
+        assert!(!serde_json::to_string(m.viewer(id).unwrap()).unwrap().contains("/w/b.rs"));
+        // Of a renamed file, from a base: the other file's diff is by its own old path.
+        let base =
+            |from: &str| crate::review::Base { root: "/w".into(), from: Some(from.into()), ..Default::default() };
+        m.viewers.get_mut(&id).unwrap().base = Some(base("was_a.rs"));
+        let half = moved_half([40, 44], true, [30, 12], Some("/w/b.rs"));
+        moved_read(&mut m, id, "/w/a.rs", vec![crate::moves::Moved { from: Some("was_b.rs".into()), ..half }]);
+        m.update(Action::DiffMoved { pane: id, at: 42 }.sent_by(Origin::User));
+        assert_eq!(m.viewer(id).and_then(|v| v.base.clone()), Some(base("was_b.rs")));
     }
 }

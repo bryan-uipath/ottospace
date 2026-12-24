@@ -1453,7 +1453,10 @@ says so.
   names the next file and the same keys again open it. `za` folds the unchanged lines there (all but 3 beside each change) into one
   row, or opens them again, as a click on that row or on the ▾ of their first line does; `zM`, or Only changes in the header, folds
   them all, `zR`, or Whole file, opens them. A comment's lines never fold away. The page is the file as it is, the lines removed
-  sunk under it; `gb`, or Before in the header, turns it to the file as it was, the lines added under it, nothing moving. `gw` leaves changes of white space out of every diff, or shows them
+  sunk under it; `gb`, or Before in the header, turns it to the file as it was, the lines added under it, nothing moving. Code that only moved (3 lines or
+  more, over the whole change, indentation aside) is quiet, not green or red: where it left it is one row (`9 lines, parcelIds, 1 edited`), where it came to
+  it stays open, a line edited on the way lit with what it was over it; a label says the other half's file or line, and a click on it or
+  `go` goes there, `go` again back. A new file git does not track yet is in no change. `gw` leaves changes of white space out of every diff, or shows them
   (`editor.ignore_whitespace`; the header counts those hidden, and a comment on one shows them); the header says `· diff`; it reads again when the
   file changes. `git diff HEAD` with a fixed argv, hardened as the explorer's, in a checkout Repos
   lists; at most 10,000 rows. D on an unchanged file is a letter. ↵ on it
@@ -2086,7 +2089,8 @@ client's click, ↵ or label runs nothing.
 
 A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
 armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
-fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. Arming records the whole file's SHA-256 in
+fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. While one
+has changed, the left rail's Routines icon has the amber dot, whichever section is open. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
 (see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs

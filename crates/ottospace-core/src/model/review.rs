@@ -288,9 +288,11 @@ impl Model {
         let Some((list, path)) = self.review_diff(id) else { return };
         let Some(view) = self.viewers.get(&id).filter(|view| !view.again) else { return };
         let changes = view.changes();
-        let on = (view.top..view.top.saturating_add(view.page)).filter_map(|at| match view.insets.at(at) {
-            Shown::Line(row) => Some(row),
-            _ => None,
+        let on = (view.top..view.top.saturating_add(view.page)).flat_map(|at| match view.insets.at(at) {
+            Shown::Line(row) => row..row + 1,
+            // Moved code folded: its one row says all of it.
+            Shown::Fold { first, last } => first..last + 1,
+            Shown::Inset { .. } => 0..0,
         });
         let on: Vec<u32> = on.collect();
         let Some(review) = self.reviews.get_mut(&list) else { return };
@@ -572,6 +574,7 @@ mod tests {
                 cut: false,
                 gone: false,
                 folds: vec![],
+                moved: vec![],
             };
             let path = format!("{ROOT}/src/{name}");
             m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
@@ -723,7 +726,17 @@ mod tests {
         let viewer = m.focused.unwrap_or_default();
         let read = |m: &mut Model, hunks: Vec<u32>, ends: Vec<u32>| {
             let folds = vec![[10, 27]];
-            let read = Read::Diff { rows: 100, hunks, ends, added: 2, removed: 1, cut: false, gone: false, folds };
+            let read = Read::Diff {
+                rows: 100,
+                hunks,
+                ends,
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds,
+                moved: vec![],
+            };
             let path = format!("{ROOT}/README.md");
             m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
         };
@@ -754,6 +767,44 @@ mod tests {
         assert_eq!(m.review_pages(id).iter().filter(|page| !page.seen.is_empty()).count(), 1);
     }
 
+    /// Moved code folds into one row: that row on show, all of it was seen.
+    #[test]
+    fn a_moved_block_is_seen_by_the_row_it_folds_into() {
+        let (mut m, _) = opened();
+        m.update(Action::ReviewKey { key: "enter".into() });
+        let viewer = m.focused.unwrap_or_default();
+        let half = crate::moves::Moved {
+            rows: [20, 59],
+            away: true,
+            at: 20,
+            lines: 40,
+            edited: 0,
+            line: 20,
+            to: 5,
+            file: Some(format!("{ROOT}/src/store.rs")),
+            from: None,
+            name: None,
+        };
+        let read = Read::Diff {
+            rows: 100,
+            hunks: vec![20],
+            ends: vec![59],
+            added: 0,
+            removed: 40,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![half],
+        };
+        let path = format!("{ROOT}/README.md");
+        m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
+        let seen = |m: &Model| m.review_page(viewer).map(|(_, page, _)| page.seen).unwrap_or_default();
+        shown(&mut m, viewer, [0, 10]);
+        assert_eq!(seen(&m), [false]);
+        shown(&mut m, viewer, [15, 10]);
+        assert_eq!(seen(&m), [true]);
+    }
+
     /// The list read again with another record of the file, or from another base: its diff is read
     /// again, and Space reads nothing till it is. The same file's other diff beside the list is not its page.
     #[test]
@@ -763,8 +814,17 @@ mod tests {
         let viewer = m.focused.unwrap_or_default();
         let read = |m: &mut Model, hunks: Vec<u32>| {
             let ends = hunks.clone();
-            let read =
-                Read::Diff { rows: 100, hunks, ends, added: 2, removed: 1, cut: false, gone: false, folds: vec![] };
+            let read = Read::Diff {
+                rows: 100,
+                hunks,
+                ends,
+                added: 2,
+                removed: 1,
+                cut: false,
+                gone: false,
+                folds: vec![],
+                moved: vec![],
+            };
             let path = format!("{ROOT}/README.md");
             m.update(Action::ViewerRead { pane: viewer, path, read }.sent_by(Origin::System));
         };

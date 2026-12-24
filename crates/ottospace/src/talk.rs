@@ -829,7 +829,7 @@ impl Workspace {
         }
         // Where it works, as its rail row's badge (`task_glyph`).
         let (pr, glyph) = self.model.task_where(task);
-        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot, size))
+        Some(badge_with(where_icon(glyph, pr.map(|pr| pr.look), size), border, dot.map(rgb), size))
     }
 
     /// A task's letters (`Model::badges`).
@@ -845,10 +845,24 @@ impl Workspace {
 
     /// A task row's badge: its identity square and state's dot, with where it works in place of
     /// its letters (`TaskRow::glyph`): its pull request's icon in its look's colour, a branch, a folder.
+    /// The dot breathes at work (on the sweep's frames) and while a background task runs (on its own).
     pub(crate) fn task_glyph(&self, task: &Task, row: &TaskRow, size: f32) -> Div {
         let icon = where_icon(row.glyph, row.pr.map(|pr| pr.look), size);
-        let state = task.group().map(theme::task);
-        badge_with(icon, rgb(theme::identity(task.colour)), state, size)
+        // Snoozed for a time it has no dot: no frame for it.
+        let group = task.group();
+        let calm = crate::dial::calm() || group.is_none();
+        let (breath, next) = match row.waits {
+            true => self.breath.breath(calm),
+            false => self.sweep.now(calm || !row.shimmer).map(|(phase, next)| (crate::ui::breath(phase), next)),
+        }
+        .unzip();
+        let state = group.map(|group| {
+            let mut dot = rgb(theme::task(group));
+            dot.a = breath.unwrap_or(1.);
+            // Opaque: the badge's border does not show through.
+            rgb(theme::BACKGROUND).blend(dot)
+        });
+        badge_with(icon, rgb(theme::identity(task.colour)), state, size).children(next)
     }
 }
 
@@ -861,7 +875,7 @@ pub(crate) fn badge(mono: &str, colour: theme::Token, state: Option<theme::Token
 /// `badge`, its border any colour: a working one's breathes.
 fn badge_in(mono: &str, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
     let text = div().text_size(px((size * 0.4).max(9.))).text_color(rgb(theme::TEXT)).child(mono.to_string());
-    badge_with(text.into_any_element(), border, state, size)
+    badge_with(text.into_any_element(), border, state.map(rgb), size)
 }
 
 /// Where a task works, in its badge's square: its pull request's icon in its look's colour, a
@@ -881,7 +895,7 @@ fn where_icon(glyph: Glyph, look: Option<ottospace_core::prs::Look>, size: f32) 
 }
 
 /// `badge_in`, anything in its square: a task row's icon (`task_glyph`).
-fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Token>, size: f32) -> Div {
+fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<gpui::Rgba>, size: f32) -> Div {
     let dot = (size * 0.36).max(7.);
     let square = div()
         .size_full()
@@ -903,7 +917,7 @@ fn badge_with(content: AnyElement, border: gpui::Rgba, state: Option<theme::Toke
             .right(at)
             .size(px(dot))
             .rounded_full()
-            .bg(rgb(state))
+            .bg(state)
             .border_1()
             .border_color(rgb(theme::BACKGROUND))
     }))

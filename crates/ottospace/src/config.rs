@@ -149,7 +149,7 @@ pub fn clone_dir() -> Option<String> {
 }
 
 /// `dir` with its links resolved, as far as it is there: `/var/x/new` → `/private/var/x/new`.
-fn resolved(dir: &Path) -> PathBuf {
+pub(crate) fn resolved(dir: &Path) -> PathBuf {
     match (dir.canonicalize(), dir.parent(), dir.file_name()) {
         (Ok(dir), ..) => dir,
         (Err(_), Some(parent), Some(name)) => resolved(parent).join(name),

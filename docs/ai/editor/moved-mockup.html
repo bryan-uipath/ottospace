@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Editor: moved code in a diff (mockup)</title>
+<style>
+  :root { --bg:#111114; --floor:#1b1b20; --raised:#18181b; --sel:#27272a; --border2:#3f3f46; --text:#fafafa; --muted:#9f9fa9;
+    --dim:#5c5c66; --pink:#e5488f; --add:#3fb950; --del:#f0616d; --move:#8b9dc3; --row:20px;
+    --mono:"SF Mono",ui-monospace,Menlo,monospace; --ui:-apple-system,"SF Pro Text",system-ui,sans-serif; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/20px var(--ui); }
+  .page { max-width:1180px; margin:0 auto; padding:24px; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:12px; margin:0 0 4px; } p { color:var(--muted); margin:0 0 14px; }
+  kbd { font:11px var(--mono); background:var(--sel); border-radius:3px; padding:1px 5px; color:var(--text); }
+  .cols { display:grid; grid-template-columns:minmax(0,1fr) 270px; gap:16px; align-items:start; }
+  .win { border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); outline:none; }
+  .bar { height:32px; padding:0 12px; display:flex; align-items:center; gap:12px; background:var(--raised); color:var(--muted); font-size:12px; white-space:nowrap; }
+  .bar b { color:var(--text); font-weight:500; } .sp { flex:1; }
+  .plus { color:var(--add); } .minus { color:var(--del); } .mv { color:var(--move); }
+  .mode { background:var(--pink); color:#fff; border-radius:3px; padding:0 6px; font-size:11px; line-height:16px; font-weight:600; }
+  .doc { height:560px; overflow:hidden auto; position:relative; padding:6px 0 200px; }
+  .ln { height:var(--row); display:flex; overflow:hidden; font:12.5px/20px var(--mono); white-space:pre; position:relative; }
+  .no { width:46px; padding-right:8px; margin-right:12px; border-right:1px solid #26262c; text-align:right; color:var(--dim); flex:none; }
+  .ln.chg::before { content:""; position:absolute; left:45px; top:0; bottom:0; width:3px; background:var(--c); opacity:.55; }
+  .ln.chg.here::before { opacity:1; }
+  .ln.chg { background:color-mix(in srgb, var(--c) 7%, transparent); }
+  .ln.moved { background:none; } .ln.moved .t { opacity:.62; }
+  .ln.moved::before { width:0; border-left:3px dotted var(--c); background:none; }
+  .ln mark { color:inherit; background:color-mix(in srgb, var(--c) 32%, transparent); border-radius:2px; }
+  .ln.cur .no { color:var(--text); } .car { background:var(--text); color:#000 !important; }
+  .kw{color:#c792ea}.st{color:#a5d6a7}.fn{color:#82aaff}.cm{color:#6b7280}
+  .ln > .t { flex:0 1 auto; min-width:0; overflow:hidden; }
+  .chip { flex:none; margin-left:16px; margin-right:8px; font:11px/16px var(--ui); height:16px; margin-top:2px; padding:0 7px; border-radius:8px; background:var(--sel); color:var(--move); cursor:pointer; }
+  .chip:hover { color:var(--text); }
+  .gap { background:var(--floor); box-shadow:inset 0 9px 8px -8px #000, inset 0 -7px 7px -7px #000; padding:6px 0; }
+  .gap .ln.chg { background:none; } .gap .t { opacity:.8; } .gap .moved .t { opacity:.5; }
+  .fold { color:var(--muted); background:var(--raised); cursor:pointer; font:11.5px/20px var(--ui); } .fold:hover { color:var(--text); }
+  .land { animation:land .7s ease-out; } @keyframes land { from { background:color-mix(in srgb, var(--move) 35%, transparent); } }
+  .side table { width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px; }
+  .side td { padding:3px 0; color:var(--muted); vertical-align:top; } .side td:first-child { width:70px; }
+  .pick { display:flex; gap:6px; margin-bottom:14px; }
+  button { font:12px var(--ui); color:var(--muted); background:var(--raised); border:1px solid var(--border2); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  button.on { color:var(--text); background:var(--sel); border-color:var(--move); }
+  @media (max-width:900px) { .cols { grid-template-columns:minmax(0,1fr); } .page { padding:12px; } }
+  @media (prefers-reduced-motion:reduce) { .land { animation:none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Moved code in a diff</h1>
+  <p>Click the editor, then use the keys. <b>parcelIds</b> moved from the other file and gained <b>export</b>; <b>shorten</b> moved down its own file. Made-up code.</p>
+  <div class="pick" id="looks"></div>
+  <p id="what"></p>
+  <div class="cols">
+    <div class="win" tabindex="0" id="win">
+      <div class="bar"><b id="name"></b><span id="sum"></span><span class="sp"></span><span id="nth"></span></div>
+      <div class="doc" id="doc"></div>
+      <div class="bar"><span id="foot"></span><span class="sp"></span><span class="mode">NORMAL</span></div>
+    </div>
+    <div class="side">
+      <h2>Moved code</h2>
+      <table>
+        <tr><td><kbd>go</kbd></td><td>go to its other half, in this file or the other; again comes back (or click its label)</td></tr>
+        <tr><td><kbd>za</kbd></td><td>fold or unfold it (or click the fold)</td></tr>
+        <tr><td><kbd>]c</kbd> <kbd>[c</kbd></td><td>next, previous change; a moved block is one stop</td></tr>
+        <tr><td><kbd>]f</kbd> <kbd>[f</kbd></td><td>next, previous file</td></tr>
+        <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>move</td></tr>
+      </table>
+      <h2>What it says</h2>
+      <table>
+        <tr><td class="mv">dotted</td><td>only moved: no green or red, dimmer</td></tr>
+        <tr><td class="plus">green</td><td>edited in the move, the line as it was above it, the words changed marked</td></tr>
+        <tr><td>header</td><td>+ and − count new, removed and edited lines; moved ones apart</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+// ' ' both sides, '-' removed, '+' added; '>' moved here, '<' moved away; '~' edited in the move (its old line after ¦).
+const FILES = [
+{ name:'src/route-config/index.ts', text:` // What a delivery asks before it starts.
++import { PARCEL_STOP } from '@relay/schema';
++
+ export interface Stop {
+   id: string;
+   label?: string;
+ }
+ 
+ export const stopLabel = (stop: Stop): string => stop.label ?? stop.id;
+ 
+>/** Ids of the route's parcel stops; none when the text is unreadable. */
+~export function parcelIds(route?: string): Set<string> {¦function parcelIds(route?: string): Set<string> {
+>  try {
+>    const stops: unknown = route ? JSON.parse(route).stops : undefined;
+>    return new Set(
+>      (Array.isArray(stops) ? stops : [])
+>        .filter((stop) => stop?.type === PARCEL_STOP)
+>        .map((stop) => stop.id)
+>    );
+>  } catch {
+>    return new Set();
+>  }
+>}
+>
+ /** Drops the answers a delivery finds out by itself. */
+ export function withoutKnown(route: string, asked: Stop[]): Stop[] {
+-  return asked;
++  const known = parcelIds(route);
++  return asked.filter((stop) => !known.has(stop.id));
+ }` },
+{ name:'src/services/prepareDelivery.ts', text:` import {
+-  PARCEL_STOP,
+   loadRoute,
+   type RoutePorts,
+ } from '@relay/schema';
++import { parcelIds } from '../route-config';
+ 
+<function shorten(label: string, most = 24): string {
+<  const words = label.trim().split(' ');
+<  while (words.join(' ').length > most) words.pop();
+<  return words.join(' ');
+<}
+<
+ async function provision(ports: RoutePorts): Promise<void> {
+   await ports.connect();
+   await ports.ready();
+ }
+ 
+</** Ids of the route's parcel stops; none when the text is unreadable. */
+<function parcelIds(route?: string): Set<string> {
+<  try {
+<    const stops: unknown = route ? JSON.parse(route).stops : undefined;
+<    return new Set(
+<      (Array.isArray(stops) ? stops : [])
+<        .filter((stop) => stop?.type === PARCEL_STOP)
+<        .map((stop) => stop.id)
+<    );
+<  } catch {
+<    return new Set();
+<  }
+<}
+<
+ /** Asks if there is something to ask. */
+ async function configure(ports: RoutePorts, id: string): Promise<void> {
+   const route = await loadRoute(ports, id);
+   if (parcelIds(route).size === 0) return;
+   await ports.ask(route);
+ }
+>
+>function shorten(label: string, most = 24): string {
+>  const words = label.trim().split(' ');
+>  while (words.join(' ').length > most) words.pop();
+>  return words.join(' ');
+>}` } ];
+const $ = id => document.getElementById(id), win = $('win'), doc = $('doc');
+const LOOKS = [['Old place folded', 'Where the code was: one row, “13 lines, parcelIds, moved to …”. Where it is now: all its lines, dimmed.'], ['Both open', 'Where the code was: all its lines, dimmed. Where it is now: the same lines again, dimmed.'], ['Both folded', 'One row in both places.']];
+let look = 0, F = 0, cur = 0, keys = '', land = null;
+
+// Blocks: rows of one kind in a row. A moved block's rows share `b`, with its other half in `b.to`.
+const blocks = [];
+FILES.forEach((f, fi) => {
+  let a = 0, b = 0, block = null; f.rows = []; f.blocks = [];
+  for (const l of f.text.split('\n')) {
+    const k = l[0], [t, was] = l.slice(1).split('¦'), away = '-<'.includes(k);
+    const kind = ' ' === k ? null : '<' === k ? 'away' : '>~'.includes(k) ? 'here' : 'chg';
+    if (!kind) block = null;
+    else if (!block || block.kind !== kind) { block = { kind, f:fi, rows:[], shut:false }; f.blocks.push(block); if (kind !== 'chg') blocks.push(block); }
+    const r = { k, t, was, b:block, old:'+>~'.includes(k) ? 0 : ++b, now:away ? 0 : ++a };
+    f.rows.push(r); block?.rows.push(r);
+  }
+});
+for (const b of blocks) b.to = blocks.find(o => o.kind !== b.kind && o.rows.length === b.rows.length);
+const head = b => b.rows.find(r => r.t), size = b => b.rows.filter(r => r.t).length; // a blank line beside it goes with it
+const fnOf = b => b.rows.map(r => r.t.match(/function (\w+)/)?.[1]).find(Boolean);
+const base = f => FILES[f].name.split('/').slice(-2).join('/');
+const says = b => { const o = b.to, far = o.f !== b.f, r = head(o);
+  return `moved ${b.kind === 'away' ? 'to' : 'from'} ${far ? base(o.f) : 'line ' + (r.now || r.old)}`; };
+function relook() { for (const b of blocks) b.shut = look === 2 || look === 0 && b.kind === 'away'; }
+
+// The stops the caret has: lines of the page, a fold, or the first of a block sunk under it.
+function stops() {
+  const out = [], done = new Set();
+  for (const r of FILES[F].rows) {
+    const b = r.b, moved = b && b.kind !== 'chg';
+    if (moved && b.shut) { if (!done.has(b)) { done.add(b); out.push({ b, fold:true }); } continue; }
+    if (r.now) out.push({ b, r }); else if (moved && !done.has(b)) { done.add(b); out.push({ b, r }); }
+  }
+  return out;
+}
+function paint(t, m, at) {
+  const cls = Array(t.length).fill('');
+  for (const [re, k] of [[/\b(export|import|from|function|const|return|async|await|interface|type|try|catch|while|if|new)\b/g, 'kw'], [/\b[a-zA-Z_]\w*(?=\()/g, 'fn'], [/'[^']*'/g, 'st'], [/\/\/.*|\/\*\*.*\*\//g, 'cm']])
+    for (const x of t.matchAll(re)) if (k !== 'fn' || !cls[x.index]) cls.fill(k, x.index, x.index + x[0].length);
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'); let h = '';
+  [...t].forEach((c, i) => { const s = `<span class="${cls[i]}${i === at ? ' car' : ''}">${esc(c)}</span>`; h += m && i >= m[0] && i < m[1] ? `<mark>${s}</mark>` : s; });
+  return at >= t.length ? h + '<span class="car"> </span>' : h;
+}
+// The words changed: what is left between two lines' shared start and end.
+function words(x, y) { let s = 0, e = 0; const n = Math.min(x.length, y.length); while (s < n && x[s] === y[s]) s++; while (e < n - s && x.at(-1 - e) === y.at(-1 - e)) e++; return [s, x.length - e]; }
+function draw() {
+  const st = stops(); cur = Math.max(0, Math.min(st.length - 1, cur)); const on = st[cur], done = new Set(); let h = '', gap = false;
+  const line = (t, no, c, o = {}) => `<div class="ln${c ? ' chg' : ''}${o.moved ? ' moved' : ''}${o.cur ? ' cur' : ''}${o.here ? ' here' : ''}${o.land ? ' land' : ''}" ${o.cur ? 'id="cur"' : ''} style="--c:var(--${c || 'move'})"><span class="no">${no || ''}</span><span class="t">${paint(t, o.m, o.cur ? 0 : -1)}</span>${o.chip || ''}</div>`;
+  const sink = yes => { if (yes !== gap) { h += yes ? '<div class="gap">' : '</div>'; gap = yes; } };
+  for (const r of FILES[F].rows) {
+    const b = r.b, moved = b && b.kind !== 'chg', i = blocks.indexOf(b), first = moved && b.rows[0] === r, here = b && on.b === b, lit = land === b && moved;
+    if (moved && b.shut) {
+      if (!first) continue; sink(false);
+      const edits = b.kind === 'here' ? b.rows.filter(r => r.was).length : b.to.rows.filter(r => r.was).length;
+      h += `<div class="ln fold${here ? ' cur' : ''}${lit ? ' land' : ''}" ${here ? 'id="cur"' : ''} data-za="${i}"><span class="no">▸</span><span>${here ? '<span class="car"> </span>' : ' '}${size(b)} lines, <b>${fnOf(b)}</b>${edits ? `, ${edits} edited` : ''}</span><span class="chip" data-go="${i}">${says(b)} ↗</span></div>`;
+      continue;
+    }
+    const chip = moved && head(b) === r ? `<span class="chip" data-go="${i}">${says(b)} ↗</span>` : '', isCur = on.r === r;
+    if (r.was) { sink(true); h += line(r.was, '', 'del', { m:words(r.was, r.t), here }); }
+    sink(!r.now);
+    if (r.was) h += line(r.t, r.now, 'add', { m:words(r.t, r.was), cur:isCur, here });
+    else h += line(r.t, r.now || r.old, !b ? '' : moved ? 'move' : r.k === '+' ? 'add' : 'del', { moved, cur:isCur, here, chip, land:lit });
+  }
+  sink(false); doc.innerHTML = h; land = null;
+  const rows = FILES[F].rows, n = ks => rows.filter(r => ks.includes(r.k)).length, mv = rows.filter(r => '<>'.includes(r.k) && r.t).length;
+  $('name').textContent = FILES[F].name; $('nth').textContent = `File ${F + 1} of ${FILES.length}`;
+  // An edited line counts as added where it landed, as moved where it left.
+  $('sum').innerHTML = `<span class="plus">+${n('+~')}</span> <span class="minus">−${n('-')}</span> <span class="mv">${mv} moved</span>`;
+  const m = on.b && on.b.kind !== 'chg' ? on.b : null;
+  $('foot').innerHTML = m ? `<b>${fnOf(m)}</b> ${says(m)} &nbsp; <kbd>go</kbd> goes there &nbsp; <kbd>za</kbd> ${m.shut ? 'unfold' : 'fold'}` : `<kbd>]c</kbd> next change`;
+  $('what').textContent = LOOKS[look][1];
+  $('looks').innerHTML = LOOKS.map(([a, b], i) => `<button class="${i === look ? 'on' : ''}" data-look="${i}" title="${b}">${'ABC'[i]} · ${a}</button>`).join('');
+}
+function show(mid) { const e = $('cur'); if (!e) return; const y = e.offsetTop, s = doc.scrollTop, h = doc.clientHeight; if (y < s + 40 || y > s + h - 60) doc.scrollTop = mid ? y - h * .28 : y < s + 40 ? y - 40 : y + 60 - h; }
+function seat(b) { return stops().findIndex(s => s.b === b); }
+function go(b) { F = b.to.f; cur = seat(b.to); land = b.to; draw(); show(true); }
+function za(b) { b.shut = !b.shut; cur = seat(b); draw(); show(); }
+function change(d) {
+  const st = stops(), at = st.map((s, i) => s.b && st[i - 1]?.b !== s.b ? i : -1).filter(i => i >= 0);
+  const to = d > 0 ? at.find(i => i > cur) : at.findLast(i => i < cur); if (to !== undefined) { cur = to; draw(); show(true); }
+}
+function file(d) { if (!FILES[F + d]) return; F += d; cur = 0; doc.scrollTop = 0; draw(); change(1); }
+win.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.key.length > 1 && !e.key.startsWith('Arrow')) return; e.preventDefault();
+  const k = keys + e.key, b = stops()[cur].b, m = b && b.kind !== 'chg' ? b : null; keys = '';
+  if (['g', 'z', ']', '['].includes(k)) keys = k;
+  else if (k === 'j' || k === 'ArrowDown') { cur++; draw(); show(); } else if (k === 'k' || k === 'ArrowUp') { cur--; draw(); show(); }
+  else if (k === 'go' && m) go(m); else if (k === 'za' && m) za(m);
+  else if (k === ']c') change(1); else if (k === '[c') change(-1); else if (k === ']f') file(1); else if (k === '[f') file(-1);
+});
+document.addEventListener('click', e => {
+  const d = e.target.closest('[data-go],[data-za],[data-look]')?.dataset; if (!d) return;
+  if (d.look) { look = +d.look; relook(); F = 1; cur = seat(left); doc.scrollTop = 0; draw(); show(); } else if (d.go) go(blocks[d.go]); else za(blocks[d.za]);
+  win.focus();
+});
+// The looks differ most where code left: start, and switch, there.
+const left = blocks.find(b => b.kind === 'away' && b.to.f !== b.f);
+relook(); F = 1; cur = seat(left); draw(); win.focus();
+</script>
+</body>
+</html>
