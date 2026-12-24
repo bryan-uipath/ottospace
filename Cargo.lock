@@ -983,9 +983,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "158.1.0+158.0.7"
+version = "158.1.1+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3b51d945d25a84637b352200f9f328059f8567f39911f650738b62958415ecb"
+checksum = "cda3f0e9aeb51f330a523b065cb3d5cf393e71a8552b3699f4f617c19de3a9b1"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.1",
@@ -5209,9 +5209,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.276"
+version = "2.1.280"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
+checksum = "81994f2abe983e828d924803ec8acc3b2067d080b48315f7a636315b127075c4"
 dependencies = [
  "psl-types",
 ]
@@ -7153,13 +7153,12 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter"
-version = "0.27.2"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37b2bed8f39a73439f3b0b7ed8f452be5d2911b5e9da69d352ef113bb7448fb8"
+checksum = "8221f172d73e6d0f86fda99359d832340b3d96fa9e7a16893dd3dba485621efc"
 dependencies = [
  "cc",
  "regex",
- "serde_json",
  "streaming-iterator",
  "tree-sitter-language",
 ]
