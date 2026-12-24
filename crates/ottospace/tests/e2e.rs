@@ -23008,6 +23008,86 @@ fn the_side_rail_comes_out_at_the_far_edge_and_swaps_displays_with_ottospace() {
     assert_eq!(rail(&otto.call(displays("right"))), is(0, "left", true, true));
 }
 
+/// The rail's Code button opens the front workspace's city beside it, its panes as they were, over the
+/// files of its change; a click on one opens its diff, and the city follows to another checkout.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_side_rails_code_panel_is_the_front_workspaces_city_and_its_changed_files() {
+    let root = support::temp("side-rail-code");
+    let repo = |name: &str| {
+        let at = root.join(name);
+        let commit = |message: &str| {
+            git(&at, &["add", "-A"]);
+            git(&at, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+        };
+        std::fs::create_dir_all(at.join("src")).unwrap();
+        git(&at, &["init", "-q", "-b", "main"]);
+        std::fs::write(at.join("src/a.rs"), "made-up line\n".repeat(40)).unwrap();
+        std::fs::write(at.join("src/b.rs"), "made-up line\n".repeat(60)).unwrap();
+        commit("one");
+        git(&at, &["checkout", "-q", "-b", "feature"]);
+        std::fs::write(at.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+        commit("the change");
+        at.canonicalize().unwrap()
+    };
+    let (app, web) = (repo("app"), repo("web"));
+    std::fs::write(web.join("src/new.rs"), "made-up\n".repeat(25)).unwrap();
+    let home = user_folder("side-rail-code", &json!({"repos": [app, web], "restore_layout": false}).to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("side-rail-code", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let panes = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["panes"].as_array().unwrap().len();
+    let before = panes(&otto);
+    press("side-rail:code");
+    let lit = |modified: u64, added: u64| {
+        otto.wait_for("the city beside the rail, its change lit", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let (city, code) = (&s["city"], &s["side_rail"]["code"]);
+            let lit = &city["changes"]["listed"];
+            (code == true
+                && city["on"] == "rail"
+                && lit["modified"] == modified
+                && lit["added"] == added
+                && !city["picture"].is_null())
+            .then_some(())
+        })
+    };
+    lit(1, 0);
+    assert_eq!(panes(&otto), before, "no pane is taken");
+    press("side-rail:file-0");
+    let path = app.join("src/a.rs").to_string_lossy().into_owned();
+    otto.wait_for("a.rs's diff", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        let kind = json!({"type": "file", "path": path});
+        let pane = s["state"]["panes"].as_array()?.iter().find(|p| p["kind"] == kind)?["id"].as_u64()?;
+        (s["state"]["viewers"][pane.to_string()]["read"]["status"] == "diff").then_some(())
+    });
+    git(&web, &["add", "-A"]);
+    git(&web, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two"]);
+    otto.call(json!({"cmd": "open_repo", "path": web}));
+    lit(1, 1);
+    press("side-rail:code");
+    otto.wait_for("the panel closed", |o| {
+        (o.call(json!({"cmd": "state"}))["side_rail"]["code"] == false).then_some(())
+    });
+}
+
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
 /// id: its file and its name differ.
 #[test]

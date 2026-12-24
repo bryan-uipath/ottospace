@@ -50,7 +50,7 @@ pub(crate) struct Panel {
     pub(crate) cover: bool,
     /// The side rail's (`ottospace_mac::window::rail_panel`): on every Space, over full screen too.
     pub(crate) rail: bool,
-    /// The side rail's, it takes clicks from the start.
+    /// The side rail's, it takes clicks from the start; it is drawn again whenever the workspace is.
     pub(crate) clicks: bool,
     /// Keys it takes while key (Ask's ↵ and Esc), set before it opens.
     pub(crate) keys: Option<Keys>,
@@ -158,7 +158,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     let (cover, rail, clicks, keys, typed) = kind.unwrap_or_default();
     let opened = cx.open_window(options, move |_, cx| {
         cx.new(|cx| {
-            if let Some(ws) = view.upgrade().filter(|_| typed.is_some()) {
+            if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
                 cx.observe(&ws, |_, _, cx| cx.notify()).detach();
             }
             View { ws: view, draw, at }

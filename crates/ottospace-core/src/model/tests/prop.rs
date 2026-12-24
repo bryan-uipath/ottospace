@@ -3222,10 +3222,11 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(9) {
+        Action::SideRail(match g.rng.below(10) {
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
+            6 => Act::Code,
             4 => Act::Grid { recent: vec!["/Applications/Slack.app".into()] },
             5 => Act::PinApp { app: g.rng.pick(&["Slack", "Notes", "Zoom", "/bin/sh"]).into() },
             3 => {
@@ -4748,10 +4749,7 @@ fn check(m: &Model) -> Result<(), String> {
     for at in m.empty_places() {
         let Some(city) = m.city_at(at) else { continue };
         ensure!(m.repo_listed(city.dir), "a city of an unlisted folder: {}", city.dir);
-        let tab = match at {
-            crate::model::city::At::Tab(id) => Some(id),
-            crate::model::city::At::Pane(pane) => m.tab_of(pane),
-        };
+        let tab = m.tab_at(at);
         ensure!(tab != Some(crate::model::HOME_TAB), "a city on Home");
         // Go-to lights a city only while it lists that city's files, its best at most.
         let lit = &city.goto;
