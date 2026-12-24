@@ -1001,7 +1001,7 @@ enum Mark {
     ViewerPlus(PaneId),
     /// The comment tray's Send (0), × (1) and Undo (2): a test run's `viewers[n].tray`.
     CommentTray(u8),
-    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Only me; and all of that foot.
+    /// A thread's foot in focus: Reply, Collapse, Close; typed, Agent and Note; and all of that foot.
     ThreadFoot(u8),
     ThreadTyped,
     /// A folded thread's chip.
@@ -3336,6 +3336,11 @@ impl Workspace {
                 Effect::WorkerJobDrop(task) => self.workers.jobs.drop_task(*task),
                 Effect::WorkSend { task, worker, alias, dir, name } => {
                     self.work_send((*task, *worker), (alias, dir, name), window, cx);
+                }
+                Effect::WorkFetch { task, worker, job, dir, repo, root, name } => {
+                    let (task, worker, listed) = (*task, *worker, self.model.repos.clone());
+                    let [job, dir, repo, root, name] = [job, dir, repo, root, name].map(String::clone);
+                    self.work_fetch(workers::back::Ask { task, worker, job, dir, repo, root, name, listed });
                 }
                 Effect::OpenWeb { url } => match std::env::var_os("OTTOSPACE_E2E") {
                     Some(_) => self.link_opens += 1,
@@ -9925,26 +9930,12 @@ impl Workspace {
         for (at, (pending, card)) in row.pending.iter().zip(cards.into_iter().flatten()).enumerate() {
             let (glyph, words, count) = match (pending, card.ask.as_ref()) {
                 (Pending::Question { shown, of }, Some(form)) => {
-                    // The question itself, as the card shows it in bold.
                     let text =
                         form.questions.get(shown.saturating_sub(1)).map(|q| q.question.text()).unwrap_or_default();
-                    let question = match conversation::question_blocks(text).1 {
-                        Some(asked) => markdown::plain(std::slice::from_ref(&asked)),
-                        None => text.to_string(),
-                    };
                     let count = (*of > 1).then(|| format!("{shown} of {of}"));
-                    ("?", ottospace_core::transcript::clean(&question), count)
+                    ("?", conversation::asked(text), count)
                 }
-                _ => {
-                    // A command as it would run (`command: git push`); any other request, its tool
-                    // and label (`Edit · auth.rs`), whose payload is JSON or a change's kind.
-                    let first = card.detail.text().lines().next().unwrap_or_default();
-                    let words = match first.strip_prefix("command: ") {
-                        Some(command) => format!("Wants to run: {}", ottospace_core::transcript::clean(command)),
-                        None => format!("Wants to use {} · {}", card.tool, card.label),
-                    };
-                    ("⚠", words, None)
-                }
+                _ => ("⚠", card.wants(), None),
             };
             // One line; spaces inside kept as they are: `rm 'a  b'` names that file.
             let words = words.replace(['\n', '\r', '\t'], " ");
