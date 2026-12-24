@@ -172,6 +172,7 @@ impl Model {
     /// rows under the top if it was not.
     pub(super) fn row_go(&mut self, pane: PaneId, row: u32, effects: &mut Vec<Effect>) {
         let head = self.viewer_buffer(pane).map(|buffer| vim_edit::first_non_blank(buffer, row as usize));
+        self.vim_jumps(pane, head);
         if let Some((_, doc)) = self.view_doc(pane) {
             doc.after = None;
         }

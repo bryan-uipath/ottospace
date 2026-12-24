@@ -28775,6 +28775,9 @@ fn a_files_breadcrumbs_list_its_parts_and_go_to_one() {
     let item = rect(&otto.drawn()["row_menu"]["items"][1]["rect"]);
     let reply = otto.user_click(at(item, 0.5, 0.5));
     assert_eq!(view(&reply, 2)["cursor"], caret(126));
+    // Vim's jumps: back to `gamma`, and on again.
+    assert_eq!(view(&otto.user_key("ctrl-o"), 2)["cursor"], caret(63) + 4);
+    assert_eq!(view(&otto.user_key("ctrl-i"), 2)["cursor"], caret(126));
     // A file of no parts leaves the app at rest: nothing is sent for it again and again.
     let note = dir.join("note.md");
     std::fs::write(&note, "# A made-up note\n").unwrap();

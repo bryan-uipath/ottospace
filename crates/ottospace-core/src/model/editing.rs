@@ -417,7 +417,7 @@ impl Model {
                 view.wraps.edited();
             }
             if let Some(vim) = view.vim.as_mut() {
-                vim.selection_moved(&splices, steps);
+                vim.lines_moved(&splices, steps);
             }
             view.dirty = buffer.dirty();
             if *pane != id {

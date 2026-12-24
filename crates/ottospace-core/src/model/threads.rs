@@ -318,6 +318,7 @@ impl Model {
         c.folded = false;
         let rows = c.rows;
         let head = self.viewer_buffer(pane).map(|b| vim_edit::first_non_blank(b, rows[0] as usize));
+        self.vim_jumps(pane, head);
         let Some(view) = self.viewers.get_mut(&pane) else { return };
         // What was typed of another command is not its first key.
         view.drop_typed();
