@@ -30,6 +30,14 @@ impl Frame {
             && other.y < self.y + self.h
     }
 
+    /// Whether `other` is inside it, edges shared.
+    pub(crate) fn holds(&self, other: &Frame) -> bool {
+        self.x <= other.x
+            && self.y <= other.y
+            && self.x + self.w >= other.x + other.w
+            && self.y + self.h >= other.y + other.h
+    }
+
     pub fn clip(&self, to: &Frame) -> Frame {
         let (x, y) = (self.x.max(to.x), self.y.max(to.y));
         let (r, b) = ((self.x + self.w).min(to.x + to.w), (self.y + self.h).min(to.y + to.h));

@@ -89,8 +89,10 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    `CaptureTaken`. The state's `comment`: `outline` (window, frame, role) and `reading`, never
    text or a title. Drag-to-draw is not built yet.
 3. **Platform** (built): `ottospace_mac::on_screen` (the windows on screen, the pointer),
-   `block::front_at` (the frontmost ordinary window under a point: ottospace's main one, never
-   another of its own),
+   `block::front_at` (the frontmost window under a point, floating panels and system dialogs
+   such as Force Quit too, up to `TOP_LAYER`: ottospace's main one, never another of its own;
+   not the Dock, menus, notifications, a clear overlay that fills a display, or a raised window
+   that cannot be read: those are looked through),
    `hotkey::comment_keys` (Esc, ↑, ↓ from any app while the mode is on), `rules::ignores`.
 4. **Shell** (built): `comment.rs`. 💬 in the top bar and Tasks › Comment on Any Window; a clear non-activating panel over each display, the outline drawn on it; the
    pointer polled each tick; the tree read off the main thread, once per window and frame; a

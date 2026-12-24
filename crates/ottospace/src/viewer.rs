@@ -134,6 +134,8 @@ pub struct FileView {
     diff: bool,
     /// Or from a review list's base (`Viewer::base`).
     base: Option<review::Base>,
+    /// The words of a review's brief, once read: it is no file.
+    brief: Option<Arc<str>>,
     /// The checkouts git may be asked about (`status_bar::reads_changes`).
     roots: Vec<String>,
     /// Read without its changes of white space (`Model::whitespace_ignored`).
@@ -427,9 +429,11 @@ impl FileView {
         roots: Vec<String>,
         keep: bool,
         spaceless: bool,
+        brief: Option<Arc<str>>,
     ) -> Self {
         let mut view = FileView {
             path,
+            brief,
             diff,
             base,
             roots,
@@ -470,6 +474,17 @@ impl FileView {
         self.asked = Instant::now();
         let (send, read) = channel();
         let path = self.path.clone();
+        // A review's brief: its words, as gh gave them; none yet: it reads on.
+        if self.base.as_ref().is_some_and(review::Base::is_brief) {
+            let Some(brief) = self.brief.clone() else { return };
+            let _ = send.send((
+                Read::Shown { lines: line_count(&brief) },
+                Some(Loaded::Markdown(markdown::parse_with(&brief, None, markdown::BRIEF))),
+                None,
+            ));
+            self.reading = Some(read);
+            return;
+        }
         if self.diff {
             let (roots, base, spaceless) = (self.roots.clone(), self.base.clone(), self.spaceless);
             std::thread::spawn(move || {
@@ -1211,7 +1226,9 @@ impl Workspace {
             // Code and text, not a diff: its text for the editor's caret.
             let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
-                FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep, spaceless)
+                let brief = base.as_ref().filter(|base| base.is_brief());
+                let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
+                FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep, spaceless, brief)
             });
             view.keep = keep;
             if *diff {
@@ -1904,6 +1921,9 @@ impl Workspace {
             // Armed before its text was kept, or not kept yet (`routines::keep_armed`).
             Read::Missing if from == Some(review::ARMED) => {
                 return said("No copy of it as you armed it: arm it again, and its next change shows here".into());
+            }
+            Read::Missing if from == Some(review::BRIEF) => {
+                return said("Its pull request is not open any more".into());
             }
             Read::Missing => return said("File not found".into()),
             Read::TooLarge { bytes } => {

@@ -433,6 +433,21 @@ impl Viewer {
         Viewer { shows, opener, diff: true, base, ..Viewer::default() }
     }
 
+    /// The page of a review's brief: drawn markdown, of no file.
+    pub fn brief(opener: PaneId, base: crate::review::Base) -> Self {
+        Viewer { shows: Shows::Markdown, opener: Some(opener), base: Some(base), ..Viewer::default() }
+    }
+
+    /// Whether it shows a review's brief: its pane's path is no file's.
+    pub fn is_brief(&self) -> bool {
+        self.base.as_ref().is_some_and(crate::review::Base::is_brief)
+    }
+
+    /// Whether a review list may have opened it as a page: `]f` goes on to the next.
+    pub fn is_page(&self) -> bool {
+        self.diff || self.is_brief()
+    }
+
     /// The rows it can scroll through: a file's lines, a diff's rows.
     pub fn rows(&self) -> u32 {
         match &self.read {

@@ -2635,6 +2635,8 @@ pub enum Action {
         threads: Vec<crate::pr_threads::Thread>,
         /// The user opened it.
         mine: bool,
+        /// Its title and description.
+        brief: String,
     },
     /// Where those are on viewer `pane`'s diff (`Effect::CommentsAnchor`). The shell's alone.
     PrThreadsPlaced {
@@ -3083,10 +3085,6 @@ pub enum Action {
     /// ⌃G in a composer or the new-task box: its text in the user's editor, in the drawer; while
     /// that runs, the keyboard back to it. Only the user's.
     EditorOpen,
-    /// The keyboard to the drawer's editor (`on`), or to the card shown above it. Only the user's.
-    EditorKeys {
-        on: bool,
-    },
     /// The editor exited: `saved` is what its file held, if it exited 0 and the file could be
     /// read; `more`: the file held more than that. Only the shell's.
     EditorDone {
@@ -4709,7 +4707,6 @@ impl Action {
             | Action::BtwUse { .. }
             | Action::BtwClose
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::SetFeatures { .. }
             | Action::ListenStart { .. }
@@ -5499,7 +5496,6 @@ impl Action {
             | Action::PaneDrop { .. }
             | Action::TalkDrop { .. }
             | Action::EditorOpen
-            | Action::EditorKeys { .. }
             | Action::EditorDone { .. }
             | Action::OpenFile { .. }
             | Action::ViewerKey { .. }
@@ -7486,10 +7482,10 @@ pub struct Model {
     /// Vim's `.`, one for every viewer. Never in the state.
     #[serde(skip)]
     pub(crate) repeat: Option<vim_repeat::Repeat>,
-    /// The threads of each pull request a viewer shows, as last read. Other people's text: never
+    /// The threads and description of each pull request a viewer or a review list shows, as last read. Other people's text: never
     /// in the state.
     #[serde(skip)]
-    pub(crate) pr_threads: Vec<(pr_comments::Of, Vec<crate::pr_threads::Thread>, bool)>,
+    pub(crate) pr_threads: Vec<pr_comments::Read>,
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
@@ -8830,7 +8826,7 @@ impl Model {
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it or
             // moves to it; only the shell says what it saved.
-            Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+            Action::EditorOpen => Some(editor::USERS_ALONE),
             Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
             // So is the composer's text: what ↵ sends must be the user's own words.
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "talk") => Some(chat::USERS_ALONE),
@@ -9322,6 +9318,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_explorers(&mut effects);
         self.settle_reviews();
+        self.settle_briefs();
         // Something shows in the drawer's place, or nothing is left to reopen: nothing to keep from a client.
         if !self.drawer_collapsed() || !self.drawer_opens() {
             self.folded = None;
@@ -11812,7 +11809,9 @@ impl Model {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
             Action::DiffCommentsAnchored { pane, moved } => self.comments_anchored(pane, moved),
-            Action::SetPrThreads { of, threads, mine } => self.set_pr_threads(of, threads, mine, effects),
+            Action::SetPrThreads { of, threads, mine, brief } => {
+                self.set_pr_threads(pr_comments::Read::new(of, threads, mine, brief), effects)
+            }
             Action::ReviewSubmit => self.review_submit(effects),
             Action::ReviewDiscard => self.review_discard(),
             Action::ReviewPosted { outcome } => self.review_posted(outcome, effects),
@@ -12020,7 +12019,6 @@ impl Model {
             | Action::BtwUse { .. }
             | Action::BtwClose) => self.btw_act(action, effects),
             Action::EditorOpen => self.editor_open(effects),
-            Action::EditorKeys { on } => self.editor_keys_to(on, effects),
             // The shell's report alone: a key or click of the user's is none.
             Action::EditorDone { .. } if self.by_user => {}
             Action::EditorDone { saved, more } => self.editor_done(saved, more, effects),
@@ -18485,7 +18483,6 @@ mod tests {
         Action::BtwUse { .. },
         Action::BtwClose,
         Action::EditorOpen,
-        Action::EditorKeys { .. },
         Action::EditorDone { .. },
         Action::RowMenu { .. },
         Action::RowMenuDrawn { .. },
@@ -18984,6 +18981,7 @@ mod tests {
                 of: pr_comments::Of { root: text(), number: 1, slug: text(), head: text() },
                 threads: Vec::new(),
                 mine: true,
+                brief: text(),
             },
             Action::PrThreadsPlaced { pane: 1, placed: Vec::new() },
             Action::ReviewSubmit,
@@ -19251,7 +19249,6 @@ mod tests {
             Action::BtwUse { id: 1 },
             Action::BtwClose,
             Action::EditorOpen,
-            Action::EditorKeys { on: false },
             Action::EditorDone { saved: None, more: false },
             Action::TasksView { view: TasksView::Project },
             Action::ToggleProject { project: None, done: false },
@@ -20120,7 +20117,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }
@@ -31224,7 +31221,7 @@ mod tests {
                     }
                     Action::CurtainAnswer { .. } if origin == Origin::Socket => Some(crate::curtain::SYSTEMS_ALONE),
                     Action::CurtainFrontLost if origin == Origin::Socket => Some(crate::curtain::FRONT_SHELLS),
-                    Action::EditorOpen | Action::EditorKeys { .. } => Some(editor::USERS_ALONE),
+                    Action::EditorOpen => Some(editor::USERS_ALONE),
                     Action::EditorDone { .. } if origin == Origin::Socket => Some(editor::SHELLS_ALONE),
                     Action::ViewerRead { .. }
                     | Action::ViewerScrolled { .. }

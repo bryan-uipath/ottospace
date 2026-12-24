@@ -22,9 +22,35 @@ pub struct Of {
 }
 
 impl Of {
+    /// Open pull request `pr` in the checkout at `root`. None: not on github.com, or its commit is not known.
+    fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
+        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
+        Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
+    }
+
     /// `path` from the repository's top.
     pub(super) fn within<'a>(&self, path: &'a str) -> Option<&'a str> {
         path.strip_prefix(self.root.trim_end_matches('/'))?.strip_prefix('/')
+    }
+}
+
+/// What gh gave of a pull request.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub of: Of,
+    pub threads: Vec<Thread>,
+    /// The user opened it.
+    pub mine: bool,
+    /// Its title and description (`pr_threads::Page`).
+    pub brief: std::sync::Arc<str>,
+    /// Those words' hash: others are another page to read.
+    pub(super) record: String,
+}
+
+impl Read {
+    pub(super) fn new(of: Of, threads: Vec<Thread>, mine: bool, brief: String) -> Self {
+        let record = format!("{:x}", super::remote::hash(&brief));
+        Read { of, threads, mine, brief: brief.into(), record }
     }
 }
 
@@ -53,6 +79,11 @@ pub struct Placed {
     pub lines: Option<[u32; 2]>,
 }
 
+/// One pull request in one checkout, at whichever commit.
+fn same(a: &Of, b: &Of) -> bool {
+    a.root == b.root && super::pr_post::same_pr(a, b)
+}
+
 impl Model {
     /// The open pull request viewer `pane`'s diff is the whole change of: from its base to its head.
     pub fn viewer_pr(&self, pane: PaneId) -> Option<Of> {
@@ -75,15 +106,34 @@ impl Model {
                 self.checkout_pr(&base.root).filter(|pr| crate::prs::at_head(pr, branch) && to_base(pr))?
             }
         };
-        let slug = pr.base_slug()?;
-        let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
-        Some(Of { root: base.root.clone(), number: pr.number, slug, head })
+        Of::new(&base.root, pr)
     }
 
-    /// The pull requests whose diffs are open in viewers, each once: whose threads are read.
+    /// The open pull request of the checkout at `root`, whose description its review list opens with:
+    /// also with commits of the user's not pushed yet.
+    pub(super) fn review_pr(&self, root: &str) -> Option<Of> {
+        let pr = self.checkout_pr(root).filter(|_| self.features.on(Feature::PrThreads))?;
+        Of::new(root, pr)
+    }
+
+    /// The pull request of the checkout at `root` as last read, its description another's words: also
+    /// at the commit before, while a push is read.
+    pub fn review_brief(&self, root: &str) -> Option<&Read> {
+        let of = self.review_pr(root)?;
+        self.pr_threads.iter().find(|read| same(&read.of, &of))
+    }
+
+    /// The pull requests whose diffs or briefs are open in viewers, or whose review lists are, each once: whose
+    /// threads and description are read.
     pub fn prs_viewed(&self) -> Vec<Of> {
         let mut all: Vec<Of> = Vec::new();
-        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)) {
+        let lists = self.panes.iter().filter_map(|pane| match &pane.kind {
+            super::Kind::Review { root } => self.review_pr(root),
+            _ => None,
+        });
+        let briefs = self.viewers.values().filter_map(|view| view.base.as_ref().filter(|base| base.is_brief()));
+        let briefs = briefs.filter_map(|base| self.review_pr(&base.root));
+        for of in self.viewers.keys().filter_map(|pane| self.viewer_pr(*pane)).chain(lists).chain(briefs) {
             if !all.contains(&of) {
                 all.push(of);
             }
@@ -96,16 +146,16 @@ impl Model {
         let of = self.viewer_pr(pane)?;
         let path = self.file_path(pane)?;
         let rel = of.within(&path)?;
-        let (_, threads, _) = self.pr_threads.iter().find(|(read, ..)| *read == of)?;
-        Some((of, threads.iter().filter(|t| t.path == rel).collect()))
+        let read = self.pr_threads.iter().find(|read| read.of == of)?;
+        Some((of, read.threads.iter().filter(|t| t.path == rel).collect()))
     }
 
-    /// `of`'s threads as gh gave them: each viewer of its diff has them placed.
-    pub(super) fn set_pr_threads(&mut self, of: Of, threads: Vec<Thread>, mine: bool, effects: &mut Vec<Effect>) {
-        self.pr_threads.retain(|(had, ..)| (&had.root, had.number) != (&of.root, of.number));
-        let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&of));
+    /// A pull request as gh gave it: each viewer of its diff has its threads placed.
+    pub(super) fn set_pr_threads(&mut self, read: Read, effects: &mut Vec<Effect>) {
+        self.pr_threads.retain(|had| (&had.of.root, had.of.number) != (&read.of.root, read.of.number));
+        let on = self.viewers.keys().filter(|pane| self.viewer_pr(**pane).as_ref() == Some(&read.of));
         effects.extend(on.map(|&pane| Effect::CommentsAnchor { pane }));
-        self.pr_threads.push((of, threads, mine));
+        self.pr_threads.push(read);
     }
 
     /// Where the threads are on viewer `pane`'s diff: those not there are drawn no more.
@@ -168,7 +218,8 @@ impl Model {
             return;
         }
         let (viewed, typed) = (self.prs_viewed(), self.typed_on());
-        self.pr_threads.retain(|(of, ..)| viewed.contains(of));
+        // One of the commit before stays until its next is read: its description is the same.
+        self.pr_threads.retain(|read| viewed.iter().any(|of| same(of, &read.of)));
         let stays = |c: &DiffComment| c.github.as_ref().is_none_or(|g| viewed.contains(&g.of));
         self.diff_comments.retain(|c| stays(c) || typed == Some(c.id));
     }
@@ -235,7 +286,7 @@ pub(super) mod tests {
 
     pub(in crate::model) fn read(m: &mut Model, pane: PaneId, threads: Vec<Thread>) -> Vec<Effect> {
         let of = m.viewer_pr(pane).unwrap();
-        m.update(Action::SetPrThreads { of, threads, mine: true }.sent_by(Origin::System))
+        m.update(Action::SetPrThreads { of, threads, mine: true, brief: "# t".into() }.sent_by(Origin::System))
     }
 
     pub(in crate::model) fn placed(m: &mut Model, pane: PaneId, at: &[(&str, [u32; 2])]) {

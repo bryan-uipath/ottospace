@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
-use ottospace_core::review::{self, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name};
+use ottospace_core::review::{
+    self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name,
+};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -250,7 +252,7 @@ impl Workspace {
                 .items_center()
                 .cursor_pointer()
                 .tooltip({
-                    let name = gpui::SharedString::from(page.path.clone());
+                    let name = gpui::SharedString::from(page.name().to_string());
                     move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(name.clone())))
                 })
                 .child(self.controls.mark(control))
@@ -330,10 +332,10 @@ impl Workspace {
 
     /// What Space does in the focused diff of a review, for the status bar.
     pub(crate) fn review_hint(&self) -> Option<String> {
-        let (list, page, next) = self.model.review_page(self.model.keyboard_viewer()?)?;
-        let to = next.map(|next| file_name(&next.path).to_string());
+        let (_, page, next) = self.model.review_page(self.model.keyboard_viewer()?)?;
+        let to = next.map(|next| file_name(next.name()).to_string());
         Some(match (page.done, to) {
-            (true, None) => format!("all {} files read", self.model.review_pages(list).len()),
+            (true, None) => "all read".into(),
             (true, Some(to)) => format!("space goes on to {to}"),
             (false, to) => {
                 let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
@@ -394,6 +396,7 @@ impl Workspace {
             .child(div().flex_1().min_w_0().truncate().child(head));
         let focused = self.model.focused == Some(id);
         let pages = self.model.review_pages(id);
+        let brief = self.model.review_brief_done(id);
         let progress = self.review_progress(id, &pages, selected, cx);
         let list = uniform_list(
             ElementId::Name(format!("review:{id}").into()),
@@ -412,6 +415,12 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap_2();
+                        let tick = |done| {
+                            done_box(("review-done", at), done).on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.dispatch(Action::ReviewDone { pane: id, row: at }, this.input, window, cx);
+                            }))
+                        };
                         let row = match &rows[at] {
                             Entry::Folder(dir) => {
                                 return row
@@ -421,6 +430,10 @@ impl Workspace {
                                     .child(crate::cut_text(format!("{dir}/")))
                                     .into_any_element();
                             }
+                            Entry::Brief => row
+                                .text_color(rgb(if brief { theme::MUTED } else { theme::TEXT }))
+                                .child(tick(brief))
+                                .child(div().flex_1().child(BRIEF_NAME)),
                             Entry::Generated { count, open } => row
                                 .text_color(rgb(theme::MUTED))
                                 .child(div().flex_none().w(px(10.)).child(if *open { "▾" } else { "▸" }))
@@ -444,17 +457,7 @@ impl Workspace {
                                         )
                                 };
                                 row.text_color(rgb(if done { theme::MUTED } else { theme::TEXT }))
-                                    .child(done_box(("review-done", at), done).on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.dispatch(
-                                                Action::ReviewDone { pane: id, row: at },
-                                                this.input,
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    )))
+                                    .child(tick(done))
                                     .child(div().flex_none().w(px(10.)).text_xs().text_color(rgb(colour)).child(letter))
                                     .child(crate::cut_text(shown).flex_1())
                                     .child(counts.flex_none().text_xs())
@@ -507,6 +510,7 @@ impl Workspace {
         let shape = |id: PaneId, review: &ottospace_core::review::Review| {
             let (rows, done) = (review.rows(), self.model.review_files_done(id));
             let files = review.files();
+            let brief = self.model.review_brief_done(id);
             let status = match &review.change.listing {
                 Listing::Reading => "reading",
                 Listing::Read { .. } => "read",
@@ -520,6 +524,7 @@ impl Workspace {
                 _ => None,
             };
             let row = |row: &Entry| match row {
+                Entry::Brief => serde_json::json!({ "row": "brief", "done": brief }),
                 Entry::Folder(_) => serde_json::json!({ "row": "folder" }),
                 Entry::Generated { count, open } => {
                     serde_json::json!({ "row": "generated", "count": count, "open": open })

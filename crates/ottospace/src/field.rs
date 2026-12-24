@@ -337,16 +337,6 @@ impl Workspace {
         placeholder: &'static str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        self.render_field_with(of, placeholder.into(), cx)
-    }
-
-    /// `render_field_of` with a placeholder made at the time: a suggested reply's ghost text.
-    pub fn render_field_with(
-        &self,
-        of: &'static str,
-        placeholder: SharedString,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
         let field = self.model.field_of(of).cloned().unwrap_or_default();
         // The new-task line shows which of its tags are understood.
         let spans = if of == "compose" { self.model.compose_spans() } else { Vec::new() };
@@ -362,6 +352,10 @@ impl Workspace {
                     // The draft's title in the bar takes the keyboard by a click on it.
                     if of == "compose" && this.model.bar_draft().is_some() && !this.model.compose_keys() {
                         this.dispatch(Action::CaptureTitle, this.input, window, cx);
+                    }
+                    // A card's answer takes it from the user's editor the same way, before the press places the caret.
+                    if of == "talk" && this.model.editor_keys() {
+                        this.editor_click(false, window, cx);
                     }
                     this.drawn_of(of).borrow_mut().pointer_y = event.position.y;
                     this.field_press(event.position.x, event.click_count, event.modifiers.shift, window, cx);
@@ -382,11 +376,11 @@ impl Workspace {
                 selection: field.selection(),
                 cursor: field.cursor(),
                 marked: field.marked(),
-                placeholder,
+                placeholder: placeholder.into(),
                 accent: theme::accent(self.model.mode()),
                 // The new-task box has several rows; a capture's title in the bar, one.
                 rows: match of {
-                    "talk" | "btw" => ROWS,
+                    "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" if self.model.bar_draft().is_none() => ROWS,
                     _ => 1,

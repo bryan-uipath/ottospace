@@ -1010,6 +1010,8 @@ impl Model {
             Kind::Slot { name, bundle } => {
                 RecordKind::App { bundle: bundle.clone(), name: name.clone(), title: String::new(), extra }
             }
+            // No file's: read again from its list.
+            Kind::File { .. } if self.viewer(pane.id).is_some_and(crate::viewer::Viewer::is_brief) => RecordKind::Empty,
             Kind::File { path } => {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));

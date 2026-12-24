@@ -1,5 +1,5 @@
 # A conversation whose page does not come (the web bundle), held back by a file that stays: after 1 s its
-# cover says it is loading (`loading`); after 10 s it counts as stopped, with Reload and the native composer (`silent`).
+# cover says it is loading (`loading`); after 10 s it counts as stopped, with Reload (`silent`).
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"pane_tabs","OTTOSPACE_E2E_PAGE_HOLD":"{ROOT}/home/settings.json"}}
 {"until":"drawer.page.loading","is":true}
 {"settle":300}

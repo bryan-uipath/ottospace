@@ -2800,6 +2800,10 @@ impl Workspace {
         if self.quit_done {
             return Vec::new();
         }
+        // Nothing writes or sends a draft the user cannot see.
+        if origin == Origin::User && self.draft_unseen(&action) {
+            return Vec::new();
+        }
         self.chat_page_soon(cx);
         self.box_page_soon(cx);
         // Pasted or dictated into the composer: ⌘A is its.
@@ -10808,7 +10812,7 @@ impl Workspace {
             match self.page_path(page).map(|path| web::local_url(&path)) {
                 // Its renderer ended: why, and Reload after a crash.
                 Some(url) => match self.web.stopped(id) {
-                    Some(stop) => self.page_stop_body(Some(id), stop, cx),
+                    Some(stop) => self.page_stop_body(Some(id), None, stop, cx),
                     None => self.web_body(id, &url, cx),
                 },
                 None => {
